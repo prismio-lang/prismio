@@ -214,7 +214,12 @@ public enum NodeKind {
     // expression. Evaluated and rewritten in place into the literal it comes to before
     // anything else in sema runs (sema/const_eval.psm), so no later pass sees one.
     // Appended so the pinned seed's NodeKind ordinals do not move.
-    CONST_EXPR
+    CONST_EXPR,
+
+    // A built-in tag and one of its arguments (ast/tags.psm). Never attached to the tree.
+    // Appended for the same reason.
+    TAG,
+    TAG_ARG
 }
 
 // Flat AST Node using String for pointers (type punning)

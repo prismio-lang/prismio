@@ -21,6 +21,7 @@ from ast import {nodes, dump}
 import common.native
 import common.diag_codes
 import common.build_deps
+import sema.tags
 
 // The compiler's version is `project.version` in build.ums, read through
 // `import build`: bumped there per release, and nowhere else. The LLVM major version
@@ -43,14 +44,14 @@ let USAGE =
 
     Single-file commands -- these name a source and need no manifest:
       prismio build <source.psm> [-o output] [-g] [-O0..-O3|-Os|-Oz] [--overflow-checks]
-                    [--strict-float]
+                    [--strict-float] [--experimental]
                     [--target <triple>] [--sysroot <sdk>]
                     [--freestanding [--native <file>]... [--native-flag <flag>]...
                      [--link-arg <arg>]...
                      [--target-features <list>] [--code-model <model>] [--no-red-zone]]
       prismio run <source.psm> [-o output] [-g] [--overflow-checks] [--jit]
                     [-- args...]
-      prismio check <source.psm> [--diagnostic-format=json] [--partial]
+      prismio check <source.psm> [--diagnostic-format=json] [--partial] [--experimental]
                     [--overlay <file.psm> <text>]... [--module <name>]
                     [--emit-index <file> [--complete <file.psm> <line> <column>]]
       prismio fmt <source.psm>... [--check] [--write] [--range <from>:<to>]
@@ -353,6 +354,8 @@ private fn cliCheck() -> Int {
             diag_set_json_mode(1)
         } else if (option.equals("--partial")) {
             diag_set_partial(true)
+        } else if (option.equals("--experimental")) {
+            tagsAllowExperimental()
         } else if (option.equals("--overlay")) {
             if (checkArg + 2 >= process.args.count) {
                 diag_error_code(DIAG_CLI_CHECK_OVERLAY_NEEDS_FILES, "`--overlay` needs the file and the file holding its text")
@@ -827,6 +830,10 @@ fn main() -> Int {
             argIndex = argIndex + 1
         } else if (arg.equals("--pir-run")) {
             options.pirRun = true
+            argIndex = argIndex + 1
+        } else if (arg.equals("--experimental")) {
+            // Uses of `@experimental` declarations are then not warned about.
+            tagsAllowExperimental()
             argIndex = argIndex + 1
         } else if (arg.equals("--overflow-checks")) {
             // RFC 0560's model: check in debug, wrap in release. `Int` is signed

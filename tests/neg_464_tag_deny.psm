@@ -1,0 +1,9 @@
+// expect-error: error[P4117]
+// expect-error: `old` is deprecated
+// expect-error: `@deny` on this declaration makes the warning an error
+
+@deprecated
+fn old() -> Int { return 0 }
+
+@deny(deprecated)
+fn main() -> Int { return old() }

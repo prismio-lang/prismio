@@ -148,6 +148,11 @@ public extern fn ir_ret(type: String, value: String)
 public extern fn ir_ret_void()
 public extern fn ir_unreachable()
 public extern fn ir_assume(condition: String)
+// `llvm.expect` on a condition, and a loop's hint metadata around its blocks (ast/tags.psm).
+public extern fn ir_function_rename(name: String, symbol: String) -> Int
+public extern fn ir_expect_bool(condition: String, expected: Int) -> Int
+public extern fn ir_loop_hints_begin(headerLabel: Int)
+public extern fn ir_loop_hints_end(headerLabel: Int, unroll: Int, width: Int, interleave: Int)
 public extern fn ir_br(label: String)
 public extern fn ir_br_numbered(labelNum: Int)
 public extern fn ir_cond_br(condition: String, trueLabel: String, falseLabel: String)

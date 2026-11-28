@@ -1,0 +1,165 @@
+// `@deprecated` on every kind of declaration it may mark (docs/TAG_PLAN.md 3), with a use
+// that warns and a use that does not. run_tags_test checks that exactly the lines marked
+// `// warn:` warn, with that code.
+//
+// Nothing is reported inside a declaration that is deprecated too.
+
+import std.io
+
+@deprecated("use total")
+fn old() -> Int { return 1 }
+
+fn fresh() -> Int { return 1 }
+
+@deprecated
+export fn oldExported() -> Int { return 2 }
+
+@deprecated
+fn oldGeneric<T>(v: T) -> Int { return 3 }
+
+@deprecated("gone soon")
+struct Old { a: Int }
+
+// A method of a deprecated type may name it.
+impl Old {
+    fn get(self) -> Int { return self.a }
+}
+
+struct Pair {
+    @deprecated("use b")
+    a: Int,
+    b: Int
+}
+
+@deprecated
+enum Colour { Red, Green }
+
+enum Shade {
+    Light,
+    @deprecated
+    Dim
+}
+
+enum Message {
+    @deprecated
+    Quit,
+    Move {
+        @deprecated
+        x: Int,
+        y: Int
+    }
+}
+
+@deprecated
+trait Speaker { fn speak(self) -> Int }
+
+trait Walker {
+    @deprecated
+    fn walk(self) -> Int
+    fn rest(self) -> Int
+
+    @deprecated
+    type Item
+
+    @deprecated
+    let STEPS: Int
+    let PACE: Int
+}
+
+struct Dog { n: Int }
+
+impl Walker for Dog {
+    // Implementing a deprecated member is not a use of it.
+    type Item = Int
+    let STEPS: Int = 4
+    let PACE: Int = 2
+    fn walk(self) -> Int { return self.n }
+    fn rest(self) -> Int { return 0 }
+}
+
+fn stride<W: Walker>(w: W) -> W.Item { // warn: P4117
+    return 1
+}
+
+struct Box { v: Int }
+
+impl Box {
+    @deprecated
+    fn new(v: Int) -> Box { return Box { v: v } }
+    @deprecated
+    prop twice(self) -> Int { return self.v * 2 }
+    @deprecated
+    let LIMIT: Int = 9
+    let MOST: Int = 10
+    @deprecated
+    fn get(self) -> Int { return self.v }
+    fn peek(self) -> Int { return self.v }
+}
+
+@deprecated
+let OLD_LIMIT = 3
+
+@deprecated
+let mut oldCounter = 0
+
+let freshLimit = 4
+
+@deprecated
+extern fn labs(x: I64) -> I64
+
+@deprecated
+extern let environ: Ptr
+
+// Inside a deprecated declaration nothing warns.
+@deprecated
+fn stillOld() -> Int {
+    let o = Old { a: old() }
+    let p = Pair { a: OLD_LIMIT, b: 0 }
+    return o.a + p.a + oldGeneric(1)
+}
+
+fn uses() -> Int {
+    let a = old() // warn: P4117
+    let e = oldExported() // warn: P4117
+    let g = oldGeneric(1) + oldGeneric("two") // warn: P4117
+    let s = stillOld() // warn: P4117
+    let o = Old { a: 1 } // warn: P4117
+    let p = Pair { a: 1, b: 2 } // warn: P4117
+    let mut q = Pair { b: 2, a: 3 } // warn: P4117
+    let r = p.a // warn: P4117
+    q.b = 4
+    let c = Colour.Red // warn: P4117
+    let dim = Shade.Dim // warn: P4117
+    let light = Shade.Light
+    let quit = Message.Quit // warn: P4117
+    let move = Message.Move { x: 1, y: 2 } // warn: P4117
+    match (move) {
+        Message.Move { x, y } => { println(x + y) } // warn: P4117
+        Message.Quit => {} // warn: P4117
+    }
+    let d = Dog { n: 1 }
+    let w = d.walk() // warn: P4117
+    let still = d.rest()
+    let st = Dog.STEPS // warn: P4117
+    let pace = Dog.PACE
+    let b = Box.new(2) // warn: P4117
+    let t = b.twice // warn: P4117
+    let lim = Box.LIMIT // warn: P4117
+    let most = Box.MOST
+    let bg = b.get() // warn: P4117
+    let peeked = b.peek()
+    let og = OLD_LIMIT // warn: P4117
+    oldCounter = 2 // warn: P4117
+    let fl = freshLimit + fresh()
+    let ab = labs(0 as I64) // warn: P4117
+    let env = environ // warn: P4117
+    return a + e + g
+}
+
+fn speakAll<T: Speaker>(v: T) -> Int { // warn: P4117
+    return v.speak()
+}
+
+fn main() -> Int {
+    return 0
+}

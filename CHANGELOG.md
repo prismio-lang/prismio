@@ -1,9 +1,32 @@
 # Changelog
 
-This file records what is changing in **0.3.0**, the release being prepared. It does not carry earlier
+This file records what is changing in **0.3.0**, the release being prepared, and what has landed on `main` for
+the one after it. It does not carry earlier
 releases: those are on the [release notes page](https://docs.prismio.org/releases). The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/) (pre-1.0, so a minor release may still break things).
+
+## [0.4.0] - Unreleased
+
+### Added
+
+- **Built-in tags**, `@name` and `@name(args)` above a declaration or in front of a loop or an `if`
+  (`docs/TAG_PLAN.md`). A tag never changes what a program computes; an unknown tag is an error.
+  - API lifecycle: `@deprecated`, `@unavailable`, `@experimental` (opt in with `--experimental`), `@since`, `@nodiscard`.
+  - Warning levels per declaration: `@allow`, `@warn`, `@deny`.
+  - Loop and branch hints: `@unroll`, `@vectorize`, `@interleave` (`!llvm.loop`), `@likely`, `@unlikely` (`llvm.expect`).
+    `benchmarks/tags/hints.psm` on an Apple M-series machine, against the same loop with no tag: integer sum
+    17.8 ms, `@vectorize(width: 16)` 8.9 ms, `@interleave(8)` 9.5 ms, `@interleave(1)` 70 ms, `@vectorize(never)`
+    139 ms; scatter write 95 ms against `@unroll(4)` 49 ms; a short inner loop 16.8 ms against `@unroll(never)`
+    221 ms. `@likely` and `@unlikely` moved nothing measurable.
+  - `@noalloc`, checked against the memory analysis; `@symbol` on an `extern fn`.
+  - `@inline`, `@inline(always)`, `@inline(never)`, `@hot`, `@cold` and `@noreturn`.
+  - The formatter puts each tag on its own line. An editor's hover shows `@since` and `@deprecated`.
+
+### Changed
+
+- The modifiers `inline`, `noinline`, `hot`, `cold` and `noreturn` still work and now warn (`P4122`) with the tag to
+  write. Files of the toolchain's own library are not warned about; `std` keeps the old words until a seed reads tags.
 
 ## [0.3.0] - Unreleased
 

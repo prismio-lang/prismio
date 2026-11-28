@@ -303,6 +303,25 @@ public fn ixTypeAfter(src: IxSources, slot: Int, colon: Int) -> String {
 
 // The comment block directly above `line` (1-based): consecutive `//` lines, or one `/* */`
 // block that ends on the line above, with the markers removed. "" when there is none.
+// What a tag line tells a reader of the declaration under it, "" for one that says nothing.
+private fn ixTagNote(row: String) -> String {
+    let quote = row.indexOf("\"")
+    let mut said = "".clone()
+    if (quote >= 0) {
+        let rest = row.substring(quote + 1, row.length - quote - 1)
+        let close = rest.lastIndexOf("\"")
+        if (close >= 0) { said = rest.substring(0, close).clone() }
+    }
+    if (row.startsWith("@since(")) { return "Since ".concat(said, ".") }
+    if (row.startsWith("@unavailable(")) { return "Unavailable: ".concat(said) }
+    if (row.startsWith("@experimental")) { return "Experimental.".clone() }
+    if (row.startsWith("@deprecated")) {
+        if (said.equals("")) { return "Deprecated.".clone() }
+        return "Deprecated: ".concat(said)
+    }
+    return "".clone()
+}
+
 public fn ixDocAbove(src: IxSources, slot: Int, line: Int) -> String {
     if (slot < 0) { return "".clone() }
     let mut lines: Vec<String> = []
@@ -314,6 +333,13 @@ public fn ixDocAbove(src: IxSources, slot: Int, line: Int) -> String {
         if (at + 1 < src.lineStarts[slot].length) { end = src.lineStarts[slot][at + 1] - 1 }
         if (end > start and text.byteAt(end - 1) == 13) { end = end - 1 }
         let row = text.substring(start, end - start).trim()
+        // The tags above a declaration are part of it: the comment is above them.
+        if (row.startsWith("@")) {
+            let note = ixTagNote(row)
+            if (note.equals("") == false) { lines.push(note.clone()) }
+            at = at - 1
+            continue
+        }
         if (row.startsWith("//")) {
             let mut body = row.substring(2, row.length - 2)
             if (body.startsWith("/")) { body = body.substring(1, body.length - 1) }

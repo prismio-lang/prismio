@@ -1,0 +1,317 @@
+// Built-in tags, `@name` and `@name(args)`: what the parser read, kept beside the AST.
+//
+// A table keyed by position rather than a field on every node, for the reason
+// ast/fn_attrs.psm gives: few declarations carry one, and a position survives every copy
+// the compiler makes. A generic instantiation, a trait's default method copied into an
+// `impl` and a `for` rewritten into a `while` all keep the span of what was tagged, so the
+// tags follow it with no pass having to carry them.
+//
+// A TAG node is `s1` the name (without `@`) and `child1` a chain of TAG_ARG nodes, whose
+// `s1` is the argument's name ("" for a positional one), `s2` the value's text and `i1`
+// the value's token kind. Neither is ever attached to the tree.
+//
+// What a tag means, and where it may be written, is sema/tags.psm's to say. This module
+// holds what was written, and answers the two things code generation asks of it: a loop's
+// hints and an `if`'s likelihood.
+
+import ast.nodes
+import std.string
+import std.collections.vec
+import std.core.option
+
+// What a tag list was written in front of, which is what sema checks a tag against.
+public enum TagTarget {
+    FUNCTION,
+    METHOD,
+    TRAIT_IMPL_METHOD,
+    TRAIT_IMPL_ITEM,
+    TRAIT_METHOD,
+    NESTED_FN,
+    EXTERN_FN,
+    EXTERN_GLOBAL,
+    GLOBAL,
+    STRUCT,
+    FIELD,
+    ENUM,
+    VARIANT,
+    VARIANT_FIELD,
+    CODESET,
+    TRAIT,
+    IMPL,
+    ASSOC_TYPE,
+    ASSOC_CONST,
+    TYPELIST,
+    WORKLOAD,
+    IMPORT,
+    MODULE_ASM,
+    LOOP,
+    IF,
+    STATEMENT,
+    LOCAL,
+    PARAMETER,
+    GENERIC_PARAM,
+    EXPRESSION
+}
+
+// The namespaces of a key. Two declarations can share a position (a field and the struct
+// written as its type), so the key says which of them is meant.
+public fn tagKeyFunction() -> String { return "f" }
+public fn tagKeyType() -> String { return "t" }
+public fn tagKeyField() -> String { return "d" }
+public fn tagKeyVariant() -> String { return "v" }
+public fn tagKeyVariantField() -> String { return "w" }
+public fn tagKeyExtern() -> String { return "x" }
+public fn tagKeyGlobal() -> String { return "g" }
+public fn tagKeyTrait() -> String { return "r" }
+public fn tagKeyAssocType() -> String { return "y" }
+public fn tagKeyAssocConst() -> String { return "c" }
+public fn tagKeyLoop() -> String { return "l" }
+public fn tagKeyIf() -> String { return "i" }
+// A site no later pass asks about: it is recorded to be checked and refused.
+public fn tagKeyNone() -> String { return "-" }
+
+private let mut tagsOpened = false
+// One entry per tag list written, in the order written.
+private let mut siteTags: Vec<Ptr>
+private let mut siteTargets: Vec<TagTarget>
+private let mut siteNodes: Vec<Ptr>
+private let mut siteKeys: Vec<String>
+// The function modifiers a tagged function already carried before its tags added theirs.
+private let mut siteModifiers: Vec<Int>
+// Where the site begins (its first `@`) and where the text it tags ends, exclusive.
+private let mut siteFiles: Vec<Int>
+private let mut siteStartLines: Vec<Int>
+private let mut siteStartColumns: Vec<Int>
+private let mut siteEndLines: Vec<Int>
+private let mut siteEndColumns: Vec<Int>
+// Every `impl` block, tagged or not: the target's name and the text it spans.
+private let mut implNames: Vec<String>
+private let mut implFiles: Vec<Int>
+private let mut implStartLines: Vec<Int>
+private let mut implStartColumns: Vec<Int>
+private let mut implEndLines: Vec<Int>
+private let mut implEndColumns: Vec<Int>
+// The old spellings of the hint modifiers, as written (parse/modifiers.psm).
+private let mut oldSpellings: Vec<Ptr>
+// `\n<key>=<site>;` per site that has a key: asked by position.
+private let mut keyIndex = ""
+
+private fn tagsOpen() {
+    if (tagsOpened) { return }
+    siteTags = []
+    siteTargets = []
+    siteNodes = []
+    siteKeys = []
+    siteModifiers = []
+    siteFiles = []
+    siteStartLines = []
+    siteStartColumns = []
+    siteEndLines = []
+    siteEndColumns = []
+    implNames = []
+    implFiles = []
+    implStartLines = []
+    implStartColumns = []
+    implEndLines = []
+    implEndColumns = []
+    oldSpellings = []
+    keyIndex = ""
+    tagsOpened = true
+}
+
+// A new compilation: nothing written in the last one applies.
+public fn tagsReset() {
+    tagsOpened = false
+    tagsOpen()
+}
+
+public fn tagKeyAt(namespace: String, node: ASTNode) -> String {
+    return namespace.concat(node.file.toString(), ":", node.line.toString(), ":", node.col.toString())
+}
+
+// One tag list, and the text it covers: from `first`, the first `@`, to the position
+// `endLine:endColumn`, which is the first token after what was tagged. `key` is
+// `tagKeyAt` of the node that carries it, or "" when no pass will ask.
+public fn tagsRecordSite(tags: Ptr, target: TagTarget, node: Ptr, key: String, modifiers: Int,
+                         first: ASTNode, endLine: Int, endColumn: Int) {
+    tagsOpen()
+    let index = siteTags.length
+    siteTags.push(tags)
+    siteTargets.push(target)
+    siteNodes.push(node)
+    siteKeys.push(key.clone())
+    siteModifiers.push(modifiers)
+    siteFiles.push(first.file)
+    siteStartLines.push(first.line)
+    siteStartColumns.push(first.col)
+    siteEndLines.push(endLine)
+    siteEndColumns.push(endColumn)
+    if (key.equals("") == false) {
+        keyIndex = keyIndex.concat("\n", key, "=", index.toString().concat(";"))
+    }
+}
+
+public fn tagsRecordImpl(name: String, start: ASTNode, endLine: Int, endColumn: Int) {
+    tagsOpen()
+    implNames.push(name.clone())
+    implFiles.push(start.file)
+    implStartLines.push(start.line)
+    implStartColumns.push(start.col)
+    implEndLines.push(endLine)
+    implEndColumns.push(endColumn)
+}
+
+// An old spelling of a hint modifier, to be warned about once sema knows whose file it is
+// in. `spelling` is a node holding the word in `s1` and the tag that replaces it in `s2`.
+public fn tagsRecordOldSpelling(spelling: Ptr) {
+    tagsOpen()
+    oldSpellings.push(spelling)
+}
+
+public fn tagsOldSpellingCount() -> Int {
+    tagsOpen()
+    return oldSpellings.length
+}
+
+public fn tagsOldSpellingAt(index: Int) -> Ptr { return oldSpellings[index] }
+
+public fn tagsSiteCount() -> Int {
+    tagsOpen()
+    return siteTags.length
+}
+
+public fn tagsSiteTags(site: Int) -> Ptr { return siteTags[site] }
+public fn tagsSiteTarget(site: Int) -> TagTarget { return siteTargets[site] }
+public fn tagsSiteNode(site: Int) -> Ptr { return siteNodes[site] }
+public fn tagsSiteModifiers(site: Int) -> Int { return siteModifiers[site] }
+public fn tagsSiteFile(site: Int) -> Int { return siteFiles[site] }
+public fn tagsSiteStartLine(site: Int) -> Int { return siteStartLines[site] }
+public fn tagsSiteStartColumn(site: Int) -> Int { return siteStartColumns[site] }
+public fn tagsSiteEndLine(site: Int) -> Int { return siteEndLines[site] }
+public fn tagsSiteEndColumn(site: Int) -> Int { return siteEndColumns[site] }
+
+// Whether `line:column` in `file` is inside the text from `sl:sc` up to `el:ec`.
+private fn within(sl: Int, sc: Int, el: Int, ec: Int, line: Int, column: Int) -> Bool {
+    if (line < sl or line > el) { return false }
+    if (line == sl and column < sc) { return false }
+    return line < el or column < ec
+}
+
+public fn tagsSiteContains(site: Int, file: Int, line: Int, column: Int) -> Bool {
+    if (siteFiles[site] != file) { return false }
+    return within(siteStartLines[site], siteStartColumns[site], siteEndLines[site], siteEndColumns[site],
+                  line, column)
+}
+
+public fn tagsImplCount() -> Int {
+    tagsOpen()
+    return implNames.length
+}
+
+public fn tagsImplName(index: Int) -> String { return implNames[index].clone() }
+
+public fn tagsImplContains(index: Int, file: Int, line: Int, column: Int) -> Bool {
+    if (implFiles[index] != file) { return false }
+    return within(implStartLines[index], implStartColumns[index], implEndLines[index], implEndColumns[index],
+                  line, column)
+}
+
+// The site recorded under `key`, or -1.
+public fn tagsSiteOfKey(key: String) -> Int {
+    if (tagsOpened == false or keyIndex.equals("")) { return -1 }
+    let marker = "\n".concat(key, "=")
+    let at = keyIndex.indexOf(marker)
+    if (at < 0) { return -1 }
+    let start = at + marker.length
+    let rest = keyIndex.substring(start, keyIndex.length - start)
+    let end = rest.indexOf(";")
+    return rest.substring(0, end).parseInt().unwrapOr(0 - 1)
+}
+
+// The tag called `name` on the list at `tags`, or the null pointer.
+public fn tagNamed(tags: Ptr, name: String) -> Ptr {
+    let mut p = tags
+    while (nodeExists(p)) {
+        let tag = ptr_to_node(p)
+        if (tag.s1.equals(name)) { return p }
+        p = tag.next
+    }
+    return ptr_null()
+}
+
+// The tag called `name` on what `key` names, or the null pointer.
+public fn tagOf(key: String, name: String) -> Ptr {
+    let site = tagsSiteOfKey(key)
+    if (site < 0) { return ptr_null() }
+    return tagNamed(siteTags[site], name)
+}
+
+// Whether any tag in the program is called `name`.
+public fn tagsAnyNamed(name: String) -> Bool {
+    if (tagsOpened == false) { return false }
+    for i in 0..<siteTags.length {
+        if (nodeExists(tagNamed(siteTags[i], name))) { return true }
+    }
+    return false
+}
+
+// The C symbol the `extern fn` called `name` is declared to be by `@symbol`, else `name`.
+public fn tagsSymbolOf(name: String) -> String {
+    if (tagsOpened) {
+        for i in 0..<siteTags.length {
+            if (siteTargets[i] != TagTarget.EXTERN_FN or ptr_to_node(siteNodes[i]).s1.equals(name) == false) {
+                continue
+            }
+            let tag = tagNamed(siteTags[i], "symbol")
+            if (nodeExists(tag)) { return tagFirstArgument(tag) }
+        }
+    }
+    return name.clone()
+}
+
+// The text of a tag's first argument, "" when it has none.
+public fn tagFirstArgument(tag: Ptr) -> String {
+    if (nodeIsNull(tag)) { return "" }
+    let arguments = ptr_to_node(tag).child1
+    if (nodeIsNull(arguments)) { return "" }
+    return ptr_to_node(arguments).s2.clone()
+}
+
+// ---------------------------------------------------------
+// What code generation asks
+// ---------------------------------------------------------
+
+// The `@unroll` on the loop whose body is `body`, as `ir_loop_hints` takes it: 0 none,
+// -1 full, -2 never, otherwise the count.
+public fn tagsLoopUnroll(body: ASTNode) -> Int {
+    let argument = tagFirstArgument(tagOf(tagKeyAt(tagKeyLoop(), body), "unroll"))
+    if (argument.equals("")) { return 0 }
+    if (argument.equals("full")) { return -1 }
+    if (argument.equals("never")) { return -2 }
+    return argument.parseInt().unwrapOr(0)
+}
+
+// `@vectorize`: 0 none, 1 never (a width of one), otherwise the width.
+public fn tagsLoopVectorWidth(body: ASTNode) -> Int {
+    let argument = tagFirstArgument(tagOf(tagKeyAt(tagKeyLoop(), body), "vectorize"))
+    if (argument.equals("")) { return 0 }
+    if (argument.equals("never")) { return 1 }
+    return argument.parseInt().unwrapOr(0)
+}
+
+// `@interleave(n)`: 0 none, otherwise the count.
+public fn tagsLoopInterleave(body: ASTNode) -> Int {
+    let argument = tagFirstArgument(tagOf(tagKeyAt(tagKeyLoop(), body), "interleave"))
+    if (argument.equals("")) { return 0 }
+    return argument.parseInt().unwrapOr(0)
+}
+
+// `@likely` 1, `@unlikely` 0, neither -1.
+public fn tagsIfLikelihood(ifNode: ASTNode) -> Int {
+    if (tagsOpened == false or keyIndex.equals("")) { return -1 }
+    let site = tagsSiteOfKey(tagKeyAt(tagKeyIf(), ifNode))
+    if (site < 0) { return -1 }
+    if (nodeExists(tagNamed(siteTags[site], "likely"))) { return 1 }
+    if (nodeExists(tagNamed(siteTags[site], "unlikely"))) { return 0 }
+    return -1
+}

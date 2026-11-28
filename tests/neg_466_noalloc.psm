@@ -1,0 +1,13 @@
+// expect-error: `total` is `@noalloc`, and
+// expect-error: allocates a `List<Int>` here
+// expect-error: reached as total -> build
+
+fn build(n: Int) -> Int {
+    let values: Vec<Int> = [n]
+    return values.length
+}
+
+@noalloc
+fn total(n: Int) -> Int { return build(n) }
+
+fn main() -> Int { return total(1) - 1 }

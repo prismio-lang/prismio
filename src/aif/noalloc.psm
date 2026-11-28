@@ -1,0 +1,172 @@
+// `@noalloc`: nothing the function reaches may allocate, checked against what the memory
+// analysis knows.
+//
+// Three things refute it, in the function or in any function the call graph reaches from it:
+//
+//   - an allocation site that is not a frame slot (T0), which is every heap, arena and
+//     counted value the analysis placed;
+//   - a call into code with no body here that is not known to be free of allocation: a
+//     foreign function, or a runtime one that grows a container;
+//   - a `spawn`, or a call through a `dyn` object, whose callee nothing here can name.
+//
+// The check errs towards refusing. A foreign function the list below does not name is
+// assumed to allocate, because the alternative is a promise nobody checked.
+
+import std.collections.vec
+import std.string
+import ast.nodes
+import ast.types
+import ast.tags
+import aifcore.call_graph
+import aifcore.sites
+import aifcore.structure
+import aifcore.tiers
+import common.diagnostics
+import common.diag_codes
+import aif.contracts
+
+// Whether any function in the program carries the tag. Nothing is recorded otherwise.
+private let mut noallocActive = false
+private let mut hiddenFns: Vec<Int>
+private let mut hiddenWhat: Vec<String>
+private let mut hiddenNodes: Vec<Ptr>
+// Sites made by a call that allocates nothing, whatever its result looks like.
+private let mut exemptSites: Vec<Int>
+
+internal fn aifNoallocReset() {
+    noallocActive = tagsAnyNamed("noalloc")
+    hiddenFns = []
+    hiddenWhat = []
+    hiddenNodes = []
+    exemptSites = []
+}
+
+// The runtime and C functions that never allocate, by the C name when `@symbol` gives one.
+private fn neverAllocates(written: String) -> Bool {
+    let name = tagsSymbolOf(written)
+    if (name.startsWith("__builtin_")) {
+        return name.equals("__builtin_string_inline") or aifFfiProduces(name) == false
+    }
+    return name.equals("list_len") or name.equals("list_get") or name.equals("list_set")
+        or name.equals("list_set_exclusive") or name.equals("list_swap") or name.equals("list_capacity")
+        or name.equals("list_truncate") or name.equals("list_remove_at") or name.equals("str_equals")
+        or name.equals("memcmp") or name.equals("memcpy") or name.equals("memset")
+        or name.equals("memmove") or name.equals("memchr") or name.equals("strlen")
+        or name.equals("strcmp") or name.equals("strncmp") or name.equals("abs") or name.equals("labs")
+        or name.equals("llabs") or name.equals("fabs") or name.equals("sqrt") or name.equals("pow")
+        or name.equals("floor") or name.equals("ceil") or name.equals("round") or name.equals("trunc")
+        or name.equals("sin") or name.equals("cos") or name.equals("tan") or name.equals("exp")
+        or name.equals("log") or name.equals("log2") or name.equals("log10") or name.equals("fmod")
+        or name.equals("exit") or name.equals("abort") or name.equals("drop")
+        or name.equals("expect") or name.equals("prismio_step_check")
+}
+
+private fn noteHidden(fnId: Int, what: String, node: Ptr) {
+    hiddenFns.push(fnId)
+    hiddenWhat.push(what.clone())
+    hiddenNodes.push(node)
+}
+
+// A call to `name`, whose body this compilation does not have.
+internal fn aifNoallocOpaqueCall(fnId: Int, name: String, call: Ptr) {
+    // A variant pattern, `E.A(v)`, is written as a call and sema leaves it untyped:
+    // nothing runs.
+    if (noallocActive == false or neverAllocates(name) or nodeHasType(ptr_to_node(call)) == false) { return }
+    noteHidden(fnId, "calls ".concat(diagQuote(name), ", which may allocate"), call)
+}
+
+internal fn aifNoallocSpawn(fnId: Int, at: Ptr) {
+    if (noallocActive) { noteHidden(fnId, "starts a task, which allocates", at) }
+}
+
+internal fn aifNoallocDynCall(fnId: Int, at: Ptr) {
+    if (noallocActive) { noteHidden(fnId, "calls through a `dyn` object, whose callee is not known", at) }
+}
+
+// The site a call made for its result, when the call allocates nothing.
+internal fn aifNoallocSite(name: String, site: Int) {
+    if (noallocActive and neverAllocates(name)) { exemptSites.push(site) }
+}
+
+// How each reached function was reached, as `a -> b -> c`.
+private fn routeTo(parents: Vec<Int>, f: Int) -> String {
+    let mut route = aif_fn_name(f)
+    let mut at = parents[f]
+    while (at >= 0) {
+        route = aif_fn_name(at).concat(" -> ", route)
+        at = parents[at]
+    }
+    return route
+}
+
+// The first thing that allocates in `f`, as a message, with where it is; "" when `f`
+// itself allocates nothing. `at` receives the node.
+private fn allocationIn(f: Int, inout at: ASTNode) -> String {
+    for site in 0..<aif_site_count() {
+        if (aif_site_fn(site) != f or aif_tier_of(site) == 0 or exemptSites.contains(site)) { continue }
+        at.file = aif_site_file(site)
+        at.line = aif_site_line(site)
+        at.col = aif_site_col(site)
+        at.len = 1
+        return "allocates a ".concat(diagQuote(aif_site_type(site)), " here")
+    }
+    for i in 0..<hiddenFns.length {
+        if (hiddenFns[i] != f) { continue }
+        nodeSpanFrom(at, ptr_to_node(hiddenNodes[i]))
+        return hiddenWhat[i].clone()
+    }
+    return "".clone()
+}
+
+private fn checkFunction(fnNode: ASTNode, tag: ASTNode) -> Int {
+    let mut symbol = fnNode.s2.clone()
+    if (symbol.equals("")) { symbol = fnNode.s1.clone() }
+    let root = aif_fn_lookup(symbol)
+    if (root < 0) { return 0 }
+    // Breadth first, so the route named in the error is a shortest one.
+    let count = aif_fn_count()
+    let mut parents = Vec<Int>.filled(count, -1)
+    let mut seen = Vec<Int>.filled(count, 0)
+    let mut queue: Vec<Int> = [root]
+    seen[root] = 1
+    let mut head = 0
+    while (head < queue.length) {
+        let f = queue[head]
+        head = head + 1
+        let mut at = createNode(NodeKind.TAG)
+        let found = allocationIn(f, at)
+        if (found.equals("") == false) {
+            diag_error_at_code(DIAG_AIF_NOALLOC, at.file, at.line, at.col, at.len,
+                diagQuote(aif_fn_name(root)).concat(" is `@noalloc`, and ", diagQuote(aif_fn_name(f)), " ", found))
+            if (f != root) { diag_note("reached as ".concat(routeTo(parents, f))) }
+            diag_note_at(tag.file, tag.line, tag.col, tag.len, "required here")
+            return 1
+        }
+        for i in 0..<aif_call_edge_count() {
+            if (aif_call_edge_caller(i) != f) { continue }
+            let next = aif_call_edge_callee(i)
+            if (next < 0 or next >= count or seen[next] != 0) { continue }
+            seen[next] = 1
+            parents[next] = f
+            queue.push(next)
+        }
+    }
+    return 0
+}
+
+// Checks every `@noalloc` function of the program the analysis has just run over, and
+// answers how many were refuted.
+public fn aifCheckNoalloc(module: ASTNode) -> Int {
+    if (noallocActive == false) { return 0 }
+    let mut refuted = 0
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let fnNode = ptr_to_node(p)
+        if (fnNode.kind == NodeKind.FUNCTION) {
+            let tag = tagOf(tagKeyAt(tagKeyFunction(), fnNode), "noalloc")
+            if (nodeExists(tag)) { refuted = refuted + checkFunction(fnNode, ptr_to_node(tag)) }
+        }
+        p = fnNode.next
+    }
+    return refuted
+}

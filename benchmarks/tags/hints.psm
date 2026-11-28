@@ -1,0 +1,442 @@
+// What the loop and branch hints move (docs/TAG_PLAN.md 3). Each group runs one kernel with
+// and without a tag, nothing else different; `prismio build hints.psm -o hints && ./hints`
+// prints milliseconds for each. The answers must match within a group.
+
+import std.io
+import std.time
+import std.process
+
+const SIZE = 4096
+
+@inline(never)
+fn sum0(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        for i in 0..<SIZE { total = total + data[i] * 3 }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn sum1(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        @vectorize(never)
+        for i in 0..<SIZE { total = total + data[i] * 3 }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn sum2(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        @vectorize(width: 4)
+        for i in 0..<SIZE { total = total + data[i] * 3 }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn sum3(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        @vectorize(width: 16)
+        for i in 0..<SIZE { total = total + data[i] * 3 }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn sum4(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        @interleave(1)
+        for i in 0..<SIZE { total = total + data[i] * 3 }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn sum5(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        @interleave(8)
+        for i in 0..<SIZE { total = total + data[i] * 3 }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn hash0(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        for i in 0..<SIZE { total = (total ^ data[i]) * 31 + 7 }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn hash1(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        @unroll(never)
+        for i in 0..<SIZE { total = (total ^ data[i]) * 31 + 7 }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn hash2(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        @unroll(4)
+        for i in 0..<SIZE { total = (total ^ data[i]) * 31 + 7 }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn hash3(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        @unroll(8)
+        for i in 0..<SIZE { total = (total ^ data[i]) * 31 + 7 }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn poll0(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        for i in 0..<SIZE {
+            if (data[i] > 997) {
+                total = (total * 17) ^ (total >> 3) ^ data[i]
+            } else {
+                total = total + 1
+            }
+        }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn poll1(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        for i in 0..<SIZE {
+            @likely
+            if (data[i] > 997) {
+                total = (total * 17) ^ (total >> 3) ^ data[i]
+            } else {
+                total = total + 1
+            }
+        }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn poll2(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        for i in 0..<SIZE {
+            @unlikely
+            if (data[i] > 997) {
+                total = (total * 17) ^ (total >> 3) ^ data[i]
+            } else {
+                total = total + 1
+            }
+        }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn scatter0(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        for i in 0..<SIZE {
+            data[(i * 37) & (SIZE - 1)] = i
+        }
+        total = total + data[(total + 5) & (SIZE - 1)]
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn scatter1(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        @unroll(never)
+        for i in 0..<SIZE {
+            data[(i * 37) & (SIZE - 1)] = i
+        }
+        total = total + data[(total + 5) & (SIZE - 1)]
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn scatter2(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        @unroll(4)
+        for i in 0..<SIZE {
+            data[(i * 37) & (SIZE - 1)] = i
+        }
+        total = total + data[(total + 5) & (SIZE - 1)]
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn scatter3(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        @unroll(8)
+        for i in 0..<SIZE {
+            data[(i * 37) & (SIZE - 1)] = i
+        }
+        total = total + data[(total + 5) & (SIZE - 1)]
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn scatter4(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        @unroll(16)
+        for i in 0..<SIZE {
+            data[(i * 37) & (SIZE - 1)] = i
+        }
+        total = total + data[(total + 5) & (SIZE - 1)]
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn short0(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        for outer in 0..<512 {
+            for k in 0..<8 {
+                total = total + (data[outer + k] >> (k & 3))
+            }
+        }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn short1(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        for outer in 0..<512 {
+            @unroll(never)
+            for k in 0..<8 {
+                total = total + (data[outer + k] >> (k & 3))
+            }
+        }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn short2(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        for outer in 0..<512 {
+            @unroll(full)
+            for k in 0..<8 {
+                total = total + (data[outer + k] >> (k & 3))
+            }
+        }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn rare0(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        for i in 0..<SIZE {
+            if (data[i] == 1234567) {
+                data[(i + 1) & (SIZE - 1)] = total
+                data[(i + 2) & (SIZE - 1)] = total / (i + 1)
+                total = total ^ (total / (i + 3))
+            } else {
+                total = (total ^ data[i]) * 31
+            }
+        }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn rare1(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        for i in 0..<SIZE {
+            @likely
+            if (data[i] == 1234567) {
+                data[(i + 1) & (SIZE - 1)] = total
+                data[(i + 2) & (SIZE - 1)] = total / (i + 1)
+                total = total ^ (total / (i + 3))
+            } else {
+                total = (total ^ data[i]) * 31
+            }
+        }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+@inline(never)
+fn rare2(inout data: [Int], reps: Int) -> Int {
+    let mut total = 0
+    repeat(reps) {
+        for i in 0..<SIZE {
+            @unlikely
+            if (data[i] == 1234567) {
+                data[(i + 1) & (SIZE - 1)] = total
+                data[(i + 2) & (SIZE - 1)] = total / (i + 1)
+                total = total ^ (total / (i + 3))
+            } else {
+                total = (total ^ data[i]) * 31
+            }
+        }
+        data[total & (SIZE - 1)] = (total ^ reps) & 1023
+    }
+    return total
+}
+
+fn fill(inout data: [Int]) {
+    for i in 0..<SIZE { data[i] = (i * 7919 + 13) % 1000 }
+}
+
+fn main() -> Int {
+    let reps = process.args.count + 99999
+    let mut data: Array<Int, SIZE> = default
+    fill(data)
+    let sum0Start = Instant.now()
+    let sum0Answer = sum0(data, reps)
+    println("sum (none) ".concat(sum0Start.elapsed().asMicros.toString(), " us, answer ", sum0Answer.toString()))
+    fill(data)
+    let sum1Start = Instant.now()
+    let sum1Answer = sum1(data, reps)
+    println("sum @vectorize(never) ".concat(sum1Start.elapsed().asMicros.toString(), " us, answer ", sum1Answer.toString()))
+    fill(data)
+    let sum2Start = Instant.now()
+    let sum2Answer = sum2(data, reps)
+    println("sum @vectorize(width: 4) ".concat(sum2Start.elapsed().asMicros.toString(), " us, answer ", sum2Answer.toString()))
+    fill(data)
+    let sum3Start = Instant.now()
+    let sum3Answer = sum3(data, reps)
+    println("sum @vectorize(width: 16) ".concat(sum3Start.elapsed().asMicros.toString(), " us, answer ", sum3Answer.toString()))
+    fill(data)
+    let sum4Start = Instant.now()
+    let sum4Answer = sum4(data, reps)
+    println("sum @interleave(1) ".concat(sum4Start.elapsed().asMicros.toString(), " us, answer ", sum4Answer.toString()))
+    fill(data)
+    let sum5Start = Instant.now()
+    let sum5Answer = sum5(data, reps)
+    println("sum @interleave(8) ".concat(sum5Start.elapsed().asMicros.toString(), " us, answer ", sum5Answer.toString()))
+    fill(data)
+    let hash0Start = Instant.now()
+    let hash0Answer = hash0(data, reps)
+    println("hash (none) ".concat(hash0Start.elapsed().asMicros.toString(), " us, answer ", hash0Answer.toString()))
+    fill(data)
+    let hash1Start = Instant.now()
+    let hash1Answer = hash1(data, reps)
+    println("hash @unroll(never) ".concat(hash1Start.elapsed().asMicros.toString(), " us, answer ", hash1Answer.toString()))
+    fill(data)
+    let hash2Start = Instant.now()
+    let hash2Answer = hash2(data, reps)
+    println("hash @unroll(4) ".concat(hash2Start.elapsed().asMicros.toString(), " us, answer ", hash2Answer.toString()))
+    fill(data)
+    let hash3Start = Instant.now()
+    let hash3Answer = hash3(data, reps)
+    println("hash @unroll(8) ".concat(hash3Start.elapsed().asMicros.toString(), " us, answer ", hash3Answer.toString()))
+    fill(data)
+    let poll0Start = Instant.now()
+    let poll0Answer = poll0(data, reps)
+    println("poll (none) ".concat(poll0Start.elapsed().asMicros.toString(), " us, answer ", poll0Answer.toString()))
+    fill(data)
+    let poll1Start = Instant.now()
+    let poll1Answer = poll1(data, reps)
+    println("poll @likely ".concat(poll1Start.elapsed().asMicros.toString(), " us, answer ", poll1Answer.toString()))
+    fill(data)
+    let poll2Start = Instant.now()
+    let poll2Answer = poll2(data, reps)
+    println("poll @unlikely ".concat(poll2Start.elapsed().asMicros.toString(), " us, answer ", poll2Answer.toString()))
+    fill(data)
+    let scatter0Start = Instant.now()
+    let scatter0Answer = scatter0(data, reps)
+    println("scatter (none) ".concat(scatter0Start.elapsed().asMicros.toString(), " us, answer ", scatter0Answer.toString()))
+    fill(data)
+    let scatter1Start = Instant.now()
+    let scatter1Answer = scatter1(data, reps)
+    println("scatter @unroll(never) ".concat(scatter1Start.elapsed().asMicros.toString(), " us, answer ", scatter1Answer.toString()))
+    fill(data)
+    let scatter2Start = Instant.now()
+    let scatter2Answer = scatter2(data, reps)
+    println("scatter @unroll(4) ".concat(scatter2Start.elapsed().asMicros.toString(), " us, answer ", scatter2Answer.toString()))
+    fill(data)
+    let scatter3Start = Instant.now()
+    let scatter3Answer = scatter3(data, reps)
+    println("scatter @unroll(8) ".concat(scatter3Start.elapsed().asMicros.toString(), " us, answer ", scatter3Answer.toString()))
+    fill(data)
+    let scatter4Start = Instant.now()
+    let scatter4Answer = scatter4(data, reps)
+    println("scatter @unroll(16) ".concat(scatter4Start.elapsed().asMicros.toString(), " us, answer ", scatter4Answer.toString()))
+    fill(data)
+    let short0Start = Instant.now()
+    let short0Answer = short0(data, reps)
+    println("short (none) ".concat(short0Start.elapsed().asMicros.toString(), " us, answer ", short0Answer.toString()))
+    fill(data)
+    let short1Start = Instant.now()
+    let short1Answer = short1(data, reps)
+    println("short @unroll(never) ".concat(short1Start.elapsed().asMicros.toString(), " us, answer ", short1Answer.toString()))
+    fill(data)
+    let short2Start = Instant.now()
+    let short2Answer = short2(data, reps)
+    println("short @unroll(full) ".concat(short2Start.elapsed().asMicros.toString(), " us, answer ", short2Answer.toString()))
+    fill(data)
+    let rare0Start = Instant.now()
+    let rare0Answer = rare0(data, reps)
+    println("rare (none) ".concat(rare0Start.elapsed().asMicros.toString(), " us, answer ", rare0Answer.toString()))
+    fill(data)
+    let rare1Start = Instant.now()
+    let rare1Answer = rare1(data, reps)
+    println("rare @likely ".concat(rare1Start.elapsed().asMicros.toString(), " us, answer ", rare1Answer.toString()))
+    fill(data)
+    let rare2Start = Instant.now()
+    let rare2Answer = rare2(data, reps)
+    println("rare @unlikely ".concat(rare2Start.elapsed().asMicros.toString(), " us, answer ", rare2Answer.toString()))
+    return 0
+}

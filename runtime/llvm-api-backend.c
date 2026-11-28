@@ -1656,6 +1656,100 @@ void ir_assume(const char *cond) {
     LLVMBuildCall2(g_builder, assume_ty, assume, &value, 1, "");
 }
 
+// `llvm.expect`: the value `cond` has, said to be `expected` as a rule. LLVM turns
+// the call into branch weights; it changes nothing the program computes.
+int ir_expect_bool(const char *cond, int expected) {
+    if (block_done()) return intern_value(NULL);
+    LLVMTypeRef i1 = LLVMInt1TypeInContext(g_ctx);
+    unsigned id = LLVMLookupIntrinsicID("llvm.expect", strlen("llvm.expect"));
+    LLVMValueRef function = LLVMGetIntrinsicDeclaration(g_module, id, &i1, 1);
+    LLVMTypeRef type = LLVMIntrinsicGetType(g_ctx, id, &i1, 1);
+    LLVMValueRef args[2] = {resolve_value(cond, "i1"), LLVMConstInt(i1, expected != 0, 0)};
+    return intern_value(LLVMBuildCall2(g_builder, type, function, args, 2, ""));
+}
+
+// `@unroll`, `@vectorize` and `@interleave` become `!llvm.loop` metadata on the
+// loop's back branches, every one of which has to carry the same node. The branches
+// that enter the loop exist before its body does, so they are marked first and
+// whatever else reaches the header afterwards is a back branch.
+static unsigned loop_entry_kind(void) {
+    return LLVMGetMDKindIDInContext(g_ctx, "prismio.loop.entry", (unsigned)strlen("prismio.loop.entry"));
+}
+
+void ir_loop_hints_begin(int header) {
+    LLVMValueRef block = LLVMBasicBlockAsValue(block_for(header));
+    LLVMValueRef mark = LLVMMetadataAsValue(g_ctx, LLVMMDNodeInContext2(g_ctx, NULL, 0));
+    for (LLVMUseRef use = LLVMGetFirstUse(block); use; use = LLVMGetNextUse(use)) {
+        LLVMValueRef user = LLVMGetUser(use);
+        if (LLVMIsAInstruction(user)) LLVMSetMetadata(user, loop_entry_kind(), mark);
+    }
+}
+
+// One `!{!"name"}`, or `!{!"name", iN value}` when `type` is given.
+static LLVMMetadataRef loop_property(const char *name, LLVMTypeRef type, unsigned value) {
+    LLVMMetadataRef parts[2];
+    parts[0] = LLVMMDStringInContext2(g_ctx, name, strlen(name));
+    if (!type) return LLVMMDNodeInContext2(g_ctx, parts, 1);
+    parts[1] = LLVMValueAsMetadata(LLVMConstInt(type, value, 0));
+    return LLVMMDNodeInContext2(g_ctx, parts, 2);
+}
+
+// `unroll`: 0 none, -1 full, -2 never, otherwise the count. `width`: 0 none, 1 never
+// vectorize, otherwise the width. `interleave`: 0 none, otherwise the count.
+void ir_loop_hints_end(int header, int unroll, int width, int interleave) {
+    LLVMTypeRef i32 = LLVMInt32TypeInContext(g_ctx);
+    LLVMTypeRef i1 = LLVMInt1TypeInContext(g_ctx);
+    LLVMMetadataRef self = LLVMTemporaryMDNode(g_ctx, NULL, 0);
+    LLVMMetadataRef operands[6];
+    unsigned count = 0;
+    operands[count++] = self;
+    if (unroll == -1) operands[count++] = loop_property("llvm.loop.unroll.full", NULL, 0);
+    if (unroll == -2) operands[count++] = loop_property("llvm.loop.unroll.disable", NULL, 0);
+    if (unroll > 0) operands[count++] = loop_property("llvm.loop.unroll.count", i32, (unsigned)unroll);
+    if (width > 0) operands[count++] = loop_property("llvm.loop.vectorize.width", i32, (unsigned)width);
+    if (width > 1) operands[count++] = loop_property("llvm.loop.vectorize.enable", i1, 1);
+    if (interleave > 0) {
+        operands[count++] = loop_property("llvm.loop.interleave.count", i32, (unsigned)interleave);
+    }
+    LLVMMetadataRef node = LLVMMDNodeInContext2(g_ctx, operands, count);
+    // The node's first operand is the node itself, which is what keeps two loops with
+    // the same hints apart.
+    LLVMMetadataReplaceAllUsesWith(self, node);
+    LLVMValueRef id = LLVMMetadataAsValue(g_ctx, node);
+    unsigned loop_kind = LLVMGetMDKindIDInContext(g_ctx, "llvm.loop", (unsigned)strlen("llvm.loop"));
+    LLVMValueRef block = LLVMBasicBlockAsValue(block_for(header));
+    for (LLVMUseRef use = LLVMGetFirstUse(block); use; use = LLVMGetNextUse(use)) {
+        LLVMValueRef user = LLVMGetUser(use);
+        if (!LLVMIsAInstruction(user)) continue;
+        if (LLVMGetMetadata(user, loop_entry_kind())) {
+            LLVMSetMetadata(user, loop_entry_kind(), NULL);
+        } else {
+            LLVMSetMetadata(user, loop_kind, id);
+        }
+    }
+}
+
+// `@symbol` on an `extern fn`: the declaration made under the Prismio name `name`
+// is the C function `symbol`. A declaration of that symbol already there is the same
+// function when the types agree. 1 when they do not, or the symbol is something else.
+int ir_function_rename(const char *name, const char *symbol) {
+    LLVMValueRef function = LLVMGetNamedFunction(g_module, name);
+    if (!function || strcmp(name, symbol) == 0) return 0;
+    if (LLVMGetNamedGlobal(g_module, symbol)) return 1;
+    LLVMValueRef existing = LLVMGetNamedFunction(g_module, symbol);
+    if (!existing) {
+        LLVMSetValueName2(function, symbol, strlen(symbol));
+        return 0;
+    }
+    if (!LLVMIsDeclaration(existing)
+        || LLVMGlobalGetValueType(existing) != LLVMGlobalGetValueType(function)) {
+        return 1;
+    }
+    LLVMReplaceAllUsesWith(function, existing);
+    LLVMDeleteFunction(function);
+    return 0;
+}
+
 int ir_alloca(const char *type, const char *name) {
     for (int i = 0; i < g_alloca_count; i++) {
         if (strcmp(g_allocas[i].name, name) == 0) return -1; // already allocated

@@ -1,0 +1,9 @@
+// expect-error: `@deprecated` cannot tag this statement
+// expect-error: only a declaration other code can name is API
+
+fn main() -> Int {
+    let mut x = 0
+    @deprecated
+    x = 1
+    return x - 1
+}

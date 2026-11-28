@@ -8,6 +8,8 @@ import symbols.type_registry
 import symbols.declarations
 import symbols.facts
 import ast.nodes
+import ast.tags
+import common.diag_codes
 import ast.fn_attrs
 import ast.types
 import common.text
@@ -2795,12 +2797,36 @@ public fn generateModule(module: ASTNode) {
         generateFrameReleaseFns(module)
     }
 
+    // Last of the declarations: everything that calls an `@symbol` extern has done so
+    // under its Prismio name.
+    irApplySymbols(module)
+
     // Before ir_module_end, and before ir_write_file's verifier runs: an
     // unfinalised DIBuilder leaves temporary metadata nodes in the module, which
     // is a verification failure rather than a missing line.
     debugEndModule()
 
     ir_module_end()
+}
+
+private fn irApplySymbols(module: ASTNode) {
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let stmt = ptr_to_node(p)
+        if (stmt.kind == NodeKind.EXTERN_FUNCTION) {
+            let tag = tagOf(tagKeyAt(tagKeyExtern(), stmt), "symbol")
+            if (nodeExists(tag)) {
+                let symbol = tagFirstArgument(tag)
+                if (ir_function_rename(stmt.s1, symbol) != 0) {
+                    let at = ptr_to_node(tag)
+                    diag_error_at_code(DIAG_SEMA_SYMBOL, at.file, at.line, at.col, at.len,
+                        diagQuote(symbol).concat(" is already declared as something else, so ",
+                                                 diagQuote(stmt.s1), " cannot name it"))
+                }
+            }
+        }
+        p = stmt.next
+    }
 }
 
 // ---------------------------------------------------------

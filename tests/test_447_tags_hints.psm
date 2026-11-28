@@ -1,0 +1,139 @@
+// Tags that move code or check it, never change what it computes (docs/TAG_PLAN.md): hints
+// on functions and methods, loop and branch hints in front of statements, `@noalloc`,
+// `@symbol`, and `@since`. run_tags_test reads the IR for what each one lowers to.
+//
+// A tag is `@` then a name; a loop label is a name then `@`. Both are here.
+
+import std.io
+
+@inline(always)
+fn square(x: Int) -> Int { return x * x }
+
+@inline(never)
+fn plusTwo(x: Int) -> Int { return x + 2 }
+
+@inline
+fn plusThree(x: Int) -> Int { return x + 3 }
+
+@hot
+@since("0.4")
+fn hotOne(x: Int) -> Int { return x - 1 }
+
+@cold
+@noreturn
+fn die() { exit(7) }
+
+@inline(always)
+fn firstOr<T>(values: Vec<T>, fallback: T) -> T {
+    if (values.length == 0) { return fallback }
+    return values[0]
+}
+
+@symbol("abs")
+extern fn magnitude(x: Int) -> Int
+
+// A second name for the same C function shares its declaration.
+@symbol("abs")
+extern fn size(x: Int) -> Int
+
+@noalloc
+fn frameOnly(n: Int) -> Int {
+    let mut values: Array<Int, 8> = default
+    for i in 0..<8 { values[i] = i + n }
+    return values[3] + size(0 - n)
+}
+
+enum Reading { Value(Int), Missing }
+
+// A variant pattern is written as a call and runs none.
+@noalloc
+fn read(r: Reading) -> Int {
+    match (r) {
+        Reading.Value(v) => { return v }
+        Reading.Missing => { return 0 }
+    }
+}
+
+fn loops(n: Int) -> Int {
+    let mut total = 0
+    @unroll(4)
+    for i in 0..<n { total = total + square(i) }
+    @vectorize(never)
+    @interleave(2)
+    for i in 0..<n { total = total + i }
+    let mut k = 0
+    @unroll(never)
+    while (k < n) {
+        k = k + 1
+        if (k == 3) { continue }
+        total = total + 1
+    }
+    @unroll(full)
+    repeat(4) { total = total + 1 }
+    @vectorize(width: 8)
+    for i in 0..<n { total = total + i }
+    let mut m = 0
+    @interleave(1)
+    loop {
+        m = m + 1
+        if (m == 5) { break }
+    }
+    outer@ for i in 0..<4 {
+        @unroll(2)
+        inner@ for j in 0..<4 {
+            if (j == 2) { continue@outer }
+            total = total + 1
+        }
+    }
+    @likely
+    if (total > 0) { total = total + 1 }
+    @unlikely
+    if total < 0 { return 0 }
+    return total + m
+}
+
+trait Total {
+    fn base(self) -> Int
+    // The default is copied into each `impl`, tags and all.
+    fn total(self) -> Int {
+        let mut t = self.base()
+        @unroll(4)
+        for i in 0..<10 { t = t + i }
+        return t
+    }
+}
+
+struct Counter { value: Int }
+
+impl Total for Counter {
+    @inline(never)
+    fn base(self) -> Int { return self.value }
+}
+
+impl Counter {
+    @inline(always)
+    fn bumped(self) -> Int { return self.value + 1 }
+}
+
+fn positive(x: Int) -> Int {
+    // A tag on the line after a bare `return` or a label-less jump is the next statement's.
+    @likely
+    if (x > 0) { return x }
+    return 0 - x
+}
+
+fn main() -> Int {
+    if (square(4) != 16 or plusTwo(1) != 3 or plusThree(1) != 4 or hotOne(5) != 4) { return 1 }
+    let two: Vec<Int> = [9, 8]
+    if (firstOr(two, 7) != 9) { return 2 }
+    if (magnitude(0 - 7) != 7 or size(0 - 8) != 8) { return 3 }
+    if (frameOnly(2) != 7) { return 4 }
+    if (loops(10) != 402) { return 5 }
+    let counter = Counter { value: 4 }
+    if (counter.total() != 49 or counter.bumped() != 5) { return 6 }
+    if (positive(0 - 3) != 3) { return 7 }
+    if (read(Reading.Value(6)) != 6 or read(Reading.Missing) != 0) { return 8 }
+    if (square(2) > 100) { die() }
+    println("ok")
+    return 0
+}

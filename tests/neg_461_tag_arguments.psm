@@ -1,0 +1,48 @@
+// expect-error: `@unroll` takes a count from 2 to 1024, `full` or `never`
+// expect-error: `@vectorize` takes `never`, or `width: n`
+// expect-error: `@interleave` takes a count that is a power of two
+// expect-error: `@inline` takes nothing, `always` or `never`
+// expect-error: `@hot` takes no arguments
+// expect-error: `@since` takes a version as a string
+// expect-error: `@unavailable` takes the reason
+// expect-error: `@deprecated` takes nothing, or a message
+// expect-error: `@symbol` takes the C symbol as a string
+// expect-error: `nonsense` is not a warning `@allow` can name
+// expect-error: `@deny` names the warnings it applies to
+// expect-error: a positional argument cannot follow a named one
+
+@inline(sometimes)
+fn a() {}
+
+@hot(1)
+fn b() {}
+
+@since(4)
+fn c() {}
+
+@unavailable
+fn d() {}
+
+@deprecated(message: "x")
+fn e() {}
+
+@symbol(abs)
+extern fn abs(x: Int) -> Int
+
+@allow(nonsense)
+fn f() {}
+
+@deny
+fn g() {}
+
+fn main() -> Int {
+    @unroll(1)
+    for i in 0..<1 {}
+    @vectorize(width: 3)
+    for i in 0..<1 {}
+    @interleave(6)
+    for i in 0..<1 {}
+    @vectorize(width: 4, 2)
+    for i in 0..<1 {}
+    return 0
+}

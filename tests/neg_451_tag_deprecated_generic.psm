@@ -1,0 +1,6 @@
+// expect-error: `@deprecated` cannot tag a generic parameter
+// expect-error: only a declaration other code can name is API
+
+fn same<@deprecated T>(x: T) -> T { return x }
+
+fn main() -> Int { return same(0) }

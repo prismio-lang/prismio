@@ -15,6 +15,7 @@
 
 import symbols.declarations
 import ast.nodes
+import sema.tags
 import ast.types
 import common.diagnostics
 import std.string
@@ -50,6 +51,7 @@ internal fn codesetResolveEntry(expr: ASTNode, codesetName: String) -> Bool {
         return false
     }
 
+    tagsUseVariant(entry, expr)
     let value = createNode(NodeKind.LITERAL_EXPR)
     value.i1 = TokenType.NUMBER_LITERAL as Int
     value.s1 = entry.s2.clone()

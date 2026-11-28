@@ -1,0 +1,9 @@
+// expect-error: `ask` is `@noalloc`, and `ask` calls `getpid`, which may allocate
+
+// Nothing here can see into a foreign function.
+extern fn getpid() -> Int
+
+@noalloc
+fn ask() -> Int { return getpid() }
+
+fn main() -> Int { return ask() - ask() }

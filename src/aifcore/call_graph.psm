@@ -137,6 +137,9 @@ public fn aif_call_edge(caller: Int, callee: Int, scope: Int) {
     edgeCount = edgeCount + 1
 }
 
+public fn aif_call_edge_caller(i: Int) -> Int { return edgeCaller[i] }
+public fn aif_call_edge_callee(i: Int) -> Int { return edgeCallee[i] }
+
 // A call this compilation cannot summarise. An extern the table *does* know is already modelled: `retain_in` puts
 // the value under a container, `retain` sends it to Global, `consume` marks it no_stack.
 public fn aif_call_opaque(caller: Int, scope: Int) {

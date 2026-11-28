@@ -3,6 +3,7 @@
 
 import std.io
 import ast.nodes
+import aif.noalloc
 import ast.types
 import common.text
 import common.diagnostics
@@ -1037,6 +1038,7 @@ public fn aifRun(module: ASTNode, ownedCollections: Bool, thetaFields: Bool,
 public fn aifRunProfiled(module: ASTNode, ownedCollections: Bool, thetaFields: Bool,
                    budget: Int, profilePath: String) -> Bool {
     aif_reset()
+    aifNoallocReset()
     aifLiteralStrings = 0
     aifExternAlloc = 0
     aifOpaqueReturns = 0

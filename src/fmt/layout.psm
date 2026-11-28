@@ -5,9 +5,10 @@
 // back byte for byte, so the token stream of its output is the input's by construction; what it
 // decides is the gap in front of each token. (The one exception to "byte for byte" is the inside
 // of a multi-line block comment, whose lines are re-indented, and a line comment's trailing
-// blanks.) Line breaks are the author's: the formatter never joins a line, and splits one in a
-// single case -- the branches of an `if` that has an `else` each begin a line of their own
-// (`fmtBranchBreaks`). Otherwise it only limits a run of blank lines to two.
+// blanks.) Line breaks are the author's: the formatter never joins a line, and splits one in two
+// cases -- the branches of an `if` that has an `else` each begin a line of their own
+// (`fmtBranchBreaks`), and so does a tag and what it tags (`fmtTagBreaks`). Otherwise it only
+// limits a run of blank lines to two.
 //
 // Indentation is counted in braces, four spaces a level, except on a *continuation* line: one
 // inside an open `(` or `[`, one after a line that stopped mid-expression, one that opens with an
@@ -97,7 +98,7 @@ private fn fmtAllowedInAngles(text: String, tokens: FmtTokens, at: Int, adjacent
     let kind = tokens.kinds[at]
     if (kind == FmtKind.WORD or kind == FmtKind.CONTEXTUAL or kind == FmtKind.COMMA
             or kind == FmtKind.COLON or kind == FmtKind.DOT or kind == FmtKind.OPTIONAL
-            or kind == FmtKind.LBRACKET or kind == FmtKind.RBRACKET) {
+            or kind == FmtKind.LBRACKET or kind == FmtKind.RBRACKET or kind == FmtKind.AT) {
         return true
     }
     if (kind == FmtKind.KEYWORD) {
@@ -313,6 +314,68 @@ private fn fmtBranchBreaks(text: String, tokens: FmtTokens) -> Vec<Bool> {
     return forced
 }
 
+// Which `@` begin a tag rather than join a loop label (`outer@ for`, `break@outer`): a label
+// follows its name or its jump on the same line, and a declared one is followed by a loop.
+private fn fmtTagMarks(text: String, tokens: FmtTokens) -> Vec<Bool> {
+    let mut tags: Vec<Bool> = []
+    let mut i = 0
+    while (i < tokens.kinds.length) {
+        let mut isTag = tokens.kinds[i] == FmtKind.AT
+        if (isTag and i > 0 and tokens.breaks[i] == 0) {
+            let before = fmtText(text, tokens, i - 1)
+            let named = tokens.kinds[i - 1] == FmtKind.WORD or tokens.kinds[i - 1] == FmtKind.CONTEXTUAL
+            if (before.equals("break") or before.equals("continue") or (named and tokens.starts[i] == tokens.ends[i - 1])) {
+                isTag = false
+            } else if (i + 1 < tokens.kinds.length) {
+                let after = fmtText(text, tokens, i + 1)
+                let loops = after.equals("for") or after.equals("while") or after.equals("loop")
+                    or after.equals("repeat")
+                if (loops and named) { isTag = false }
+            }
+        }
+        tags.push(isTag)
+        i = i + 1
+    }
+    return tags
+}
+
+// A tag stands on its own line above what it tags: a line break is forced in front of each, and
+// in front of what follows one. Not inside `(` or `[`, nor after an operator (`<@x T>`,
+// `a + @x b`): no tag belongs there, and the layout is the author's.
+private fn fmtTagBreaks(text: String, tokens: FmtTokens, tags: Vec<Bool>, inout forced: Vec<Bool>) {
+    let mut depth = 0
+    let mut i = 0
+    let count = tokens.kinds.length
+    while (i < count) {
+        let kind = tokens.kinds[i]
+        if (kind == FmtKind.LPAREN or kind == FmtKind.LBRACKET) { depth = depth + 1 }
+        if (kind == FmtKind.RPAREN or kind == FmtKind.RBRACKET) { depth = depth - 1 }
+        let before = fmtKindOf(tokens, fmtPreviousCode(tokens, i))
+        if (tags[i] == false or depth > 0 or i + 1 >= count or fmtIsOperator(before)) {
+            i = i + 1
+            continue
+        }
+        if (i > 0) { forced[i] = true }
+        // The tag's last token: its name, or the `)` that closes its arguments.
+        let mut last = i + 1
+        if (last + 1 < count and tokens.kinds[last + 1] == FmtKind.LPAREN and tokens.breaks[last + 1] == 0) {
+            let mut open = 0
+            let mut j = last + 1
+            while (j < count) {
+                if (tokens.kinds[j] == FmtKind.LPAREN) { open = open + 1 }
+                if (tokens.kinds[j] == FmtKind.RPAREN) {
+                    open = open - 1
+                    if (open == 0) { break }
+                }
+                j = j + 1
+            }
+            if (j < count) { last = j }
+        }
+        if (last + 1 < count and fmtIsComment(tokens.kinds[last + 1]) == false) { forced[last + 1] = true }
+        i = last + 1
+    }
+}
+
 // Whether the token at `at` is a keyword that can begin a declaration or a statement but not an
 // operand, so a bracket still open in front of it was left open by mistake. A named `fn` is one; the
 // anonymous `fn(` is an expression and is not.
@@ -366,7 +429,8 @@ private fn fmtClosurePipes(text: String, tokens: FmtTokens) -> Vec<Int> {
 //
 // There is deliberately no blanket "no space after a word" rule: `and`, `or`, `as` and `in` are
 // keywords that follow an expression, and one used to collapse `a and b` into `aand b`.
-private fn fmtSpacing(text: String, tokens: FmtTokens, angles: Vec<Bool>, pipes: Vec<Int>, left: Int, right: Int) -> Int {
+private fn fmtSpacing(text: String, tokens: FmtTokens, angles: Vec<Bool>, pipes: Vec<Int>, tags: Vec<Bool>,
+                       left: Int, right: Int) -> Int {
     let l = tokens.kinds[left]
     let r = tokens.kinds[right]
 
@@ -394,6 +458,10 @@ private fn fmtSpacing(text: String, tokens: FmtTokens, angles: Vec<Bool>, pipes:
     if (l == FmtKind.RANGE and r == FmtKind.RBRACE) { return 1 }
     if (l == FmtKind.RANGE or r == FmtKind.RANGE) { return 0 }
     if (r == FmtKind.OPTIONAL) { return 0 }
+    // A tag hugs its name: `@inline(never)`.
+    if (l == FmtKind.AT and tags[left]) { return 0 }
+    // In front of a tag that shares its line, the author's gap stands.
+    if (r == FmtKind.AT and tags[right]) { return 0 - 1 }
     // A label: `outer@ for`, `break@outer`. The mark hugs the name on both sides; only the loop
     // keyword after a label's declaration keeps a space.
     if (r == FmtKind.AT) { return 0 }
@@ -532,7 +600,9 @@ public fn fmtLayout(text: String, tokens: FmtTokens, fromLine: Int, toLine: Int,
     let whole = fromLine == 0
     let angles = fmtTypeAngles(text, tokens)
     let pipes = fmtClosurePipes(text, tokens)
-    let forced = fmtBranchBreaks(text, tokens)
+    let mut forced = fmtBranchBreaks(text, tokens)
+    let tags = fmtTagMarks(text, tokens)
+    fmtTagBreaks(text, tokens, tags, forced)
 
     let mut open: Vec<FmtKind> = []
     let mut braceDepth = 0
@@ -609,7 +679,7 @@ public fn fmtLayout(text: String, tokens: FmtTokens, fromLine: Int, toLine: Int,
             lineIndent = fmtSpaces(target)
             out.push(lineIndent.clone())
         } else {
-            let spaces = fmtSpacing(text, tokens, angles, pipes, i - 1, i)
+            let spaces = fmtSpacing(text, tokens, angles, pipes, tags, i - 1, i)
             if (spaces == 0 - 2) {
                 // Several spaces are kept, a tab or none is one space.
                 if (gap.length > 1 and gap.trim().equals("") and gap.contains("\t") == false and gap.contains("\r") == false) {

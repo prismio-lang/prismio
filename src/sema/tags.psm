@@ -1,0 +1,866 @@
+// What each built-in tag means: where it may be written, what it takes, which others it
+// contradicts, and the diagnostics the ones that mark an API produce where it is used.
+//
+// The parser (parse/tags.psm) accepts any `@name` anywhere and records it. Everything that
+// can be wrong about one is decided here, from one table, so a tag has a single place that
+// says what it is. Deleting a tag never changes what a program computes: nothing here
+// rewrites the tree.
+//
+// Hint tags on functions (`@inline`, `@hot`, `@cold`, `@noreturn`) are already attribute
+// bits by now, and are only checked. Loop and branch hints are read by code generation
+// (ast/tags.psm), `@noalloc` by the memory analysis (aif/noalloc.psm) and `@symbol` by
+// `tagsApplySymbols` below.
+//
+// Uses are reported where sema resolves a name: the call, the field, the variant, the
+// global. Type and trait names are found by one walk over the declarations before anything
+// is rewritten. Nothing is reported inside the text of a declaration that is itself marked
+// the same way, so an old API can keep calling its own old parts.
+
+import lexer.token
+import ast.nodes
+import ast.fn_attrs
+import ast.tags
+import parse.modifiers
+import common.diagnostics
+import common.source_files
+import common.diag_codes
+import std.string
+import std.core.option
+import std.collections.vec
+
+private let mut tagsActive = false
+private let mut experimentalAllowed = false
+// The sites that mark an API (deprecated, unavailable or experimental).
+private let mut marked: Vec<Int>
+// `\n<key>=<site>;`: a trait method or constant's site, under the key of each `impl`'s own
+// copy of it, which carries no tags of its own.
+private let mut inherited = ""
+// Warnings already given, `|code:file:line:column:site|`: a generic body is checked once
+// per instantiation and says each thing once.
+private let mut reported = ""
+// The statement expression being checked, when its value is dropped.
+private let mut discarded: Ptr
+private let mut tagStateOpened = false
+
+// The compiler was run with `--experimental`.
+public fn tagsAllowExperimental() {
+    experimentalAllowed = true
+}
+
+// ---------------------------------------------------------
+// The table
+// ---------------------------------------------------------
+
+private fn tagKnown(name: String) -> Bool {
+    return tagMarksApi(name) or name.equals("nodiscard") or tagIsLint(name) or tagIsHint(name)
+        or name.equals("unroll") or name.equals("vectorize") or name.equals("interleave")
+        or name.equals("likely") or name.equals("unlikely") or name.equals("noalloc")
+        or name.equals("symbol")
+}
+
+private fn tagMarksApi(name: String) -> Bool {
+    return name.equals("deprecated") or name.equals("since") or name.equals("unavailable")
+        or name.equals("experimental")
+}
+
+private fn tagIsLint(name: String) -> Bool {
+    return name.equals("allow") or name.equals("warn") or name.equals("deny")
+}
+
+private fn tagIsHint(name: String) -> Bool {
+    return name.equals("inline") or name.equals("hot") or name.equals("cold") or name.equals("noreturn")
+}
+
+private fn targetIsApi(t: TagTarget) -> Bool {
+    return t == TagTarget.FUNCTION or t == TagTarget.METHOD or t == TagTarget.TRAIT_METHOD
+        or t == TagTarget.EXTERN_FN or t == TagTarget.EXTERN_GLOBAL or t == TagTarget.GLOBAL
+        or t == TagTarget.STRUCT or t == TagTarget.FIELD or t == TagTarget.ENUM or t == TagTarget.VARIANT
+        or t == TagTarget.VARIANT_FIELD or t == TagTarget.CODESET or t == TagTarget.TRAIT
+        or t == TagTarget.ASSOC_TYPE or t == TagTarget.ASSOC_CONST
+}
+
+private fn targetHasBody(t: TagTarget) -> Bool {
+    return t == TagTarget.FUNCTION or t == TagTarget.METHOD or t == TagTarget.TRAIT_IMPL_METHOD
+        or t == TagTarget.NESTED_FN
+}
+
+private fn targetIsDeclaration(t: TagTarget) -> Bool {
+    return targetIsApi(t) or targetHasBody(t) or t == TagTarget.IMPL or t == TagTarget.TRAIT_IMPL_ITEM
+}
+
+private fn targetAllowed(name: String, t: TagTarget) -> Bool {
+    if (tagMarksApi(name)) { return targetIsApi(t) }
+    if (tagIsLint(name)) { return targetIsDeclaration(t) }
+    if (tagIsHint(name) or name.equals("noalloc")) { return targetHasBody(t) }
+    if (name.equals("nodiscard")) {
+        return targetHasBody(t) or t == TagTarget.TRAIT_METHOD or t == TagTarget.EXTERN_FN
+    }
+    if (name.equals("unroll") or name.equals("vectorize") or name.equals("interleave")) {
+        return t == TagTarget.LOOP
+    }
+    if (name.equals("likely") or name.equals("unlikely")) { return t == TagTarget.IF }
+    return t == TagTarget.EXTERN_FN
+}
+
+private fn targetPhrase(t: TagTarget) -> String {
+    match (t) {
+        TagTarget.FUNCTION => { return "a function" }
+        TagTarget.METHOD => { return "a method" }
+        TagTarget.TRAIT_IMPL_METHOD => { return "a method of a trait implementation" }
+        TagTarget.TRAIT_IMPL_ITEM => { return "a member of a trait implementation" }
+        TagTarget.TRAIT_METHOD => { return "a trait method" }
+        TagTarget.NESTED_FN => { return "a nested function" }
+        TagTarget.EXTERN_FN => { return "an `extern fn`" }
+        TagTarget.EXTERN_GLOBAL => { return "an `extern let`" }
+        TagTarget.GLOBAL => { return "a global" }
+        TagTarget.STRUCT => { return "a struct" }
+        TagTarget.FIELD => { return "a field" }
+        TagTarget.ENUM => { return "an enum" }
+        TagTarget.VARIANT => { return "a variant" }
+        TagTarget.VARIANT_FIELD => { return "a variant's field" }
+        TagTarget.CODESET => { return "a codeset" }
+        TagTarget.TRAIT => { return "a trait" }
+        TagTarget.IMPL => { return "an `impl` block" }
+        TagTarget.ASSOC_TYPE => { return "an associated type" }
+        TagTarget.ASSOC_CONST => { return "an associated constant" }
+        TagTarget.TYPELIST => { return "a typelist" }
+        TagTarget.WORKLOAD => { return "a workload" }
+        TagTarget.IMPORT => { return "an import" }
+        TagTarget.MODULE_ASM => { return "module assembly" }
+        TagTarget.LOOP => { return "a loop" }
+        TagTarget.IF => { return "an `if`" }
+        TagTarget.STATEMENT => { return "this statement" }
+        TagTarget.LOCAL => { return "a local" }
+        TagTarget.PARAMETER => { return "a parameter" }
+        TagTarget.GENERIC_PARAM => { return "a generic parameter" }
+        TagTarget.EXPRESSION => { return "an expression" }
+    }
+}
+
+// Where a tag does go, for the error that says it was put somewhere else.
+private fn tagPlace(name: String) -> String {
+    if (tagMarksApi(name)) { return "it marks a declaration that other code names" }
+    if (tagIsLint(name)) { return "it goes above a declaration" }
+    if (tagIsHint(name) or name.equals("noalloc")) { return "it goes above a function with a body" }
+    if (name.equals("nodiscard")) { return "it goes above a function" }
+    if (name.equals("likely") or name.equals("unlikely")) { return "it goes in front of an `if`" }
+    if (name.equals("symbol")) { return "it goes above an `extern fn`" }
+    return "it goes in front of a loop"
+}
+
+private fn tagError(at: ASTNode, message: String) {
+    diag_error_at_code(DIAG_SEMA_TAG, at.file, at.line, at.col, at.len, message)
+}
+
+private fn tagRefuseTarget(tag: ASTNode, t: TagTarget) {
+    let shown = "`@".concat(tag.s1, "`")
+    tagError(tag, shown.concat(" cannot tag ", targetPhrase(t)))
+    if (tagMarksApi(tag.s1)) {
+        if (t == TagTarget.IMPORT) {
+            diag_note("an import is not API; tag the declaration it imports")
+        } else if (t == TagTarget.IMPL) {
+            diag_note("an `impl` block is not a symbol; tag its methods, or the type")
+        } else if (t == TagTarget.TRAIT_IMPL_METHOD or t == TagTarget.TRAIT_IMPL_ITEM) {
+            diag_note("the trait owns this contract; tag the member in the `trait`")
+        } else {
+            diag_note("only a declaration other code can name is API: not a parameter, a local, an expression or a statement")
+        }
+    } else {
+        diag_note(tagPlace(tag.s1))
+    }
+}
+
+private fn isNumberText(text: String) -> Bool {
+    if (text.length == 0) { return false }
+    for i in 0..<text.length {
+        let byte = text.byteAt(i)
+        if (byte < 48 or byte > 57) { return false }
+    }
+    return true
+}
+
+private fn isPowerOfTwo(text: String, least: Int) -> Bool {
+    if (isNumberText(text) == false) { return false }
+    let n = text.parseInt().unwrapOr(0)
+    return n >= least and n <= 1024 and (n & (n - 1)) == 0
+}
+
+// `major.minor` or `major.minor.patch`.
+private fn isVersion(text: String) -> Bool {
+    let parts = text.split(".")
+    if (parts.length < 2 or parts.length > 3) { return false }
+    for i in 0..<parts.length {
+        if (isNumberText(parts[i]) == false) { return false }
+    }
+    return true
+}
+
+// Why `tag`'s arguments are not what it takes, or "" when they are.
+private fn argumentProblem(tag: ASTNode) -> String {
+    let count = chainLength(tag.child1)
+    let mut first = ptr_to_node(tag.child1)
+    let mut name = "".clone()
+    let mut value = "".clone()
+    let mut kind = TokenType.UNKNOWN as Int
+    if (count > 0) {
+        name = first.s1.clone()
+        value = first.s2.clone()
+        kind = first.i1
+    }
+    let isString = kind == TokenType.STRING_LITERAL as Int
+    let tagName = tag.s1.clone()
+    let shown = "`@".concat(tagName, "`")
+
+    if (tagIsLint(tagName)) {
+        if (count == 0) { return shown.concat(" names the warnings it applies to, such as `@", tagName, "(deprecated)`") }
+        let mut p = tag.child1
+        while (nodeExists(p)) {
+            let argument = ptr_to_node(p)
+            if (argument.s1.equals("") == false or diagLintCode(argument.s2).equals("")) {
+                return diagQuote(argument.s2).concat(" is not a warning ", shown,
+                    " can name: use `deprecated`, `experimental`, `nodiscard`, `modifier`, `P4003`, `P5003`, `P5004` or `P5007`")
+            }
+            p = argument.next
+        }
+        return "".clone()
+    }
+    if (tagName.equals("deprecated")) {
+        if (count == 0 or (count == 1 and name.equals("") and isString)) { return "".clone() }
+        return "`@deprecated` takes nothing, or a message such as `@deprecated(\"use total instead\")`"
+    }
+    if (tagName.equals("unavailable")) {
+        if (count == 1 and name.equals("") and isString and value.equals("") == false) { return "".clone() }
+        return "`@unavailable` takes the reason, as in `@unavailable(\"removed: use total\")`"
+    }
+    if (tagName.equals("since")) {
+        if (count == 1 and name.equals("") and isString and isVersion(value)) { return "".clone() }
+        return "`@since` takes a version as a string, such as `@since(\"0.4\")`"
+    }
+    if (tagName.equals("symbol")) {
+        if (count == 1 and name.equals("") and isString and value.equals("") == false
+                and value.contains(" ") == false) {
+            return "".clone()
+        }
+        return "`@symbol` takes the C symbol as a string, such as `@symbol(\"memcpy\")`"
+    }
+    if (tagName.equals("inline")) {
+        if (count == 0 or (count == 1 and name.equals("") and (value.equals("always") or value.equals("never")))) {
+            return "".clone()
+        }
+        return "`@inline` takes nothing, `always` or `never`"
+    }
+    if (tagName.equals("unroll")) {
+        if (count == 1 and name.equals("") and (value.equals("full") or value.equals("never")
+                or (isNumberText(value) and value.parseInt().unwrapOr(0) >= 2
+                    and value.parseInt().unwrapOr(0) <= 1024))) {
+            return "".clone()
+        }
+        return "`@unroll` takes a count from 2 to 1024, `full` or `never`"
+    }
+    if (tagName.equals("vectorize")) {
+        if (count == 1 and name.equals("") and value.equals("never")) { return "".clone() }
+        if (count == 1 and name.equals("width") and isPowerOfTwo(value, 2)) { return "".clone() }
+        return "`@vectorize` takes `never`, or `width: n` with n a power of two from 2 to 1024"
+    }
+    if (tagName.equals("interleave")) {
+        if (count == 1 and name.equals("") and isPowerOfTwo(value, 1)) { return "".clone() }
+        return "`@interleave` takes a count that is a power of two from 1 to 1024"
+    }
+    if (count == 0) { return "".clone() }
+    return shown.concat(" takes no arguments")
+}
+
+// Positional arguments come first, as in a call, and no name is given twice.
+private fn checkArgumentOrder(tag: ASTNode) {
+    let mut named = false
+    let mut seen = "|".clone()
+    let mut p = tag.child1
+    while (nodeExists(p)) {
+        let argument = ptr_to_node(p)
+        if (argument.s1.equals("")) {
+            if (named) { tagError(argument, "a positional argument cannot follow a named one") }
+        } else {
+            named = true
+            if (seen.contains("|".concat(argument.s1, "|"))) {
+                tagError(argument, "the argument ".concat(diagQuote(argument.s1), " is given twice"))
+            }
+            seen = seen.concat(argument.s1, "|")
+        }
+        p = argument.next
+    }
+}
+
+private fn checkConflict(list: Ptr, tag: ASTNode, first: String, second: String) {
+    if (tag.s1.equals(second) and nodeExists(tagNamed(list, first))) {
+        tagError(tag, "a declaration cannot be both `@".concat(first, "` and `@", second, "`"))
+    }
+}
+
+private fn tagSpelling(tag: ASTNode) -> String {
+    let argument = tagFirstArgument(node_to_ptr(tag))
+    if (argument.equals("")) { return "@".concat(tag.s1) }
+    return "@".concat(tag.s1, "(", argument, ")")
+}
+
+private fn hintBit(tag: ASTNode) -> Int {
+    if (tag.s1.equals("hot")) { return fnAttrBitHot() }
+    if (tag.s1.equals("cold")) { return fnAttrBitCold() }
+    if (tag.s1.equals("noreturn")) { return fnAttrBitNoreturn() }
+    let argument = tagFirstArgument(node_to_ptr(tag))
+    if (argument.equals("always")) { return fnAttrBitInlineAlways() }
+    if (argument.equals("never")) { return fnAttrBitNoinline() }
+    return fnAttrBitInline()
+}
+
+// The hints against the modifiers written before the same `fn`, and against each other,
+// with the pairs modifiers.psm refuses.
+private fn checkHints(site: Int) {
+    let node = tagsSiteNode(site)
+    let modifiers = tagsSiteModifiers(site)
+    let mut flags = modifiers
+    let mut p = tagsSiteTags(site)
+    while (nodeExists(p)) {
+        let tag = ptr_to_node(p)
+        if (tagIsHint(tag.s1) and argumentProblem(tag).equals("")) {
+            let bit = hintBit(tag)
+            if ((modifiers & bit) != 0) {
+                tagError(tag, "`".concat(tagSpelling(tag), "` says what the modifier on this function already does"))
+            }
+            let before = flags
+            flags = flags | bit
+            let mut known = fnFlagConflicts(before)
+            for message in fnFlagConflicts(flags) {
+                if (known.contains(message) == false) { tagError(tag, message) }
+            }
+        }
+        p = tag.next
+    }
+}
+
+private fn declaresResult(node: ASTNode) -> Bool {
+    let mut annotation = node.child3
+    if (node.kind == NodeKind.EXTERN_FUNCTION) { annotation = node.child2 }
+    if (nodeIsNull(annotation)) { return false }
+    return ptr_to_node(annotation).s1.equals("Void") == false
+}
+
+// One site: every tag on it is known, allowed there, given what it takes, written once and
+// not at odds with another.
+private fn checkSite(site: Int) {
+    let target = tagsSiteTarget(site)
+    let list = tagsSiteTags(site)
+    let mut seen = "|".clone()
+    let mut lints = "|".clone()
+    let mut p = list
+    while (nodeExists(p)) {
+        let tag = ptr_to_node(p)
+        p = tag.next
+        if (tagKnown(tag.s1) == false) {
+            tagError(tag, "unknown tag `@".concat(tag.s1, "`"))
+            diag_note("every tag is built into the compiler; there are no user-defined tags")
+            continue
+        }
+        if (targetAllowed(tag.s1, target) == false) {
+            tagRefuseTarget(tag, target)
+            continue
+        }
+        checkArgumentOrder(tag)
+        let problem = argumentProblem(tag)
+        if (problem.equals("") == false) {
+            tagError(tag, problem)
+            continue
+        }
+        if (tagIsLint(tag.s1)) {
+            let mut a = tag.child1
+            while (nodeExists(a)) {
+                let argument = ptr_to_node(a)
+                let code = diagLintCode(argument.s2)
+                if (lints.contains("|".concat(code, "|"))) {
+                    tagError(argument, "the level of ".concat(diagQuote(argument.s2), " is set twice on one declaration"))
+                }
+                lints = lints.concat(code, "|")
+                a = argument.next
+            }
+            continue
+        }
+        if (seen.contains("|".concat(tag.s1, "|"))) {
+            tagError(tag, "`@".concat(tag.s1, "` is given twice"))
+            continue
+        }
+        seen = seen.concat(tag.s1, "|")
+        checkConflict(list, tag, "likely", "unlikely")
+        checkConflict(list, tag, "deprecated", "unavailable")
+        checkConflict(list, tag, "experimental", "unavailable")
+        if (tag.s1.equals("nodiscard") and declaresResult(ptr_to_node(tagsSiteNode(site))) == false) {
+            tagError(tag, "`@nodiscard` is on a function that returns nothing")
+        }
+    }
+    if (targetHasBody(target)) { checkHints(site) }
+}
+
+// ---------------------------------------------------------
+// Warning levels
+// ---------------------------------------------------------
+
+private fn registerLints(site: Int) {
+    if (targetIsDeclaration(tagsSiteTarget(site)) == false) { return }
+    let mut p = tagsSiteTags(site)
+    while (nodeExists(p)) {
+        let tag = ptr_to_node(p)
+        if (tagIsLint(tag.s1)) {
+            let mut level = 0
+            if (tag.s1.equals("warn")) { level = 1 }
+            if (tag.s1.equals("deny")) { level = 2 }
+            let mut a = tag.child1
+            while (nodeExists(a)) {
+                let argument = ptr_to_node(a)
+                let code = diagLintCode(argument.s2)
+                if (code.equals("") == false) {
+                    diag_add_lint(code, tagsSiteFile(site), tagsSiteStartLine(site), tagsSiteStartColumn(site),
+                                  tagsSiteEndLine(site), tagsSiteEndColumn(site), level)
+                }
+                a = argument.next
+            }
+        }
+        p = tag.next
+    }
+}
+
+// ---------------------------------------------------------
+// Uses of a marked declaration
+// ---------------------------------------------------------
+
+private fn siteHas(site: Int, name: String) -> Bool {
+    return nodeExists(tagNamed(tagsSiteTags(site), name))
+}
+
+// Whether `at` is inside the text of a declaration marked `first` or `second`, or inside
+// an `impl` of a type that is.
+private fn insideMarked(at: ASTNode, first: String, second: String) -> Bool {
+    for i in 0..<marked.length {
+        let site = marked[i]
+        if (siteHas(site, first) == false and siteHas(site, second) == false) { continue }
+        if (tagsSiteContains(site, at.file, at.line, at.col)) { return true }
+        let target = tagsSiteTarget(site)
+        if (target != TagTarget.STRUCT and target != TagTarget.ENUM) { continue }
+        let typeName = ptr_to_node(tagsSiteNode(site)).s1.clone()
+        for n in 0..<tagsImplCount() {
+            if (tagsImplName(n).equals(typeName) and tagsImplContains(n, at.file, at.line, at.col)) { return true }
+        }
+    }
+    return false
+}
+
+// A declaration's name as it was written: `outer$name` is `name`.
+private fn writtenName(name: String) -> String {
+    if (name.contains("$$")) { return name.replaceAll("$$", ".") }
+    let at = name.lastIndexOf("$")
+    if (at < 0) { return name.clone() }
+    return name.substring(at + 1, name.length - at - 1)
+}
+
+private fn firstTime(code: String, at: ASTNode, site: Int) -> Bool {
+    let key = "|".concat(code, ":", at.file.toString(), ":", at.line.toString(), ":").concat(
+        at.col.toString(), ":", site.toString(), "|")
+    if (reported.contains(key)) { return false }
+    reported = reported.concat(key)
+    return true
+}
+
+private fn declaredHere(site: Int) {
+    let node = ptr_to_node(tagsSiteNode(site))
+    diag_note_at(node.file, node.line, node.col, node.len, "declared here")
+}
+
+private fn warnDeprecated(site: Int, name: String, at: ASTNode) {
+    if (insideMarked(at, "deprecated", "unavailable")) { return }
+    if (firstTime("d", at, site) == false) { return }
+    let message = tagFirstArgument(tagNamed(tagsSiteTags(site), "deprecated"))
+    let mut said = diagQuote(name).concat(" is deprecated")
+    if (message.equals("") == false) { said = said.concat(": ", message) }
+    diag_warning_at_code(DIAG_SEMA_DEPRECATED, at.file, at.line, at.col, at.len, said)
+    declaredHere(site)
+}
+
+private fn refuseUnavailable(site: Int, name: String, at: ASTNode) {
+    if (insideMarked(at, "unavailable", "unavailable")) { return }
+    if (firstTime("u", at, site) == false) { return }
+    let reason = tagFirstArgument(tagNamed(tagsSiteTags(site), "unavailable"))
+    diag_error_at_code(DIAG_SEMA_UNAVAILABLE, at.file, at.line, at.col, at.len,
+                       diagQuote(name).concat(" is unavailable: ", reason))
+    declaredHere(site)
+}
+
+private fn warnExperimental(site: Int, name: String, at: ASTNode) {
+    if (experimentalAllowed or insideMarked(at, "experimental", "experimental")) { return }
+    if (firstTime("e", at, site) == false) { return }
+    diag_warning_at_code(DIAG_SEMA_EXPERIMENTAL, at.file, at.line, at.col, at.len,
+                         diagQuote(name).concat(" is experimental and may change or be removed"))
+    diag_note("build with `--experimental`, or put `@allow(experimental)` above the declaration that uses it")
+}
+
+private fn reportUse(site: Int, at: ASTNode) {
+    if (at.line <= 0) { return }
+    let name = writtenName(ptr_to_node(tagsSiteNode(site)).s1)
+    if (siteHas(site, "deprecated")) { warnDeprecated(site, name, at) }
+    if (siteHas(site, "unavailable")) { refuseUnavailable(site, name, at) }
+    if (siteHas(site, "experimental")) { warnExperimental(site, name, at) }
+}
+
+// The site that speaks for the declaration under `key`: its own, or the trait member's it
+// implements; -1 for neither.
+private fn siteFor(key: String) -> Int {
+    let own = tagsSiteOfKey(key)
+    if (own >= 0) { return own }
+    let marker = "\n".concat(key, "=")
+    let at = inherited.indexOf(marker)
+    if (at < 0) { return -1 }
+    let start = at + marker.length
+    let rest = inherited.substring(start, inherited.length - start)
+    return rest.substring(0, rest.indexOf(";")).parseInt().unwrapOr(0 - 1)
+}
+
+private fn useKey(namespace: String, declaration: ASTNode, at: ASTNode) {
+    let site = siteFor(tagKeyAt(namespace, declaration))
+    if (site >= 0) { reportUse(site, at) }
+}
+
+private fn functionKey(fnNode: ASTNode) -> String {
+    if (fnNode.kind == NodeKind.EXTERN_FUNCTION) { return tagKeyExtern() }
+    return tagKeyFunction()
+}
+
+// A call that resolved to `fnNode`, written at `at`.
+public fn tagsUseCall(expr: ASTNode, fnNode: ASTNode, at: ASTNode) {
+    if (tagsActive == false) { return }
+    let site = siteFor(tagKeyAt(functionKey(fnNode), fnNode))
+    if (site < 0) { return }
+    reportUse(site, at)
+    if (siteHas(site, "nodiscard") and nodeExists(discarded) and discarded == node_to_ptr(expr)) {
+        if (firstTime("n", at, site)) {
+            diag_warning_at_code(DIAG_SEMA_NODISCARD, at.file, at.line, at.col, at.len,
+                "the result of ".concat(diagQuote(writtenName(ptr_to_node(tagsSiteNode(site)).s1)),
+                                        " is dropped, and it is declared `@nodiscard`"))
+            diag_note("use the value, or bind it with `let`")
+        }
+    }
+}
+
+// The expression of an expression statement, whose value nothing reads.
+public fn tagsDiscarding(expr: Ptr) {
+    if (tagsActive) { discarded = expr }
+}
+
+public fn tagsUseField(field: ASTNode, at: ASTNode) {
+    if (tagsActive) { useKey(tagKeyField(), field, at) }
+}
+
+public fn tagsUseVariant(variant: ASTNode, at: ASTNode) {
+    if (tagsActive) { useKey(tagKeyVariant(), variant, at) }
+}
+
+// A variant of a fieldless enum, which sema reads by name.
+public fn tagsUseEnumVariant(module: ASTNode, enumName: String, variantName: String, at: ASTNode) {
+    if (tagsActive == false) { return }
+    for chain in 0..<3 {
+        let mut p = module.child1
+        if (chain == 1) { p = module.child2 }
+        if (chain == 2) { p = module.child3 }
+        while (nodeExists(p)) {
+            let node = ptr_to_node(p)
+            if (node.kind == NodeKind.ENUM_DECL and node.s1.equals(enumName)) {
+                let variant = chainNamed(node.child1, variantName)
+                if (nodeExists(node_to_ptr(variant))) { tagsUseVariant(variant, at) }
+                return
+            }
+            p = node.next
+        }
+    }
+}
+
+// The fields a struct-like variant's literal or pattern names, against the variant's own.
+public fn tagsUseVariantFields(variant: ASTNode, literal: ASTNode) {
+    if (tagsActive == false) { return }
+    let mut written = literal.child1
+    while (nodeExists(written)) {
+        let field = ptr_to_node(written)
+        let mut declared = variant.child3
+        while (nodeExists(declared)) {
+            let name = ptr_to_node(declared)
+            if (name.s1.equals(field.s1)) { useKey(tagKeyVariantField(), name, field) }
+            declared = name.next
+        }
+        written = field.next
+    }
+}
+
+public fn tagsUseAssocConst(constant: ASTNode, at: ASTNode) {
+    if (tagsActive) { useKey(tagKeyAssocConst(), constant, at) }
+}
+
+// A read or write of the global `name`. Globals are found by name: the one declared in the
+// file that reads it wins, so a private global cannot borrow another module's mark.
+public fn tagsUseGlobal(name: String, at: ASTNode, declaredInFile: Bool) {
+    if (tagsActive == false) { return }
+    for i in 0..<marked.length {
+        let site = marked[i]
+        let target = tagsSiteTarget(site)
+        if (target != TagTarget.GLOBAL and target != TagTarget.EXTERN_GLOBAL) { continue }
+        let declaration = ptr_to_node(tagsSiteNode(site))
+        if (declaration.s1.equals(name) == false) { continue }
+        if (declaredInFile and declaration.file != at.file) { continue }
+        reportUse(site, at)
+        return
+    }
+}
+
+// ---------------------------------------------------------
+// Names of marked types
+// ---------------------------------------------------------
+
+private fn sourceSpells(at: ASTNode, name: String) -> Bool {
+    let line = diag_line_text(at.file, at.line) ?? "".clone()
+    let start = at.col - 1
+    if (start < 0 or start >= line.length) { return false }
+    return line.substring(start, line.length - start).startsWith(name)
+}
+
+// A type or trait named at `at`. With `readBack` the source is read to see the name there,
+// because a generic's copy carries the argument's name at the parameter's position, and
+// nobody wrote it there.
+private fn useTypeName(name: String, at: ASTNode, generics: String, readBack: Bool) {
+    if (generics.contains("|".concat(name, "|")) or generics.contains("|".concat(name, ":"))) { return }
+    for i in 0..<marked.length {
+        let site = marked[i]
+        let target = tagsSiteTarget(site)
+        if (target != TagTarget.STRUCT and target != TagTarget.ENUM and target != TagTarget.TRAIT
+                and target != TagTarget.CODESET) {
+            continue
+        }
+        let declaration = ptr_to_node(tagsSiteNode(site))
+        if (declaration.s1.equals(name) == false) { continue }
+        if (readBack and sourceSpells(at, writtenName(name)) == false and sourceSpells(at, "dyn ") == false) {
+            return
+        }
+        reportUse(site, at)
+        return
+    }
+}
+
+// Whether `base`, as the `W` of `W.Item`, is bounded by `trait` or is a type that
+// implements it.
+private fn projectsFrom(module: ASTNode, base: String, owner: String, generics: String) -> Bool {
+    let marker = "|".concat(base, ":")
+    let at = generics.indexOf(marker)
+    if (at >= 0) {
+        let start = at + marker.length - 1
+        let rest = generics.substring(start, generics.length - start)
+        return rest.substring(0, rest.indexOf("|")).concat(":").contains(":".concat(owner, ":"))
+    }
+    for chain in 0..<2 {
+        let mut p = module.child1
+        if (chain == 1) { p = module.child2 }
+        while (nodeExists(p)) {
+            let node = ptr_to_node(p)
+            if (node.kind == NodeKind.IMPL_DECL and node.s1.equals(base) and node.s2.equals(owner)) { return true }
+            p = node.next
+        }
+    }
+    return false
+}
+
+private fn declaresMember(traitName: String, module: ASTNode, member: ASTNode) -> Bool {
+    let owner = traitNamed(module, traitName)
+    if (nodeIsNull(node_to_ptr(owner))) { return false }
+    let mut p = owner.child3
+    while (nodeExists(p)) {
+        if (p == node_to_ptr(member)) { return true }
+        p = ptr_to_node(p).next
+    }
+    return false
+}
+
+// `Base.Item` naming a marked associated type of a trait `Base` answers to. The name alone
+// says nothing: two traits may each declare an `Item`.
+private fn useAssociated(module: ASTNode, node: ASTNode, generics: String) {
+    if (nodeIsNull(node.child1)) { return }
+    let base = ptr_to_node(node.child1).s1.clone()
+    for i in 0..<marked.length {
+        let site = marked[i]
+        if (tagsSiteTarget(site) != TagTarget.ASSOC_TYPE) { continue }
+        let declaration = ptr_to_node(tagsSiteNode(site))
+        if (declaration.s1.equals(node.s1) == false) { continue }
+        for chain in 0..<2 {
+            let mut p = module.child1
+            if (chain == 1) { p = module.child2 }
+            while (nodeExists(p)) {
+                let candidate = ptr_to_node(p)
+                if (candidate.kind == NodeKind.TRAIT_DECL and declaresMember(candidate.s1, module, declaration)
+                        and projectsFrom(module, base, candidate.s1, generics)) {
+                    reportUse(site, node)
+                    return
+                }
+                p = candidate.next
+            }
+        }
+    }
+}
+
+private fn walkNames(module: ASTNode, head: Ptr, generics: String) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        let mut inScope = generics.clone()
+        let mut parameter = node.genericInfo
+        while (nodeExists(parameter)) {
+            let declared = ptr_to_node(parameter)
+            inScope = inScope.concat(declared.s1)
+            let mut bound = declared.child1
+            while (nodeExists(bound)) {
+                inScope = inScope.concat(":", ptr_to_node(bound).s1)
+                bound = ptr_to_node(bound).next
+            }
+            inScope = inScope.concat("|")
+            parameter = declared.next
+        }
+        if (node.kind == NodeKind.TYPE_ANNOTATION or node.kind == NodeKind.TRAIT_REF) {
+            if (node.s1.startsWith("dyn$")) {
+                useTypeName(node.s1.substring(4, node.s1.length - 4), node, inScope, true)
+            } else {
+                useTypeName(node.s1, node, inScope, true)
+            }
+        } else if (node.kind == NodeKind.STRUCT_LITERAL_EXPR) {
+            // The node sits on the `{`, and no pass has yet written a name into one.
+            useTypeName(node.s1, node, inScope, false)
+        } else if (node.kind == NodeKind.ASSOC_TYPE_REF) {
+            useAssociated(module, node, inScope)
+        } else if (node.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(node.child1)) {
+            let object = ptr_to_node(node.child1)
+            if (object.kind == NodeKind.IDENTIFIER_EXPR) { useTypeName(object.s1, object, inScope, true) }
+        }
+        walkNames(module, node.genericInfo, inScope)
+        walkNames(module, node.child1, inScope)
+        walkNames(module, node.child2, inScope)
+        walkNames(module, node.child3, inScope)
+        p = node.next
+    }
+}
+
+// ---------------------------------------------------------
+// Trait members and their implementations
+// ---------------------------------------------------------
+
+private fn traitNamed(module: ASTNode, name: String) -> ASTNode {
+    for chain in 0..<2 {
+        let mut p = module.child1
+        if (chain == 1) { p = module.child2 }
+        while (nodeExists(p)) {
+            let node = ptr_to_node(p)
+            if (node.kind == NodeKind.TRAIT_DECL and node.s1.equals(name)) { return node }
+            p = node.next
+        }
+    }
+    return ptr_to_node(ptr_null())
+}
+
+private fn inherit(key: String, site: Int) {
+    if (tagsSiteOfKey(key) >= 0) { return }
+    inherited = inherited.concat("\n", key, "=", site.toString().concat(";"))
+}
+
+// The members of one `impl Trait for Type` answer to the tags of the trait's members.
+private fn inheritFrom(owner: ASTNode, implNode: ASTNode) {
+    let mut record = implNode.child2
+    while (nodeExists(record)) {
+        let method = ptr_to_node(record)
+        let mut signature = owner.child1
+        while (nodeExists(signature)) {
+            let declared = ptr_to_node(signature)
+            if (declared.s1.equals(method.s1)) {
+                let site = tagsSiteOfKey(tagKeyAt(tagKeyFunction(), declared))
+                if (site >= 0) { inherit(tagKeyAt(tagKeyFunction(), method), site) }
+            }
+            signature = declared.next
+        }
+        record = method.next
+    }
+    if (nodeIsNull(implNode.child3)) { return }
+    let mut member = ptr_to_node(implNode.child3).child3
+    while (nodeExists(member)) {
+        let chosen = ptr_to_node(member)
+        let mut owed = owner.child3
+        while (nodeExists(owed)) {
+            let declared = ptr_to_node(owed)
+            if (declared.kind == NodeKind.ASSOC_CONST and chosen.kind == NodeKind.ASSOC_CONST
+                    and declared.s1.equals(chosen.s1)) {
+                let site = tagsSiteOfKey(tagKeyAt(tagKeyAssocConst(), declared))
+                if (site >= 0) { inherit(tagKeyAt(tagKeyAssocConst(), chosen), site) }
+            }
+            owed = declared.next
+        }
+        member = chosen.next
+    }
+}
+
+private fn inheritTraitTags(module: ASTNode) {
+    for chain in 0..<2 {
+        let mut p = module.child1
+        if (chain == 1) { p = module.child2 }
+        while (nodeExists(p)) {
+            let node = ptr_to_node(p)
+            if (node.kind == NodeKind.IMPL_DECL and node.s2.equals("") == false) {
+                let owner = traitNamed(module, node.s2)
+                if (nodeExists(node_to_ptr(owner))) { inheritFrom(owner, node) }
+            }
+            p = node.next
+        }
+    }
+}
+
+// ---------------------------------------------------------
+// Old spellings
+// ---------------------------------------------------------
+
+// A toolchain library module keeps the old words until a seed that reads tags is
+// committed, and a program that imports it has nothing to change.
+private fn warnOldSpelling(spelling: ASTNode) {
+    if (fileFromLibraryRoot(spelling.file)) { return }
+    diag_warning_at_code(DIAG_SEMA_OLD_MODIFIER, spelling.file, spelling.line, spelling.col, spelling.len,
+        diagQuote(spelling.s1).concat(" is the old spelling of `", spelling.s2, "`, and the next release removes it"))
+    diag_note("fix: delete `".concat(spelling.s1, "` and write `", spelling.s2, "` on the line above the declaration"))
+}
+
+// ---------------------------------------------------------
+// The pass
+// ---------------------------------------------------------
+
+// Checks every tag the program wrote and reports the type names it should not use. Run
+// before sema rewrites anything.
+public fn tagsCheckModule(module: ASTNode) {
+    tagsActive = false
+    marked = []
+    inherited = ""
+    reported = ""
+    discarded = ptr_null()
+    diag_reset_lints()
+    let sites = tagsSiteCount()
+    let spellings = tagsOldSpellingCount()
+    if (sites == 0 and spellings == 0) { return }
+    for i in 0..<sites { registerLints(i) }
+    for i in 0..<spellings { warnOldSpelling(ptr_to_node(tagsOldSpellingAt(i))) }
+    for i in 0..<sites {
+        checkSite(i)
+        if (siteHas(i, "deprecated") or siteHas(i, "unavailable") or siteHas(i, "experimental")) {
+            marked.push(i)
+        }
+        if (siteHas(i, "nodiscard") or siteHas(i, "deprecated") or siteHas(i, "unavailable")
+                or siteHas(i, "experimental")) {
+            tagsActive = true
+        }
+    }
+    if (tagsActive == false) { return }
+    inheritTraitTags(module)
+    if (marked.length == 0) { return }
+    walkNames(module, module.child1, "|")
+    walkNames(module, module.child2, "|")
+}

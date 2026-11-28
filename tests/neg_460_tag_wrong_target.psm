@@ -1,0 +1,43 @@
+// expect-error: `@inline` cannot tag a struct
+// expect-error: `@unroll` cannot tag a function
+// expect-error: `@likely` cannot tag a loop
+// expect-error: `@symbol` cannot tag a function
+// expect-error: `@noalloc` cannot tag a trait method
+// expect-error: `@nodiscard` cannot tag a field
+// expect-error: `@allow` cannot tag a local
+// expect-error: `@hot` cannot tag an `extern fn`
+// expect-error: `@since` cannot tag a typelist
+// expect-error: `@vectorize` cannot tag an `if`
+// expect-error: `@unroll` cannot tag this statement
+
+@inline
+struct S { @nodiscard n: Int }
+
+@unroll(4)
+fn a() {}
+
+@symbol("abs")
+fn b() {}
+
+trait T {
+    @noalloc
+    fn t(self)
+}
+
+@hot
+extern fn abs(x: Int) -> Int
+
+@since("1.0")
+typelist Printable { Int }
+
+fn main() -> Int {
+    @likely
+    for i in 0..<1 {}
+    @allow(deprecated)
+    let x = 0
+    @vectorize(never)
+    if (x == 0) {}
+    @unroll(2)
+    match (x) { _ => {} }
+    return 0
+}

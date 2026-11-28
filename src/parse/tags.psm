@@ -1,0 +1,193 @@
+// `@name` and `@name(positional, named: value)`: the grammar of the built-in tags.
+//
+// The parser reads a tag list wherever one could be written, including the places that
+// take none -- a parameter, an expression -- so that sema refuses it by name instead of
+// the parser failing on an `@`. It records each list in ast/tags.psm with what it was
+// written in front of and decides nothing else, with one exception: a hint tag on a
+// function (`@inline(never)`, `@hot`) is the same request as the modifier before `fn`,
+// and sets the same bit (ast/fn_attrs.psm), so no later pass knows which was written.
+//
+// A tag is `@` followed by a name, at the start of a declaration, a member or a
+// statement. A loop label is a name followed by `@` (`outer@ for`, `break@outer`), so
+// the two are told apart by which side the name is on.
+
+import lexer.scanner
+import lexer.token
+import common.text
+import ast.nodes
+import ast.fn_attrs
+import ast.tags
+import common.diagnostics
+import common.diag_codes
+import std.string
+import std.core.option
+
+// A tag list that was read and not yet recorded: what it covers starts at `first`.
+internal struct TagList {
+    internal head: Ptr,
+    internal first: Ptr
+}
+
+impl Parser {
+    internal fn atTag(self) -> Bool {
+        return self.checkVal(TokenType.SEPARATOR, "@")
+    }
+
+    // The tags ahead, none when there are none. Each is `@name` with an optional
+    // argument list.
+    internal fn parseTagList(self) -> TagList {
+        if (self.atTag() == false) { return TagList { head: ptr_null(), first: ptr_null() } }
+        let first = self.node(NodeKind.TAG)
+        let tags = nodeList()
+        while (self.atTag()) {
+            if (self.dead == 1) { break }
+            nodeListPush(tags, self.parseTag())
+        }
+        return TagList { head: tags.head, first: node_to_ptr(first) }
+    }
+
+    private fn parseTag(self) -> ASTNode {
+        let tag = self.node(NodeKind.TAG)
+        self.advance()
+        let name = self.current()
+        if (name.type != TokenType.IDENTIFIER and name.type != TokenType.KEYWORD) {
+            self.fatal("expected a tag name after `@`, found ".concat(parserDescribe(name)))
+            return tag
+        }
+        tag.s1 = name.value.clone()
+        // The span a diagnostic underlines is `@name`.
+        if (name.line == tag.line) { tag.len = name.col + name.len - tag.col }
+        self.advance()
+        // An argument list opens on the name's own line, as a call's does.
+        if (self.checkVal(TokenType.SEPARATOR, "(") == false or self.current().line != self.lastLine) {
+            return tag
+        }
+        self.advance()
+        let arguments = nodeList()
+        while (self.checkVal(TokenType.SEPARATOR, ")") == false) {
+            if (self.dead == 1) { break }
+            nodeListPush(arguments, self.parseTagArgument())
+            if (self.matchVal(TokenType.SEPARATOR, ",") == false) { break }
+        }
+        self.expectVal(TokenType.SEPARATOR, ")", "tag arguments")
+        tag.child1 = arguments.head
+        return tag
+    }
+
+    // `value` or `name: value`. A value is a literal or a single word.
+    private fn parseTagArgument(self) -> ASTNode {
+        let argument = self.node(NodeKind.TAG_ARG)
+        let after = self.peek()
+        if (self.check(TokenType.IDENTIFIER) and after.type == TokenType.SEPARATOR
+                and after.value.equals(":")) {
+            argument.s1 = self.current().value.clone()
+            self.advance()
+            self.advance()
+        }
+        let value = self.current()
+        let kind = value.type
+        if (kind != TokenType.IDENTIFIER and kind != TokenType.KEYWORD and kind != TokenType.NUMBER_LITERAL
+                and kind != TokenType.STRING_LITERAL and kind != TokenType.BOOL_LITERAL) {
+            self.fatal("a tag argument is a literal or a word, such as `@unroll(4)` or `@inline(never)`; found ".concat(parserDescribe(value)))
+            return argument
+        }
+        argument.s2 = value.value.clone()
+        argument.i1 = kind as Int
+        self.advance()
+        return argument
+    }
+
+    // Records a list that was written in front of `node`, ending where the parser is now.
+    // `namespace` is the key later passes ask for, `tagKeyNone()` when none will.
+    internal fn recordTags(self, tags: TagList, target: TagTarget, node: ASTNode, namespace: String) {
+        if (nodeIsNull(tags.head) or self.dead == 1) { return }
+        let end = self.current()
+        let mut key = "".clone()
+        if (namespace.equals(tagKeyNone()) == false) { key = tagKeyAt(namespace, node) }
+        let mut modifiers = 0
+        if (node.kind == NodeKind.FUNCTION) {
+            modifiers = nodeFnAttrFlags(node)
+            let added = tagHintFlags(tags.head, target)
+            if (added != 0) { nodeMergeFnAttrs(node, added) }
+        }
+        tagsRecordSite(tags.head, target, node_to_ptr(node), key, modifiers, ptr_to_node(tags.first),
+                       end.line, end.col)
+    }
+
+    // A list written where no tag can go: recorded so that sema names the reason.
+    internal fn refuseTags(self, target: TagTarget) {
+        if (self.atTag() == false) { return }
+        let tags = self.parseTagList()
+        if (nodeIsNull(tags.head)) { return }
+        self.recordTags(tags, target, ptr_to_node(tags.first), tagKeyNone())
+    }
+
+    // A declaration with tags above it.
+    internal fn parseTaggedDeclaration(self) -> ASTNode {
+        let tags = self.parseTagList()
+        if (self.dead == 0 and (self.check(TokenType.EOF) or self.checkVal(TokenType.SEPARATOR, "}"))) {
+            self.fatal("a tag goes above a declaration, and none follows this one")
+        }
+        let declaration = self.parseDeclaration()
+        let kind = declaration.kind
+        if (kind == NodeKind.FUNCTION) {
+            self.recordTags(tags, TagTarget.FUNCTION, declaration, tagKeyFunction())
+        } else if (kind == NodeKind.EXTERN_FUNCTION) {
+            self.recordTags(tags, TagTarget.EXTERN_FN, declaration, tagKeyExtern())
+        } else if (kind == NodeKind.EXTERN_VARIABLE) {
+            self.recordTags(tags, TagTarget.EXTERN_GLOBAL, declaration, tagKeyGlobal())
+        } else if (kind == NodeKind.VARIABLE_DECL) {
+            if (nodeIsModuleAsm(declaration)) {
+                self.recordTags(tags, TagTarget.MODULE_ASM, declaration, tagKeyNone())
+            } else {
+                self.recordTags(tags, TagTarget.GLOBAL, declaration, tagKeyGlobal())
+            }
+        } else if (kind == NodeKind.STRUCT_DECL) {
+            self.recordTags(tags, TagTarget.STRUCT, declaration, tagKeyType())
+        } else if (kind == NodeKind.ENUM_DECL) {
+            self.recordTags(tags, TagTarget.ENUM, declaration, tagKeyType())
+        } else if (kind == NodeKind.CODESET_DECL) {
+            self.recordTags(tags, TagTarget.CODESET, declaration, tagKeyType())
+        } else if (kind == NodeKind.TRAIT_DECL) {
+            self.recordTags(tags, TagTarget.TRAIT, declaration, tagKeyTrait())
+        } else if (kind == NodeKind.IMPL_DECL) {
+            self.recordTags(tags, TagTarget.IMPL, declaration, tagKeyNone())
+        } else if (kind == NodeKind.TYPELIST_DECL) {
+            self.recordTags(tags, TagTarget.TYPELIST, declaration, tagKeyNone())
+        } else if (kind == NodeKind.WORKLOAD_DECL) {
+            self.recordTags(tags, TagTarget.WORKLOAD, declaration, tagKeyNone())
+        } else if (kind == NodeKind.IMPORT_STATEMENT) {
+            self.recordTags(tags, TagTarget.IMPORT, declaration, tagKeyNone())
+        }
+        return declaration
+    }
+}
+
+// The function attribute bits a list's hint tags ask for. A malformed one asks for
+// nothing here and is reported by sema.
+private fn tagHintFlags(tags: Ptr, target: TagTarget) -> Int {
+    if (target != TagTarget.FUNCTION and target != TagTarget.METHOD and target != TagTarget.NESTED_FN
+            and target != TagTarget.TRAIT_IMPL_METHOD) {
+        return 0
+    }
+    let mut flags = 0
+    let mut p = tags
+    while (nodeExists(p)) {
+        let tag = ptr_to_node(p)
+        let argument = tagFirstArgument(p)
+        let bare = nodeIsNull(tag.child1)
+        if (tag.s1.equals("inline")) {
+            if (bare) { flags = flags | fnAttrBitInline() }
+            if (argument.equals("always")) { flags = flags | fnAttrBitInlineAlways() }
+            if (argument.equals("never")) { flags = flags | fnAttrBitNoinline() }
+        } else if (bare and tag.s1.equals("hot")) {
+            flags = flags | fnAttrBitHot()
+        } else if (bare and tag.s1.equals("cold")) {
+            flags = flags | fnAttrBitCold()
+        } else if (bare and tag.s1.equals("noreturn")) {
+            flags = flags | fnAttrBitNoreturn()
+        }
+        p = tag.next
+    }
+    return flags
+}

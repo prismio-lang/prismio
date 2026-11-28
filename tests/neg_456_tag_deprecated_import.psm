@@ -1,0 +1,7 @@
+// expect-error: `@deprecated` cannot tag an import
+// expect-error: tag the declaration it imports
+
+@deprecated
+import std.io
+
+fn main() -> Int { return 0 }

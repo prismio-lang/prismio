@@ -1,0 +1,5 @@
+// expect-error: a tag goes above a declaration, and none follows this one
+
+fn main() -> Int { return 0 }
+
+@deprecated

@@ -1,0 +1,11 @@
+// expect-error: `@deprecated` cannot tag an `impl` block
+// expect-error: tag its methods, or the type
+
+struct S { n: Int }
+
+@deprecated
+impl S {
+    fn get(self) -> Int { return self.n }
+}
+
+fn main() -> Int { return 0 }

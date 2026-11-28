@@ -1,0 +1,10 @@
+// expect-error: unknown tag `@pure`
+// expect-error: unknown tag `@availableSince`
+
+@pure
+fn a() {}
+
+@availableSince("0.4")
+fn b() {}
+
+fn main() -> Int { return 0 }

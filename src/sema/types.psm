@@ -4,6 +4,7 @@
 import symbols.type_registry
 import symbols.declarations
 import ast.nodes
+import sema.tags
 import lexer.token
 import ast.types
 import ast.int_width
@@ -537,6 +538,7 @@ private fn semaStructFieldType(module: ASTNode, at: ASTNode, structName: String,
                         semaReportHidden(at, "field ".concat(diagQuote(fieldName)), structName, field.i2,
                                          fieldName.concat(": T"))
                     }
+                    if (checkVisible) { tagsUseField(field, at) }
                     return semaAnnotationType(module, ptr_to_node(field.child1))
                 }
                 fieldPtr = field.next

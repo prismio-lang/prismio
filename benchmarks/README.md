@@ -93,6 +93,15 @@ measure allocation without the frees the other arms pay for. Both reproduce on
 the compiler at `727c704`; KNOWN_ISSUES has the reproducer. When they are fixed,
 this arm should build a node per expression like the other two.
 
+## Tag hints
+
+`benchmarks/tags/hints.psm` is not part of the suite. It runs one kernel with and without each loop
+and branch tag, to show which of them moves anything (`docs/TAG_PLAN.md`):
+
+```bash
+.prismio/build/debug/prismio build benchmarks/tags/hints.psm -o /tmp/hints && /tmp/hints
+```
+
 ## What each benchmark is for
 
 Most entries are microbenchmarks isolating one behaviour. Five deliberately are

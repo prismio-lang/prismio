@@ -8,6 +8,7 @@ import lexer.token
 import lexer.scanner
 import common.text
 import ast.nodes
+import ast.tags
 import common.diagnostics
 import std.string
 import common.diag_codes
@@ -721,6 +722,7 @@ impl Parser {
     }
 
     private fn parsePrimaryAt(self) -> ASTNode {
+        self.refuseTags(TagTarget.EXPRESSION)
         let current = self.current()
 
         if (self.atClosure()) { return self.parseClosureExpr() }

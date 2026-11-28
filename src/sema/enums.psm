@@ -26,6 +26,7 @@
 import symbols.bindings
 import symbols.declarations
 import ast.nodes
+import sema.tags
 import ast.types
 import sema.enum_discriminants
 import common.text
@@ -448,6 +449,7 @@ internal fn enumResolveConstruction(module: ASTNode, expr: ASTNode, enumName: St
     // The shadow is the enum as written, marker and file included; the struct that
     // replaced it only carries the same two, and a generic's is a copy of its template.
     semaCheckDeclVisible(expr, shadow, enumName)
+    tagsUseVariant(enumVariantNode(shadow, variantName), expr)
 
     let fields = nodeList()
     nodeListPush(fields, enumLiteralField(enumTagField(), node_to_ptr(enumTagLiteral(enumVariantTagText(shadow, variantName)))))
@@ -549,6 +551,7 @@ private fn semaCheckPayloadArm(module: ASTNode, arm: ASTNode, shadow: ASTNode, e
     arm.i1 = tag
     arm.child3 = node_to_ptr(enumTagLiteral(enumVariantTagText(shadow, arm.s2)))
     semaCheckDeclVisible(pattern, shadow, enumArmEnumName(pattern, shadow))
+    tagsUseVariant(enumVariantNode(shadow, arm.s2), pattern)
 
     // The binders live in a scope of their own, outside the block's, so they are
     // visible throughout the arm and gone at the next one.

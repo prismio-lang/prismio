@@ -284,6 +284,12 @@ fn ixCollectPayloadEnum(inout ix: Ix, inout src: IxSources, node: ASTNode) {
         if (kind == FmtKind.LBRACE or kind == FmtKind.LPAREN or kind == FmtKind.LBRACKET) { depth = depth + 1 }
         if (kind == FmtKind.RBRACE or kind == FmtKind.RPAREN or kind == FmtKind.RBRACKET) { depth = depth - 1 }
         if (depth == 1 and kind == FmtKind.COMMA) { expectVariant = true }
+        // The word after an `@` is a tag's name, not a variant's. Its arguments are in
+        // parentheses, a level down.
+        if (kind == FmtKind.AT) {
+            at = at + 2
+            continue
+        }
         if (depth == 1 and expectVariant and (kind == FmtKind.WORD or kind == FmtKind.CONTEXTUAL)) {
             let variant = ixTokenText(src, slot, at)
             let vid = ixAddDecl(ix, "variant", variant, node.file, ixTokenLine(src, slot, at), ixTokenCol(src, slot, at),

@@ -8,6 +8,8 @@
 import std.collections.vec
 import common.text
 import ast.nodes
+import aif.noalloc
+import ast.tags
 import parse.*
 import ir.*
 import sema.*
@@ -166,6 +168,7 @@ private fn analyzedModule(path: String, prune: Bool) -> ASTNode {
 
     langMarksReset()
     preludeReset()
+    tagsReset()
     let rootFile = diag_add_file(path, content)
     if (entryModule().equals("") == false) { markEntryModule(rootFile, entryModule()) }
     diag_progress("parsing")
@@ -390,6 +393,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
 
     langMarksReset()
     preludeReset()
+    tagsReset()
     let rootFile = diag_add_file(path, content)
     if (libraryEmissionModule().equals("") == false) { markEntryModule(rootFile, libraryEmissionModule()) }
     diag_progress("parsing")
@@ -485,8 +489,23 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
         profilePath = runWorkloadProfile(mergedAst, path, options.verify)
     }
 
+    // `@noalloc` is a fact about the program, so it is asked of the full analysis even
+    // when the build runs none: SPEC 7.2's level does not change which programs compile.
+    if (options.debug and tagsAnyNamed("noalloc")) {
+        aifRunProfiled(mergedAst, true, false, AIF_DEFAULT_ROUNDS, "")
+        if (aifCheckNoalloc(mergedAst) > 0) {
+            diag_finish()
+            return 1
+        }
+    }
+
     let aifConverged = aifRunProfiled(mergedAst, true, false, aif_rounds, profilePath)
     discardWorkloadProfile(profilePath)
+
+    if (options.debug == false and aifCheckNoalloc(mergedAst) > 0) {
+        diag_finish()
+        return 1
+    }
 
     // The one thing AIF can fail a build for, and SPEC 5.4.1 is explicit that it
     // is not a violation of SPEC 1: a pin a *converged* analysis refutes is a
@@ -503,6 +522,11 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     // SPEC 5.2. Warns rather than fails, so it goes after the gate above: an
     // inert `region` is a pessimisation, not a false assertion about a value.
     aifReportInertRegions()
+    // A warning `@deny` made an error, from the analysis.
+    if (diag_error_count() > 0) {
+        diag_finish()
+        return 1
+    }
 
     // After the analysis, because `applied` is set by the selection it reports on.
     // A workload build runs the engine twice and this reads the second, real pass
@@ -577,6 +601,11 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
 
     diag_progress("generating IR")
     generateModule(mergedAst)
+    // An `@symbol` that names a function declared another way.
+    if (diag_error_count() > 0) {
+        diag_finish()
+        return 1
+    }
     // The analysis believed every planned move happened. One codegen never reached would
     // leave the value released both by its taker and by the local it was read from.
     if (options.pirPlan and pirPlanMissed() > 0) {

@@ -4,6 +4,7 @@ import lexer.token
 import lexer.scanner
 import common.text
 import ast.nodes
+import ast.tags
 import common.diagnostics
 import common.target
 import std.string
@@ -57,16 +58,20 @@ impl Parser {
                                        implParamSeq: self.implParamSeq, fnNode: self.fnNode,
                                        implType: self.implType, hoistTail: self.hoistTail,
                                        start: self.current }
+            let tags = self.parseTagList()
             if (self.atNestedFn()) {
-                self.parseNestedFn()
+                let nested = self.parseNestedFn()
                 if (self.dead == 1 and self.recoverStatement(mark)) { continue }
+                self.recordTags(tags, TagTarget.NESTED_FN, ptr_to_node(nested), tagKeyFunction())
                 declaredNested = true
                 continue
             }
             self.stmtCalls = 0
             self.preHead = ptr_null()
             self.preTail = ptr_null()
+            let tagged = self.current()
             let statement = self.parseStatement()
+            self.recordStatementTags(tags, tagged, statement)
             if (self.dead == 0 and statement.kind == NodeKind.ERROR_NODE) {
                 // A platform block for another target (parsePlatformStatement): no statement.
                 continue
@@ -580,6 +585,38 @@ impl Parser {
 
 
 impl Parser {
+    // Whether `name@` here is a loop's label rather than a name that ends its line,
+    // followed by a tag on the next: a label is on its name's line, or is followed by
+    // the loop it names.
+    private fn atLoopLabel(self, first: Token) -> Bool {
+        if (first.type != TokenType.IDENTIFIER) { return false }
+        let mark = self.peek()
+        if (mark.type != TokenType.SEPARATOR or mark.value.equals("@") == false) { return false }
+        if (mark.line == first.line) { return true }
+        let after = ptr_to_token(mark.tokNext).value
+        return after.equals("for") or after.equals("while") or after.equals("loop") or after.equals("repeat")
+    }
+
+    // Files the tags written in front of a statement under what kind of statement it
+    // turned out to be, from `first`, the token it began with.
+    private fn recordStatementTags(self, tags: TagList, first: Token, statement: ASTNode) {
+        if (nodeIsNull(tags.head) or self.dead == 1) { return }
+        let kind = statement.kind
+        let word = first.value.clone()
+        let loops = word.equals("for") or word.equals("while") or word.equals("loop")
+            or word.equals("repeat") or ptr_to_token(first.tokNext).value.equals("@")
+        if (loops and (kind == NodeKind.FOR_STATEMENT or kind == NodeKind.WHILE_STATEMENT
+                       or kind == NodeKind.LOOP_STATEMENT)) {
+            self.recordTags(tags, TagTarget.LOOP, ptr_to_node(loopBodyOf(statement)), tagKeyLoop())
+        } else if (word.equals("if") and kind == NodeKind.IF_STATEMENT) {
+            self.recordTags(tags, TagTarget.IF, statement, tagKeyIf())
+        } else if (word.equals("let") or word.equals("const")) {
+            self.recordTags(tags, TagTarget.LOCAL, statement, tagKeyNone())
+        } else {
+            self.recordTags(tags, TagTarget.STATEMENT, statement, tagKeyNone())
+        }
+    }
+
     // `outer@ for ... { }`. The label is kept on the loop's body block, in `s1`,
     // which a BLOCK does not otherwise use: every loop kind has a body, and every
     // rewrite a loop goes through later -- `for x in it` becoming a `while` among
@@ -682,7 +719,9 @@ impl Parser {
     private fn parseReturnStatement(self) -> ASTNode {
         let retNode = self.node(NodeKind.RETURN_STATEMENT)
         let next = self.current()
-        if (next.type != TokenType.SEPARATOR or next.value.equals("}") == false) {
+        // An `@` on a later line is the next statement's tag, not a returned value.
+        let tagBelow = self.atTag() and next.line != self.lastLine
+        if (tagBelow == false and (next.type != TokenType.SEPARATOR or next.value.equals("}") == false)) {
             retNode.child1 = node_to_ptr(self.parseExpression(0))
         }
         return retNode
@@ -715,14 +754,11 @@ impl Parser {
         // follows the statement.
         let first = self.current()
 
-        if (first.type == TokenType.IDENTIFIER) {
-            let after = self.peek()
-            if (after.type == TokenType.SEPARATOR and after.value.equals("@")) {
-                self.noHoist = self.noHoist + 1
-                let labeled = self.parseLabeledLoop()
-                self.noHoist = self.noHoist - 1
-                return labeled
-            }
+        if (self.atLoopLabel(first)) {
+            self.noHoist = self.noHoist + 1
+            let labeled = self.parseLabeledLoop()
+            self.noHoist = self.noHoist - 1
+            return labeled
         }
 
         // A label, when there is one, is in `s1`.

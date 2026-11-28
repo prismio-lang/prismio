@@ -1,0 +1,8 @@
+// expect-error: `abs` is already declared as something else, so `measure` cannot name it
+
+extern fn abs(x: Int) -> Int
+
+@symbol("abs")
+extern fn measure(x: String borrow) -> Int
+
+fn main() -> Int { return abs(0) + measure("") }

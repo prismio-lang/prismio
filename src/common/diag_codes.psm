@@ -12,7 +12,9 @@
 // Names are `DIAG_<AREA>_<WHAT WENT WRONG>`, in code order within an area. Add the next free number in the
 // area, never reuse one, and do not renumber: a code retired from the compiler stays retired.
 //
-// This module imports nothing, so `common.diagnostics` can use it without a cycle.
+// This module imports nothing of the compiler's, so `common.diagnostics` can use it without a cycle.
+
+import std.string
 
 // --- P1xxx: the command line, the project commands, the driver and the formatter --
 
@@ -204,6 +206,13 @@ public const DIAG_SEMA_DIVISION_BY_ZERO = "P4113"
 public const DIAG_SEMA_SHIFT_OUT_OF_RANGE = "P4114"
 public const DIAG_SEMA_ELEMENT_PASSED_INOUT = "P4115"
 public const DIAG_SEMA_FLAT_MOVE_FROM_BORROW = "P4116"
+public const DIAG_SEMA_DEPRECATED = "P4117"
+public const DIAG_SEMA_EXPERIMENTAL = "P4118"
+public const DIAG_SEMA_NODISCARD = "P4119"
+public const DIAG_SEMA_UNAVAILABLE = "P4120"
+public const DIAG_SEMA_TAG = "P4121"
+public const DIAG_SEMA_OLD_MODIFIER = "P4122"
+public const DIAG_SEMA_SYMBOL = "P4123"
 // --- P5xxx: the memory analysis (AIF) --------------------------------------
 
 public const DIAG_AIF_PROFILE_MATCHED_NOTHING = "P5001"
@@ -213,6 +222,7 @@ public const DIAG_AIF_PLACEMENT_PIN_UNPROVEN = "P5004"
 public const DIAG_AIF_PLACEMENT_PIN_UNSERVED = "P5005"
 public const DIAG_AIF_REGION_OVER_BUDGET = "P5006"
 public const DIAG_AIF_REGION_INERT = "P5007"
+public const DIAG_AIF_NOALLOC = "P5008"
 
 // --- the diagnostics module's own ---------------------------------------------
 
@@ -223,3 +233,19 @@ public const DIAG_CLI_EMIT_PIR_NEEDS_PATH = "P1141"
 public const DIAG_DRIVER_PIR_PLAN_UNEMITTED = "P1142"
 public const DIAG_CLI_DUMP_AST_UNKNOWN_ARGUMENT = "P1143"
 public const DIAG_CLI_EMIT_FILE_NEEDS_PATH = "P1144"
+
+// --- what `@allow`, `@warn` and `@deny` can name ------------------------------
+
+// The code of the warning `name` asks for -- a word, or the code itself -- else "". Here
+// rather than beside the tags, so that each code is still named by one reporting site.
+public fn diagLintCode(name: String) -> String {
+    if (name.equals("deprecated")) { return DIAG_SEMA_DEPRECATED.clone() }
+    if (name.equals("experimental")) { return DIAG_SEMA_EXPERIMENTAL.clone() }
+    if (name.equals("nodiscard")) { return DIAG_SEMA_NODISCARD.clone() }
+    if (name.equals("modifier")) { return DIAG_SEMA_OLD_MODIFIER.clone() }
+    if (name.equals(DIAG_SEMA_WARNING) or name.equals(DIAG_AIF_PIN_UNPROVEN)
+            or name.equals(DIAG_AIF_PLACEMENT_PIN_UNPROVEN) or name.equals(DIAG_AIF_REGION_INERT)) {
+        return name.clone()
+    }
+    return "".clone()
+}

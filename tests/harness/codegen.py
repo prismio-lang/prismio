@@ -1,5 +1,6 @@
 """The `codegen` suite's harness tests (the design record, section 4; see tools/testkit/__init__.py)."""
 import io
+import json
 import os
 import platform
 import re
@@ -3251,4 +3252,92 @@ def run_narrow_float_instances_test():
               f"F32 text asked for: {'@toString__F32' in ir}{RESET}")
         return False
     print(f"{GREEN}[PASS] a program naming F32 compiles no other float's code{RESET}")
+    return True
+
+
+@harness_test(suite="codegen",
+              reads=["tests/test_447_tags_hints.psm", "tests/test_448_tags_deprecated.psm",
+                     "tests/test_449_tags_lifecycle.psm"])
+def run_tags_test():
+    """What the built-in tags report and what they lower to (docs/TAG_PLAN.md).
+
+    The fixtures run in the ordinary suite; a tag that was dropped on the floor would
+    pass there, since no tag changes what a program computes. So this reads the
+    warnings -- exactly the lines marked `// warn: P....` warn -- and the IR: the
+    attributes, the `!llvm.loop` properties, `llvm.expect` and the renamed extern.
+    """
+    print(f"\n{BLUE}--- Running tags ---{RESET}")
+    problems = []
+    for name in ("test_448_tags_deprecated.psm", "test_449_tags_lifecycle.psm"):
+        src = TEST_DIR / name
+        wanted = set()
+        for number, line in enumerate(src.read_text(encoding="utf-8").splitlines(), 1):
+            marker = re.search(r"// warn: (P\d{4})", line)
+            if marker:
+                wanted.add((number, marker.group(1)))
+        checked = run_command([str(PRISMIO_EXE), "check", str(src), "--diagnostic-format=json"])
+        found = set()
+        for line in ((checked.stdout or "") + (checked.stderr or "")).splitlines():
+            record = json.loads(line) if line.startswith("{") else {}
+            if record.get("severity") in ("warning", "error"):
+                if Path(record.get("file") or "").name != name:
+                    problems.append(f"{name}: a diagnostic outside the fixture: {record}")
+                found.add((record.get("line"), record.get("code")))
+        if checked.returncode != 0:
+            problems.append(f"{name}: check failed: {elide_middle(checked.stderr)}")
+        for missing in sorted(wanted - found):
+            problems.append(f"{name}:{missing[0]} did not warn {missing[1]}")
+        for extra in sorted(found - wanted, key=str):
+            problems.append(f"{name}:{extra[0]} warned {extra[1]} and should not have")
+        if name == "test_449_tags_lifecycle.psm":
+            opted = run_command([str(PRISMIO_EXE), "check", str(src), "--experimental",
+                                 "--diagnostic-format=json"])
+            if "P4118" in (opted.stdout or "") + (opted.stderr or ""):
+                problems.append("--experimental still warned about an experimental use")
+
+    src = TEST_DIR / "test_447_tags_hints.psm"
+    with tempfile.TemporaryDirectory(prefix="prismio-tags-") as td:
+        ll = Path(td) / "tags.ll"
+        built = run_command([str(PRISMIO_EXE), "build", str(src), "-o", str(ll)])
+        if built.returncode != 0 or not ll.exists():
+            problems.append(f"IR build failed: {elide_middle(built.stderr)}")
+        else:
+            text = ll.read_text(encoding="utf-8", errors="replace")
+            attrs = llvm_function_attributes(text)
+            expected = {
+                "square__Int": {"alwaysinline"},
+                "plusTwo__Int": {"noinline"},
+                "plusThree__Int": {"inlinehint"},
+                "hotOne__Int": {"hot"},
+                "die__": {"cold", "noinline", "noreturn"},
+                "firstOr$Int": {"alwaysinline"},
+                "bumped__Struct_Counter": {"alwaysinline"},
+            }
+            for function, want in expected.items():
+                got = attrs(function)
+                if got is None:
+                    problems.append(f"{function} was not emitted")
+                elif set(got) != want:
+                    problems.append(f"{function} should carry {sorted(want)} but carries {got}")
+            for wanted_text in ('!"llvm.loop.unroll.count", i32 4', '!"llvm.loop.unroll.count", i32 2',
+                                '!"llvm.loop.unroll.full"', '!"llvm.loop.unroll.disable"',
+                                '!"llvm.loop.vectorize.width", i32 1', '!"llvm.loop.vectorize.width", i32 8',
+                                '!"llvm.loop.vectorize.enable", i1 true',
+                                '!"llvm.loop.interleave.count", i32 2', '!"llvm.loop.interleave.count", i32 1',
+                                "@llvm.expect.i1(i1", "i1 true)", "i1 false)", "declare i32 @abs(i32"):
+                if wanted_text not in text:
+                    problems.append(f"the IR has no {wanted_text}")
+            for gone in ("@magnitude", "@size(", "prismio.loop.entry"):
+                if gone in text:
+                    problems.append(f"the IR still names {gone}")
+            # Every back branch of a hinted loop carries the metadata.
+            if not re.search(r"br label %\S+, !llvm\.loop !\d+", text):
+                problems.append("no back branch carries !llvm.loop")
+
+    if problems:
+        print(f"{RED}[FAIL] tags{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] tags warn where marked and lower to what they name{RESET}")
     return True

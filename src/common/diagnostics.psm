@@ -51,6 +51,63 @@ private let mut droppedFns: Vec<String>
 private let mut droppedOpened = false
 private let mut droppedEverything = false
 
+// `@allow`, `@warn` and `@deny`: the level a warning code has inside one declaration's
+// text, from `line:column` up to `endLine:endColumn`. Where two cover a place, the one
+// that starts later is the inner one and wins.
+private let mut lintCodes: Vec<String>
+private let mut lintFiles: Vec<Int>
+private let mut lintStartLines: Vec<Int>
+private let mut lintStartColumns: Vec<Int>
+private let mut lintEndLines: Vec<Int>
+private let mut lintEndColumns: Vec<Int>
+private let mut lintLevels: Vec<Int>
+private let mut lintsOpened = false
+
+public fn diag_reset_lints() {
+    lintCodes = []
+    lintFiles = []
+    lintStartLines = []
+    lintStartColumns = []
+    lintEndLines = []
+    lintEndColumns = []
+    lintLevels = []
+    lintsOpened = true
+}
+
+// `level` is 0 to allow, 1 to warn and 2 to deny.
+public fn diag_add_lint(code: String, file: Int, line: Int, column: Int, endLine: Int, endColumn: Int, level: Int) {
+    if (lintsOpened == false) { diag_reset_lints() }
+    lintCodes.push(code.clone())
+    lintFiles.push(file)
+    lintStartLines.push(line)
+    lintStartColumns.push(column)
+    lintEndLines.push(endLine)
+    lintEndColumns.push(endColumn)
+    lintLevels.push(level)
+}
+
+private fn lintLevelAt(code: String, file: Int, line: Int, column: Int) -> Int {
+    if (lintsOpened == false) { return 1 }
+    let mut level = 1
+    let mut bestLine = 0
+    let mut bestColumn = 0
+    for i in 0..<lintCodes.length {
+        if (lintFiles[i] != file or lintCodes[i].equals(code) == false) { continue }
+        let sl = lintStartLines[i]
+        let sc = lintStartColumns[i]
+        let el = lintEndLines[i]
+        if (line < sl or line > el or (line == sl and column < sc) or (line == el and column >= lintEndColumns[i])) {
+            continue
+        }
+        if (sl > bestLine or (sl == bestLine and sc >= bestColumn)) {
+            level = lintLevels[i]
+            bestLine = sl
+            bestColumn = sc
+        }
+    }
+    return level
+}
+
 // Same reason as the registry's: a zero-filled global `Vec` is not an empty one.
 private fn seenOpen() {
     if (seenOpened) { return }
@@ -338,8 +395,27 @@ public fn diag_error_code(code: String, message: String) {
 
 public fn diag_warning_at_code(code: String, file: Int, line: Int, col: Int, len: Int, message: String) {
     finished = false
+    let level = lintLevelAt(code, file, line, col)
+    // The notes of a warning that is allowed go with it.
+    dropNotes = level == 0
+    if (level == 0) { return }
+    if (level == 2) {
+        denyWarning(code, file, line, col, len, message)
+        return
+    }
     warningCount = warningCount + 1
     emit("warning", code, file, line, col, len, message)
+}
+
+// A warning `@deny` made an error: it keeps its own code, so what was denied is said.
+private fn denyWarning(code: String, file: Int, line: Int, col: Int, len: Int, message: String) {
+    if (alreadyReported(code, file, line, col, message)) {
+        dropNotes = true
+        return
+    }
+    errorCount = errorCount + 1
+    emit("error", code, file, line, col, len, message)
+    diag_note("`@deny` on this declaration makes the warning an error")
 }
 
 // Unlocated, the counterpart of `diag_error_code`. A workload that fails to build or times out has

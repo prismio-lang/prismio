@@ -12,6 +12,7 @@
 // ownership and codegen see only the form they were built for.
 
 import ast.nodes
+import sema.tags
 import ast.types
 import common.diagnostics
 import std.string
@@ -125,6 +126,7 @@ internal fn enumVariantLiteralToCall(module: ASTNode, expr: ASTNode) -> Bool {
     let variant = enumStructVariantOf(module, expr)
     if (nodeIsNull(node_to_ptr(variant))) { return false }
     if (enumCheckVariantFields(expr, variant, true) == false) { return false }
+    tagsUseVariantFields(variant, expr)
 
     let callee = createNode(NodeKind.MEMBER_ACCESS_EXPR)
     callee.s1 = enumVariantLiteralName(expr)

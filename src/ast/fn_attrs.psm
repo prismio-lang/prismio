@@ -33,6 +33,24 @@ public fn nodeSetFnAttrs(fnNode: ASTNode, flags: Int, align: Int, section: Strin
     fnAttrTable = fnAttrTable.concat(head, "|", section)
 }
 
+// Adds `flags` to whatever the function already says before its `fn`: the hint tags
+// (`@hot`, `@inline(never)`) are the same requests as the modifiers.
+public fn nodeMergeFnAttrs(fnNode: ASTNode, flags: Int) {
+    let record = fnAttrRecord(fnNode)
+    if (record.equals("")) {
+        nodeSetFnAttrs(fnNode, flags, 0, "")
+        return
+    }
+    let merged = nodeFnAttrFlags(fnNode) | flags
+    let align = nodeFnAlign(fnNode)
+    let section = nodeFnSection(fnNode)
+    let key = fnAttrKey(fnNode)
+    let at = fnAttrTable.indexOf(key)
+    let end = at + key.length + record.length
+    fnAttrTable = fnAttrTable.substring(0, at).concat(fnAttrTable.substring(end, fnAttrTable.length - end))
+    nodeSetFnAttrs(fnNode, merged, align, section)
+}
+
 // "" when the function carries none, else `flags|section`.
 private fn fnAttrRecord(fnNode: ASTNode) -> String {
     if (fnAttrTable.equals("")) { return "" }

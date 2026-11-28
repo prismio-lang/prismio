@@ -39,8 +39,10 @@ import lexer.scanner
 import lexer.token
 import ast.nodes
 import ast.fn_attrs
+import ast.tags
 import common.diagnostics
 import std.string
+import std.collections.vec
 import std.core.option
 
 struct FnModifiers {
@@ -219,17 +221,31 @@ impl Parser {
         return flags | bit
     }
 
+    // The old spelling of a hint the language now writes as a tag. Kept for sema to warn
+    // about: only sema knows whether the file is the toolchain library's, which may
+    // keep the old spelling until a seed that reads tags is committed.
+    private fn noteOldSpelling(self, word: Token, tag: String) {
+        let spelling = parserNodeFrom(NodeKind.TAG, word)
+        spelling.s1 = word.value.clone()
+        spelling.s2 = tag
+        tagsRecordOldSpelling(node_to_ptr(spelling))
+    }
+
     // `inline`, `inline(always)` or `inline(never)`, with the current token on `inline`.
     private fn parseInlineModifier(self, flags: Int) -> Int {
+        let word = self.current()
         self.advance()
         if (self.matchVal(TokenType.SEPARATOR, "(") == false) {
+            self.noteOldSpelling(word, "@inline")
             return self.addFnModifier(flags, fnAttrBitInline(), "inline")
         }
         let choice = self.current()
         let mut result = flags
         if (choice.type == TokenType.IDENTIFIER and choice.value.equals("always")) {
+            self.noteOldSpelling(word, "@inline(always)")
             result = self.addFnModifier(flags, fnAttrBitInlineAlways(), "inline(always)")
         } else if (choice.type == TokenType.IDENTIFIER and choice.value.equals("never")) {
+            self.noteOldSpelling(word, "@inline(never)")
             result = self.addFnModifier(flags, fnAttrBitNoinline(), "inline(never)")
         } else {
             self.error("`inline` takes `always` or `never`, as in `inline(always)`; write `inline` alone for a hint")
@@ -251,7 +267,13 @@ impl Parser {
                 self.error("expected `fn` after a function modifier")
                 break
             }
-            let word = self.current().value.clone()
+            let wordToken = self.current()
+            let word = wordToken.value.clone()
+            if (word.equals("noinline")) {
+                self.noteOldSpelling(wordToken, "@inline(never)")
+            } else if (word.equals("cold") or word.equals("hot") or word.equals("noreturn")) {
+                self.noteOldSpelling(wordToken, "@".concat(word))
+            }
             if (inImpl and (word.equals("export") or word.equals("naked")
                             or word.equals("section") or word.equals("align"))) {
                 self.error("`".concat(word, "` is not accepted on a method; write the function outside the `impl` block"))
@@ -314,33 +336,41 @@ impl Parser {
         return FnModifiers { flags: flags, align: align, section: section }
     }
 
-    // The pairs that ask for opposite things. `cold` with `noinline` is not among
-    // them -- `cold` already implies it -- and neither is `hot` with any inline
-    // request, since how likely a function is to run says nothing about its size.
     private fn checkFnModifierConflicts(self, flags: Int) {
-        let wantsInline = (flags & (fnAttrBitInline() | fnAttrBitInlineAlways())) != 0
-        if ((flags & fnAttrBitCold()) != 0 and wantsInline) {
-            self.error("a function cannot be both `cold` and `".concat(inlineSpelling(flags), "`"))
-        }
-        if ((flags & fnAttrBitCold()) != 0 and (flags & fnAttrBitHot()) != 0) {
-            self.error("a function cannot be both `cold` and `hot`")
-        }
-        if ((flags & fnAttrBitInline()) != 0 and (flags & fnAttrBitInlineAlways()) != 0) {
-            self.error("a function cannot be both `inline` and `inline(always)`: the second already says it")
-        } else if (wantsInline and (flags & fnAttrBitNoinline()) != 0) {
-            self.error("a function cannot be both `".concat(inlineSpelling(flags), "` and `noinline`"))
-        }
-        if ((flags & fnAttrBitNaked()) != 0 and wantsInline) {
-            self.error("a `naked` function cannot be inlined: its body is the assembly and no frame is built around it")
-        }
-        if ((flags & fnAttrBitConst()) != 0) {
-            if ((flags & fnAttrBitAsync()) != 0) { self.error("a `const fn` cannot be `async`") }
-            if ((flags & fnAttrBitNaked()) != 0) { self.error("a `const fn` cannot be `naked`") }
-            if ((flags & fnAttrBitNoreturn()) != 0) {
-                self.error("a `const fn` cannot be `noreturn`: a constant has to be a value")
-            }
+        for message in fnFlagConflicts(flags) { self.error(message) }
+    }
+}
+
+
+// The pairs that ask for opposite things, each said as the error for it. One list for the
+// modifiers and for the tags that mean the same (sema/tags.psm). `cold` with `noinline`
+// is not among them -- `cold` already implies it -- and neither is `hot` with any inline
+// request, since how likely a function is to run says nothing about its size.
+public fn fnFlagConflicts(flags: Int) -> Vec<String> {
+    let mut found: Vec<String> = []
+    let wantsInline = (flags & (fnAttrBitInline() | fnAttrBitInlineAlways())) != 0
+    if ((flags & fnAttrBitCold()) != 0 and wantsInline) {
+        found.push("a function cannot be both `cold` and `".concat(inlineSpelling(flags), "`"))
+    }
+    if ((flags & fnAttrBitCold()) != 0 and (flags & fnAttrBitHot()) != 0) {
+        found.push("a function cannot be both `cold` and `hot`")
+    }
+    if ((flags & fnAttrBitInline()) != 0 and (flags & fnAttrBitInlineAlways()) != 0) {
+        found.push("a function cannot be both `inline` and `inline(always)`: the second already says it")
+    } else if (wantsInline and (flags & fnAttrBitNoinline()) != 0) {
+        found.push("a function cannot be both `".concat(inlineSpelling(flags), "` and `noinline`"))
+    }
+    if ((flags & fnAttrBitNaked()) != 0 and wantsInline) {
+        found.push("a `naked` function cannot be inlined: its body is the assembly and no frame is built around it")
+    }
+    if ((flags & fnAttrBitConst()) != 0) {
+        if ((flags & fnAttrBitAsync()) != 0) { found.push("a `const fn` cannot be `async`") }
+        if ((flags & fnAttrBitNaked()) != 0) { found.push("a `const fn` cannot be `naked`") }
+        if ((flags & fnAttrBitNoreturn()) != 0) {
+            found.push("a `const fn` cannot be `noreturn`: a constant has to be a value")
         }
     }
+    return found
 }
 
 

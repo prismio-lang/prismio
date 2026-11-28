@@ -1,0 +1,6 @@
+// expect-error: `@deprecated` cannot tag a parameter
+// expect-error: only a declaration other code can name is API
+
+fn take(@deprecated x: Int) -> Int { return x }
+
+fn main() -> Int { return take(0) }

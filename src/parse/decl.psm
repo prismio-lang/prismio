@@ -6,6 +6,7 @@ import lexer.token
 import common.text
 import ast.nodes
 import ast.fn_attrs
+import ast.tags
 import ast.lang_marks
 import ast.int_width
 import common.diagnostics
@@ -29,6 +30,7 @@ impl Parser {
         // nothing was. Flipping it cost a rename of the tree once -- see the
         // `public` markers through `src/`, `std/` and `ums/` -- and buys a surface
         // that is the part someone wrote down.
+        if (self.atTag()) { return self.parseTaggedDeclaration() }
         if (self.atLangMarker()) { return self.parseLangMarked() }
         if (self.atModuleHeader()) { return self.parseMisplacedModuleHeader() }
 
@@ -94,7 +96,7 @@ impl Parser {
     // the grammar's own predicates, so a new declaration form is recognised here
     // the moment `parseDeclaration` learns it.
     private fn atDeclarationStart(self) -> Bool {
-        if (self.visibilityLevel() >= 0 or self.atLangMarker()) { return true }
+        if (self.visibilityLevel() >= 0 or self.atLangMarker() or self.atTag()) { return true }
         if (self.checkVal(TokenType.KEYWORD, "import") or self.atFromImport()) { return true }
         if (self.checkVal(TokenType.KEYWORD, "let") or self.atConstDecl()) { return true }
         if (self.checkVal(TokenType.KEYWORD, "extern")) { return true }
@@ -239,7 +241,7 @@ impl Parser {
 
     // Whether the token the parser is on begins a member of an `impl` or `trait` body.
     private fn atMemberStart(self) -> Bool {
-        if (self.visibilityLevel() >= 0 or self.atLangMarker()) { return true }
+        if (self.visibilityLevel() >= 0 or self.atLangMarker() or self.atTag()) { return true }
         if (self.checkVal(TokenType.KEYWORD, "fn") or self.checkVal(TokenType.KEYWORD, "let")) { return true }
         if (self.atPropDecl() or self.atFnModifiers()) { return true }
         return self.parseAtAssocType()
@@ -683,6 +685,7 @@ impl Parser {
         let mut params = ""
         let genericParams = nodeList()
         loop {
+            self.refuseTags(TagTarget.GENERIC_PARAM)
             let name = self.current()
             self.expectToken(TokenType.IDENTIFIER, "type parameter name")
 
@@ -1385,6 +1388,7 @@ impl Parser {
     // inside a `trait` it is `Self`, which has no type yet and is substituted once
     // per conforming `impl`.
     internal fn parseParameter(self, isExtern: Bool) -> ASTNode {
+        self.refuseTags(TagTarget.PARAMETER)
         let param = self.node(NodeKind.FUNCTION_PARAMETER)
 
         if (isExtern == false) {
@@ -1666,7 +1670,7 @@ impl Parser {
     // is used. It captures nothing -- a name from the enclosing function is unknown
     // inside it, as it would be anywhere else; reach for a closure to capture -- so it
     // is lifted out whole, under a name only the enclosing body's calls know.
-    internal fn parseNestedFn(self) {
+    internal fn parseNestedFn(self) -> Ptr {
         let nested = self.parseFunctionDecl()
         nested.next = ptr_null()
         if (nodeExists(self.hoistTail)) {
@@ -1675,6 +1679,7 @@ impl Parser {
             self.hoistHead = node_to_ptr(nested)
         }
         self.hoistTail = node_to_ptr(nested)
+        return self.hoistTail
     }
 }
 
@@ -1763,6 +1768,7 @@ impl Parser {
     // IMPL_DECL.s1/s2 retain the two base names as lookup accelerators; they
     // deliberately do not try to encode either structural side as text.
     private fn parseImplDecl(self) -> ASTNode {
+        let keyword = self.node(NodeKind.TAG)
         self.expectVal(TokenType.KEYWORD, "impl", "impl block")
 
         let implNode = self.node(NodeKind.IMPL_DECL)
@@ -1818,6 +1824,7 @@ impl Parser {
             }
             let memberStart = self.current
             let memberHoist = self.hoistTail
+            let tags = self.parseTagList()
             // A method carries a visibility marker exactly as a top-level `fn` does.
             // Without this the two features did not compose: `impl` was the natural
             // home for the helpers most worth marking `private`, and marking them
@@ -1831,6 +1838,8 @@ impl Parser {
                     self.recoverMember(memberStart, memberHoist)
                     continue
                 }
+                self.recordTags(tags, implMemberTarget(implNode, TagTarget.ASSOC_CONST), constant,
+                                tagKeyAssocConst())
                 nodeListPush(constants, constant)
             } else if (self.parseAtAssocType()) {
                 let constant = self.parseAssocType(true)
@@ -1838,6 +1847,8 @@ impl Parser {
                     self.recoverMember(memberStart, memberHoist)
                     continue
                 }
+                self.recordTags(tags, implMemberTarget(implNode, TagTarget.ASSOC_TYPE), constant,
+                                tagKeyAssocType())
                 nodeListPush(constants, constant)
             } else {
             let mut methodLang = "".clone()
@@ -1857,6 +1868,11 @@ impl Parser {
                 continue
             }
             applyFnModifiers(method, methodMods)
+            if (implNode.s2.equals("")) {
+                self.recordTags(tags, TagTarget.METHOD, method, tagKeyFunction())
+            } else {
+                self.recordTags(tags, TagTarget.TRAIT_IMPL_METHOD, method, tagKeyFunction())
+            }
             if (methodLang.equals("") == false) { nodeSetLangMark(method, methodLang) }
             method.s2 = self.parseImplMethodParams(header.s1, method.s2)
             // A function with no `self` belongs to the type: `impl Config { fn
@@ -1902,6 +1918,8 @@ impl Parser {
             }
         }
         self.expectVal(TokenType.SEPARATOR, "}", "impl body")
+        let after = self.current()
+        tagsRecordImpl(implNode.s1, keyword, after.line, after.col)
 
         self.implType = ptr_null()
         implNode.child1 = methods.head
@@ -1911,6 +1929,13 @@ impl Parser {
     }
 }
 
+
+// What a tag on a constant or type of this `impl` is checked as: in a trait's, the trait
+// owns the member.
+private fn implMemberTarget(implNode: ASTNode, own: TagTarget) -> TagTarget {
+    if (implNode.s2.equals("")) { return own }
+    return TagTarget.TRAIT_IMPL_ITEM
+}
 
 private fn parseImplMethodGenericInfo(header: ASTNode, method: ASTNode) {
     if (nodeIsNull(header.genericInfo)) { return }
@@ -2125,12 +2150,14 @@ impl Parser {
             }
             let memberStart = self.current
             let memberHoist = self.hoistTail
+            let tags = self.parseTagList()
             if (self.checkVal(TokenType.KEYWORD, "let")) {
                 let constant = self.parseAssocConst(false)
                 if (self.dead == 1) {
                     self.recoverMember(memberStart, memberHoist)
                     continue
                 }
+                self.recordTags(tags, TagTarget.ASSOC_CONST, constant, tagKeyAssocConst())
                 nodeListPush(constants, constant)
             } else if (self.parseAtAssocType()) {
                 let constant = self.parseAssocType(false)
@@ -2138,6 +2165,7 @@ impl Parser {
                     self.recoverMember(memberStart, memberHoist)
                     continue
                 }
+                self.recordTags(tags, TagTarget.ASSOC_TYPE, constant, tagKeyAssocType())
                 nodeListPush(constants, constant)
             } else {
                 let mut langId = "".clone()
@@ -2154,6 +2182,7 @@ impl Parser {
                     self.recoverMember(memberStart, memberHoist)
                     continue
                 }
+                self.recordTags(tags, TagTarget.TRAIT_METHOD, signature, tagKeyFunction())
                 nodeListPush(signatures, signature)
             }
         }
@@ -2400,11 +2429,13 @@ impl Parser {
         while (self.checkVal(TokenType.SEPARATOR, "}") == false) {
             if (self.dead == 1) { break }
 
+            let tags = self.parseTagList()
             // `struct Size { ... }` between the fields: a type that belongs to this one,
             // named `Owner.Size` from outside.
             if (self.checkVal(TokenType.KEYWORD, "struct") and self.peek().type == TokenType.IDENTIFIER) {
                 self.refuseNestedInGeneric(structNode)
                 let scoped = self.parseStructDeclIn(structNode.s1.concat("$$"))
+                self.recordTags(tags, TagTarget.STRUCT, scoped, tagKeyType())
                 self.hoistStruct(scoped)
                 self.matchVal(TokenType.SEPARATOR, ",")
                 continue
@@ -2428,6 +2459,7 @@ impl Parser {
             } else {
                 field.child1 = node_to_ptr(self.parseTypeAnnotation())
             }
+            self.recordTags(tags, TagTarget.FIELD, field, tagKeyField())
             nodeListPush(fields, field)
 
             self.matchVal(TokenType.SEPARATOR, ",")

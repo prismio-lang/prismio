@@ -23,6 +23,7 @@ import lexer.token
 import lexer.scanner
 import common.text
 import ast.nodes
+import ast.tags
 import common.diagnostics
 import std.string
 import common.diag_codes
@@ -95,6 +96,7 @@ impl Parser {
     }
 
     private fn parseEnumVariant(self, isCodeset: Bool) -> ASTNode {
+        let tags = self.parseTagList()
         let variant = self.node(NodeKind.ENUM_VARIANT)
         let variantName = self.current()
         variant.s1 = variantName.value
@@ -115,6 +117,7 @@ impl Parser {
         if (self.matchVal(TokenType.ASSIGNMENT_OPERATOR, "=")) {
             variant.child2 = node_to_ptr(self.parseExpression(0))
         }
+        self.recordTags(tags, TagTarget.VARIANT, variant, tagKeyVariant())
         return variant
     }
 
@@ -139,6 +142,7 @@ impl Parser {
         let names = nodeList()
         while (self.checkVal(TokenType.SEPARATOR, "}") == false) {
             if (self.dead == 1) { break }
+            let tags = self.parseTagList()
             let field = self.node(NodeKind.IDENTIFIER_EXPR)
             let fieldName = self.current()
             field.s1 = fieldName.value
@@ -146,6 +150,7 @@ impl Parser {
             self.expectVal(TokenType.SEPARATOR, ":", "variant field")
             nodeListPush(names, field)
             nodeListPush(types, self.parseTypeAnnotation())
+            self.recordTags(tags, TagTarget.VARIANT_FIELD, field, tagKeyVariantField())
             if (self.matchVal(TokenType.SEPARATOR, ",") == false) { break }
         }
         variant.child1 = types.head

@@ -1,0 +1,10 @@
+// expect-error: error[P4119]
+
+@nodiscard
+fn important() -> Int { return 0 }
+
+@deny(nodiscard)
+fn main() -> Int {
+    important()
+    return 0
+}

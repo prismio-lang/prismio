@@ -1,0 +1,17 @@
+// expect-error: calls through a `dyn` object, whose callee is not known
+
+trait Speak { fn speak(self) -> Int }
+
+struct Dog { n: Int }
+
+impl Speak for Dog { fn speak(self) -> Int { return self.n } }
+
+fn ask(x: dyn Speak) -> Int { return x.speak() }
+
+@noalloc
+fn quiet() -> Int {
+    let dog = Dog { n: 0 }
+    return ask(dog)
+}
+
+fn main() -> Int { return quiet() }

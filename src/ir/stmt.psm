@@ -3,6 +3,7 @@
 import symbols.bindings
 import symbols.type_registry
 import ast.nodes
+import ast.tags
 import ast.types
 import common.text
 import common.diagnostics
@@ -952,7 +953,9 @@ private fn generateIf(stmt: ASTNode) {
     let elseLabel = ir_get_label()
     let endLabel = ir_get_label()
 
-    let condVal = generateExpression(ptr_to_node(stmt.child1))
+    let mut condVal = generateExpression(ptr_to_node(stmt.child1))
+    let likelihood = tagsIfLikelihood(stmt)
+    if (likelihood >= 0) { condVal = ir_get_temp_name(ir_expect_bool(condVal, likelihood)) }
     if (nodeExists(stmt.child3)) {
         ir_cond_br_numbered(condVal, thenLabel, elseLabel)
     } else {
@@ -1131,6 +1134,7 @@ private fn generateLoopCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int, flat:
     }
     let bodyLabel = ir_get_label()
     ir_label_numbered(entryLabel)
+    irLoopHintsBegin(stmt, entryLabel)
     let condVal = generateExpression(ptr_to_node(stmt.child1))
     ir_cond_br_numbered(condVal, bodyLabel, endLabel)
 
@@ -1144,6 +1148,25 @@ private fn generateLoopCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int, flat:
 
     if (ir_has_returned() == 0) { ir_br_numbered(entryLabel) }
     ir_clear_returned()
+    irLoopHintsEnd(stmt, entryLabel)
+}
+
+// The `@unroll`, `@vectorize` and `@interleave` written on a loop. Every copy of the
+// loop the guards ask for carries them: `begin` once its header is placed and nothing
+// but the way in reaches it, `end` once its back branches exist.
+private fn irLoopHinted(stmt: ASTNode) -> Bool {
+    let body = ptr_to_node(loopBodyOf(stmt))
+    return tagsLoopUnroll(body) != 0 or tagsLoopVectorWidth(body) != 0 or tagsLoopInterleave(body) != 0
+}
+
+private fn irLoopHintsBegin(stmt: ASTNode, header: Int) {
+    if (irLoopHinted(stmt)) { ir_loop_hints_begin(header) }
+}
+
+private fn irLoopHintsEnd(stmt: ASTNode, header: Int) {
+    if (irLoopHinted(stmt) == false) { return }
+    let body = ptr_to_node(loopBodyOf(stmt))
+    ir_loop_hints_end(header, tagsLoopUnroll(body), tagsLoopVectorWidth(body), tagsLoopInterleave(body))
 }
 
 private fn generateLoop(stmt: ASTNode) {
@@ -1152,12 +1175,14 @@ private fn generateLoop(stmt: ASTNode) {
 
     ir_br_numbered(bodyLabel)
     ir_label_numbered(bodyLabel)
+    irLoopHintsBegin(stmt, bodyLabel)
     irLoopEnter(stmt, bodyLabel, endLabel)
     generateBlock(ptr_to_node(stmt.child1))
     irLoopExit()
 
     if (ir_has_returned() == 0) { ir_br_numbered(bodyLabel) }
     ir_clear_returned()
+    irLoopHintsEnd(stmt, bodyLabel)
 
     ir_label_numbered(endLabel)
 }
@@ -1344,6 +1369,7 @@ private fn generateForCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int, endVal
     let incrLabel = ir_get_label()
 
     ir_label_numbered(entryLabel)
+    irLoopHintsBegin(stmt, entryLabel)
     let iv = ir_load("i32", loopVar)
     let cmp = ir_icmp_slt("i32", ir_get_temp_name(iv), endVal)
     ir_cond_br_numbered(ir_get_temp_name(cmp), bodyLabel, endLabel)
@@ -1363,6 +1389,7 @@ private fn generateForCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int, endVal
     let next = ir_add_nsw("i32", ir_get_temp_name(iv2), "1")
     ir_store("i32", ir_get_temp_name(next), loopVar)
     ir_br_numbered(entryLabel)
+    irLoopHintsEnd(stmt, entryLabel)
 }
 
 // Sema has refused a literal step that is not positive, so only a computed one
@@ -1406,6 +1433,7 @@ private fn generateForGeneralCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int,
     ir_cond_br_numbered(enter, bodyLabel, endLabel)
 
     ir_label_numbered(bodyLabel)
+    irLoopHintsBegin(stmt, bodyLabel)
     irLoopEnter(stmt, latchLabel, endLabel)   // continue jumps to the latch
     irLoopDepth = irLoopDepth + 1
     generateBlock(ptr_to_node(stmt.child3))
@@ -1440,6 +1468,7 @@ private fn generateForGeneralCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int,
     }
     ir_store("i32", ir_get_temp_name(next), loopVar)
     ir_br_numbered(bodyLabel)
+    irLoopHintsEnd(stmt, bodyLabel)
 }
 
     // SPEC 5.2. The arena is pushed on entry and popped on every exit; the

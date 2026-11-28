@@ -13,6 +13,7 @@ import common.diagnostics
 import std.string
 import std.core.option
 import sema.decl_index
+import sema.tags
 import common.diag_codes
 import common.source_files
 import common.lang_items
@@ -1037,6 +1038,18 @@ private fn semaLiteralExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     return t
 }
 
+// Whether the file declares a global of this name, which then is the one it reads.
+private fn semaGlobalDeclaredIn(name: String, file: Int) -> Bool {
+    for i in 0..<ir_decl_count(name) {
+        let declared = ptr_to_node(ir_decl_at(name, i))
+        if ((declared.kind == NodeKind.VARIABLE_DECL or declared.kind == NodeKind.EXTERN_VARIABLE)
+                and declared.file == file) {
+            return true
+        }
+    }
+    return false
+}
+
 private fn semaIdentifierExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     if (ir_has_var_type(expr.s1) == 0) {
         semaErrorAt(expr, "unknown identifier ".concat(diagQuote(expr.s1)))
@@ -1047,6 +1060,7 @@ private fn semaIdentifierExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         semaErrorAt(expr, "use of moved value ".concat(diagQuote(expr.s1)))
     }
     if (ir_var_is_global(expr.s1) == 1) {
+        tagsUseGlobal(expr.s1, expr, semaGlobalDeclaredIn(expr.s1, expr.file))
         semaCheckExternGlobalAccess(expr)
         semaCheckGlobalAccess(expr)
     }
@@ -2079,6 +2093,7 @@ private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         nodeSetType(expr, typeInvalid())
         return typeInvalid()
     }
+    tagsUseCall(expr, fnNode, callee)
 
     let mut argPtr = expr.child2
     let mut paramPtr = fnNode.child1
@@ -2529,6 +2544,7 @@ private fn semaMemberAccessExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
 
     if (objectNode.kind == NodeKind.IDENTIFIER_EXPR and semaEnumHasVariant(module, objectNode.s1, expr.s1)) {
         semaCheckTypeVisible(expr, objectNode.s1)
+        tagsUseEnumVariant(module, objectNode.s1, expr.s1, expr)
         let variantT = typeEnum(objectNode.s1)
         nodeSetType(expr, variantT)
         return variantT
@@ -3632,6 +3648,7 @@ private fn semaExpressionStatement(module: ASTNode, stmt: ASTNode, expectedRetur
     // that first would make the feature a diagnostic.
     semaSplitPrintStatement(module, stmt)
     if (nodeExists(stmt.child1)) {
+        tagsDiscarding(stmt.child1)
         semaExpr(module, ptr_to_node(stmt.child1))
     }
 }
@@ -4653,6 +4670,7 @@ private fn semaDynDispatch(module: ASTNode, expr: ASTNode, name: String) -> Type
     let index = semaTraitMethodIndex(traitDecl, name)
 
     let signature = ptr_to_node(chainAt(traitDecl.child1, index))
+    tagsUseCall(expr, signature, ptr_to_node(expr.child1))
     let retT = semaDeclaredReturnType(module, signature.child3)
 
     // The remaining arguments are checked against the trait's own signature,
@@ -5364,6 +5382,7 @@ private fn semaResolveAssocConst(module: ASTNode, expr: ASTNode, typeName: Strin
     let constPtr = semaFindAssocConst(module, typeName, expr.s1)
     if (nodeIsNull(constPtr)) { return false }
     let constNode = ptr_to_node(constPtr)
+    tagsUseAssocConst(constNode, expr)
 
     // **A numeric value keeps the type it was declared with.** The value alone
     // is an untyped literal, which the use re-types as `Int` -- so
@@ -6099,6 +6118,8 @@ private fn semaLowerClosure(module: ASTNode, expr: ASTNode) -> TypeInfo {
 public fn analyzeModule(module: ASTNode) {
     // `Window.Size` and `Window.size` name structs the parser hoisted out of `Window`.
     semaResolveNestedStructs(module)
+    // Before any pass rewrites what a tag is written on.
+    tagsCheckModule(module)
     semaInferReset()
     semaTryReset()
     // First, before any pass rewrites the bodies a `const fn` is run from.

@@ -1,0 +1,13 @@
+// expect-error: `@deprecated` cannot tag a method of a trait implementation
+// expect-error: the trait owns this contract
+
+trait Speak { fn speak(self) -> Int }
+
+struct Dog { n: Int }
+
+impl Speak for Dog {
+    @deprecated
+    fn speak(self) -> Int { return self.n }
+}
+
+fn main() -> Int { return 0 }

@@ -2,6 +2,7 @@
 // and the fixpoint that turns those constraints into tiers.
 
 import ast.nodes
+import aif.noalloc
 import ast.types
 import sema.enums
 import common.text
@@ -38,6 +39,7 @@ private fn aifSitesOf(nodePtr: Ptr, fnId: Int, scope: Int) -> Int {
     // statement began on.
     aif_con_at(e.file, e.line, e.col)
     let ty = aifNodeType(e)
+    if (e.kind == NodeKind.DYN_CALL) { aifNoallocDynCall(fnId, nodePtr) }
 
     match (e.kind) {
         NodeKind.STRUCT_LITERAL_EXPR => {
@@ -243,6 +245,7 @@ private fn aifSitesOf(nodePtr: Ptr, fnId: Int, scope: Int) -> Int {
     // release -- the same reason `none` returns empty two cases up.
         NodeKind.SPAWN_EXPR => {
             if (nodeIsNull(e.child1)) { return aifVsEmpty() }
+            aifNoallocSpawn(fnId, nodePtr)
             // `spawn fut` starts a future that already exists; its arguments crossed
             // when it was built, and that is where the constraint was recorded.
             if (e.i2 == 3) { return aifVsEmpty() }
@@ -355,6 +358,7 @@ private fn aifCallSites(callPtr: Ptr, fnId: Int, scope: Int) -> Int {
     if (known) {
         aif_call_edge(fnId, calleeId, scope)
     } else if (plain.equals("drop") == false) {
+        aifNoallocOpaqueCall(fnId, plain, callPtr)
         if (aifCallIsSummarised(plain, argc) == false) {
             aif_call_opaque(fnId, scope)
         }
@@ -594,6 +598,7 @@ private fn aifCallSites(callPtr: Ptr, fnId: Int, scope: Int) -> Int {
 
         aifExternAlloc = aifExternAlloc + 1
         let sid = aifNewSite(ty, fnId, scope, callPtr)
+        aifNoallocSite(plain, sid)
         let mut produces = aifFfiProduces(plain)
         if (aifDeclaredReturnIsProduce(plain)) { produces = true }
         // A return whose block the arena hint did not allocate owns nothing this

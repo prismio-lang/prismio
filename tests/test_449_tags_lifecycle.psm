@@ -1,0 +1,76 @@
+// `@experimental`, `@nodiscard`, the warning levels and the old modifier spellings.
+// run_tags_test checks that exactly the lines marked `// warn:` warn, with that code.
+
+import std.io
+
+@experimental
+fn shiny() -> Int { return 1 }
+
+@nodiscard
+fn important() -> Int { return 2 }
+
+struct Counter { n: Int }
+
+impl Counter {
+    @nodiscard
+    fn next(self) -> Int { return self.n + 1 }
+}
+
+trait Source {
+    @nodiscard
+    fn take(self) -> Int
+}
+
+impl Source for Counter {
+    fn take(self) -> Int { return self.n }
+}
+
+@allow(experimental)
+fn optedIn() -> Int { return shiny() }
+
+@experimental
+fn alsoShiny() -> Int { return shiny() }
+
+@deprecated
+fn old() -> Int { return 3 }
+
+@allow(deprecated, nodiscard)
+fn quiet() {
+    let kept = old()
+    important()
+}
+
+struct Quiet { n: Int }
+
+// A level on an `impl` covers its methods; the inner level wins.
+@allow(deprecated)
+impl Quiet {
+    fn one(self) -> Int { return old() }
+    @warn(deprecated)
+    fn two(self) -> Int { return old() } // warn: P4117
+}
+
+hot fn spelledOld(x: Int) -> Int { return x } // warn: P4122
+
+@allow(modifier)
+noinline fn spelledOldQuietly(x: Int) -> Int { return x }
+
+fn countDown(n: Int) {
+    for i in 5..n - 1 { println(i) } // warn: P4003
+}
+
+@allow(P4003)
+fn countDownQuietly(n: Int) {
+    for i in 5..n - 1 { println(i) }
+}
+
+fn main() -> Int {
+    let c = Counter { n: 1 }
+    let a = shiny() // warn: P4118
+    important() // warn: P4119
+    let kept = important()
+    c.next() // warn: P4119
+    c.take() // warn: P4119
+    if (kept != 2) { return 1 }
+    return 0
+}
