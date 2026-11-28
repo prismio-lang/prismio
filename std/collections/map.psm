@@ -419,9 +419,10 @@ private fn mapHashOf<K: Key + Copy, V: Copy>(m: HashMap<K, V>, key: K) -> Int {
     return h
 }
 
-// `inline(always)`: every lookup and update is this loop, and its callers' loops want it in
+// `@inline(always)`: every lookup and update is this loop, and its callers' loops want it in
 // their own bodies (the comment on HashMap says why it needs telling).
-private inline(always) fn mapProbe<K: Key + Copy, V: Copy>(m: HashMap<K, V>, key: K, findSlot: Bool) -> Int {
+@inline(always)
+private fn mapProbe<K: Key + Copy, V: Copy>(m: HashMap<K, V>, key: K, findSlot: Bool) -> Int {
     let mut at = mapHashOf(m, key) & m.mask
     let mut step = 1
     let mut reusable = -1
@@ -571,11 +572,12 @@ private fn mapPlaceAll<K: Key + Copy, V: Copy>(m: HashMap<K, V>) -> Int {
 // see that they were the same key. Split, the hot half inlines and both probes
 // land in the caller where the optimiser can look at them together.
 //
-// **`cold`, because the split is not enough on its own.** An executable
+// **`@cold`, because the split is not enough on its own.** An executable
 // internalises its functions, and LLVM inlines an internal function's only call
 // however large it is: `mapInsert` went straight back into `set`, which then
 // inlined nowhere, and key_value_update measured 1.28x until this was marked.
-private cold fn mapInsert<K: Key + Copy, V: Copy>(m: HashMap<K, V>, key: K, value: V, at: Int) {
+@cold
+private fn mapInsert<K: Key + Copy, V: Copy>(m: HashMap<K, V>, key: K, value: V, at: Int) {
     // The key is **copied in**, not moved: a parameter is a borrow, so
     // `list_push(m.entryKeys, key)` is "cannot move out of borrowed value", which is
     // exactly why an owned key needs the separate `Copy` bound. A
@@ -688,7 +690,8 @@ impl < K: Key + Copy, V: Copy > HashMap<K, V> {
     // Stores `value` under `key`, replacing what was there, and answers the value
     // it replaced -- `none` when the key is new. `m[key] = value` is this with the
     // answer dropped.
-    public inline(always) fn set(self, key: K, value: V) -> V? {
+    @inline(always)
+    public fn set(self, key: K, value: V) -> V? {
         let found = mapProbe(self, key, true)
         if (found >= 0) {
             __builtin_assume((found as U32) < (list_len(self.entryValues) as U32))
@@ -930,7 +933,8 @@ private fn hashSetHashOf<K: Key + Copy>(set: HashSet<K>, key: K) -> Int {
 // mapProbe, for a set: the dense index of `key`, or -1 when `findSlot` is false and
 // the key is absent; with `findSlot` an absent key answers `-bucket - 2`, the bucket it
 // belongs in. See mapProbe for why the answer is encoded.
-private inline(always) fn hashSetProbe<K: Key + Copy>(set: HashSet<K>, key: K, findSlot: Bool) -> Int {
+@inline(always)
+private fn hashSetProbe<K: Key + Copy>(set: HashSet<K>, key: K, findSlot: Bool) -> Int {
     let mut at = hashSetHashOf(set, key) & set.mask
     let mut step = 1
     let mut reusable = -1
@@ -1029,8 +1033,9 @@ private fn hashSetPlaceAll<K: Key + Copy>(set: HashSet<K>) -> Int {
     return displacement
 }
 
-// The half of `insert` that runs when the key is new; `cold` for mapInsert's reason.
-private cold fn hashSetInsert<K: Key + Copy>(set: HashSet<K>, key: K, at: Int) {
+// The half of `insert` that runs when the key is new; `@cold` for mapInsert's reason.
+@cold
+private fn hashSetInsert<K: Key + Copy>(set: HashSet<K>, key: K, at: Int) {
     let index = list_len(set.entryKeys)
     list_push(set.entryKeys, copyOf(key))
     if (list_get(set.slots, at) == mapTombstone()) { set.tombstones = set.tombstones - 1 }

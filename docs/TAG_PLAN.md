@@ -14,11 +14,12 @@ What is still open for tags. What landed is described in the docs (`apps/docs` `
 
 ## Open now
 
-- [ ] **Seed:** the maintainer commits the seed that reads tags (`bootstrap/seed.ll`, cut and
-      checked to bootstrap). Nothing in `src/` or `std/` may use a tag until it lands.
-- [ ] **Migrate `std/`** to `@inline`, `@hot`, `@cold`, `@noreturn` once the seed is in (`src/`
-      uses none of the old words), then remove the old `inline`/`noinline`/`hot`/`cold`/`noreturn`
-      modifiers from `src/parse/modifiers.psm`. Their use warns today (`P4122`).
+- [x] **Seed** that reads tags: `d6fe183`. It bootstraps the tagged `std/`, but it still has
+      the attribute-table bug fixed after it (`P4121` when one compile emits a tagged `.plib`).
+      The next seed cut carries the fix; until then, never ask a seed-built gen0 to emit a `.plib`.
+- [x] **Migrate `std/`** to `@inline(always)` and `@cold` (`src/` used none of the old words).
+- [ ] **Next release:** remove the old `inline`/`noinline`/`hot`/`cold`/`noreturn` modifiers from
+      `src/parse/modifiers.psm`. Their use warns today (`P4122`).
 - [ ] **`std` uses `@deprecated`** in place of its "delete after a new seed lands" notes.
 - [ ] **`@likely` / `@unlikely`:** the `llvm.expect` call is emitted, but no kernel in
       `benchmarks/tags/hints.psm` moved on Apple M-series. Show a case (x86-64 is untried) or

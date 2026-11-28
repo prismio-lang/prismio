@@ -23,6 +23,12 @@ import std.core.option
 //                               const (may also run at compile time)
 let mut fnAttrTable = ""
 
+// A new compilation. `--emit plib` compiles one module twice in a process, and a bit a
+// tag merged into the first parse would read as a modifier already written to the second.
+public fn fnAttrsReset() {
+    fnAttrTable = ""
+}
+
 private fn fnAttrKey(fnNode: ASTNode) -> String {
     let position = fnNode.file.toString().concat(":", fnNode.line.toString(), ":")
     return "\n".concat(position, fnNode.col.toString(), "|")

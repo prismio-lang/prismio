@@ -137,10 +137,11 @@ private fn bufferCheckLength(length: Int, what: String) {
     if (length < 0) { bufferNegative(length, what) }
 }
 
-// The failure halves are `cold` so that what calls them stays small enough to
+// The failure halves are `@cold` so that what calls them stays small enough to
 // inline: built in place, the message's concatenations made Arena.alloc a call
 // with a 240-byte frame, and arena_bump ran 1.61x C++.
-private cold fn bufferNegative(length: Int, what: String) {
+@cold
+private fn bufferNegative(length: Int, what: String) {
     panic(what.concat(" must not be negative, found ", length.toString()))
 }
 
@@ -308,11 +309,13 @@ public struct Arena {
     top: Int
 }
 
-private cold fn arenaBadAlign(align: Int) {
+@cold
+private fn arenaBadAlign(align: Int) {
     panic("Arena.alloc: align must be a power of two, found ".concat(align.toString()))
 }
 
-private cold fn arenaFull(size: Int, remaining: Int, capacity: Int) {
+@cold
+private fn arenaFull(size: Int, remaining: Int, capacity: Int) {
     let room = remaining.toString().concat(" of ", capacity.toString(), " remain")
     panic("Arena.alloc: ".concat(size.toString(), " bytes do not fit; ", room))
 }

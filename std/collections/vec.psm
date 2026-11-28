@@ -222,10 +222,11 @@ private fn listSiftDown<T, F>(inout items: Vec<T>, base: Int, start: Int, count:
 // The fallback that bounds the worst case at O(n log n): taken once a range has
 // produced more badly unbalanced partitions than its size's log2 allows.
 //
-// `cold`, because it runs only on adversarial input and every sort carried it:
+// `@cold`, because it runs only on adversarial input and every sort carried it:
 // with one call site it was inlined into listSortRange, which is what made each
 // instantiation the slowest function in a program to optimise.
-private cold fn listHeapSort<T, F>(inout items: Vec<T>, begin: Int, end: Int, order: F) {
+@cold
+private fn listHeapSort<T, F>(inout items: Vec<T>, begin: Int, end: Int, order: F) {
     let count = end - begin
     let mut start = count / 2 - 1
     while (start >= 0) {

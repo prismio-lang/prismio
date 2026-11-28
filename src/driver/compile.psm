@@ -9,6 +9,7 @@ import std.collections.vec
 import common.text
 import ast.nodes
 import aif.noalloc
+import ast.fn_attrs
 import ast.tags
 import parse.*
 import ir.*
@@ -169,6 +170,7 @@ private fn analyzedModule(path: String, prune: Bool) -> ASTNode {
     langMarksReset()
     preludeReset()
     tagsReset()
+    fnAttrsReset()
     let rootFile = diag_add_file(path, content)
     if (entryModule().equals("") == false) { markEntryModule(rootFile, entryModule()) }
     diag_progress("parsing")
@@ -394,6 +396,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     langMarksReset()
     preludeReset()
     tagsReset()
+    fnAttrsReset()
     let rootFile = diag_add_file(path, content)
     if (libraryEmissionModule().equals("") == false) { markEntryModule(rootFile, libraryEmissionModule()) }
     diag_progress("parsing")

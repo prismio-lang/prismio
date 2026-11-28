@@ -26,7 +26,7 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 ### Changed
 
 - The modifiers `inline`, `noinline`, `hot`, `cold` and `noreturn` still work and now warn (`P4122`) with the tag to
-  write. Files of the toolchain's own library are not warned about; `std` keeps the old words until a seed reads tags.
+  write. Files of the toolchain's own library are not warned about. `std` and the compiler now write only the tags.
 
 ## [0.3.0] - Unreleased
 
