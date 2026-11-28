@@ -1,8 +1,8 @@
 // The tables the semantic index is built in: declarations as parallel columns, and the lookups
 // that turn a name, a symbol or a source position back into a declaration.
 //
-// `prismio check <entry> --emit-index <file>` writes one JSON object per line (docs/LSP_PLAN.md,
-// "The semantic index"); this is what it is built from. The index is internal to the toolchain,
+// `prismio check <entry> --emit-index <file>` writes one JSON object per line (IDE_PROTOCOL.md);
+// this is what it is built from. The index is internal to the toolchain,
 // the language server and the compiler ship together, so nothing here is a stable interface.
 
 import std.collections.vec

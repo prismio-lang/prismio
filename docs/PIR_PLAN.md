@@ -1136,7 +1136,7 @@ From memory, not re-checked this session:
 
 ## 24 · Relation to the other plans
 
-- `docs/MEMORY_PLAN.md` §2.3: PIR is MEM-004; signatures are MEM-005; stage B carries MEM-007,
+- `docs/MEMORY_SAFETY_PLAN.md` §6.3: PIR is MEM-004; signatures are MEM-005; stage B carries MEM-007,
   MEM-008, MEM-009 and MEM-027; the explicit allocation context is MEM-012; capacity facts are
   MEM-013; the interpreter's ledger is part of MEM-001.
 - `docs/aif/RESEARCH_BUILD_LIST.md`: its items land first, on the AST; §19 says what each becomes.

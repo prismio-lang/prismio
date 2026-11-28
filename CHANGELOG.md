@@ -30,6 +30,12 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ## [0.3.0] - Unreleased
 
+### Removed
+
+- **`std.errno`** (`std/sys/errno.psm`, its `test_372_errno` and its old-path alias). It held the Linux kernel's
+  error-pointer convention in the standard library; a program binding that kernel writes the five functions itself.
+  `std.sys`'s syscall results are unchanged.
+
 ### Changed
 
 - **PIR's plan runs on every build** (of a file or a project, `aif`, `dump-ast`, `--emit plib`). PIR is a stage of the compiler

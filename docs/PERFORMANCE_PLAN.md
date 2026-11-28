@@ -6,7 +6,7 @@ structural gaps, 2026-08-30), `G5_TUNED_VS_RUST_HANDOFF.md` (2026-08-30),
 `MEMORY_OPTIMIZATION_AGENT_SPEC.md` (the MEM-023..040 task board, 2026-09-05) and
 the performance half of `MEMORY_ALLOCATION_DEEP_DIVE.md`. They are in `git log`,
 and `git show 1e338c0:PERFORMANCE_HANDOFF.md` recovers any of them. The
-allocation architecture half is [MEMORY_PLAN.md](MEMORY_PLAN.md).
+allocation architecture half is [MEMORY_SAFETY_PLAN.md](MEMORY_SAFETY_PLAN.md) §6.
 
 Every status below was checked against the tree on 2026-09-25, not copied from
 the documents it replaces. The benchmarks those documents were written around

@@ -328,6 +328,25 @@ with the boot code, serial output and panic path in Prismio. A 64-bit x86 kernel
   `--target` build runs `clang` as its link driver, which has to be on `PATH`.
 - Not run: `prismio gate` and the two-generation fixpoint through `tools/bootstrap`.
 
+## 3c · Open for any systems project
+
+General compiler and driver features that a kernel or firmware written against an existing C code base needs.
+Nothing specific to one kernel belongs here; that lives with the project that needs it. RISC-V is under step 7.
+C bindings from headers and inlining across C and Prismio are [INTEROP_PLAN.md](INTEROP_PLAN.md).
+
+- [ ] Object-file output without clang.
+- [ ] An import search path, so several programs share one bindings module.
+- [ ] A dependency file an external build system can read. `--emit-deps=<file>` exists, in the test engine's own
+      line format.
+- [ ] A panic and overflow hook selectable per module. A program already supplies `prismio_panic_hook`.
+- [ ] Checked or unchecked arithmetic selectable per function.
+- [ ] Debug information for `--freestanding` builds, checked with a debugger and with tools that read DWARF.
+- [ ] x86_64 kernel-style builds, tested. `--target-features`, `--code-model` and `--no-red-zone` exist.
+- [ ] Control-flow integrity (type hashes on indirect calls) and shadow call stack or pointer authentication, as
+      compiler options.
+- [ ] A global struct that can be assigned whole, or that holds a `String`, a `Vec` or another owning field.
+      Nothing runs before `main` to build one.
+
 ## 4 · Risks
 
 - **Seed ordering.** Any new syntax in step 3 or 4 is unusable in `src/` until a

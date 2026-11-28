@@ -5,8 +5,7 @@
 //     typelist Named (id: Int, name: String)         // a sequence with named positions
 //
 // The delimiter is the choice of ordered or not, and is recorded, not interpreted: sema/typelists.psm
-// decides what an entry means (a type, a trait, or another list). Shape of the node
-// (docs/VARIADICS_PLAN.md):
+// decides what an entry means (a type, a trait, or another list). Shape of the node:
 //
 //     TYPELIST_DECL   s1 name, i1 = 1 for a sequence, i2 visibility,
 //                     child1 entries -- STRUCT_FIELD, s1 the entry's name if written, child1 its type

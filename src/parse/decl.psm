@@ -1409,7 +1409,7 @@ impl Parser {
             }
         }
 
-        // `...args: Ts` -- a pack, any number of arguments (docs/VARIADICS_PLAN.md). Rejected
+        // `...args: Ts` -- a pack, any number of arguments. Rejected
         // on an `extern fn` in sema, which knows where the parameter ended up.
         if (self.check(TokenType.ELLIPSIS)) {
             if (isExtern) {

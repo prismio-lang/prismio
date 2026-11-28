@@ -1,8 +1,8 @@
 # Interop with C, C++ and Rust, in both directions
 
 The plan for making Prismio call, and be called by, C, C++ and Rust with no glue code written
-by hand. Written 2026-10-10. Nothing in it is built yet. Section 1 is the measured starting
-point, section 2 the prior art it draws on, section 3 the design, section 4 the steps in order,
+by hand. Written 2026-10-10. The design is not built; of the steps, parts of 0 and 1 are (section 4).
+Section 1 is where the boundary stands, section 2 the prior art it draws on, section 3 the design, section 4 the steps in order,
 and section 5 what "done" means in numbers.
 
 **The goal, in one line:** a Prismio program uses a C header, a C++ header or a Rust crate the
@@ -71,55 +71,41 @@ pmath = { path = "bindings/pmath" }   # generated crate: Drop, lifetimes, &str, 
 
 ---
 
-## 1 · Where it stands (2026-10-10)
+## 1 · Where it stands
 
-Read from the tree and the docs, and one probe run (1.2).
+Read from the tree and the docs on 2026-10-10; the rows on exports, callbacks, variadics, C++ sources and small
+integers were updated on 2026-11-29. The other rows were not re-checked.
 
 ### 1.1 What crosses the boundary today
 
 | Area | State | Where |
 |---|---|---|
-| Calling C, `extern fn` | Works for integers, `Float`, `Bool`, `Char`, `Ptr`, `String` and structs. Contracts: `borrow`, `bytes`, `retain`, `retain_in(k)`, `consume`, `out`, `alias`, `produce(f)` | `src/parse/decl.psm:995`, `src/sema/ownership.psm:415` |
+| Calling C, `extern fn` | Works for integers, `Float`, `Bool`, `Char`, `Ptr`, `String` and structs. Contracts: `borrow`, `bytes`, `retain`, `retain_in(k)`, `consume`, `out`, `alias`, `produce(f)` | `src/parse/decl.psm`, `src/sema/ownership.psm` |
 | `produce(f)`, the deallocator | **Read since the allocator's stage 1** (`docs/ALLOCATOR_PLAN.md`). `produce(rt_free)` is a block from `rt_base_alloc`, released by Prismio like its own. Any other `f` on a `String` result: the bytes are copied into a seam block at the call and `f` releases the original there and then, so the foreign block never enters Prismio's ownership (`fatAdopted`, `src/ir/expr.psm`). On a `Ptr` or a scalar, `f` is documentation: Prismio releases neither. On anything Prismio releases itself (a struct, a `Vec`), a foreign `f` is refused, P4112 | `src/ir/expr.psm`, `src/sema/ownership.psm` (`semaCheckForeignProduce`), `tests/produce_deallocators/` |
-| `String` to C | The pointer half only (`ffiType`); the buffer is NUL-terminated. A view gets a NUL-terminated copy unless the parameter is `bytes` | `src/ir/types.psm:149` |
-| Structs to C | **Always by pointer.** `storageType` collapses `struct:T` to `ptr`; nothing passes or returns a struct by value | `src/ir/types.psm:137`, comment at `:162` |
+| `String` to C | The pointer half only (`ffiType`); the buffer is NUL-terminated. A view gets a NUL-terminated copy unless the parameter is `bytes` | `src/ir/types.psm` |
+| Structs to C | **Always by pointer.** `storageType` collapses `struct:T` to `ptr`; nothing passes or returns a struct by value | `src/ir/types.psm` |
 | Struct layout | `repr(C)` and `packed` keep declaration order. An **unmarked struct's fields may be permuted** even when handed to C | `docs/KNOWN_ISSUES.md` (Language surface) |
-| Foreign globals, `extern let` | Integers, `Float`, `Char`, `Ptr` only | `src/sema/ownership.psm:400` |
-| Exporting, `export fn` | Exists; gives the symbol its source name. Only the freestanding kernels exercise it | `src/ast/fn_attrs.psm`, `src/ir/module.psm:290` |
-| Callbacks | None. A closure is a struct plus a monomorphised `call`: no function pointer, no function types | `language/closures.md`, `language/types.md:188` |
-| C variadics | Not supported | `guides/calling-c.md` |
+| Foreign globals, `extern let` | Integers, `Float`, `Char`, `Ptr` only | `src/sema/ownership.psm` |
+| Exporting, `export fn` | Exists; gives the symbol its source name. Exercised by the freestanding kernels and `run_c_abi_extension_test` | `src/ast/fn_attrs.psm`, `src/ir/module.psm` |
+| Callbacks | `functionAddress("name")` in `std.sys` gives a top-level function's address (`tests/test_374_function_address.psm`). A closure cannot be passed: it is a struct plus a monomorphised `call`, and there are no function types | `std/sys/raw.psm`, `language/closures.md` |
+| C variadics | Calls work: an `extern fn` ends in `...`, with C's default promotions (`tests/test_376_variadic_externs.psm`) | `language/ffi.md` |
 | Library output | A `library(...)` target is validated but not emitted | `guides/calling-c.md` |
-| Headers for exports | Not generated (FFI.md §9 specifies them) | `docs/aif/spec/FFI.md:300` |
+| Headers for exports | Not generated (FFI.md §9 specifies them) | `docs/aif/spec/FFI.md` |
 | Header import | None; every `extern fn` is written by hand | `guides/calling-c.md` |
-| C++ in `native{}` | User docs say `.cpp` is rejected (`UMS2324`). This tree's own `build.ums` lists `runtime/llvm_bridge.cpp` (uncommitted bridge work), so check the current state before step 7 compiles thunks | `build.ums`, `docs/LLVM_BRIDGE_PLAN.md` |
-| Unwinding | None. `panic` ends the process (`prismio_panic`); functions are `nounwind` | `runtime/lang_runtime.c:3194` |
+| C++ in `native{}` | `.cpp`, `.cc` and `.cxx` are accepted, and this tree's `build.ums` compiles one. `guides/calling-c.md` still says they are rejected and that variadics are unsupported: both are stale | `ums/model/validation.psm` |
+| Unwinding | None. `panic` ends the process (`prismio_panic`); functions are `nounwind` | `runtime/lang_runtime.c` |
 | Width | `Int` is i32. C's `size_t` is `Usize`, never `Int` | memory note; `language/types.md` |
 
-### 1.2 A defect the probe found: small integers reach C unextended
+### 1.2 Small integers are extended as C expects
 
-Clang trusts the **caller** to extend `bool`, `char` and `short` arguments to 32 bits. In LLVM
-this is `zeroext`/`signext` on the declaration. Prismio declares externs without either. Probe
-on macOS arm64 with the 2026-10-08 project host (the source is in the appendix):
-
-```c
-int widen(uint8_t x) { return x; }      // clang -O2: `mov w0, w0` -- it never masks
-```
-```prismio
-extern fn widen(x: U8) -> Int
-...
-let wide = bump(100 + i)                // 301, 304, 307
-println(widen(wide as U8) as String)    // printed 301, 304, 307; correct is 45, 48, 51
-```
-
-The truncation `as U8` never reaches the register: LLVM passes the whole `w0`. Apple's arm64
-ABI requires the caller to extend, and so does x86-64 SysV in practice. That platform is not
-measured, but clang marks the same `zeroext`. Standard AAPCS64 (Linux arm64) has the callee
-extend, so it is likely safe there. The same rule applies to the **return** of an `export fn`
-typed `U8`, `I8`, `U16`, `I16` or `Bool`; that direction is not measured. This is step 0.
+A `Bool`, `Char` or 8- or 16-bit integer crossing a call carries `zeroext` or `signext` where the target's C ABI
+has the caller widen it, on `extern fn` and `export fn` alike (`abi_target_extends`,
+`runtime/llvm-api-backend.c`). `run_c_abi_extension_test` runs the case on the host and checks the declarations
+for six target triples against clang's table.
 
 ### 1.3 The toolchain already has most of the parts
 
-- **LLVM 23.1.1 is vendored**, and the official archive carries Clang's static libraries.
+- **LLVM 23.1.5 is vendored**, and the official archive carries Clang's static libraries.
   `tools/setup_llvm.py` currently prunes them.
 - **The pinned `clang` is in `third_party/llvm/bin`.** The `native{}` C sources are already
   compiled with it, so C compiled for a Prismio program matches the compiler's LLVM version
@@ -437,15 +423,14 @@ as they do.
 
 ### Step 0: make what exists correct
 
-- [ ] `zeroext`/`signext` on `extern fn` parameters and returns, and on `export fn` parameters
-      and returns, for `Bool`, `I8`, `U8`, `I16`, `U16` and `Char` (1.2). Probe both directions
-      on macOS arm64, Linux x86-64 and Linux arm64.
+- [x] `zeroext`/`signext` on `extern fn` and `export fn` parameters and returns (1.2).
 - [ ] A struct reaching an `extern fn` whose layout is not C-compatible: force C layout, or
       refuse with a diagnostic that says to write `repr(C)`. Resolves the Language-surface
       entry in `KNOWN_ISSUES.md`.
-- [ ] The 1.2 probe and its export twin become suite fixtures through `native{}`.
+- [x] The probe and its export twin are a suite test (`run_c_abi_extension_test`).
 
-**Accepted when** the probe prints 45, 48, 51 and the fixtures fail on today's compiler.
+**Left:** the struct item. The extension test has only been run where its author ran the suite; a run on Linux
+x86-64 is not recorded here.
 
 ### Step 1: the ABI oracle and the full C ABI
 
@@ -454,8 +439,8 @@ as they do.
 - [ ] Sidecar classification format (D0); codegen reads it for externs and exports.
 - [ ] Structs by value both ways, unions, fixed arrays in structs, explicit-width enums,
       `long`/`size_t` by target, bitfields (read and write through generated accessors).
-- [ ] Calls to variadic functions (`printf`): default argument promotions, plus Apple arm64's
-      all-variadics-on-the-stack rule, both from the oracle.
+- [x] Calls to variadic functions (`printf`): default argument promotions, and Apple arm64's
+      variadics-on-the-stack rule through LLVM's variadic declaration. Not yet driven by the oracle.
 - [ ] An **ABI differential harness**: generate signatures, build caller and callee across
       {Prismio, clang} × {caller, callee}, compare. This is abi-cafe's method, and abi-cafe
       itself if a Prismio backend for it is practical.
@@ -617,46 +602,6 @@ Underneath every row:
    engines.
 
 ---
-
-## Appendix: the 1.2 probe
-
-Built out of tree with `.prismio/build/debug/prismio build` on macOS arm64, 2026-10-10.
-
-`c/a.c`:
-
-```c
-#include <stdint.h>
-#include <stdbool.h>
-int widen(uint8_t x){ return x; }
-int pick(bool b){ return b ? 7 : 3; }
-```
-
-`src/main.psm`:
-
-```prismio
-import std.io
-import std.string
-
-extern fn widen(x: U8) -> Int
-extern fn pick(b: Bool) -> Int
-
-fn bump(n: Int) -> Int { return n * 3 + 1 }
-
-fn main() {
-    let mut i = 0
-    while (i < 3) {
-        let wide = bump(100 + i)
-        println(widen(wide as U8) as String)
-        println(pick((wide & 256) != 0) as String)
-        i = i + 1
-    }
-}
-```
-
-`build.ums` declares one `executable("abi")` with `native { source("c/a.c") }`. Output:
-`301 7 304 7 307 7`. `widen` should print 45, 48, 51. `pick` is right here: an `icmp` result is
-materialised as 0 or 1 and so happens to be extended. A `Bool` loaded from memory is the
-untested case.
 
 ## References
 

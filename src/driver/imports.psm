@@ -871,7 +871,7 @@ private fn renamedModules() -> String {
         "std.tuple std.core.tuple|std.eq std.core.eq|std.ord std.core.ord|std.iter std.core.iter|",
         "std.copy std.core.copy|std.default std.core.default|std.key std.core.key|std.vec std.collections.vec|",
         "std.map std.collections.map|std.raw std.sys|std.asm std.sys|std.port std.sys|",
-        "std.syscall std.sys|std.errno std.sys|")
+        "std.syscall std.sys|")
 }
 
 // Where `moduleName`, or the module a selective import names a declaration of, is now; "" when it

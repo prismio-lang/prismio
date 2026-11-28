@@ -1,10 +1,10 @@
-# Memory safety: writes, bounds, lifetimes and aliasing
+# Memory: safety, and what comes after
 
-Started 2026-10-16. Decisions are the user's, made after measuring what the compiler did; each
-section says what was measured, what was decided and where it lands. The `Ptr<T>` design is
-PTR_PLAN (removed; in git history); this file is what a program may *do* with pointers, arrays and
-slices without corrupting memory. It is the work behind [MEMORY_PLAN.md](MEMORY_PLAN.md) §1's
-rule: no known way to corrupt memory in a program that compiles.
+Safety (§1-§5): started 2026-10-16. Decisions are the user's, made after measuring what the compiler did; each
+section says what was measured, what was decided and where it lands. The `Ptr<T>` design is PTR_PLAN (removed;
+in git history). The rule is **no known way to corrupt memory in a program that compiles**: a documented leak is
+acceptable, a violation is not. It is not met today; the open cases are in
+[KNOWN_ISSUES.md](KNOWN_ISSUES.md#memory-safety). §6 is the memory work beyond safety.
 
 **Scope of "safe".** Code that has not written `import std.raw` cannot corrupt memory: what it
 does is accepted and correct, refused at compile time, or stopped at run time with a message.
@@ -27,18 +27,10 @@ Decided: **a constant index out of range is a compile error; any other index is 
 time and stops the program with a bounds error, except where the range prover already proves it
 in range.**
 
-Built 2026-10-16 for `Vec` and `Array<T, N>`. A `Vec` index fails in the runtime
-(`list_index_fail`, curated accessors call it out of line) and in codegen's inline flat-list
-paths (`list_bounds_or_fail`), which had implemented the old zero a second time; an array index
-fails through `ir_array_index_check` / `array_index_fail`, skipped where `irAccessProved`. A
-freestanding program reaches `prismio_panic_hook` (weak defaults in `runtime/freestanding/panic.c`),
-which reverses FREESTANDING_PLAN 1.3's "unchecked by default" -- confirm with the user. The
-fixtures that asserted the old zero were converted to `// expect-trap:` cases (one run per case).
-Two findings on the way: a `Vec` loop whose wrapped index the old rule summed to the right answer
-(test_123's `wrapUp`) now stops, as it should; and `for i in 0..<n { a[i] }` is not versioned for
-its checks, because LLVM hoists them as one compare of `n` and still vectorises. `Array<T, N>`, `[T]` and `Vec<T>` all trap; a `Vec` no longer answers `0`. The check
-is a compare and a cold branch; the benchmark matrix is run before and after, and an unproven
-index in a hot loop is a range-prover gap to close, not a reason to drop the check.
+**Built** for `Vec` and `Array<T, N>` (runtime `list_index_fail` and `array_index_fail`, codegen's inline paths
+`list_bounds_or_fail` and `bounds_or_fail`; a freestanding program reaches `prismio_panic_hook`). The check is a
+compare and a cold branch; an unproven index in a hot loop is a range-prover gap to close, not a reason to drop
+the check. **Not built:** the `[T]` view below, so a `[T]` index is unchecked.
 
 **A `[T]` parameter becomes a fat view, `{ pointer, length }`** (decided 2026-10-16). It had no
 length at all, so nothing could check it, and `xs.length`, `for x in xs` and the searches were
@@ -96,212 +88,65 @@ not overlap another pointer argument's.
 
 ## 5 · Order
 
-Status 2026-10-16: **steps 1 and 2 built** except the fat `[T]` view; the rest not started.
+| Step | State (2026-11-29) |
+|---|---|
+| §1's `std.raw` gate and `cast` rule | built |
+| §2 bounds for `Vec` and `Array<T, N>` | built |
+| §2 the `[T]` view `{ pointer, length }`, then `[T]` indexing checks, `xs.length`, `for x in xs` | open |
+| §3.3 slice invalidation, the returned slice included | open |
+| §4 `unique` on pointer parameters | partly: one name passed to two `unique` parameters is refused; the debug-build overlap check was not found |
+| §3.1 `Block<T>` | open |
+| §3.2 the debug-build trap | open |
 
-1. §1's `std.raw` gate and `cast` rule, and two bugs found on the way: a struct with an inline
-   `Array<U8, N>` field was refused as a pointee, and `??` in a file that had not imported
-   `std.option` but reached it through another import failed as "declares no
-   `optionCoalesce$Int`" instead of "needs `import std.option`".
-2. §2 bounds.
-3. §3.3 slice invalidation, including the returned frame slice.
-4. §4 `unique` on pointer parameters.
-5. §3.1 `Block<T>`.
-6. §3.2 the debug-build trap.
+Suggested next: the `[T]` view and §3.3, which close the cases a program hits without naming a pointer.
 
-**After step 2's fat view, not part of memory safety but waiting on it:** rest parameters,
-`fn concat(self, ...parts: String)`, lowered at the call to a frame array and a `[String]` view.
-`impl String` carries five hand-unrolled `concat` overloads (2-6 parts, each with its own
-`__builtin_string_concat_inlineN`) and the parser groups an interpolation into sixes, because
-there was no way to pass N parts to one body without a heap list. One body replaces all five;
-measure the string benchmarks and a self-compile first, since 53% of the compiler's strings are
-4 bytes or fewer and the inline path is the cost.
+Each step: the suite, `--verify` on the new fixtures, a two-generation IR fixpoint, the AIF differential, both
+docs apps' example gates, and for §2 the benchmark matrix before and after.
 
-Each step: the suite, `--verify` on the new fixtures, a two-generation IR fixpoint, the AIF
-differential, both docs apps' example gates, and (for §2) the benchmark matrix before and after.
+## 6 · Memory work beyond safety
 
-## 6 · State at the end of the 2026-10-16 session (read this first)
+Carried from `MEMORY_PLAN.md` (in git history), whose statuses date from 2026-09-25. Only the rows marked
+*checked* were looked at again on 2026-11-29. The allocator is [ALLOCATOR_PLAN.md](ALLOCATOR_PLAN.md);
+performance levers are [PERFORMANCE_PLAN.md](PERFORMANCE_PLAN.md).
 
-**Nothing is committed.** Branch `ptr-slices` (stacked on `enum-visibility` on `ptr-typed-pointer`), last
-commit `7a3b341`. Two rounds of work sit uncommitted beside other people's edits; keep them apart when committing.
+### 6.1 · Observability first
 
-**Not this session's, leave alone or ask:** `sandbox/src/main.psm` (the user's scratch, never commit);
-`benchmarks/**` (graph_churn work), `benchmarks/run.py`, `docs/GRAPH_CHURN_FINDINGS.md`,
-`tests/test_302_struct_in_two_vecs.psm`, the `test_302` entry in `tests/test_runner.py`'s aif_verify table,
-`runtime/aif_support.c` (an A-CONTAIN edit, see below), `std/map.psm` (a typo, `fprismioindSlot`, in a
-comment), `docs/FEATURE_BACKLOG.md`, and in `../website` the `.velite/*.json`, `globals.css`,
-`prismio.tmLanguage.json` and `packages/docs-core/src/velite/index.ts`. Those last two files and
-`FEATURE_BACKLOG.md` changed *during* the session: check `ps` / list_sessions for a concurrent session first.
-`CHANGELOG.md`, `docs/KNOWN_ISSUES.md` and `tests/test_runner.py` mix both.
+Every later item needs this to pick a target.
 
-### Round 1: the `Ptr<T>` soundness pass (PTR_PLAN "What the soundness pass settled")
+- **MEM-001, allocation telemetry: partial.** `--verify` prints a count ledger, peak live bytes, a size histogram
+  and arena objects. Not done: allocation-site identity, and a report `benchmarks/run.py` can collect.
+- **MEM-017, compiler phase time and memory: open.** Compile time is measured by timing a whole build.
 
-Pointer accesses carry no TBAA tag (`ir_ptr_load`/`ir_ptr_store`, replacing the `*_volatile` backend
-functions; a real -O3 miscompile through two cast pointers was reproduced and fixed); no `dereferenceable`
-on `Ptr<T>` params; `advance` is a plain GEP over a non-exact `sdiv`; `volatile` never converts to the
-opaque `Ptr` nor casts to non-volatile (test_291's `forget` removed); packed-struct fields are accessed at
-`align 1` (`access_align`, read off the GEP) and `semaCheckPackedStructs` refuses fields that would be read
-through at a larger alignment. Fixtures `test_303`, `neg_305`, `typed_pointer_ir` cases. Verified then:
-`prismio verify` suite 616/616, two-generation IR fixpoint, docs gates; the AIF differential failed on
-`src/main.psm` **only** because of the pre-existing `aif_support.c` edit (proved: HEAD + round 1 agrees on
-all 19 sources). That edit's oracle half (`tools/aif_oracle`) is unwritten.
+### 6.2 · The runtime
 
-### Round 2: this plan's steps 1 and 2
+- **MEM-015, cycle collector hardening: open** (*checked*). `cyc_mark_grey` and `cyc_collect_white` still recurse,
+  so a deep cyclic structure can overflow the C stack. First slice: explicit worklists, with the same policy.
 
-- §1 built: `offset`/`byteOffset`/`wrappingOffset` need `import std.raw` (`semaPtrStepIsRaw`); `cast` to a
-  stricter-aligned pointee is refused (`semaPointeeAlign`, from the type, not the backend's layout) and
-  `castUnchecked` added; an inline `Array<U8, N>` field is a valid pointee (`semaPtrFieldIsPlain`); `??`
-  requires the *file* to import `std.option`. Fixtures `neg_306`, `neg_307`, `neg_308`, test_291/298/neg_296
-  updated.
-- §2 built for `Vec` and `Array<T, N>`: runtime `list_index_fail` / `array_index_fail` (`PRISMIO_FAILS`,
-  weak freestanding defaults in `runtime/freestanding/panic.c`); codegen's inline flat-list paths trap via
-  `list_bounds_or_fail` / `bounds_or_fail`; arrays via `generateArrayIndexCheck` → `ir_array_index_check`,
-  skipped where `irAccessProved`; constant index → `semaCheckConstantIndex`. Harness form
-  `// expect-trap: <arg> => <message>` (`run_expected_traps`); 20 fixtures converted from the old "reads 0"
-  to trap cases, gated in place with `trapCase("…")`. New `test_309_array_bounds`, `test_310_vec_bounds`,
-  `neg_309_constant_index`.
-- Verified: suite 619/619 (before the three new fixtures; those pass on their own, 54/54 with the pointer
-  and loop fixtures); bootstrap gb1→gb4 fixpoint identical (after the Vec trap, *before* the array checks —
-  **re-run the fixpoint**); docs gates 306 + 50 and the content audit. **Not run since the array checks:**
-  `prismio verify` (AIF differential), `prismio gate`.
+### 6.3 · Facts across calls
 
-### Open, in order
+[PIR_PLAN.md](PIR_PLAN.md) is the middle IR these were waiting for (MEM-004), and its §24 says where each item
+lands: effect signatures (MEM-005), destination passing and reuse (MEM-007), stack lifetime markers (MEM-008;
+the backend emits none, *checked*), result slots for fresh struct returns (MEM-009), an explicit allocation
+context (MEM-012), and arena capacity (MEM-013). Context-sensitive sites for library producers belong here too
+(KNOWN_ISSUES, the entry on `concat`).
 
-1. **DONE in round 5 (below).** Two Map benchmarks regressed; cause found 2026-10-16 (evening). The user
-   chose std-only unchecked Vec builtins plus an `inline fn` modifier (KNOWN_ISSUES has the entry). Interleaved A/B
-   (HEAD vs now, in-process `elapsed_ns`, checksums identical): `key_value_update` **1.13x**,
-   `mixed_map_removal` **1.10x**. The cause is the runtime-side checks in the curated scalar accessors
-   (`list_get_inline_scalar`, `list_set_inline_scalar`) inside the Map's own functions: `mapProbe` grew
-   from 143 to 194 instructions (two checks per probe step: `slots[at]` and `entryKeys[entry]`) and LLVM
-   stopped inlining it into the benchmark loops (4 -> 8 out-of-line call sites), and `mapRemove` lost its
-   inlined `mapBucketOfEntry`/`list_swap`. The pre-optimisation IR of `mapProbe`, `mapSet`, `mapGetOr` and
-   both benchmarks is identical to HEAD's apart from labels. Measured on the saved whole-program IR
-   (`PRISMIO_SAVE_IR`, relinked with `clang -O3`, which reproduces 1.11x / 1.04x):
-   - Refuted: the checks in codegen's inline paths (removed them all: still 1.11x); the accessors losing
-     `memory(read) willreturn nosync` (clang infers less once they can call `exit`; restored them: still
-     1.11x); and, from the earlier session, LICM blocked by the failure call.
-   - Every Vec check removed: 0.96x. Checks removed only inside `map*` functions: `key_value_update`
-     0.96x min, `mixed_map_removal` unchanged. `mapProbe` force-inlined alone: `mixed_map_removal` 0.96x.
-   - **Both together: `key_value_update` 0.786x, `mixed_map_removal` 0.95x of HEAD** -- faster than before
-     the checks existed.
-   Those indices are proved by the table's invariants, not by anything LLVM can see (`at & mask` with
-   `slots.length == mask + 1`; an `entry` read out of `slots` is below `entryKeys.length`). The fix is a
-   std-only unchecked Vec read/write used where the invariant holds (as `strMatchesAtIn` already uses
-   `__builtin_string_byte_at`), plus inlining `mapProbe`; both need a seed refresh if `src/` reaches
-   `std.map`. **Method:** build both suites with `prismio build benchmarks/hosted/prismio/suite.psm` from a
-   copy of HEAD's `benchmarks/` outside any source tree (each compiler then uses its own installed runtime),
-   run `suite <name> input.txt out.txt` alternately and compare `elapsed_ns`. Sequential `run.py` runs
-   drifted by 20% between runs and are not usable for this. A HEAD compiler must be bootstrapped by a
-   HEAD-era generation (`build/gslice3`): the current one emits `array_index_fail`, which HEAD's runtime
-   lacks.
-2. **Freestanding default: confirmed checked** by the user (2026-10-16); FREESTANDING_PLAN 1.3 updated. The
-   three freestanding rows the checks had cost are back (round 3).
-3. §2's **fat `[T]` view** `{ptr, len}` (decided), then `[T]` indexing checks, `xs.length`, `for x in xs`.
-4. Rest parameters `...parts: String` and collapsing `impl String`'s five `concat` overloads (§5 note).
-5. §3.3 slice invalidation (a slice of a dropped/reassigned/moved Array or Vec is a compile error; the
-   returned frame slice is a live memory-safety bug today), §4 `unique` on `Ptr` params, §3.1 `Block<T>`,
-   §3.2 the debug-build trap.
-6. KNOWN_ISSUES: the module has no data layout while IR is built (`i64` align 4, U64 atomics become
-   `___atomic_compare_exchange`).
-7. The original brief's items, untouched: commit the IntelliJ plugin follow-up (`../jetbrains-plugin`, branch
-   `ptr-typed-pointer`, review first), cut and pin a seed (`tools/refresh_seed.sh`; publishing is the user's
-   call), `prismio gate`, compound assignment on fields (P3302), named arguments for `advance`, `nonnull` on
-   `Ptr<T>` returns, the plugin's corpus test.
+### 6.4 · Representation
 
-### Round 3 (2026-10-16, evening): verification, proved indices, freestanding
+- **MEM-026**, a payload enum is a tagged product, not a union; overlapping variants needs the size of the widest
+  (`src/sema/enums.psm`'s header).
+- **MEM-027**, every struct is passed by pointer; small value structs could use a register ABI.
+- **MEM-018**, niches beyond the null-pointer one for boxed recursive binary enums.
+- **MEM-010**, a borrowed `{ptr, len}` string view at `extern` boundaries.
+- **MEM-016**, typed task frames: a task's arguments are limited ([CHANNELS_PLAN.md](CHANNELS_PLAN.md) §9).
 
-Verified first: the two-generation IR fixpoint with the array checks; `prismio verify` (suite 622/622; the
-AIF differential's two `src/main.psm` disagreements are the `aif_support.c` A-CONTAIN edit's alone: a
-compiler built from this tree minus that edit agrees on all 19 sources); both docs gates. Then, all
-UNCOMMITTED, suite 624/624, fixpoint identical, compile time unchanged:
+### 6.5 · Only if telemetry asks
 
-- `src/ir/nowrap.psm` proves array indices: facts over `U32`/`U16`/`U8`/`I16`/`I8` with each type's wrap
-  rule, comparison refinement on both branches, loop invariants by probing with widening
-  (`nowrapInvariants`), `for` range facts, in-range marks read by `generateArrayIndexCheck`, and the walk
-  runs for loop-free functions that subscript an array. `src/ir/contents.psm` takes narrow integer arrays
-  and `let` read aliases; a too-narrow member fails alone. A program's own `min`/`max` is judged by its
-  body. Fixtures `test_311_proved_indices` (12 adversarial trap cases) and harness `proved_indices`;
-  `array_contents` and `array_nowrap` expectations moved to pin the wrapping op, not a variable.
-- Freestanding partial unrolling (factor 4) in `ensure_codegen_initialized`; freestanding verdicts absolute
-  in `benchmarks/freestanding/suite.py` and `benchmarks/templates/report.html` (user-requested).
-- Developer docs page `compiler/async-and-scope` failed the content audit (a page from the async session):
-  given a compiler-checked example.
-- Freestanding vs C: 17 fewer, 3 level, 0 more (geomean 0.876); hosted 66-workload A/B: noise only.
-- Not done: the Map fix (above); array rotation for `edit_distance`'s row copy and a congruence fact for
-  `bytecode_interpreter`'s `reg[a]` (KNOWN_ISSUES); integer `min`/`max` for freestanding programs.
+A per-thread slab for a dominant size class beyond the one built, an immutable shared buffer, 32-bit
+arena-relative pointers and prefetching. Replacing the general allocator with mimalloc or rpmalloc was measured
+and rejected (1.02x and 1.00x time, 1.24x and 1.63x memory).
 
-### Round 4 (2026-10-16, night): the Map fix, built and measured, NOT verified
+### What still holds
 
-State to resume from (all UNCOMMITTED, on top of rounds 1-3):
-
-- **Step 1 (teach) is in the tree:** `__builtin_assume(cond)` (std-only; `ir_assume` in
-  `runtime/llvm-api-backend.c`, `src/ir/bridge.psm`, emission in `generateCall` beside `__builtin_assert`,
-  sema in `src/sema/builtins.psm`, AIF contract in `src/aif/contracts.psm` and `tools/aif_oracle/aif.py`,
-  guard-safe in `src/ir/module.psm` and `irFlatGuardCount`), and `inline fn` (flag 8 in the
-  `src/ast/fn_attrs.psm` table, `nodeIsInline`; top level via `isFnModifierWord`, methods via
-  `atInlineDecl` in the impl parser; `inline` with `cold` is an error; lowered to `alwaysinline` beside
-  the single-callsite rule). Deviation from the agreed design, to report to the user: one
-  `__builtin_assume` instead of `__builtin_list_get/set_unchecked`, because those would have had to be
-  recognised in every place that matches `list_get`/`list_set` by name and in every representation path
-  (scalar, string, boxed, struct, codegen's flat paths); the assume is placed before an ordinary
-  access and states the check's own unsigned compare, so LLVM folds the check, and an assume costs
-  nothing in the inliner's model.
-- **Seed:** cut locally from `build/gi2` (top-level `inline fn` and the builtin, before the impl-method
-  form was added), pinned in `bootstrap/seed.json` (sha 41abf4cd...), from-seed bootstrap verified
-  byte-identical to gi2. Old seed and pin backed up in the session scratchpad only. **Re-cut it from the
-  final compiler before committing** (the impl-method parse came after). Not uploaded: the user's call,
-  and the asset name `prismio-seed-0.1.0.ll` collides with the published v0.1.0 asset (see
-  docs/VISIBILITY_AND_FLUENCY_PLAN.md step 1).
-- **Step 2 (use) is in the tree:** `std/map.psm`: `entryKeys`/`entryValues` are now `private` (no
-  program, test or benchmark used them; sema reads their types by name regardless), `mapProbe` is
-  `private inline fn`, and four `__builtin_assume`s (slots read and entryKeys read in `mapProbe`, the
-  write in `mapSet`, the read in `mapGetOr`), justified by the two invariants written on the struct.
-  `prismio build --release` was needed to refresh `.prismio/build/stdlib/*.plib`.
-- **Measured** (interleaved A/B, 21 runs, checksums identical), against HEAD before any check:
-  `key_value_update` 0.781 (was 1.136), `mixed_map_removal` 0.915 (was 1.103), `hashmap_insert_lookup`
-  0.891, `word_frequency` 0.884.
-- **Not done:** fixtures (`test_312_inline_fn` with an `inline_fn` IR harness test beside
-  `cold_function`; `neg_310` inline+cold; `neg_311` `__builtin_assume` outside std; `neg_312` a program
-  reading `m.entryKeys`), the full suite, the two-generation fixpoint with the std change, `prismio
-  verify` (AIF differential: the oracle has the contract), the hosted 66-workload A/B, CHANGELOG, both
-  docs apps (stdlib map page: columns private; language docs: `inline fn` beside `cold fn`; developers:
-  `__builtin_assume`), the IntelliJ plugin's lexer (`inline` modifier), and deleting the KNOWN_ISSUES
-  Map entry once verified.
-- **Code size, open decision for the user:** freestanding `.text` is 29.9 KB against C's 14.9 KB. The
-  shared harness is 9.6 KB of each, so benchmark code is about 19.9 KB against C's 5.4 KB; rolled it was
-  7.2 KB (bounds-check failure calls, the range prover's second loop copy, zero-filling memsets). Unroll
-  settings measured on the 20 workloads (instructions geomean, `.text`): off 1.000 / 17.4 KB; factor 2
-  0.942 / 21.4 KB; factor 4 with `-unroll-partial-threshold=60` 0.928 / 20.0 KB; factor 4 (current)
-  0.914 / 29.9 KB. `mandelbrot_fixed` alone grew 784 -> 5,952 bytes, `matrix_multiply` 740 -> 2,792.
-
-### Round 5 (2026-10-17): the Map fix verified
-
-Done and verified: fixtures `test_312_inline_fn` (+ harness `inline_fn`, reads `alwaysinline` off the IR),
-`neg_310_inline_cold`, `neg_311_assume_outside_std`, `neg_312_map_columns_private`; `cold inline fn` and
-`cold export fn` now parse (a leading `cold` starts the modifier chain; `impl` methods take `cold`/`inline`
-in either order, `atMethodMarker`). **Making the columns private broke map literals and `default`**: sema
-reads the columns' types by name through `semaFindStructFieldType`, which applies the visibility check
-(round 4's note said it did not). `semaCompilerFieldType` is the unchecked twin for those two sites.
-Suite 638/638; two-generation IR fixpoint identical (gz1 = gz2, and a from-seed bootstrap of the re-cut
-seed gives the same IR); `prismio verify` passes steps 1-4 and the AIF differential's only disagreements are
-`src/main.psm`'s (T2 138/137 and 269/266, T3 612/613 and 481/484: the same 1/3 shape as before, the
-`aif_support.c` A-CONTAIN edit's, not re-proved by a build without it). Seed re-cut and pinned
-(`9b58ef08...`), NOT uploaded. Hosted 66-workload A/B vs the build before any check, both packaged:
-`key_value_update` 0.79x, `hashmap_insert_lookup` 0.89x, `word_frequency` 0.88x, `mixed_map_removal` 0.94x,
-geomean 0.984, nothing more than 6% slower. Docs gates 306 + 51, content audits, IntelliJ plugin tests pass.
-KNOWN_ISSUES' Map entry deleted. **Open:** the project-built runtime (`.prismio/build/lib/runtime`) is
-`macosx27.0.0` with no `SDK Version` flag, so programs a project-built compiler links say `sdk 11.0` and
-allocate about 2x slower than the packaged toolchain's (tree_traversal 1.8x, manual_alloc_churn 2.1x);
-time only packaged compilers.
-
-### Things that cost time this session
-
-- `python3 tests/test_runner.py` with no `--compiler` tests the launcher's **project host**
-  (`.prismio/build/release`), not what you just built: pass `--compiler .prismio/build/debug/prismio` with
-  `PRISMIO_INTERNAL_HOSTED=1`. It reported a non-compiling fixture as passing.
-- After any `runtime/*.c` edit the host refuses ("installed Prismio runtime library is stale"):
-  bootstrap from the last bare generation (`build/ge1` is current), then `build --release`, then
-  `prismio build`.
-- Codegen implements some runtime semantics a second time inline (the flat-list bounds paths did): change
-  both, and grep `llvm-api-backend.c` for the old behaviour.
-- A fixture whose arms "agree under the old rule" can hide a behaviour difference; test_123's `wrapUp`
-  only showed its out-of-range reads once they trapped.
+- The dominant allocation cost was a representation decision, not `malloc`: price the container a layout ends up
+  in, not the record alone.
+- LLVM stays the optimiser. The job is to hand it facts: `noalias`, lifetimes, `dereferenceable`, contiguity.

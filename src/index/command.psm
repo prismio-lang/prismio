@@ -2,7 +2,7 @@
 //
 // The index is what a language server answers hover, go to definition, references, rename, outline
 // and completion from: the program's declarations, and every use of a name resolved to the
-// declaration it means (docs/LSP_PLAN.md, "The semantic index"). It is JSON Lines, internal to the
+// declaration it means (IDE_PROTOCOL.md). It is JSON Lines, internal to the
 // toolchain and free to change, because the server that reads it ships in the same toolchain.
 //
 //   file        {"k":"file","id","path","module","user"}

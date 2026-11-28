@@ -1,11 +1,13 @@
 # Known issues
 
-What is open in the tree being prepared as 0.2.0. **Only open items are here.** An item
+What is open in the tree being prepared as 0.3.0. **Only open items are here.** An item
 leaves this file in the commit that fixes it; the commit message carries the evidence
 (`git log` is this project's record). Anything described as a decision is one the project
 has made on purpose.
 
-Nothing below is unsoundness unless it says so. **Audited 2026-10-09** against the project
+Nothing below is unsoundness unless it says so. **Partly re-run 2026-11-29** with the local toolchain built
+2026-11-28: the leak table and the small reproducers, which carry that day's numbers. Performance, platform, PIR,
+oracle, allocator and editor entries, and most marked **Not re-run**, were not. **Audited 2026-10-09** against the project
 host (`.prismio/build/debug/prismio`, built 2026-10-08; the three commits after it touch the
 AArch64 backend, a benchmark arm and docs, none of the analysis):
 
@@ -22,12 +24,14 @@ AArch64 backend, a benchmark arm and docs, none of the analysis):
 
 | Area | What is in it |
 |---|---|
+| [Memory safety](#memory-safety) | **Unsound:** programs that compile and read memory that is not theirs |
 | [Ownership: leaks](#ownership-leaks) | What the suite still leaks, by cause, and the shapes that reproduce each |
 | [The AIF analysis and its oracle](#the-aif-analysis-and-its-oracle) | Where the engine and the Python oracle disagree |
 | [Codegen and performance](#codegen-and-performance) | Missed placements, a rejected literal form, curation and linkage limits |
 | [Freestanding and the Linux kernel](#freestanding-and-the-linux-kernel) | Checks and copies the suite still pays for, and where the kernel work is tracked |
 | [Language surface](#language-surface) | What the language does not do yet, and decisions worth knowing |
 | [Traits](#traits) | What the trait system deliberately leaves out |
+| [Numeric types](#numeric-types) | What the wider and narrower number types cannot do yet |
 | [Concurrency](#concurrency) | Task and channel limits |
 | [Editor tooling](#editor-tooling) | What the language server and the index cannot answer yet |
 | [The allocator](#the-allocator) | What the slab behind `rt_base_alloc` does not do yet, and where it is not built |
@@ -39,6 +43,91 @@ The dated experiment records that source comments and some entries cite as
 `aif/evidence/RESULTS-<name>.md` were removed on 2026-10-07. Every one cited here is in Git
 history at `c9f71ef`: `git show c9f71ef:aif/evidence/RESULTS-<name>.md`
 ([`aif/README.md`](aif/README.md) has the listing command).
+
+---
+
+## Memory safety
+
+**These are unsoundness.** None of the programs writes `import std.raw`, so each breaks the rule in
+[`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md). Run 2026-11-29 with the local toolchain built 2026-11-28.
+The plan has the decided fix for each.
+
+### An index into a `[T]` parameter is not checked
+
+A `[T]` parameter has no length, so nothing can check it (plan §2, the view with a length).
+
+```prismio
+import std.io
+fn at(xs: [Int], i: Int) -> Int { return xs[i] }
+fn main() -> Int {
+    let a: Array<Int, 3> = [1, 2, 3]
+    println(at(a, readInt() ?? 0))
+    return 0
+}
+```
+
+Given `1000000000` it printed an unrelated number (`872415923` in one run) and exited 0; given `3`, one past the
+end, `1`. A variant that passed a constant out-of-range index in the call stopped on a trap with no message.
+
+### A slice returned from the function that owns its `Vec` reads a dead `Vec`
+
+```prismio
+import std.io
+fn bad(n: Int) -> Slice<Int> {
+    let v: Vec<Int> = [n, n + 1, n + 2]
+    return v[0..<2]
+}
+fn churn(n: Int) -> Int {
+    let w: Vec<Int> = [n * 7, n * 7, n * 7]
+    return w[0] + w[2]
+}
+fn main() -> Int {
+    let n = readInt() ?? 0
+    let s = bad(n)
+    println(churn(n))
+    println(s[0])
+    return 0
+}
+```
+
+Given `41` it printed `574` and then segfaulted. It compiles with no diagnostic (plan §3.3).
+
+### A slice outlives the reassignment of its `Vec`
+
+```prismio
+import std.io
+fn main() -> Int {
+    let n = readInt() ?? 0
+    let mut v: Vec<Int> = [n, n + 1, n + 2]
+    let s = v[0..<2]
+    v = [900]
+    let w: Vec<Int> = [555, 556, 557]
+    println(w[0])
+    println(s[0])
+    return 0
+}
+```
+
+Given `41`, `s[0]` printed `555`, another `Vec`'s element. `--verify` reported 0 violations, so the ledger does
+not see this shape (plan §3.3).
+
+### `free` twice on a `std.mem` pointer is silent
+
+```prismio
+import std.io
+import std.mem
+struct H { a: Int }
+fn main() -> Int {
+    let p = allocOf<H>(1)
+    free(p)
+    free(p)
+    println("survived")
+    return 0
+}
+```
+
+A normal and a `-g` build print `survived` and exit 0. A `--verify` build reports one violation, *release of a
+pointer that is not live* (plan §3.1 and §3.2).
 
 ---
 
@@ -121,22 +210,23 @@ read clean now.
 
 ### What the test suite still leaks
 
-Counts from `--verify` on 2026-10-09, after the day's fixes, less `test_273` (300) and `test_205` (10), which the PIR plan
-releases since: **153 leaked blocks in 18 programs, 0 violations**. Newer fixtures are not in the table.
+Counts from `--verify`, re-run 2026-11-29: **157 leaked blocks in 17 programs, 0 violations**. Newer fixtures are
+not in the table.
 
 | Program | Leaked | Cause |
 |---|---|---|
 | `test_58_region_serves` | 100 | Values that escape their `region` fall back to the heap and are not released (pinned). |
 | `test_269_struct_pass_through_escapes` | 9 | A function that returns *one of* its parameters, with the result returned, pushed, carried round a loop or assigned outward: the argument that is not returned has no owner ([below](#the-argument-a-pass-through-function-does-not-return-is-leaked)). |
+| `test_185_view_outlives_binding` | 8 | A view that outlives its base's binding keeps the base unreleased. |
+| `test_53_aif_views` | 7 | The same. |
 | `test_127_enum_null_variant` | 6 | Blocks are allocated in `makeTree`, `add` and `makeNested` (recursive enums built by helpers). Once recorded as a `strClone` holder/site conflation when it leaked 1; the cause is **not isolated** at 6. |
 | `test_100_reuse_token` | 6 | Nothing in `main` is released (reuse tokens and a collected cycle). |
-| `test_191_option_methods` | 5 | `concat` results through the `T?` and `Result` methods (the `Process()` list it also leaked is released now). |
-| `test_185_view_outlives_binding`, `test_53_aif_views` | 4 each | A view that outlives its base's binding keeps the base unreleased. |
+| `test_191_option_methods` | 5 | `concat` results through the `T?` and `Result` methods. |
 | `test_69_task_results` | 4 | A task's String result (`str_own` on the task side) and its struct. |
-| `test_254_array_and_slice_methods` | 2 | A temporary `Vec` from a copying method on the right of an `or` (`... or a.toVec().sorted()[0] != 1`): [never given a binding there](#a-temporary-on-the-right-of-andor-is-never-given-a-binding). |
 | `fixture_slice_escape` | 2 | A `Slice` returned from the function that owns its `Vec`: the view outliving its base. |
 | `binder_rewrap_probe` | 2 | `let h = parse(t); return errOf(h)` keeps `h`. |
-| `fixture_slice_bounds`, `range_direction_probe` | 2 each | **Not leaks in a program that runs to the end**: both end the process on a run-time error on purpose (a slice out of range; a zero `step`), so no scope-exit drop runs. |
+| `fixture_slice_bounds` | 2 | **Not a leak in a program that runs to the end**: it ends the process on a slice out of range on purpose, so no scope-exit drop runs. |
+| `range_direction_probe` | 1 | The same, on a zero `step`. |
 | `test_67_option_result` | 1 | One String allocated in `main`; not isolated. |
 | `binder_return_probe`, `option_methods_probe` | 1 each | A literal stored into a `String?` keeps what any other `String?` holds from being released; the probes store literals on purpose. |
 | `test_171_default_values` | 1 | `Outer.inner` holds heap `Inner`s and, elsewhere, a stack `Inner` in a stack `Outer`; the field's release cannot serve both, so it declines. |
@@ -145,16 +235,15 @@ releases since: **153 leaked blocks in 18 programs, 0 violations**. Newer fixtur
 **Fixes these need**, by cause:
 
 - *View outliving its base* (185, 53, `fixture_slice_escape`): **copy-on-escape**,
-  materialising the view when it leaves the base's scope. The current behaviour is the safe
-  direction and is pinned in `run_aif_verify_test`.
+  materialising the view when it leaves the base's scope. For these fixtures the current behaviour is the
+  safe direction and is pinned in `run_aif_verify_test`; a slice returned from its owner's function is not
+  always safe ([Memory safety](#memory-safety)).
 - *Renamed return* (205): binding-level move tracking in codegen's drop list.
 - *Holder-aware fields* (171, and the `strClone` shape of 127): the engine decides a field's
   release per type, not per holder, so one type used two ways declines.
 - *One of two parameters returned* (269): a release guarded by pointer equality with the
   result, in the scope-exit drop and in the overwrite release.
-- *A displaced field value, beyond the first assignment to a fresh local*: see [below](#assigning-a-struct-field-releases-the-value-it-replaces-only-for-a-fresh-local).
-- *A temporary in the right operand of `and`/`or`*: the right side runs only sometimes, so a
-  binding hoisted ahead of the statement would run always; it needs a release on that path only.
+- *A displaced field value, beyond the first assignment to a fresh local*: see [below](#assigning-a-struct-field-releases-the-value-it-replaces-only-where-no-view-can-be-live).
 - *Locals keyed by (function, name)*: see [Concurrency](#concurrency).
 
 ### The argument a pass-through function does not return is leaked
@@ -189,32 +278,23 @@ engine, the codegen drop list and `tools/aif_oracle/aif.py`, and it must come wi
 `--verify` fixture, because the failure direction is a double free.
 `../tests/test_269_struct_pass_through_escapes.psm` pins the current count.
 
-### A temporary on the right of `and`/`or` is never given a binding
+### A literal on the right of `and`/`or` is never released
 
 ```
-let v: Vec<Int> = [3, 1, 2, 5, 4]
-if (v.toVec().length != 5 or v.sorted()[0] != 1) { println("x") }   // the sorted() Vec leaks
+for i in 0..<100 { if (n > 5 or [word(i), word(i + 1)][0].length > 0) { println("x") } }
+// 202 allocated, 2 released, 200 leaked (`word` returns a heap String; `n` is read at run time)
 ```
 
-The PIR plan releases an element read off such a temporary, and one whose callee may hand it back, at the end of the right
-operand (`test_406`); a field read off it and a `Vec` literal there still leak.
-
-`irHoistBorrowedTemporaries` binds an owned temporary ahead of its statement, and only where
-that reorders nothing; the right operand of `and`/`or` runs only sometimes, so a binding hoisted
-out of it would run always, and the finder stops there (`irFindBorrowedTemporary`). The same
-expression as the *left* operand, or alone in the condition, is bound and released. `test_254`
-is this; closing it means a release on the path that evaluated the operand, not a hoist.
-
-*Fixed 2026-10-09, recorded here because it explains the shape:* `v.sorted()[0]` in an `if`
-condition (sema turns every `Vec` index into `list_get`, which the finder did not treat as a
-scalar read off a temporary) and `match (parse(text)) { ... }` (the scrutinee itself was the
-owned temporary) both leaked; `../tests/test_272_temporary_hoists.psm` pins them.
+The right operand runs only sometimes, so a binding hoisted ahead of the statement would run always, and the finder
+stops there (`irFindBorrowedTemporary`). An element or a field read off a temporary *call result* there is released
+(`test_406`, `test_254`); the elements of a literal are not. Closing it means a release on the path that evaluated
+the operand, not a hoist.
 
 ### A frame array frees none of its elements
 
 ```
 let a = "a string long enough for the heap"
-let arr = [a.concat("!"), a.concat("?")]   // 3 allocated, 1 released, 2 leaked
+let arr = [a.concat("!"), a.concat("?")]   // 2 allocated, 0 released, 2 leaked
 ```
 
 Both strings leak, and `[a.concat("!"), "lit"]` leaks the one. Nothing tears down an array
@@ -231,8 +311,8 @@ fn through(m: HashMap<String, Int>) -> HashMap<String, Int> {
     m.set("a-key-longer-than-twelve-bytes", 4)
     return m
 }
-let inv = Inventory { counts: through(mapNew<String, Int>()) }   // 8 allocated, 0 released
-let m = through(mapNew<String, Int>())                           // 8 allocated, 8 released
+let inv = Inventory { counts: through(mapNew<String, Int>()) }   // 7 allocated, 0 released
+let m = through(mapNew<String, Int>())                           // 7 allocated, 7 released
 ```
 
 Bound to a `let`, the same call is clean, and a map literal with only plain keys
@@ -358,8 +438,8 @@ unreleased in any program that imported `std.fs` and `std.string` (`test_184` le
 shape, **but the sensitivity remains**: a program that stores `concat` results in a container
 field of its own can change what is released elsewhere. `toUpper` and `toLower` are written out
 as two bodies for the same reason (one shared `strCaseConverted` leaked 30 more strings in
-`test_205`). **The fix is context-sensitive sites for library producers** (`MEMORY_PLAN.md`
-§2.3); the same fix would split `vecOf`'s sites (see [Codegen](#codegen-and-performance)).
+`test_205`). **The fix is context-sensitive sites for library producers** (`MEMORY_SAFETY_PLAN.md`
+§6.3); the same fix would split `vecOf`'s sites (see [Codegen](#codegen-and-performance)).
 
 ### A value a function hands back, once stored, is counted and leaks
 
@@ -490,7 +570,7 @@ oracle) and worth a look the next time either file is touched.
 
 ### A zero-filled global `Vec` is not an empty one
 
-Found 2026-10-24 while porting `runtime/diagnostics.c`. The first `push` onto a module-level `Vec` writes
+Found 2026-10-24 while porting the diagnostics code to Prismio. The first `push` onto a module-level `Vec` writes
 through a null buffer and crashes, so a module that keeps one assigns `= []` before first use
 (`registryOpen` in `src/common/source_files.psm`). A global `Vec` cannot take an initializer
 (`global ... needs a constant initializer`), and a local one with no initializer is `= []` already
@@ -542,11 +622,7 @@ codegen. Every alignment the backend computes in between -- `LLVMABIAlignmentOfT
 LLVM gives a load or store with none -- is the *default* layout's, where `i64` is 4. Sizes are safe
 (they are `sizeof` constant expressions, resolved at codegen); explicit alignments are not.
 
-**Atomics are fixed (2026-11-10).** A `Ptr<mut U64>` atomic was emitted `align 4`, under-aligned for an 8-byte
-atomic, so it compiled to a `___atomic_compare_exchange` libcall where `ldaddal` was due; macOS resolves that in
-compiler-rt, and a Linux link, a Windows link (`test_298_ptr_atomics`) and a freestanding build do not. `ir_ptr_atomic`
-now states the access's own size as its alignment (`atomic_align`, `runtime/llvm-api-backend.c`), which is the only address an
-atomic is defined for. **Still open:** a plain `i64` load or store says `align 4`, which is legal and probably free on
+What this costs today: a plain `i64` load or store says `align 4`, which is legal and probably free on
 AArch64; a `Ptr<U64>` parameter is also `align 4`, and `Ptr<U64>.at` accepts an address that is 4 mod 8. The struct-path
 TBAA offsets (`LLVMOffsetOfElement`) are the default layout's too, consistently, so no miscompile has been traced to them.
 
@@ -635,7 +711,7 @@ each assignment) and let `byteAt`/`charAt` on a resolved binding use the pointer
 turns every global it does not copy into an initializer-less external declaration (read in
 `../runtime/llvm-api-backend.c`, 2026-10-09), so adding a `fprintf(stderr, "...")` to a curated
 function makes every program fail with `Undefined symbols: "_.str.16"`. The guard is
-`run_curated_closure_test` in `../tests/test_runner.py`, which asserts that nothing curated
+`run_curated_closure_test` in `../tests/harness/codegen.py`, which asserts that nothing curated
 references one, so the suite finds it. **What is not guarded is the confusion**: it reproduces with a compiler
 built *before* the edit, because `build_driver.c` compiles `runtime/*.c` from the working tree,
 which costs a confusing hour. Either copy referenced constants during curation or refuse to
@@ -703,9 +779,7 @@ rejected.
 
 ## Freestanding and the Linux kernel
 
-The features a kernel module needs that Prismio does not have yet are listed, by name, in
-[`LINUX_PLAN.md`](LINUX_PLAN.md); measurements are in
-[`LINUX_BENCHMARKS.md`](LINUX_BENCHMARKS.md) and the language side is
+What systems projects still need from the language and the driver is planned in
 [`FREESTANDING_PLAN.md`](FREESTANDING_PLAN.md). Not repeated here.
 
 ### `edit_distance` still copies its row every iteration
@@ -778,7 +852,7 @@ nesting the rest of the block in the arm. Not fixed: it is the ownership of a pa
 
 **A payload enum built both as a literal in an argument and by a function leaks the function's inner payload.**
 `name(Outer.Wrap(Inner.None))` (a stack literal) followed by `name(make(2))`, where `make` returns
-`Outer.Wrap(Inner.B("name".concat(...)))`, is `3 allocated, 2 released`: the release after the second call is `rt_free(%outer)`
+`Outer.Wrap(Inner.B("name".concat(...)))`, is `3 allocated, 1 released`: the release after the second call is `rt_free(%outer)`
 alone, so the `Inner` box inside it (and its String) is left. Either call alone is balanced, and a hand-written nested `match`
 leaks the same way, so it is not the pattern syntax. Cause: a field's sites are collected per type, `main`'s frame `Inner` is in
 the set of every `Outer`'s payload, and `fieldReleaseOf` declines when any site in the set has no release (a frame site has none),
@@ -786,7 +860,7 @@ so `Outer` releases nothing and the heap one is freed shallowly. **Skipping fram
 2026-11-15**: a frame struct whose type owns fields gets a fields-only release at scope exit (`frameStructOwnsFields`, `__aif_release_fields_T`),
 which then frees the frame value stored in it (`release of a pointer that is not live` under `--verify`; `struct Holder { inner: Inner }`
 built as `Holder { inner: Inner.None, tag: 1 }` shows it). A sound fix has to make the two kinds of site agree: raise the escape of
-a frame site stored into a field that heap sites also fill, so it is placed on the heap (the engine is in `runtime/aif_support.c` and
+a frame site stored into a field that heap sites also fill, so it is placed on the heap (the engine is in `src/aifcore/` and
 `tools/aif_oracle/aif.py` mirrors it, and every program with such a field changes placement), or release per instance (the frame
 container's fields-only release told which of its fields hold frame values). Neither is small. Avoid it by building values in functions
 that return them, as `test_392_nested_patterns` does.
@@ -819,12 +893,8 @@ does exactly that compiles, 2026-10-09). That is the struct-by-reference rule `v
 states; tightening it is a language decision.
 
 **A program's own function shadows a library method with the same signature, at the program's
-call sites only.** This replaces a longer note that said such a program did not compile:
-`fn concat(a: String, b: String)`, `fn isDigit(c: Char)`, `fn equals`, `fn compare`, `fn slice`
-and `fn strLength` all build now (2026-10-09), `"a" + "b"` and `for c in s` still work beside
-them, and the library's own calls (`trim`, `toUpper`, `split`, `replace`, ...) are unaffected. The
-consequence to know: `"abc".charAt(1)` calls the program's `charAt(String, Int)` when it defines
-one. `tests/test_252_names_beside_std_generics.psm` pins the generic half.
+call sites only.** `"abc".charAt(1)` calls the program's `charAt(String, Int)` when it defines one; the library's
+own calls are unaffected. `tests/test_252_names_beside_std_generics.psm` pins the generic half.
 
 **`T.default()` for a generic *type* argument.** A qualifier that is a type parameter becomes the
 concrete type in a generic body, and `Box<Int>` becomes a call to the `Box.default` template with
@@ -873,7 +943,7 @@ still say "char" for a byte (`chars()`, `charAt`, `Char`) beside `scalars()` and
 
 **A diagnostic's carets assume one column per character.** *Not re-run.* They count characters,
 not bytes, but an East Asian wide character or an emoji takes two terminal columns and one caret,
-because the width tables are in `std.unicode`, not `runtime/diagnostics.c`. JSON diagnostics are
+because the width tables are in `std.unicode`, not in `src/common/diagnostics.psm`. JSON diagnostics are
 unaffected (their columns are bytes; `../IDE_PROTOCOL.md`).
 
 **A trait cannot declare a property.** *Not re-run.* `prop` is accepted at top level and in an
@@ -916,13 +986,15 @@ planned fix.
   waiting on the original does not get the replacement's status (`test_153_subprocess` skips that
   assertion there). Descriptors are CRT `int`s from `_open_osfhandle`, in text mode. *Not re-run
   (no Windows host).*
-- Ownership: see [Assigning a struct field](#assigning-a-struct-field-releases-the-value-it-replaces-only-for-a-fresh-local)
+- Ownership: see [Assigning a struct field](#assigning-a-struct-field-releases-the-value-it-replaces-only-where-no-view-can-be-live)
   and [Struct fields that may hold a string literal](#struct-fields-that-may-hold-a-string-literal-are-never-released).
 
 **An unsized array cannot be a type argument.** `Box<[Int]>`, `Result<[Int], String>` and `Vec<[Int]>` are
 refused (`monoArgsHoldArray`; neg_198, neg_199) because the array would point into a frame that may be
 gone. A generic function's own `T` may still be an array (`id<T>(x: T) -> T` returns the view), which
-`test_163` relies on.
+`test_163` relies on. **A struct literal is not refused:** `Box<[Int]> { v: a }` inside a function passes `check`
+(2026-11-29). The type cannot be written as a return type; whether the value can reach a dead frame another way was
+not tested.
 
 **`const` is integers and `Bool` only.** `src/sema/const_eval.psm` runs a `const fn` over integers of any
 width and `Bool`; a string, a float, a `Vec`, a struct, a closure, a method (`Type.make(3)`) or a generic
@@ -939,6 +1011,15 @@ yes only when *every* declaration of the name is `noreturn`, so a `noreturn fn a
 function that ends in the call needing an explicit `return` or `unreachable()`. The LLVM attribute is
 emitted either way. Resolving the call to its declaration first needs sema's overload result, which the
 path analysis runs too early to read.
+
+### An error inside a variadic function's body does not say which call made it
+
+The body is checked once per instantiation, and the error points at the line in the template with no
+mention of the argument types that produced it. Identical errors are reported once
+(`src/common/diagnostics.psm`), so the cost is that a body that fails for only *some* shapes names the line
+and not the shape. A generic function has the same behaviour. A note carrying the instantiation's
+argument types would fix both: `packInstantiate` and `monoInstantiateFunction` know them, the checker
+that reports does not.
 
 ---
 
@@ -988,6 +1069,18 @@ it needs either impls synthesised on first use of a width (sema builds declarati
 traits the program imports, as it builds `dyn$Show` structs) or a blanket `impl<T: Integer>`, which
 the language does not have.
 
+### A trait method cannot take a type parameter, so it cannot take a pack bounded by one
+
+`trait Logger { fn log<Ts: Printable>(self, ...xs: Ts) }` is refused with *"a generic method in a
+`trait` is not supported yet"* (`P3201`), which is the rule for every generic trait method and not
+something variadics added. A pack with a **concrete** type works in a trait and its impl
+(`fn join(self, ...parts: String) -> String`, `tests/test_330`). Lifting the general restriction would
+lift this.
+
+---
+
+## Numeric types
+
 **`print` of `F16`, `F32`, `BF16` and `F128` needs `import std.fmt.number`** for the same seed
 reason: their overloads belong beside `Float`'s in `../std/io/output.psm` and `../std/string.psm`, which
 `src/` imports. Printing an `Int<N>` wider than 64 bits needs the same import and always will (a
@@ -1015,23 +1108,6 @@ link, because `link.exe` is given no builtins library. Not run on Linux or Windo
 `../std/_fmt/float.psm` works on a double's 53 bits.
 
 ---
-
-### A trait method cannot take a type parameter, so it cannot take a pack bounded by one
-
-`trait Logger { fn log<Ts: Printable>(self, ...xs: Ts) }` is refused with *"a generic method in a
-`trait` is not supported yet"* (`P3201`), which is the rule for every generic trait method and not
-something variadics added. A pack with a **concrete** type works in a trait and its impl
-(`fn join(self, ...parts: String) -> String`, `tests/test_330`). Lifting the general restriction would
-lift this.
-
-### An error inside a variadic function's body does not say which call made it
-
-The body is checked once per instantiation, and the error points at the line in the template with no
-mention of the argument types that produced it. Identical errors are reported once
-(`runtime/diagnostics.c`), so the cost is that a body that fails for only *some* shapes names the line
-and not the shape. A generic function has the same behaviour. A note carrying the instantiation's
-argument types would fix both: `packInstantiate` and `monoInstantiateFunction` know them, the checker
-that reports does not.
 
 ## Editor tooling
 
@@ -1120,10 +1196,6 @@ undelivered message back and counted endpoints are `CHANNELS_PLAN.md` Phases 0 a
 
 ## Toolchain, packaging and tests
 
-**The committed seed parses `src/` (re-checked 2026-11-10).** `prismio gate`'s "seed agreement" builds the compiler from
-`bootstrap/seed.ll` and passes; the seed was refreshed on 2026-10-29. A feature `src/` starts to need still goes in two
-steps: teach the frontend, cut a seed (`prismio seed`), have the maintainer commit it, then use it in `src/`.
-
 **Windows still links `LLVM-C.dll` and runs the whole-module library merge.** Static LLVM there
 is feasible (the archive has native `LLVM*.lib` and `llvm-config.exe`) but built `/MT`, so the
 Windows compiler would change C runtime too; not started (`docs/LLVM_BRIDGE_PLAN.md`, step 2).
@@ -1144,14 +1216,6 @@ taking a struct" where only the second reads a field, which nothing in a declara
 three-field struct with two fields of equal width is enough. `SpawnOut` is safe only because it is a
 `std` type. **Marking the struct `repr(C)` or `packed` keeps declaration order**; an unmarked one is
 still the compiler's to order.
-
-**A `U8`, `I8`, `U16`, `I16`, `Char` or `Bool` reaches C with its upper bits unextended.** An
-`extern fn` parameter is declared without `zeroext`/`signext`, and Clang trusts the *caller* to
-extend these to 32 bits on Apple arm64 (and, unmeasured, x86-64 SysV): `int widen(uint8_t x)
-{ return x; }` compiles to `mov w0, w0`. Reproduced 2026-10-10 on macOS arm64 with the project
-host: `widen(301 as U8)` returns 301, not 45. Standard AAPCS64 (Linux arm64) extends in the callee
-and should be safe. The same attributes are missing on `export fn` returns, unmeasured. The
-probe and the fix are step 0 of `INTEROP_PLAN.md`.
 
 **Other per-compilation decisions about a `std` type are made twice.** Which fields a type releases,
 and whether a boxed enum is null-tagged, are each decided by the library compile and again by the

@@ -270,7 +270,7 @@ whole-program fact. When `StringBuilder` stored `concat` results in a field, eve
 in any program importing `std.fs` and `std.string` stopped being released (`test_184` leaked 2,165
 of 4,073 blocks). Adding an unrelated function that builds a `Vec<Int>` cost `make(i).name` its
 release. `toUpper` and `toLower` are written as two bodies for this reason. *The planned fix* is
-context-sensitive sites for library producers (MEMORY_PLAN §2.3; INFERENCE §6–7 specifies
+context-sensitive sites for library producers (MEMORY_SAFETY_PLAN §6.3; INFERENCE §6–7 specifies
 contexts). KNOWN_ISSUES entries: "Library producers share one allocation site" and "A field or
 element read off an owned temporary".
 
@@ -312,7 +312,7 @@ them. Codegen carries a growing set of guards that re-derive facts syntactically
 the closed-column walk and others. The recurring bug class is **the analysis and codegen
 disagreeing** about who owns a value. The temporary on the right of `and`/`or` cannot be bound
 ahead of the statement. The backend emits no `llvm.lifetime` markers, structs are always passed by
-pointer, and fresh struct returns get no result slot. MEMORY_PLAN §2.3 has the MEM-004/005/007/008/009/012/013
+pointer, and fresh struct returns get no result slot. MEMORY_SAFETY_PLAN §6.3 has the MEM-004/005/007/008/009/012/013
 table, and its recommended order is telemetry, then effect summaries, then a MIR.
 
 **H. Concurrency.** Task handles are copyable, so a struct or String result from `join` has no
@@ -328,7 +328,7 @@ size introspection). There are no niches beyond the null-pointer optimisation (M
 does not limit its peak, and capacity is not inferred (MEM-013).
 
 **K. Observability.** The ledger does not record which site an allocation came from, and there is
-no machine-readable per-site telemetry (MEM-001). Telemetry is the precondition MEMORY_PLAN sets
+no machine-readable per-site telemetry (MEM-001). Telemetry is the precondition MEMORY_SAFETY_PLAN §6.1 sets
 before choosing any target.
 
 ---
@@ -448,7 +448,7 @@ each KNOWN_ISSUES entry carries a reproducer.
 4. `website/apps/developers/content/aif/regions-views-and-provenance.md`
 5. `docs/KNOWN_ISSUES.md`, the sections "Ownership: leaks", "The AIF analysis and its oracle", "The
    allocator" and "Concurrency"
-6. `docs/MEMORY_PLAN.md` (the roadmap: MEM-ids, MIR, representation)
+6. `docs/MEMORY_SAFETY_PLAN.md` §6 (the roadmap: MEM-ids, MIR, representation)
 7. `docs/aif/spec/SPEC.md` and `INFERENCE.md` (§11: known weaknesses), then `CYCLES.md`, `FFI.md`, `LAYOUT.md`
 8. `docs/ALLOCATOR_PLAN.md`, `docs/GRAPH_CHURN_FINDINGS.md`, `docs/MEMORY_SAFETY_PLAN.md`, `docs/FREESTANDING_MEMORY.md`
 9. `docs/ARCHITECTURE-DIRECTION.md` (literature and dead ends) and `docs/STRUCTURAL_LEVERS_PLAN.md`
@@ -463,4 +463,4 @@ each KNOWN_ISSUES entry carries a reproducer.
 - `workload` is described as "deliberately not built" (COMPILER-AUDIT, REQUIREMENTS #9), but it is
   parsed and read by `layout_search.psm`.
 - KNOWN_ISSUES' leak table and several entries marked **Not re-run** date from 2026-10-09 or earlier.
-- MEMORY_PLAN's status line says "checked 2026-09-25". MEM-002 and the allocator have moved since.
+- MEMORY_PLAN's status line (now MEMORY_SAFETY_PLAN §6) says "checked 2026-09-25". MEM-002 and the allocator have moved since.

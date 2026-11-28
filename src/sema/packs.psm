@@ -13,7 +13,7 @@
 //     for arg in args { ... }   the body, once per argument, each in its own scope
 //     f(...args)                the parameters, as separate arguments
 //
-// Everything after sema sees an ordinary function. docs/VARIADICS_PLAN.md has the design.
+// Everything after sema sees an ordinary function. The developer docs' variadics page has the design.
 
 import symbols.declarations
 import ast.nodes

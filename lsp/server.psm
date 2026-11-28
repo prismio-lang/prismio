@@ -11,7 +11,7 @@
 // when the client has been quiet for DEBOUNCE_MS it checks the program the file belongs to with
 // every open document's text overlaid, and publishes what the compiler found. The compiler is
 // the language: the server holds no knowledge of Prismio itself, so it cannot disagree with
-// `prismio build`. See docs/LSP_PLAN.md for where the rest of the features come from.
+// `prismio build`. The rest of the features come from the compiler's semantic index (IDE_PROTOCOL.md).
 
 import std.collections.vec
 import analysis

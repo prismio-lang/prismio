@@ -66,22 +66,24 @@ other language has and users hit within a day, **P2** is real but can wait.
 |---|---|---|---|
 | C1 | **User operator overloading** (`+`, unary `-`, `==` on a struct); only indexing has a hook (`at`) | `P4001 unknown trait Add`, `operator + requires numeric operands` | P1 |
 | C2 | **Inferred closure parameter types**; **storing or returning a closure**; a **function type** `fn(Int) -> Int` | per docs; `closret` probe: `P3201 expected { in block, found (` | P1 |
-| C3 | **Default and named arguments**; expression-bodied functions | per docs (`functions.md`, "Not implemented") | P2 |
+| C3 | **Default and named arguments**; expression-bodied functions | per docs (`functions.md`, "Not implemented"); [design](#named-and-default-arguments-c3-design) for the arguments, expression bodies not designed | P2 |
 | C4 | **Derive / attributes**: `#[derive(Eq)]`, `#[test]` (the lexer rejects `#`) | `P2001 unexpected character #` | P1 |
 | C5 | **`impl Trait` in argument position** is accepted; **in return position** is not probed | none | P2 |
 | C6 | A trait cannot declare a `prop`, nor a method taking a pack | KNOWN_ISSUES | P2 |
 | C7 | **Aliased imports** `import m as n`; **re-exports** | roadmap, `modules.md` | P2 |
+| C8 | **A closure with its own pack**: closures take no type parameters, so this needs generic closures first. A closure that captures a pack function's pack works | per docs (`variadics.md`, "Not available yet") | P2 |
 
 ### D. Standard library
 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
 | D1 | **Lazy iterator adapters** `v.iter().map(f).sum()` | per docs (`stdlib/vec.md`) | P1 |
-| D2 | `VecDeque`, a sorted map, a priority queue, a linked list; chunked `Vec<T, N>`; `pop`/`removeAt` without `T: Copy` | per docs; `FEATURE_BACKLOG.md` item 3 | P1 |
+| D2 | `VecDeque`, a sorted map, a priority queue, a linked list; chunked `Vec<T, N>`; `pop`/`removeAt` without `T: Copy` | per docs; the `priority_queue` benchmark is unsupported. For the queue: a min-heap with O(n) heapify, `peek`/`pop` answering `T?` | P1 |
 | D3 | `wrapping_*` / `checked_*` / `saturating_*` arithmetic; random numbers | per docs; KNOWN_ISSUES | P1 |
 | D4 | Dates, time zones, timers | roadmap | P2 |
 | D5 | `select` over channels, non-blocking send/receive; mutexes, atomics, condition variables; cancellation, timeouts | `concurrency.md` "Not implemented" | P2 |
 | D6 | Doc comments (`///`) that a tool can extract | `lexical-structure.md` | P2 |
+| D7 | The `json_parse` and `json_serialize` benchmarks, in Prismio over `std.json`, with checksums matching C++ and Rust | `benchmarks/hosted/benchmarks.json` (unsupported) | P2 |
 
 ### E. Tooling (this is the question that started the list)
 
@@ -357,6 +359,80 @@ an example, not a language change.
 2. Name of the absence-never-equal comparison (`matches`, `sameValue`, an operator).
 3. Borrow or move for an owned reference `T?` in the binder.
 4. Whether `match` on `T?` rides with the binder or waits for Phase 2 patterns.
+
+## Named and default arguments (C3): design
+
+Written 2026-11-29. Not built. [XEFY_PLAN.md](XEFY_PLAN.md) X3 asks for the same feature at P0, because UI calls
+take many optional parameters; it has the probes. Expression-bodied functions are the rest of C3 and are not
+covered here.
+
+```prismio
+fn text(value: String, size: Int = 14, bold: Bool = false) { ... }
+
+text("a")
+text("a", bold: true)               // size takes its default
+text("a", size: 18, bold: true)
+```
+
+### Rules (proposed)
+
+- `name: value` at a call names a parameter of the callee. Any parameter but `self` can be named; no marker opts
+  in, so a public function's parameter names become part of its API.
+- Positional arguments come first. After a named one, every argument is named.
+- `name: Type = expr` gives a default. A parameter with a default may be left out. An `inout` parameter has none.
+- A default is a constant in the first cut: a literal, `none`, a `const`, or a variant with no payload. It then
+  means the same in every file, so imports and visibility do not come into it.
+
+### Overloads
+
+- A candidate fits when every written argument has a parameter and every parameter left over has a default.
+- A candidate that needs no default beats one that does. Every call that compiles today has an exact match, so it
+  resolves as before.
+- Among candidates that need defaults, the existing ranking applies, and a tie is the existing ambiguity error.
+- A generic parameter is solved from the written arguments only. One that appears only in defaulted parameters is
+  unsolved, which is the existing error.
+
+### Refused in the first cut
+
+| Where | Why |
+|---|---|
+| `extern fn` | forward declarations are merged by name, and their parameter names need not agree |
+| closure and function-type calls | the value's type carries no names |
+| builtins | there is no declaration to read |
+| `trait` and trait `impl` methods | whose names and defaults a `dyn` call uses is undecided |
+| a function with a pack | packs bind by position (`src/sema/packs.psm`) |
+
+### Lowering
+
+Sema binds the arguments to each candidate, picks one, and rewrites the call's argument chain into parameter
+order with the defaults copied in. AIF, ownership and codegen then see an ordinary call. `semaCallExpr` can run
+more than once over one call, so the rewrite clears the names and a second pass changes nothing.
+
+Binding has to be one helper used wherever arguments are matched to parameters by position:
+`semaFindFunctionOverload` and its scoring (`src/sema/symbols.psm`), `monoConcreteOverloadFits`,
+`monoSolveTypeParam` and `monoTemplateAcceptsCall` (`src/sema/generics.psm`).
+
+### Work items
+
+| Step | What | Where |
+|---|---|---|
+| 1 | Parse `name: value` in an argument and `= expr` on a parameter; refuse a positional argument after a named one | `src/parse/expr.psm` (`parseArgument`), `src/parse/decl.psm` (`parseParameter`) |
+| 2 | Store the name on the argument and the default on the parameter (the parser sets only `child1` today; check that `child2` is free in sema) | `src/ast/nodes.psm` |
+| 3 | The binding helper, ranking and the rewrite; diagnostics for an unknown, repeated or missing name and a non-constant default | new `src/sema/named_args.psm`, the matchers above |
+| 4 | The refusals above | `src/sema/checker.psm` |
+| 5 | Editor: a label is a reference to its parameter (rename, go to definition), completion, no inlay hint on a named argument, formatter, grammars; check that a PLIB import sees defaults | `src/index/`, `src/fmt/`, editors |
+| 6 | Docs in both apps (`functions.md` "Not implemented"), tests: each rule and refusal, overload ties, a generic, a method, a call across modules | `../website`, `tests/` |
+
+Seed: `src/` and `std/` cannot use either form until a seed that parses them is cut and installed as the host.
+
+### Decisions needed
+
+1. **Order of named arguments.** Recommended: declaration order in the first cut, skipping any defaulted one.
+   Written order is then evaluation order with no temporaries. Allowing any order later breaks no program, but
+   needs temporaries so side effects still run as written.
+2. **Non-constant defaults** (`modifier: Modifier = Modifier.none()`), which Xefy will want. They need the
+   expression resolved in the declaring file and evaluated at each call. Recommended: after the first cut.
+3. **Priority**: P2 here, P0 in X3.
 
 ## Order of work
 
