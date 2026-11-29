@@ -41,7 +41,6 @@ Probed OK:
   `Usize`, handed to C as a callback. `Xefy/engine/src/main.psm` drives its whole host this way.
 - **C++ in a `native` block**: `Xefy/engine/build.ums` lists `src/platform_macos.cpp` with
   `-xobjective-c++` and the built `.app` bundles are in `Xefy/engine/dist`. Not re-run here.
-  `INTEROP_PLAN.md` 1.1 still says user docs reject `.cpp`; one of the two is stale.
 - **`--freestanding`**, which Xefy's OS work may use for early boot and nothing else. Apps on
   the OS are hosted Linux programs.
 
@@ -124,7 +123,6 @@ The Prismio side is several hundred `extern fn` declarations.
 
 | # | Gap | Evidence | Tracked as | Pri |
 |---|---|---|---|---|
-| X17 | **Small integers reach C unextended.** Colours, flags, key codes and booleans cross this boundary on every draw call. Xefy can dodge it by declaring every parameter `Int`/`U32`, which is a rule that will be broken once | `KNOWN_ISSUES.md`: `widen(301 as U8)` returns 301 on macOS arm64 | INTEROP step 0 | P0 |
 | X18 | **Structs by value to and from C.** `SkRect`, `SkPoint`, `SkMatrix`, `SkColor4f` are passed and returned by value by every Skia-shaped C API; today each needs an out-pointer wrapper written by hand | `INTEROP_PLAN.md` 1.1: "Always by pointer" | INTEROP step 1 | P1 |
 | X19 | **Import a C header.** bgfx's C99 API is about 200 functions and Xefy's own header will pass that; hand-written externs for both, kept in step with two headers, is where ABI bugs come from | `INTEROP_PLAN.md` 1.1: "None; every extern fn is written by hand" | INTEROP step 3 | P1. Until then Xefy generates externs with a Python script |
 | X20 | **A callback that carries state.** `functionAddress` covers a top-level function. A closure handed to the embedder (a timer, a platform channel reply) needs the trampoline and the boxed closure | `INTEROP_PLAN.md` D8 | INTEROP D8; depends on X1 | P1 |
@@ -153,7 +151,7 @@ Xefy runs three threads the way Flutter does: platform, UI and raster. It can st
 | X31 | **A non-blocking receive and `select`.** The UI thread's loop waits on input, vsync and task completion at once | `concurrency.md` | GAPS D5; CHANNELS_PLAN | P1 |
 | X32 | **An `await` that gives its thread back**, driven by a loop the program owns. `LaunchedEffect { let user = await fetch() }` must not block the UI thread, and its continuation must run on it | `concurrency.md`: "A task is an operating-system thread" | ASYNC_PLAN | P1 |
 | X33 | **Cancellation.** A coroutine started by a composable is cancelled when the composable leaves the tree | `concurrency.md` | GAPS D5 | P1 |
-| X34 | **Timers and a monotonic clock in `std`** | roadmap | GAPS D4 | P1 |
+| X34 | **Timers in `std`** (the monotonic clock, `Duration` and `sleep` are in `std/time.psm`) | roadmap | GAPS D4 | P1 |
 | X35 | **A struct or String returned through a task handle leaks** | `KNOWN_ISSUES.md` Concurrency | KNOWN_ISSUES | P1: image decode and file loads return exactly this |
 
 ### F. Tooling
@@ -162,61 +160,14 @@ Xefy runs three threads the way Flutter does: platform, UI and raster. It can st
 |---|---|---|---|---|
 | X36 | **Hot reload.** The reason people choose Flutter and Compose. `prismio run --jit` exists; what is needed is reloading changed functions into a running process and keeping its state | Not probed | new | P1 |
 | X37 | **Doc comments a tool can extract**, for the framework's API reference | `lexical-structure.md` | GAPS D6 | P2 |
-| X38 | **A test attribute and a test runner a package can use**, for widget tests | Probed with X4 | GAPS C4 | P2 |
 | X39 | **Editor support for every new syntax here**: the language server, the formatter, the VS Code grammar and the JetBrains lexer. X2 changes how `Name {` parses, which all four hard-code | `LANGUAGE_GAPS_PLAN.md` constraints | per item | with each item |
-| X42 | **Check a string literal at compile time.** Xefy styles components with utility class strings (`"p-4 bg-surface hover:bg-primary"`, Xefy decision 0017). A misspelt class is a run-time warning today. A `const fn` over a string literal that can reject it, or a hook for a checked string-literal kind, would make it a compile error | `macros.md`: no compile-time execution over strings; a `const` cannot hold a `String` | new | P1 |
+| X42 | **Check a string literal at compile time.** Xefy styles components with utility class strings (`"p-4 bg-surface hover:bg-primary"`, Xefy decision 0017). A misspelt class is a run-time warning today. A `const fn` over a string literal that can reject it, or a hook for a checked string-literal kind, would make it a compile error | `macros.md`: no compile-time execution over strings | new | P1 |
 
 ## Defects found while building Xefy
 
-Bugs in what exists, as opposed to features that do not. Each was hit by Xefy code and has a
-workaround in that code; each belongs in `KNOWN_ISSUES.md` once triaged.
+None open. Bugs Xefy code hits go to `KNOWN_ISSUES.md`.
 
-### XD1: a `String` reassigned in a branch and then moved into a returned struct reads as garbage
-
-Found 2026-11-12 writing `Xefy/xefy/cli/src/create.psm`, reproduced the same day with the
-installed 0.2.0 on macOS arm64:
-
-```prismio
-import std.io
-import std.string
-
-struct Opts { error: String }
-
-fn parse(flag: Int) -> Opts {
-    let mut error = ""
-    if (flag == 1) { error = "missing app name" }
-    return Opts { error: error }
-}
-
-fn main() -> Int {
-    let a = parse(1)
-    println("[" + a.error + "]")        // prints [[[[[[[[[[[[[[[[[]
-    let b = parse(0)
-    println("[" + b.error + "]")        // prints [] : correct
-    return 0
-}
-```
-
-Expected `[missing app name]`. The branch that is **not** taken is fine; the one that assigns a
-second literal returns a `String` whose bytes are not the literal's. The program does not crash,
-and the session that found it reports that a `--verify` build of the same shape showed 0
-violations, so the ledger does not see it (that half was not re-run here). It looks like the
-binding's storage being released or reused at the reassignment while the struct field still
-points at it: the same family as the `KNOWN_ISSUES.md` entry on a payload assigned to a
-variable declared above a `match`, but this one reads freed or foreign memory instead of
-leaking.
-
-- **Severity:** P0 for the language. It is silent wrong output from five ordinary lines, and
-  "collect an optional error message, then return it in a result struct" is how most argument
-  and config parsing is written.
-- **Workaround in Xefy:** `cli/src/create.psm` returns error strings directly from helper
-  functions and tracks argument positions as `Int`s. Initialising with `"x".clone()` instead of
-  a literal also avoided it.
-- **Not yet known:** whether it needs the struct (or a bare `return error` shows it), whether
-  the first value must be a literal, and whether Linux behaves the same.
-
-Two smaller things from the same session, neither a defect: a `const` cannot hold a `String`
-(only integers and `Bool`), and a `String` moved in one branch of an `if` (`created.push(to)`)
+Not a defect: a `String` moved in one branch of an `if` (`created.push(to)`)
 is reported leaked by `--verify` on the other branch unless the value is built inside each branch.
 
 ## X4: the composable transform, design note
@@ -251,7 +202,7 @@ Each step names the Xefy milestone it unblocks, so the two projects can be sched
 
 | Step | Items | Unblocks in Xefy |
 |---|---|---|
-| 1 | XD1 (the `String` defect), X17 (integer extension), X21 (foreign threads), X22 + X23 (framework as a package), X40 (a global that holds a runtime value) | The engine boundary and a framework that lives outside the app's tree. Everything else can be worked around; these cannot |
+| 1 | X21 (foreign threads), X22 + X23 (framework as a package), X40 (a global that holds a runtime value) | The engine boundary and a framework that lives outside the app's tree. Everything else can be worked around; these cannot |
 | 2 | X7 + X8, designed together (owned trait object, shared handle, weak) | The render tree port from Flutter's `rendering/` and a real `State<T>` |
 | 3 | X1 (function types, stored closures), then X6's diagnostic | Event handlers without integer ids; recomposition scopes |
 | 4 | X3 (default and named arguments), X2 (trailing closure) | The Compose API reads like Compose |
@@ -288,8 +239,7 @@ So that the framework is not idle while the language moves. Everything here was 
 - **The event loop (X40, X20):** the engine's C ABI is pull-style. `main` calls
   `xefy_app_poll_event` in a loop and draws between `begin_frame` and `end_frame`; there are no
   callbacks into Prismio at all.
-- **Externs (X19):** generated from `xefy_engine.h` by a Python script; every parameter 32 bits
-  or wider (X17).
+- **Externs (X19):** generated from `xefy_engine.h` by a Python script.
 - **Framework distribution (X22):** `xefy create` copies or symlinks the framework source below
   the app's entry root.
 
