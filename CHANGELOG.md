@@ -354,6 +354,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A recursive type built through a helper was freed twice.** `fn link(next: Chain) -> Chain { return Chain.Link(next) }`
+  left the caller releasing `next` as well, for a payload enum or a struct that holds its own type.
 - **A reassigned `String` could be freed while something still held it.** `let mut error = ""`, then
   `error = "missing app name"` in a branch, then `return Opts { error: error }` read back as other bytes. A binding
   that copies its literals released the copy at the end of its scope even when a struct field, `Vec`, enum payload,

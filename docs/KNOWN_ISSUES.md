@@ -256,6 +256,20 @@ not in the table.
 - *A displaced field value, beyond the first assignment to a fresh local*: see [below](#assigning-a-struct-field-releases-the-value-it-replaces-only-where-no-view-can-be-live).
 - *Locals keyed by (function, name)*: see [Concurrency](#concurrency).
 
+### An argument a helper stores in its own type on some paths only is leaked on the others
+
+```
+enum Chain { Tip(String), Link(Chain) }
+fn maybe(next: Chain, wrap: Bool) -> Chain {
+    if (wrap) { return Chain.Link(next) }
+    return Chain.Tip("fresh")                  // `next` is released by nobody
+}
+```
+
+A value that a function makes a child of its own type belongs to the new parent, so the caller does not release it.
+The question is asked of the function, not of the path taken. 10 calls down the unstored path leak 20 blocks (10
+double frees before 2026-11-29, down the stored one).
+
 ### The argument a pass-through function does not return is leaked
 
 ```

@@ -2274,6 +2274,8 @@ OWNERSHIP_PROBES = (
     # A compound assignment through a hidden index binding releases the String it replaces.
     ("test_478_compound_places.psm", "PASS", True),
     ("test_480_type_aliases.psm", "PASS", True),
+    # A value a helper makes a child of its own type was released by the caller too.
+    ("test_483_recursive_enum_helpers.psm", "PASS", True),
 )
 
 

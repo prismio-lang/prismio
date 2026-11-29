@@ -1,0 +1,61 @@
+// A value handed to a function that makes it a child of its own type belongs to the new parent.
+// The caller released it as well when the field closed a cycle (a recursive payload enum, or a
+// struct holding one), which was a double free. The ownership probes hold this to 0 leaked.
+
+import std.io
+import std.string
+
+enum Chain { Tip(String), Link(Chain) }
+
+struct Leaf { text: String }
+struct Pair { first: Tree, second: Tree }
+enum Tree { Item(Leaf), Branch(Pair) }
+
+fn tip(text: String) -> Chain { return Chain.Tip(text) }
+fn link(next: Chain) -> Chain { return Chain.Link(next) }
+
+fn item(i: Int) -> Tree { return Tree.Item(Leaf { text: "a leaf longer than twelve bytes ".concat(i.toString()) }) }
+fn branch(a: Tree, b: Tree) -> Tree { return Tree.Branch(Pair { first: a, second: b }) }
+// Through a second helper, and with the arguments bound first.
+fn twice(a: Tree, b: Tree) -> Tree {
+    let inner = branch(a, b)
+    return branch(inner, item(0))
+}
+
+fn length(c: Chain) -> Int {
+    match c {
+        Chain.Tip(text) => { return text.length }
+        Chain.Link(next) => { return 1 + length(next) }
+    }
+}
+
+fn size(t: Tree) -> Int {
+    match t {
+        Tree.Item(leaf) => { return leaf.text.length }
+        Tree.Branch(pair) => { return size(pair.first) + size(pair.second) }
+    }
+}
+
+fn fail(message: String) -> Int {
+    println("FAIL: ".concat(message))
+    return 1
+}
+
+fn main() -> Int {
+    let mut total = 0
+    for i in 0..<20 {
+        // Nested calls.
+        let c = link(link(tip("a tip longer than twelve bytes ".concat(i.toString()))))
+        total += length(c)
+        // Bound first.
+        let t = tip("another tip longer than twelve bytes ".concat(i.toString()))
+        let d = link(t)
+        total += length(d)
+        let a = item(i)
+        let tree = twice(a, branch(item(i + 1), item(i + 2)))
+        total += size(tree)
+    }
+    if (total != 4153) { return fail("the total is ".concat(total.toString())) }
+    println("PASS")
+    return 0
+}

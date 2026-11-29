@@ -648,11 +648,14 @@ private fn callFnResultHeld(f: Int) -> Bool {
     return held
 }
 
-// Whether this frame stores the value into a field that re-enters its owner's type, directly or through its own bindings. `plainReleasedFieldKeys`
-// leaves those fields out so that a tree's root stays its caller's. That holds for the root. It does not hold for a value this frame binds and then
-// makes a child (`let left = build(d - 1); return Expr.Op(d, left, right)`): `left` became part of the returned tree, which the tree's release
-// frees, and the binding's scope drop freed it as well. Walked only through VAR keys, so a value that reaches such a field through a return or a
-// parameter stays the question it was.
+// A binding or a parameter: a value that passes through one is still the same value.
+private fn keyCarriesValue(k: Int) -> Bool { return keyKind[k] == AIF_KEY_VAR or keyKind[k] == AIF_KEY_PARAM }
+
+// Whether the value is stored into a field that re-enters its owner's type, directly, through this frame's bindings, or through a parameter
+// it is handed to. `plainReleasedFieldKeys` leaves those fields out so that a tree's root stays its caller's. That holds for the root. It
+// does not hold for a value this frame binds and then makes a child (`let left = build(d - 1); return Expr.Op(d, left, right)`), nor for one
+// a helper makes the child (`join(build(d - 1), right)`): it became part of the returned tree, which the tree's release frees, and the
+// caller freed it as well. A value that reaches such a field through a return stays the question it was.
 private fn vsStoredInRecursiveField(vs0: Int) -> Bool {
     let mut found = false
     flowGeneration = flowGeneration + 1
@@ -667,14 +670,15 @@ private fn vsStoredInRecursiveField(vs0: Int) -> Bool {
         while (i < vsConsumers[vs].length and found == false) {
             let ci = vsConsumers[vs][i]
             i = i + 1
-            if (conKind[ci] != AIF_CON_BIND and conKind[ci] != AIF_CON_STORE) { continue }
+            if (conKind[ci] != AIF_CON_BIND and conKind[ci] != AIF_CON_STORE
+                    and conKind[ci] != AIF_CON_ARG) { continue }
             let a = conA[ci]
             if (a < 0 or a >= flowKeys or keyMark[a] == seen) { continue }
             if (bitsTest(recursiveReleasedFieldKeys, a)) {
                 found = true
                 break
             }
-            if (keyKind[a] != AIF_KEY_VAR) { continue }
+            if (keyCarriesValue(a) == false) { continue }
             keyMark[a] = seen
             kwork.push(a)
         }
@@ -694,7 +698,7 @@ private fn vsStoredInRecursiveField(vs0: Int) -> Bool {
                 found = true
                 break
             }
-            if (keyKind[t] != AIF_KEY_VAR) { continue }
+            if (keyCarriesValue(t) == false) { continue }
             keyMark[t] = seen
             kwork.push(t)
         }
