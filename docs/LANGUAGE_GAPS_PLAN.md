@@ -11,32 +11,13 @@ says so. A failed probe shows only that the spelling tried was refused. Re-run t
 
 ### Absence handling (F): first, because it is cheap and it is a safety hole
 
-`T? == T?` is `true` when both are `none`. In the sshole bug ([sshhole.com](https://sshhole.com)), musl's `crypt()`
-returned `*` on failure, which is also a locked account's stored hash, so `failed == locked` logged a user in.
-Prismio keeps the two apart in the type, and then `==` merges them again.
+F1, F2 and F6 are [built](#built): `==` between two optionals is refused and `a.matches(b)` replaces it.
 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
-| F1 | `T? == T?` compiles with no diagnostic | `semaBinaryExpr`, `src/sema/checker.psm` (the `TypeKind.OPTIONAL` branch) refuses only `T? == T` | P0 |
-| F2 | No comparison that is "equal only when both are present and equal" | nothing in `std/core/option.psm` | P0 |
-| F6 | `a ?? 0 == b ?? 0` brings the bug back, and `optionals.md` offers `??` as the safe form | `optionals.md` | P1 |
 | F5 | `match` on a `T?` | `optionals.md` "Not in 0.3" | P1 |
 | F4 | Flow narrowing after `x != none` | `optionals.md` "Not in 0.3" | P2 |
 | F7 | Nothing steers a failure that must say *why* to `Result` rather than `T?` | `optionals.md` | P2 |
-
-**Plan for F1, F2 and F6.** No new syntax, so no seed refresh.
-
-1. A diagnostic on `==`/`!=` when both operands are `T?` and neither is the literal `none`. It says that
-   `none == none` is `true` and names `if let` and the F2 method. **Open:** warning or error. Grep `src/`, `std/`,
-   `tests/` and `benchmarks/` first: a use in `src/` blocks an error until it is rewritten.
-2. The F2 method in `std/core/option.psm`. **Open:** its name (`matches` or `sameValue`). Check it through an
-   installed toolchain, because std is read from `stdlib/`.
-3. Find out what `String? == String?` lowers to. `generateScalarOptionalCompare` (`src/ir/expr.psm`) covers only
-   scalars. If a reference optional compares addresses, that is a second bug: fix it here.
-4. Tests: a `neg_` fixture for the diagnostic and a `test_` fixture for the method (equal, unequal, one absent, both
-   absent) over `Int?` and `String?`. Rewrite the login reproducer as a pass/fail pair. It was in
-   `sandbox/src/main.psm` and has since been overwritten.
-5. Docs: in `optionals.md` (both apps), the `a == b` row, the login example, and a caution on `??`.
 
 ### Aggregates
 
@@ -141,8 +122,7 @@ text("a", bold: true)               // size takes its default
 
 ## Order
 
-1. **F1, F2, F6 and E1.** No syntax and no seed, and each is the cheapest P0 in its area. They were meant to go
-   first and were skipped twice.
+1. **E1.** No syntax and no seed, and the cheapest P0 left.
 2. **A8 and A9.** Both are small, and A8 is a recurring annoyance in `src/` itself.
 3. **C2, then D1.** Three plans wait on function types.
 4. **C1 and C4** (`@derive`), then C3, A5 and A6.
@@ -154,6 +134,7 @@ Each line is what was built and what it left out. The commit message has the res
 
 | Row | What | Commit |
 |---|---|---|
+| F1, F2, F6 | `==`/`!=` between two optionals is an error; `a.matches(b)` in `std/core/eq.psm`. `(a ?? 0) == (b ?? 0)` stays legal (the fallback is the program's choice) and is documented; generic `Eq` on a scalar `T?` still counts two `none`s as equal | 2026-11-29 |
 | A1 | Nested structs: inline `f: struct { … }` and scoped `struct Name { … }`, reached as `Owner.Name`; hoisted by the parser to `Owner$$name`; a brace literal works wherever a struct is expected. Not inside a generic parent (A12) | `238aed9` |
 | A3 | Destructuring `let P { x, y: b, .. } = p`. `let` only (A13) | `6b369bc` |
 | A2 | Tuples `(A, B)`, `(a, b)`, `t.0`, `let (a, b) = t`, as `Tuple2`–`Tuple4` in `std/core/tuple.psm`. No `Ord`/`Key`/`Display`, no one-element tuple or `()` | `100cdfe` |
@@ -164,4 +145,4 @@ Each line is what was built and what it left out. The commit message has the res
 | B4–B6 | Match guards, range arms (`1..5` includes 5) and string arms; the last arm must be an unguarded `_` | `c0d8449` |
 | A4 | Patterns nested inside a variant pattern | `4d5d955` |
 | — | Tags `@name` / `@name(args)`; `@deprecated`, `@inline`, `@hot`/`@cold`, `@noreturn`, `@symbol` and the rest | `bea6d4d`, `9eb8ddf` |
-| — | `@test`, `@expect` and `prismio test` (`src/sema/testing.psm`, `src/project/test_run.psm`, `testing.md`) | uncommitted 2026-11-29 |
+| — | `@test`, `@expect` and `prismio test` (`src/sema/testing.psm`, `src/project/test_run.psm`, `testing.md`) | `40f923a` |

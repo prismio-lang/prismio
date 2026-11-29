@@ -1,0 +1,19 @@
+// `==` and `!=` between two optionals are refused: two `none`s would be equal, so a
+// pair of lookups that both failed would match. `== none` stays (test_474).
+
+fn digest(x: Int) -> String? { if (x < 0) { return none } return "a digest" }
+fn number(x: Int) -> Int? { if (x < 0) { return none } return x }
+
+@expect("P4001", message: "cannot compare two optionals with `==`: two `none` values would be equal")
+fn login() -> Bool { return digest(-1) == digest(-2) }
+
+@expect("P4001", message: "cannot compare two optionals with `!=`: two `none` values would be equal")
+fn changed() -> Bool { return number(1) != number(2) }
+
+@expect("P4001", message: "cannot compare two optionals with `==`: two `none` values would be equal")
+fn parameters(a: Int?, b: Int?) -> Bool { return a == b }
+
+@expect("P4001", message: "cannot order optional values with `<`; compare with `none` instead")
+fn ordered(a: Int?, b: Int?) -> Bool { return a < b }
+
+fn main() -> Int { return 0 }

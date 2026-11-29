@@ -2268,6 +2268,9 @@ OWNERSHIP_PROBES = (
     ("test_390_let_forms.psm", "PASS", True),
     ("test_391_match_tests.psm", "PASS", True),
     ("test_392_nested_patterns.psm", "PASS", True),
+    # `matches` borrows both optionals: the owned String, struct and tuple it compares are
+    # released once, whether each side is a binding or a call.
+    ("test_474_optional_matches.psm", "PASS", True),
 )
 
 

@@ -44,18 +44,92 @@ impl Eq for Float  { fn eq(self, other: Self) -> Bool { return self == other } }
 // exists to make unnecessary.
 impl Eq for String { fn eq(self, other: Self) -> Bool { return self.equals(other) } }
 
-// Equal when both are `none`, or both present with equal values -- what `==`
-// on a scalar `T?` already is.
-impl Eq for Int?   { fn eq(self, other: Self) -> Bool { return self == other } }
-impl Eq for I8?    { fn eq(self, other: Self) -> Bool { return self == other } }
-impl Eq for I16?   { fn eq(self, other: Self) -> Bool { return self == other } }
-impl Eq for I64?   { fn eq(self, other: Self) -> Bool { return self == other } }
-impl Eq for Isize? { fn eq(self, other: Self) -> Bool { return self == other } }
-impl Eq for U8?    { fn eq(self, other: Self) -> Bool { return self == other } }
-impl Eq for U16?   { fn eq(self, other: Self) -> Bool { return self == other } }
-impl Eq for U32?   { fn eq(self, other: Self) -> Bool { return self == other } }
-impl Eq for U64?   { fn eq(self, other: Self) -> Bool { return self == other } }
-impl Eq for Usize? { fn eq(self, other: Self) -> Bool { return self == other } }
-impl Eq for Char?  { fn eq(self, other: Self) -> Bool { return self == other } }
-impl Eq for Float? { fn eq(self, other: Self) -> Bool { return self == other } }
-impl Eq for Bool?  { fn eq(self, other: Self) -> Bool { return self == other } }
+// Whether both have a value and the values are equal. `none` matches nothing,
+// not even `none`, so two lookups that both failed are never taken as the same
+// answer. `==` between two optionals is refused for that reason.
+public fn matches<T: Eq>(a: T?, b: T?) -> Bool {
+    if (a == none or b == none) { return false }
+    return Eq.eq(expect(a), expect(b))
+}
+
+// Equal when both are `none`, or both present with equal values. Generic code
+// needs `eq` to be reflexive (`contains(none)`), so unlike `matches` this counts
+// two `none`s as equal; `==` between the optionals themselves is refused.
+impl Eq for Int? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr(0) == other.unwrapOr(0)
+    }
+}
+impl Eq for I8? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr(0) == other.unwrapOr(0)
+    }
+}
+impl Eq for I16? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr(0) == other.unwrapOr(0)
+    }
+}
+impl Eq for I64? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr(0) == other.unwrapOr(0)
+    }
+}
+impl Eq for Isize? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr(0) == other.unwrapOr(0)
+    }
+}
+impl Eq for U8? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr(0) == other.unwrapOr(0)
+    }
+}
+impl Eq for U16? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr(0) == other.unwrapOr(0)
+    }
+}
+impl Eq for U32? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr(0) == other.unwrapOr(0)
+    }
+}
+impl Eq for U64? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr(0) == other.unwrapOr(0)
+    }
+}
+impl Eq for Usize? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr(0) == other.unwrapOr(0)
+    }
+}
+impl Eq for Char? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr('0') == other.unwrapOr('0')
+    }
+}
+impl Eq for Float? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr(0.0) == other.unwrapOr(0.0)
+    }
+}
+impl Eq for Bool? {
+    fn eq(self, other: Self) -> Bool {
+        if (self == none or other == none) { return self == none and other == none }
+        return self.unwrapOr(false) == other.unwrapOr(false)
+    }
+}

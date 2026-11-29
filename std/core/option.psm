@@ -3,7 +3,7 @@
 //
 // **`T?` is the optional**, and there is no `Option<T>` beside it: a second spelling
 // of "a `T` or nothing" would be one more thing to learn and to convert between.
-// `none`, `==`, `expect(o)` and a scalar's `unwrapOr` are the compiler's; `??` is a
+// `none`, `== none`, `expect(o)` and a scalar's `unwrapOr` are the compiler's; `??` is a
 // call to `optionCoalesce` below; and the functions here are the rest of what a
 // `T?` is read with -- `unwrapOr` for a reference, `expect` with a message, `map`,
 // `andThen` and `okOr`. They are generics over `T?`, so `o.unwrapOr(x)` and
@@ -32,7 +32,7 @@ lang("option_coalesce") public fn optionCoalesce<T>(a: T?, b: T?) -> T? {
     return b
 }
 
-// What reading a `T?` takes beyond `==`, `expect(o)` and `??`, for the values a
+// What reading a `T?` takes beyond `== none`, `expect(o)` and `??`, for the values a
 // reference optional holds (a scalar's `unwrapOr` is the compiler's). They are
 // ordinary generics over `T?`, so `o.unwrapOr(x)` and `unwrapOr(o, x)` are one call.
 

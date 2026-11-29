@@ -34,7 +34,7 @@ fn main() -> Int {
     v.push(Color.Red)
     if (v[0] != Color.Green or weight(v[1]) != 1) { return fail("a Vec<Color>") }
     let maybe: Color? = Color.Red
-    if (maybe == none or maybe != Color.Red as Color?) { return fail("a Color?") }
+    if (maybe.matches(Color.Red) == false) { return fail("a Color?") }
     println("PASS: enum is a type")
     return 0
 }

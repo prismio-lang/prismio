@@ -1,0 +1,83 @@
+// `matches` compares two optionals: true only when both have a value and the values are
+// equal. `none` matches nothing, not even `none`, so two lookups that both failed are
+// never taken as the same answer (`==` between two optionals is refused, neg_475). The
+// ownership probes hold this file to 0 leaked.
+
+import std.io
+import std.string
+
+enum Shade { Dark, Light }
+
+struct User { id: Int, name: String }
+impl Eq for User {
+    fn eq(self, other: Self) -> Bool { return self.id == other.id and self.name.equals(other.name) }
+}
+
+fn number(x: Int) -> Int? { if (x < 0) { return none } return x }
+fn shade(x: Int) -> Shade? { if (x < 0) { return none } return Shade.Light }
+
+// Longer than the 12 bytes a String keeps inline, so each call allocates.
+fn digest(x: Int) -> String? {
+    if (x < 0) { return none }
+    return "a digest longer than twelve bytes ".concat(x.toString())
+}
+
+fn user(x: Int) -> User? {
+    if (x < 0) { return none }
+    return User { id: x, name: "a user name longer than twelve ".concat(x.toString()) }
+}
+
+fn pair(x: Int) -> (Int, String)? {
+    if (x < 0) { return none }
+    return (x, "a string longer than twelve bytes")
+}
+
+// The login shape: a hash that could not be computed must not match a locked account.
+fn mayLogIn(computed: String?, stored: String?) -> Bool { return computed.matches(stored) }
+
+fn fail(message: String) -> Int {
+    println("FAIL: ".concat(message))
+    return 1
+}
+
+fn main() -> Int {
+    let five = number(5)
+    let nothing = number(-1)
+    if (five.matches(number(5)) == false or five.matches(5) == false) { return fail("equal Int?") }
+    if (five.matches(number(6)) or five.matches(6)) { return fail("unequal Int?") }
+    if (five.matches(nothing) or nothing.matches(five)) { return fail("one Int? absent") }
+    if (nothing.matches(nothing) or matches(number(-1), number(-2))) { return fail("both Int? absent") }
+
+    let a = digest(1)
+    let b = digest(1)
+    let missing = digest(-1)
+    if (a.matches(b) == false) { return fail("equal text in two Strings") }
+    if (a.matches(digest(2)) or a.matches(missing) or missing.matches(a)) { return fail("unequal String?") }
+    if (missing.matches(missing)) { return fail("both String? absent") }
+    if (mayLogIn(digest(-1), digest(-1))) { return fail("two failures logged in") }
+    if (mayLogIn(digest(7), digest(7)) == false) { return fail("the right password was refused") }
+
+    let first = user(1)
+    let same = user(1)
+    let nobody = user(-1)
+    if (first.matches(same) == false) { return fail("equal struct?") }
+    if (first.matches(user(2)) or nobody.matches(nobody)) { return fail("unequal or absent struct?") }
+
+    let left = pair(3)
+    if (left.matches(pair(3)) == false or left.matches(pair(4))) { return fail("a tuple?") }
+
+    let light = shade(1)
+    let dim = shade(-1)
+    if (light.matches(Shade.Light) == false or light.matches(Shade.Dark)) { return fail("an enum?") }
+    if (dim.matches(dim)) { return fail("both enum? absent") }
+
+    // Presence is still `== none`, and generic equality still counts two `none`s as equal.
+    if (nothing != none or none == five) { return fail("comparing with none") }
+    let readings: Vec<Int?> = [3, none, 1]
+    if (readings.contains(none) == false or readings.contains(number(1)) == false) {
+        return fail("contains on a Vec<Int?>")
+    }
+
+    println("PASS")
+    return 0
+}

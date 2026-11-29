@@ -34,7 +34,7 @@ fn main() -> Int {
     if (label(2) != none and seen > 0) { seen = seen + 1 }
 
     // Both sides calls.
-    if (label(0) != label(9)) { seen = seen + 1 }
+    if (label(0).matches(label(9)) == false) { seen = seen + 1 }
 
     // A value that is used afterwards is still its binding's, and is released once.
     let kept = label(1)

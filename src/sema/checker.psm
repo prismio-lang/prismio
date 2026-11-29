@@ -1465,6 +1465,12 @@ private fn semaRefuseShiftAmount(leftT: TypeInfo, amount: ASTNode) {
     diag_note("a shift amount known only when the program runs is taken modulo the width")
 }
 
+// The literal `none`, as written: it has no inner type to compare.
+private fn semaIsBareNone(node: ASTNode, t: TypeInfo) -> Bool {
+    if (node.kind == NodeKind.NONE_LITERAL_EXPR) { return true }
+    return t.kind == TypeKind.OPTIONAL and nodeIsNull(t.child)
+}
+
 private fn semaBinaryExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     if (expr.s1.equals("??")) { return semaCoalesceExpr(module, expr) }
 
@@ -1607,6 +1613,13 @@ private fn semaBinaryExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
                 // Comparing `T?` to a present `T` would be an address
                 // comparison, which is the thing the String rule forbids.
                 semaErrorAt(expr, "an optional can only be compared with `none`")
+            } else if (semaIsBareNone(leftNode, leftT) == false
+                    and semaIsBareNone(rightNode, rightT) == false) {
+                // Two `none`s would be equal, so two lookups that both failed
+                // would match. `x == none` stays: it asks only about presence.
+                semaErrorAt(expr, "cannot compare two optionals with ".concat(diagQuote(op),
+                    ": two `none` values would be equal"))
+                diag_note("`a.matches(b)` is true only when both have a value and the values are equal; or take the values out with `if let`")
             }
             nodeSetType(expr, typeBool())
             return typeBool()

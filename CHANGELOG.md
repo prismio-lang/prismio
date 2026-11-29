@@ -17,6 +17,15 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Changed
 
+- **Breaking: `==` and `!=` between two optionals are an error**, unless one side is the literal `none`. Two `none`s
+  compared equal, so two lookups that had both failed matched; and a `String?`, struct or `Vec` optional compared
+  addresses, so equal text answered `false`. `a.matches(b)` (new, `std/core/eq.psm`, `T: Eq`, no import) is true only
+  when both have a value and the values are equal. A fieldless enum gets a derived `Eq` when the program writes it as
+  `E?` and calls `matches`. `Eq` for a scalar `T?` still counts two `none`s as equal, so `contains(none)` and generic
+  code are unchanged.
+- A function whose loop reads a scalar optional with `expect` or `unwrapOr` no longer loses that loop's container
+  guard, so `isSorted`, `binarySearch` and `sort` on a `Vec<Int?>` or `Vec<Float?>` are among those now guarded. Not
+  timed.
 - The modifiers `inline`, `noinline`, `hot`, `cold` and `noreturn` still work and now warn (`P4122`) with the tag to
   write. Files of the toolchain's own library are not warned about. `std` and the compiler now write only the tags.
 - **PIR's plan runs on every build** (of a file or a project, `aif`, `dump-ast`, `--emit plib`). PIR is a stage of the compiler

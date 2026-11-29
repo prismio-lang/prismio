@@ -911,6 +911,14 @@ private fn irPrimitiveIsSettled(name: String) -> Bool {
     return false
 }
 
+// `expect(o)` and `o.unwrapOr(x)` on a scalar `T?` are lowered in place (a branch to a panic,
+// or a select), so they have no body here to judge and touch no list. The `Eq` impls for a
+// scalar `T?` are written with `unwrapOr`; without this `contains` lost its loop's guard.
+private fn irReadsScalarOptional(call: ASTNode, callee: String) -> Bool {
+    if (callee.equals("expect") == false and callee.equals("unwrapOr") == false) { return false }
+    return nodeExists(call.child2) and typeIsValueOptional(nodeGetType(ptr_to_node(call.child2)))
+}
+
 // Whether this body can be ruled out as a reason to decline a loop's flat guard.
 //
 // Run to a fixed point by the caller: a call to a module function is charged to
@@ -929,7 +937,7 @@ private fn irBodyMovesNoBlock(nodePtr: Ptr) -> Bool {
             if (nodeExists(n.child1) == false) { return false }
             let callee = ptr_to_node(n.child1).s1
             if (irPrimitiveMovesBlock(callee)) { return false }
-            if (irPrimitiveIsSettled(callee) == false) {
+            if (irPrimitiveIsSettled(callee) == false and irReadsScalarOptional(n, callee) == false) {
                 // Not a primitive this pass knows: it has to be a function the pass
                 // has already judged. An `extern fn` never is, which is the
                 // conservative answer for a body written in another language.

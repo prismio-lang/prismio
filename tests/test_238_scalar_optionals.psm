@@ -48,7 +48,7 @@ fn main() -> Int {
     if (describe(a) != 4 or describe(b) != 0 - 1) { return fail("a returned Int?") }
     if (describe(5) != 5 or describe(none) != 0 - 1) { return fail("an Int? argument") }
     let c = a
-    if (a != c or a == b or a == none or b != none) { return fail("comparing Int?") }
+    if (a.matches(c) == false or a.matches(b) or a == none or b != none) { return fail("comparing Int?") }
     let mut m: Int? = none
     if (m.unwrapOr(42) != 42) { return fail("unwrapOr of none") }
     m = 9
