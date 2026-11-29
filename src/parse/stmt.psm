@@ -128,12 +128,15 @@ impl Parser {
         return blockNode
     }
 
-    // `x op= e` becomes `x = x op e`.
+    // `place op= e` becomes `place = place op e`, for a variable, `*name`, and a path of fields and
+    // indexes rooted at a variable (`p.x`, `v[i]`, `grid[r].cells[c]`, `m[key]`).
     //
-    // Restricted to a plain variable on the left. The desugaring names the target
-    // twice, so a target with a subexpression -- `a[i()] += 1`, or `f().field += 1`
-    // -- would evaluate that subexpression twice. Rejecting those is better than
-    // silently doing it, and the workaround is to write the assignment out in full.
+    // The desugaring writes the place twice, so a part that could answer differently the second time
+    // must run once: an index that calls something, and any computed index when the right side calls
+    // something that could change what it reads, is bound to a hidden `$cN` ahead of the statement.
+    // A literal, a name, and arithmetic on them are simply written twice, which keeps the index the
+    // loop it sits in can reason about. A path rooted at a call (`f().x += 1`) is refused: it would
+    // change a value nothing can read.
     private fn parseCompoundAssignment(self, target: ASTNode, operatorToken: Token,
                                            first: Token) -> ASTNode {
         let op = operatorToken.value.substring(0, 1)
@@ -157,14 +160,20 @@ impl Parser {
             derefCompound.child2 = node_to_ptr(derefCombined)
             return derefCompound
         }
-        if (target.kind != NodeKind.IDENTIFIER_EXPR) {
+        if (compoundRootedAtName(node_to_ptr(target)) == false) {
             diag_error_at_code(DIAG_PARSE_COMPOUND_ASSIGNMENT_TARGET, target.file, target.line, target.col, target.len,
                 "compound assignment ".concat(diagQuote(operatorToken.value),
-                                              " requires a plain variable on the left"))
-            diag_note("the desugaring names the target twice, so a subexpression here would be evaluated twice; write the assignment out in full instead")
+                                              " requires a variable, or a field or element of one, on the left"))
+            diag_note("a path that starts at a call names a value nothing else holds; bind it to a variable first")
             self.abandon()
             return target
         }
+
+        // Where this statement's own hoisted statements go: ahead of any the right side queues.
+        let queuedBefore = self.preTail
+        let value = self.parseExpression(0)
+        self.compoundBindIndexes(node_to_ptr(target), compoundCalls(node_to_ptr(value)), queuedBefore)
+        let read = ptr_to_node(armCloneNode(node_to_ptr(target)))
 
         // Anchored on the operator for the same reason the ordinary binary
         // expression in parse/expr.psm is: `x += 1` desugars to a BINARY_EXPR whose
@@ -172,8 +181,8 @@ impl Parser {
         // is already past the operator.
         let combined = parserNodeFrom(NodeKind.BINARY_EXPR, operatorToken)
         combined.s1 = op
-        combined.child1 = node_to_ptr(target)
-        combined.child2 = node_to_ptr(self.parseExpression(0))
+        combined.child1 = node_to_ptr(read)
+        combined.child2 = node_to_ptr(value)
 
         // From `first`, not from where the parser is now. The RHS has been consumed
         // by this point, so `parserCurrent` is the *next statement's* first token --
@@ -186,6 +195,72 @@ impl Parser {
         compound.child2 = node_to_ptr(combined)
         return compound
     }
+}
+
+
+impl Parser {
+    // Binds each index of the place `target` that must be evaluated once to a hidden name, and
+    // rewrites the place to read it. The base's indexes first, as they are written.
+    private fn compoundBindIndexes(self, target: Ptr, valueCalls: Bool, queuedBefore: Ptr) -> Ptr {
+        let node = ptr_to_node(target)
+        let mut after = queuedBefore
+        if (node.kind == NodeKind.MEMBER_ACCESS_EXPR or node.kind == NodeKind.INDEX_EXPR) {
+            after = self.compoundBindIndexes(node.child1, valueCalls, after)
+        }
+        if (node.kind != NodeKind.INDEX_EXPR or nodeIsNull(node.child2)) { return after }
+        let index = ptr_to_node(node.child2)
+        if (index.kind == NodeKind.LITERAL_EXPR) { return after }
+        if (valueCalls == false and compoundCalls(node.child2) == false) { return after }
+        let name = "$c".concat(self.destructureSeq.toString())
+        self.destructureSeq = self.destructureSeq + 1
+        let binding = createNode(NodeKind.VARIABLE_DECL)
+        nodeSpanFrom(binding, index)
+        binding.s1 = name.clone()
+        binding.child2 = node.child2
+        let use = createNode(NodeKind.IDENTIFIER_EXPR)
+        nodeSpanFrom(use, index)
+        use.s1 = name
+        node.child2 = node_to_ptr(use)
+        return self.compoundQueueAfter(node_to_ptr(binding), after)
+    }
+
+    // Puts `statement` into the queue of statements to run first, after `after` (or at its head), and
+    // answers it.
+    private fn compoundQueueAfter(self, statement: Ptr, after: Ptr) -> Ptr {
+        let node = ptr_to_node(statement)
+        if (nodeIsNull(after)) {
+            node.next = self.preHead
+            self.preHead = statement
+        } else {
+            node.next = ptr_to_node(after).next
+            ptr_to_node(after).next = statement
+        }
+        if (nodeIsNull(node.next)) { self.preTail = statement }
+        return statement
+    }
+}
+
+// Whether `place` is a variable, or fields and elements of one.
+private fn compoundRootedAtName(place: Ptr) -> Bool {
+    if (nodeIsNull(place)) { return false }
+    let node = ptr_to_node(place)
+    if (node.kind == NodeKind.IDENTIFIER_EXPR) { return true }
+    if (node.kind == NodeKind.MEMBER_ACCESS_EXPR or node.kind == NodeKind.INDEX_EXPR) {
+        return compoundRootedAtName(node.child1)
+    }
+    return false
+}
+
+// Whether evaluating the expression chain at `head` calls anything.
+private fn compoundCalls(head: Ptr) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.CALL_EXPR) { return true }
+        if (compoundCalls(node.child1) or compoundCalls(node.child2) or compoundCalls(node.child3)) { return true }
+        p = node.next
+    }
+    return false
 }
 
 

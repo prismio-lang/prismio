@@ -1,0 +1,11 @@
+// A compound assignment needs a place something holds: a path that starts at a call, or an
+// expression, is refused.
+
+struct Point { x: Int }
+fn origin() -> Point { return Point { x: 0 } }
+
+fn main() -> Int {
+    // expect-error: compound assignment `+=` requires a variable, or a field or element of one, on the left
+    origin().x += 1
+    return 0
+}

@@ -1,0 +1,97 @@
+// `place op= e` on a field, an element and a map entry. A part of the place that calls something,
+// or that the right side could change, is evaluated once. The ownership probes hold this to
+// 0 leaked.
+
+import std.io
+import std.string
+
+struct Cell { count: Int }
+struct Row { cells: Vec<Cell> }
+struct Counter { total: Int, calls: Int }
+
+impl Counter {
+    fn add(inout self, n: Int) { self.total += n }
+    fn next(inout self) -> Int {
+        self.calls += 1
+        return self.calls - 1
+    }
+}
+
+struct At { i: Int }
+
+fn bump(inout at: At) -> Int {
+    at.i += 1
+    return 10
+}
+
+fn row() -> Row {
+    let mut cells = Vec<Cell>()
+    cells.push(Cell { count: 1 })
+    cells.push(Cell { count: 2 })
+    return Row { cells: cells }
+}
+
+fn fail(message: String) -> Int {
+    println("FAIL: ".concat(message))
+    return 1
+}
+
+fn main() -> Int {
+    let mut counter = Counter { total: 0, calls: 0 }
+    counter.total += 5
+    counter.total -= 1
+    counter.total *= 3
+    counter.total /= 2
+    counter.total %= 4
+    if (counter.total != 2) { return fail("a field: ".concat(counter.total.toString())) }
+    counter.add(40)
+    if (counter.total != 42) { return fail("a field of inout self") }
+
+    let mut v: Vec<Int> = [10, 20, 30]
+    v[0] += 1
+    let mut i = 1
+    v[i] += 2
+    v[i + 1] += 3
+    if (v[0] != 11 or v[1] != 22 or v[2] != 33) { return fail("an element") }
+
+    // The index is called once.
+    v[counter.next()] += 100
+    if (v[0] != 111 or counter.calls != 1) { return fail("a called index ran twice") }
+
+    // The right side moves `i`: the element named before it ran is the one changed.
+    let mut at = At { i: 0 }
+    v[at.i] += bump(at)
+    if (v[0] != 121 or v[1] != 22 or at.i != 1) { return fail("the index followed the right side") }
+
+    let mut grid = row()
+    grid.cells[1].count += 5
+    grid.cells[counter.next() - 1].count += 100
+    if (grid.cells[0].count != 101 or grid.cells[1].count != 7 or counter.calls != 2) { return fail("a nested path") }
+
+    // An element that owns memory: the one it replaces is released.
+    let mut words = Vec<String>()
+    words.push("a word longer than twelve bytes".concat(""))
+    words[0] += " and more"
+    words[counter.next() - 2] += "!"
+    if (words[0].equals("a word longer than twelve bytes and more!") == false) {
+        return fail("a String element: ".concat(words[0]))
+    }
+
+    let mut seen: HashMap<String, Int> = { "a": 1 }
+    seen["a"] += 2
+    seen["a".concat("")] += 3
+    if (seen["a"] != 6) { return fail("a map entry") }
+
+    let mut pair = (1, 2)
+    pair.1 += 40
+    if (pair.1 != 42) { return fail("a tuple element") }
+
+    match (v.length) {
+        3 => v[2] += 1,
+        _ => v[0] += 1
+    }
+    if (v[2] != 34) { return fail("a single-statement arm") }
+
+    println("PASS")
+    return 0
+}

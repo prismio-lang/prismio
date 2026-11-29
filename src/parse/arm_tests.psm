@@ -108,7 +108,7 @@ private fn armBlockOf(from: ASTNode, first: Ptr) -> ASTNode {
 }
 
 // A pattern is used twice, so it is copied: a node carries its type once checked, and no two uses can share one.
-private fn armCloneNode(source: Ptr) -> Ptr {
+internal fn armCloneNode(source: Ptr) -> Ptr {
     let from = ptr_to_node(source)
     let copy = createNode(from.kind)
     nodeSpanFrom(copy, from)

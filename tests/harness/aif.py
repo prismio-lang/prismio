@@ -2271,6 +2271,8 @@ OWNERSHIP_PROBES = (
     # `matches` borrows both optionals: the owned String, struct and tuple it compares are
     # released once, whether each side is a binding or a call.
     ("test_474_optional_matches.psm", "PASS", True),
+    # A compound assignment through a hidden index binding releases the String it replaces.
+    ("test_478_compound_places.psm", "PASS", True),
 )
 
 

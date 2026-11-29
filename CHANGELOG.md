@@ -43,6 +43,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Compound assignment on a place.** `p.x += 1`, `v[i] += 1`, `grid[r].cells[c] -= 2`, `counts[key] += 1`, tuple
+  elements and typed-pointer fields. The target is evaluated once; a path starting at a call is still refused (`P3302`).
 - **Asking for a type.** `typeName(x)` folds to the written name of `x`'s type (`Vec<String>`, `(Int, String)`,
   `U8?`) without evaluating `x`, and `prismio check <entry> --type-of <file> <line> <column>` prints the type of what is
   written at a position (`P1147` where nothing has one).
