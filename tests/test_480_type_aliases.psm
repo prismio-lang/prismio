@@ -1,0 +1,67 @@
+// A type alias is another way to write a type: in annotations, generic arguments, casts and
+// constructor calls, and as the head of `.` and `{` when it names a plain type. The ownership
+// probes hold this to 0 leaked.
+
+import std.io
+import std.math
+import std.string
+
+struct Point { x: Int, y: Int }
+struct Box<T> { item: T }
+enum Shade { Dark, Light }
+
+type Name = String
+type Names = Vec<Name>
+type Maybe = Name?
+type Grid<T> = Vec<Vec<T>>
+type Pair<A> = (A, A)
+type Score = I64
+type Colour = Shade
+type Spot = Point
+type IntBox = Box<Int>
+type Table = HashMap<Name, Id>
+// Declared after it is used, and in terms of another alias.
+type Id = Number
+type Number = Int
+
+fn double(x: Id) -> Int { return x * 2 }
+
+fn first(names: Names) -> Maybe {
+    if (names.length == 0) { return none }
+    return names[0].clone()
+}
+
+// A generic parameter hides an alias of the same name.
+fn same<Score>(value: Score) -> Score { return value }
+
+fn fail(message: String) -> Int {
+    println("FAIL: ".concat(message))
+    return 1
+}
+
+fn main() -> Int {
+    let id: Id = 21
+    if (double(id) != 42) { return fail("a plain alias") }
+    let mut names: Names = Names()
+    names.push("a name longer than twelve bytes".concat(""))
+    if (first(names).unwrapOr("nobody").length != 31) { return fail("an optional alias") }
+    let grid: Grid<Id> = [[1, 2], [3]]
+    if (grid[0].length != 2) { return fail("a generic alias") }
+    let pair: Pair<Name> = ("left", "right")
+    if (pair.1.equals("right") == false) { return fail("a tuple alias") }
+    let big = 5 as Score
+    if (typeName(big).equals("I64") == false or Score.MAX < big) { return fail("a cast and a limit") }
+    let shade: Colour = Colour.Light
+    if (shade == Colour.Dark) { return fail("a variant through an alias") }
+    let spot: Spot = Spot { x: 1, y: 2 }
+    if (spot.x + spot.y != 3) { return fail("a struct literal through an alias") }
+    let box: IntBox = { item: 3 }
+    if (box.item != 3) { return fail("a generic instance") }
+    let mut table: Table = Table()
+    table["a"] = 1
+    if (table["a"] != 1) { return fail("a map alias") }
+    if (same("text").equals("text") == false) { return fail("a shadowing parameter") }
+    if (typeName(names).equals("Vec<String>") == false) { return fail("typeName") }
+    println("PASS")
+    return 0
+}

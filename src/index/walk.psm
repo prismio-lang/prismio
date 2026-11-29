@@ -210,6 +210,21 @@ fn ixIsBuiltinType(name: String) -> Bool {
     return typeIsValid(typeIntFromName(name)) or typeIsValid(typeFloatFromName(name))
 }
 
+// A type written through a `type` alias was expanded after the merge, so the annotation names what
+// the alias stands for; the word in the source is still the alias, and that is what is referred to.
+fn ixWalkAliasName(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node: ASTNode) -> Bool {
+    if (node.line < 1 or ixIsUserFile(ix, node.file) == false) { return false }
+    let slot = ixView(src, node.file)
+    let token = ixTokenAt(src, slot, node.line, node.col)
+    if (slot < 0 or token < 0) { return false }
+    let written = ixTokenText(src, slot, token)
+    if (written.equals(node.s1)) { return false }
+    let id = ix.byType.get(written)
+    if (id < 0 or ix.dKind[id].equals("typealias") == false) { return false }
+    ixEmitAt(ix, src, w, node.file, slot, token, id, "type", "", "")
+    return true
+}
+
 fn ixWalkAnnotation(inout ix: Ix, inout src: IxSources, inout w: IxWalk, ptr: Ptr) {
     if (nodeIsNull(ptr)) { return }
     let node = ptr_to_node(ptr)
@@ -221,6 +236,7 @@ fn ixWalkAnnotation(inout ix: Ix, inout src: IxSources, inout w: IxWalk, ptr: Pt
         ixCompleteTypes(ix, src, node.file)
         return
     }
+    if (ixWalkAliasName(ix, src, w, node)) { return }
     if (node.s1.equals("") == false and node.line > 0 and node.s1.startsWith("$") == false) {
         let parameter = ixLookupTypeParameter(w, node.s1)
         if (parameter >= 0) {

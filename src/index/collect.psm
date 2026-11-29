@@ -389,6 +389,10 @@ fn ixCollectNode(inout ix: Ix, inout src: IxSources, node: ASTNode, inout implOf
             let id = ixDeclareNode(ix, src, "typelist", node, 0 - 1, 0 - 1, "", "")
             if (id >= 0) { ix.byType.putFirst(ix.dName[id], id) }
         }
+        NodeKind.TYPE_ALIAS_DECL => {
+            let id = ixDeclareNode(ix, src, "typealias", node, 0 - 1, node.i2, "", "")
+            if (id >= 0) { ix.byType.putFirst(ix.dName[id], id) }
+        }
         _ => { }
     }
 }

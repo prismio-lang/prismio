@@ -31,7 +31,7 @@ let vocabularyContextualWords = [
 
 let vocabularyContextualContexts = [
     "visibility marker before a declaration", "visibility marker before a declaration", "visibility marker before a declaration",
-    "trait object type", "the receiver type inside impl and trait", "associated type member of impl and trait", "expression",
+    "trait object type", "the receiver type inside impl and trait", "declaration of a type alias, or an associated type of an impl or trait", "expression",
     "statement", "annotation",
     "FFI ownership contract on an extern", "FFI ownership contract on an extern", "FFI ownership contract on an extern", "FFI ownership contract on an extern",
     "loop statement", "import statement", "for header",

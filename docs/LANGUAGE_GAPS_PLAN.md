@@ -23,7 +23,6 @@ F1, F2 and F6 are [built](#built): `==` between two optionals is refused and `a.
 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
-| A9 | Type aliases `type Id = Int` | `P3201 expected a declaration, found type` | P1 |
 | A5 | Struct update `P { x: 5, ..p }` | `P3201 … found ..` | P1 |
 | A6 | Field defaults `x: Int = 3` | `P3201 … found =` | P1 |
 | A7 | Tuple structs `struct P(Int, Int)`, unit structs `struct Marker` | `P3201 expected { in struct body` | P2 |
@@ -120,10 +119,9 @@ text("a", bold: true)               // size takes its default
 
 ## Order
 
-1. **A9.** Small.
-2. **C2, then D1.** Three plans wait on function types.
-3. **C1 and C4** (`@derive`), then C3, A5 and A6.
-4. **The B leftovers (B10–B13), then the P2 rows.**
+1. **C2, then D1.** Three plans wait on function types.
+2. **C1 and C4** (`@derive`), then C3, A5 and A6.
+3. **The B leftovers (B10–B13), then the P2 rows.**
 
 ## Built
 
@@ -134,6 +132,7 @@ Each line is what was built and what it left out. The commit message has the res
 | F1, F2, F6 | `==`/`!=` between two optionals is an error; `a.matches(b)` in `std/core/eq.psm`. `(a ?? 0) == (b ?? 0)` stays legal (the fallback is the program's choice) and is documented; generic `Eq` on a scalar `T?` still counts two `none`s as equal | 2026-11-29 |
 | E1 | `typeName(x)` and `check --type-of`. A position inside a generic template has no type | 2026-11-29 |
 | A8 | `+=` and friends on a field, element, map entry or tuple element, the target evaluated once. Overwriting a `String` field still leaks as `=` does (KNOWN_ISSUES, displaced field values) | 2026-11-29 |
+| A9 | `type Name = T`, generic and `private`. `internal` is not checked at a package edge, and messages name the expanded type | 2026-11-29 |
 | A1 | Nested structs: inline `f: struct { … }` and scoped `struct Name { … }`, reached as `Owner.Name`; hoisted by the parser to `Owner$$name`; a brace literal works wherever a struct is expected. Not inside a generic parent (A12) | `238aed9` |
 | A3 | Destructuring `let P { x, y: b, .. } = p`. `let` only (A13) | `6b369bc` |
 | A2 | Tuples `(A, B)`, `(a, b)`, `t.0`, `let (a, b) = t`, as `Tuple2`–`Tuple4` in `std/core/tuple.psm`. No `Ord`/`Key`/`Display`, no one-element tuple or `()` | `100cdfe` |

@@ -1,0 +1,32 @@
+// What `type` refuses: a cycle, a wrong number of arguments, an optional of an optional, a
+// variable or an `impl` named like an alias. neg_482 holds what the checker refuses.
+
+struct Point { x: Int }
+
+// expect-error: the type alias `Round` is defined in terms of itself
+type Round = Vec<Round>
+// expect-error: the type alias `Ping` is defined in terms of itself
+type Ping = Pong
+type Pong = Ping
+
+type Id = Int
+type Maybe = Int?
+type Two<A> = (A, A)
+
+// expect-error: the type alias `Two` takes 1 type arguments, not 2
+fn wrong(pair: Two<Int, Int>) {}
+
+// expect-error: `Maybe` is already an optional
+fn twice(value: Maybe?) {}
+
+// expect-error: `Id` is a type alias, so it cannot name a variable
+fn named(Id: Int) {}
+
+type Spot = Point
+// expect-error: an `impl` cannot be written on the alias `Spot`; write the type it stands for
+impl Spot { fn origin(self) -> Int { return self.x } }
+
+// expect-error: `Point` is already the name of a type
+type Point = Int
+
+fn main() -> Int { return 0 }

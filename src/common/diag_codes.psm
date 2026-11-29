@@ -218,6 +218,7 @@ public const DIAG_SEMA_TEST_CALLED = "P4124"
 public const DIAG_SEMA_EXPECT_UNMET = "P4125"
 public const DIAG_SEMA_REJECTED_USED = "P4126"
 public const DIAG_SEMA_EXPECT_HEADER_UNMET = "P4127"
+public const DIAG_SEMA_TYPE_ALIAS = "P4128"
 // --- P5xxx: the memory analysis (AIF) --------------------------------------
 
 public const DIAG_AIF_PROFILE_MATCHED_NOTHING = "P5001"

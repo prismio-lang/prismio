@@ -204,6 +204,9 @@ public enum NodeKind {
     // one, child1 its TYPE_ANNOTATION. Compile-time only: sema/typelists.psm reads it and
     // nothing after sema ever sees one.
     TYPELIST_DECL,
+    // `type Name = T`; expanded away after the merge (sema/type_aliases.psm). s1 name, i2
+    // visibility, child1 the type, genericInfo the parameters.
+    TYPE_ALIAS_DECL,
 
     // `...args` at a call: the arguments of a pack passed on as separate arguments. child1
     // is the pack's name. Rewritten away by sema/packs.psm before overload resolution.

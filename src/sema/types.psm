@@ -473,6 +473,7 @@ private fn semaTypeWord(decl: ASTNode) -> String {
     if (decl.kind == NodeKind.ENUM_DECL or nodeStructIsFromEnum(decl)) { return "enum" }
     if (decl.kind == NodeKind.CODESET_DECL) { return "codeset" }
     if (decl.kind == NodeKind.TYPELIST_DECL) { return "typelist" }
+    if (decl.kind == NodeKind.TYPE_ALIAS_DECL) { return "type alias" }
     return "struct"
 }
 

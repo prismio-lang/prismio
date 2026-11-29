@@ -1,0 +1,6 @@
+// An alias is checked even when nothing uses it.
+
+// expect-error: unknown type `Nowhere`
+type Lost = Nowhere
+
+fn main() -> Int { return 0 }

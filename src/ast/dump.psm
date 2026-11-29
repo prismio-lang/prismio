@@ -82,6 +82,7 @@ private fn nodeKindName(k: NodeKind) -> String {
     else if (k == NodeKind.ENUM_DECL) { return "ENUM_DECL" }
     else if (k == NodeKind.CODESET_DECL) { return "CODESET_DECL" }
     else if (k == NodeKind.TYPELIST_DECL) { return "TYPELIST_DECL" }
+    else if (k == NodeKind.TYPE_ALIAS_DECL) { return "TYPE_ALIAS_DECL" }
     else if (k == NodeKind.SPREAD_EXPR) { return "SPREAD_EXPR" }
     else if (k == NodeKind.CONST_EXPR) { return "CONST_EXPR" }
     else if (k == NodeKind.CLOSURE_EXPR) { return "CLOSURE_EXPR" }

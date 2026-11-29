@@ -12,7 +12,8 @@ fn editsRenamable(kind: String) -> Bool {
     return kind.equals("let") or kind.equals("param") or kind.equals("fn") or kind.equals("method")
         or kind.equals("prop") or kind.equals("struct") or kind.equals("enum") or kind.equals("trait")
         or kind.equals("field") or kind.equals("variant") or kind.equals("global") or kind.equals("const")
-        or kind.equals("typelist") or kind.equals("codeset") or kind.equals("code") or kind.equals("typeparam")
+        or kind.equals("typelist") or kind.equals("typealias") or kind.equals("codeset") or kind.equals("code")
+        or kind.equals("typeparam")
 }
 
 // The declaration the cursor is on when it can be renamed, else a declaration with `found` false.

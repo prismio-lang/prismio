@@ -220,7 +220,7 @@ public fn ixCompleteScope(inout ix: Ix, inout src: IxSources, names: Vec<String>
         let top = ix.dContainer[id] < 0 or ix.dKind[ix.dContainer[id]].equals("impl")
         let importable = kind.equals("fn") or kind.equals("extern") or kind.equals("struct") or kind.equals("enum")
             or kind.equals("trait") or kind.equals("global") or kind.equals("const") or kind.equals("externvar")
-            or kind.equals("typelist") or kind.equals("codeset")
+            or kind.equals("typelist") or kind.equals("codeset") or kind.equals("typealias")
         if (importable and top and ixVisibleFrom(ix, id, file) and ix.dName[id].startsWith("$") == false) {
             // The program's own names come before the library's.
             let mut rank = 2
@@ -239,7 +239,7 @@ public fn ixCompleteTypes(inout ix: Ix, inout src: IxSources, file: Int) {
     while (id < ix.dKind.length) {
         let kind = ix.dKind[id]
         let nameable = kind.equals("struct") or kind.equals("enum") or kind.equals("trait") or kind.equals("typelist")
-            or kind.equals("codeset")
+            or kind.equals("codeset") or kind.equals("typealias")
         if (nameable and ix.dContainer[id] < 0 and ixVisibleFrom(ix, id, file) and ix.dName[id].startsWith("$") == false) {
             let mut rank = 1
             if (ix.dUser[id]) { rank = 0 }

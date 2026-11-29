@@ -21,6 +21,7 @@ import ast.types
 import parse.*
 import ir.*
 import sema.*
+import sema.type_aliases
 import driver.derived_impls
 import ums.model.workspace
 import common.diagnostics
@@ -196,6 +197,8 @@ private fn sameTopLevelName(a: ASTNode, b: ASTNode) -> Bool {
     if (a.kind == NodeKind.EXTERN_FUNCTION) {
         return externSignature(a).equals(externSignature(b))
     }
+    // A `private type` is its file's own, so two files may each have one of a name.
+    if (a.kind == NodeKind.TYPE_ALIAS_DECL and a.file != b.file) { return a.i2 != 1 and b.i2 != 1 }
     return true
 }
 
@@ -1358,6 +1361,7 @@ public fn resolveImports(module: ASTNode, baseDir: String, entryPath: String) ->
     // Before the templates are collected, and after the merge: a default may be
     // inherited from a trait declared in another module, and a default expanded
     // on a generic impl has to be collected as a template like any other.
+    expandTypeAliases(merged)
     deriveEnumImpls(merged)
     monoExpandDefaultMethods(merged)
 

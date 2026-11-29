@@ -26,7 +26,7 @@ fn tokensTypeOf(kind: String) -> Int {
     if (kind.equals("import")) { return 0 }
     if (kind.equals("enum") or kind.equals("codeset")) { return 2 }
     if (kind.equals("trait")) { return 3 }
-    if (kind.equals("struct") or kind.equals("typelist")) { return 4 }
+    if (kind.equals("struct") or kind.equals("typelist") or kind.equals("typealias")) { return 4 }
     if (kind.equals("typeparam") or kind.equals("assoctype")) { return 5 }
     if (kind.equals("param")) { return 6 }
     if (kind.equals("let") or kind.equals("global") or kind.equals("const") or kind.equals("externvar")

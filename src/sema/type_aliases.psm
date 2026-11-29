@@ -1,0 +1,283 @@
+// `type Name = T` and `type Name<A> = T`: another way to write a type.
+//
+// An alias is not a type of its own, so it is expanded away right after the imports are merged and
+// everything later sees the type it stands for: `type Id = Int` and `Int` are interchangeable,
+// overloads included. A type position is rewritten wherever one is written. In an expression an
+// alias of a plain named type also stands for it before a `.` and a `(` (`Colour.Red`,
+// `Spot { x: 1 }`), and a generic or composite one before `(` and `.` as the type it expands to.
+// That rewrite cannot know about scopes, so a variable may not be named like an alias.
+
+import ast.nodes
+import ast.types
+import std.collections.vec
+import std.string
+import common.diagnostics
+import common.diag_codes
+
+private fn aliasRefuse(at: ASTNode, message: String) {
+    diag_error_at_code(DIAG_SEMA_TYPE_ALIAS, at.file, at.line, at.col, at.len, message)
+}
+
+// The alias `name` means in `file`, or null. A `private` one is its file's own.
+private fn aliasFor(aliases: Vec<Ptr>, name: String, file: Int) -> Ptr {
+    for found in aliases {
+        let decl = ptr_to_node(found)
+        if (decl.s1.equals(name) and (decl.i2 != 1 or decl.file == file)) { return found }
+    }
+    return ptr_null()
+}
+
+private fn aliasCount(head: Ptr) -> Int {
+    let mut count = 0
+    let mut p = head
+    while (nodeExists(p)) {
+        count = count + 1
+        p = ptr_to_node(p).next
+    }
+    return count
+}
+
+// A copy of the annotation chain at `head`, with each generic parameter of the alias replaced by the
+// argument written for it, and every node placed where the use of the alias is written.
+private fn aliasSubstitute(head: Ptr, params: Ptr, args: Ptr, at: ASTNode) -> Ptr {
+    let mut first = ptr_null()
+    let mut last = ptr_to_node(ptr_null())
+    let mut p = head
+    while (nodeExists(p)) {
+        let from = ptr_to_node(p)
+        let copy = createNode(from.kind)
+        nodeSpanFrom(copy, at)
+        copy.s1 = from.s1.clone()
+        copy.s2 = from.s2.clone()
+        copy.i1 = from.i1
+        copy.i2 = from.i2
+        copy.i3 = from.i3
+        let mut argument = ptr_null()
+        if (from.kind == NodeKind.TYPE_ANNOTATION and from.i1 == 0 and nodeIsNull(from.child1)) {
+            let mut param = params
+            let mut given = args
+            while (nodeExists(param) and nodeExists(given)) {
+                if (ptr_to_node(param).s1.equals(from.s1)) { argument = given }
+                param = ptr_to_node(param).next
+                given = ptr_to_node(given).next
+            }
+        }
+        if (nodeExists(argument)) {
+            let given = ptr_to_node(argument)
+            copy.s1 = given.s1.clone()
+            copy.s2 = given.s2.clone()
+            copy.i1 = given.i1
+            copy.i2 = given.i2
+            if (given.i3 == 1) {
+                if (from.i3 == 1) { aliasRefuse(at, "this alias would make an optional of an optional") }
+                copy.i3 = 1
+            }
+            copy.child1 = aliasSubstitute(given.child1, ptr_null(), ptr_null(), at)
+            copy.child2 = aliasSubstitute(given.child2, ptr_null(), ptr_null(), at)
+            copy.child3 = aliasSubstitute(given.child3, ptr_null(), ptr_null(), at)
+        } else {
+            copy.child1 = aliasSubstitute(from.child1, params, args, at)
+            copy.child2 = aliasSubstitute(from.child2, params, args, at)
+            copy.child3 = aliasSubstitute(from.child3, params, args, at)
+        }
+        if (nodeIsNull(first)) {
+            first = node_to_ptr(copy)
+        } else {
+            last.next = node_to_ptr(copy)
+        }
+        last = copy
+        p = from.next
+    }
+    return first
+}
+
+// Whether a generic parameter in scope hides the name.
+private fn aliasShadowed(scope: Vec<String>, name: String) -> Bool {
+    for known in scope {
+        if (known.equals(name)) { return true }
+    }
+    return false
+}
+
+// Rewrites one annotation in place until it names no alias.
+private fn aliasExpandAnnotation(aliases: Vec<Ptr>, node: ASTNode, scope: Vec<String>) {
+    while (node.i1 == 0) {
+        if (aliasShadowed(scope, node.s1)) { return }
+        let found = aliasFor(aliases, node.s1, node.file)
+        if (nodeIsNull(found)) { return }
+        let decl = ptr_to_node(found)
+        let wanted = aliasCount(decl.genericInfo)
+        let given = aliasCount(node.child1)
+        if (wanted != given) {
+            aliasRefuse(node, "the type alias ".concat(diagQuote(decl.s1), " takes ", wanted.toString(),
+                                                       " type arguments, not ", given.toString()))
+            return
+        }
+        let target = ptr_to_node(aliasSubstitute(decl.child1, decl.genericInfo, node.child1, node))
+        if (node.i3 == 1 and target.i3 == 1) {
+            aliasRefuse(node, diagQuote(decl.s1).concat(" is already an optional"))
+            return
+        }
+        node.s1 = target.s1.clone()
+        node.s2 = target.s2.clone()
+        node.i1 = target.i1
+        node.i2 = target.i2
+        if (target.i3 == 1) { node.i3 = 1 }
+        node.child1 = target.child1
+        node.child2 = target.child2
+        node.child3 = target.child3
+    }
+}
+
+// An alias used in an expression, before `.` or `(` or as a struct literal's name.
+//
+// `call` is the call `node` is the callee of, or null: `Names()` is `Vec<String>()`, which the
+// checker reads from the callee's name and the type written on the call.
+private fn aliasExpandName(aliases: Vec<Ptr>, node: ASTNode, scope: Vec<String>, literal: Bool, call: Ptr) {
+    if (aliasShadowed(scope, node.s1)) { return }
+    let found = aliasFor(aliases, node.s1, node.file)
+    if (nodeIsNull(found)) { return }
+    let decl = ptr_to_node(found)
+    if (nodeExists(decl.genericInfo)) {
+        aliasRefuse(node, "the generic alias ".concat(diagQuote(decl.s1), " is written with its type arguments in a type; write the type here"))
+        return
+    }
+    let written = createNode(NodeKind.TYPE_ANNOTATION)
+    nodeSpanFrom(written, node)
+    written.s1 = node.s1.clone()
+    aliasExpandAnnotation(aliases, written, scope)
+    let plain = written.i1 == 0 and written.i3 == 0 and nodeIsNull(written.child1)
+    if (plain) {
+        node.s1 = written.s1.clone()
+        return
+    }
+    if (literal or written.i1 == 1 or written.i3 == 1) {
+        aliasRefuse(node, "the alias ".concat(diagQuote(decl.s1), " does not name a type that can be written here"))
+        return
+    }
+    // The qualifier of a call or a member keeps the name as written (`Vec`, where a type position
+    // says `List`), which is what the parser hands the checker for `Vec<Int>()`.
+    if (written.s1.equals("List")) { written.s1 = "Vec" }
+    if (nodeExists(call)) {
+        node.s1 = written.s1.clone()
+        ptr_to_node(call).child3 = node_to_ptr(written)
+        return
+    }
+    node.kind = NodeKind.TYPE_ANNOTATION
+    node.s1 = written.s1.clone()
+    node.child1 = written.child1
+}
+
+private fn aliasWalk(aliases: Vec<Ptr>, head: Ptr, inout scope: Vec<String>) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        p = node.next
+        let mark = scope.length
+        let mut generic = node.genericInfo
+        while (nodeExists(generic)) {
+            let param = ptr_to_node(generic)
+            scope.push(param.s1.clone())
+            generic = param.next
+        }
+        if (node.kind == NodeKind.TYPE_ANNOTATION) { aliasExpandAnnotation(aliases, node, scope) }
+        if (node.kind == NodeKind.STRUCT_LITERAL_EXPR) {
+            aliasExpandName(aliases, node, scope, true, ptr_null())
+        }
+        if ((node.kind == NodeKind.CALL_EXPR or node.kind == NodeKind.MEMBER_ACCESS_EXPR) and nodeExists(node.child1)) {
+            let head = ptr_to_node(node.child1)
+            if (head.kind == NodeKind.IDENTIFIER_EXPR) {
+                let mut call = ptr_null()
+                if (node.kind == NodeKind.CALL_EXPR) { call = node_to_ptr(node) }
+                aliasExpandName(aliases, head, scope, false, call)
+            }
+        }
+        if (node.kind == NodeKind.VARIABLE_DECL or node.kind == NodeKind.FUNCTION_PARAMETER) {
+            if (nodeExists(aliasFor(aliases, node.s1, node.file))) {
+                aliasRefuse(node, diagQuote(node.s1).concat(" is a type alias, so it cannot name a variable"))
+            }
+        }
+        if (node.kind == NodeKind.IMPL_DECL and nodeExists(aliasFor(aliases, node.s1, node.file))) {
+            aliasRefuse(node, "an `impl` cannot be written on the alias ".concat(diagQuote(node.s1), "; write the type it stands for"))
+        }
+        aliasWalk(aliases, node.genericInfo, scope)
+        aliasWalk(aliases, node.child1, scope)
+        aliasWalk(aliases, node.child2, scope)
+        aliasWalk(aliases, node.child3, scope)
+        while (scope.length > mark) { scope.pop() }
+    }
+}
+
+// Whether the annotation chain at `head` leads back to the alias `start`, through any alias it
+// names at any depth. `seen` stops a cycle that does not include `start`.
+private fn aliasLeadsTo(aliases: Vec<Ptr>, head: Ptr, start: Ptr, params: Ptr, inout seen: Vec<String>) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        p = node.next
+        let mut parameter = false
+        let mut param = params
+        while (nodeExists(param)) {
+            if (ptr_to_node(param).s1.equals(node.s1)) { parameter = true }
+            param = ptr_to_node(param).next
+        }
+        let found = aliasFor(aliases, node.s1, node.file)
+        if (parameter == false and node.i1 == 0 and nodeExists(found)) {
+            if (found == start) { return true }
+            if (aliasShadowed(seen, node.s1) == false) {
+                seen.push(node.s1.clone())
+                let next = ptr_to_node(found)
+                if (aliasLeadsTo(aliases, next.child1, start, next.genericInfo, seen)) { return true }
+            }
+        }
+        if (aliasLeadsTo(aliases, node.child1, start, params, seen)) { return true }
+        if (aliasLeadsTo(aliases, node.child2, start, params, seen)) { return true }
+        if (aliasLeadsTo(aliases, node.child3, start, params, seen)) { return true }
+    }
+    return false
+}
+
+// Expands every alias in the merged module.
+public fn expandTypeAliases(module: ASTNode) {
+    let mut aliases = Vec<Ptr>()
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let stmt = ptr_to_node(p)
+        if (stmt.kind == NodeKind.TYPE_ALIAS_DECL) {
+            if (nodeExists(aliasFor(aliases, stmt.s1, stmt.file))) {
+                aliasRefuse(stmt, diagQuote(stmt.s1).concat(" is already the name of a type"))
+            } else {
+                aliases.push(p)
+            }
+        }
+        p = stmt.next
+    }
+    if (aliases.length == 0) { return }
+    // An alias takes a name that no type has: otherwise every use of the type would be the alias.
+    p = module.child1
+    while (nodeExists(p)) {
+        let stmt = ptr_to_node(p)
+        if (stmt.kind == NodeKind.STRUCT_DECL or stmt.kind == NodeKind.ENUM_DECL or stmt.kind == NodeKind.TRAIT_DECL) {
+            let clash = aliasFor(aliases, stmt.s1, stmt.file)
+            if (nodeExists(clash)) {
+                let decl = ptr_to_node(clash)
+                aliasRefuse(decl, diagQuote(decl.s1).concat(" is already the name of a type"))
+            }
+        }
+        p = stmt.next
+    }
+    // A cycle would expand forever, so it is refused first and its target replaced.
+    for found in aliases {
+        let decl = ptr_to_node(found)
+        let mut seen = Vec<String>()
+        if (aliasLeadsTo(aliases, decl.child1, found, decl.genericInfo, seen)) {
+            aliasRefuse(decl, "the type alias ".concat(diagQuote(decl.s1), " is defined in terms of itself"))
+            let replacement = createNode(NodeKind.TYPE_ANNOTATION)
+            nodeSpanFrom(replacement, decl)
+            replacement.s1 = "Int"
+            decl.child1 = node_to_ptr(replacement)
+        }
+    }
+    let mut scope = Vec<String>()
+    aliasWalk(aliases, module.child1, scope)
+}

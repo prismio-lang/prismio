@@ -31,7 +31,7 @@ fn completionItemKind(kind: String) -> Int {
     if (kind.equals("field")) { return 5 }
     if (kind.equals("let") or kind.equals("param") or kind.equals("global") or kind.equals("externvar")) { return 6 }
     if (kind.equals("const") or kind.equals("assocconst")) { return 21 }
-    if (kind.equals("struct") or kind.equals("typelist")) { return 22 }
+    if (kind.equals("struct") or kind.equals("typelist") or kind.equals("typealias")) { return 22 }
     if (kind.equals("enum") or kind.equals("codeset")) { return 13 }
     if (kind.equals("variant") or kind.equals("code")) { return 20 }
     if (kind.equals("trait")) { return 8 }
@@ -156,7 +156,8 @@ fn completionPreviousWord(text: String, start: Int) -> String {
 fn completionDeclaresName(text: String, start: Int) -> Bool {
     let previous = completionPreviousWord(text, start)
     if (previous.equals("let") or previous.equals("fn") or previous.equals("struct") or previous.equals("enum")
-            or previous.equals("trait") or previous.equals("typelist") or previous.equals("codeset") or previous.equals("var")) {
+            or previous.equals("trait") or previous.equals("typelist") or previous.equals("codeset") or previous.equals("var")
+            or previous.equals("type")) {
         return true
     }
     if (previous.equals("mut")) {

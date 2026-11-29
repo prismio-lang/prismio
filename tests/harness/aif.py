@@ -2273,6 +2273,7 @@ OWNERSHIP_PROBES = (
     ("test_474_optional_matches.psm", "PASS", True),
     # A compound assignment through a hidden index binding releases the String it replaces.
     ("test_478_compound_places.psm", "PASS", True),
+    ("test_480_type_aliases.psm", "PASS", True),
 )
 
 

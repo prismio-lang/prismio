@@ -1787,6 +1787,18 @@ private fn semaTypeCall(module: ASTNode, expr: ASTNode, callee: ASTNode) -> Int 
     return semaVecRewritten()
 }
 
+// An alias nothing uses still has to name a type. A generic one is checked where it is written.
+private fn semaCheckTypeAliases(module: ASTNode) {
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let stmt = ptr_to_node(p)
+        if (stmt.kind == NodeKind.TYPE_ALIAS_DECL and nodeIsNull(stmt.genericInfo) and nodeExists(stmt.child1)) {
+            semaAnnotationType(module, ptr_to_node(stmt.child1))
+        }
+        p = stmt.next
+    }
+}
+
 // `typeName(x)`: the type of `x` as a program writes it, folded to a String literal. `x` is
 // checked and never evaluated. A function the program declares under the name is called instead.
 private fn semaTypeNameCall(module: ASTNode, expr: ASTNode) -> TypeInfo {
@@ -6223,6 +6235,7 @@ public fn analyzeModule(module: ASTNode) {
     semaCheckSupertraitCycles(module)
     semaCheckImplBlocks(module)
     typelistCheckDeclarations(module)
+    semaCheckTypeAliases(module)
 
     // A DataView owns several column allocations, while struct fields are
     // released through the struct layout table. Until that table can name this

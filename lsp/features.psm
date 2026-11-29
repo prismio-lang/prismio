@@ -235,7 +235,7 @@ public fn featureSymbolKind(kind: String) -> Int {
     if (kind.equals("fn") or kind.equals("extern")) { return 12 }
     if (kind.equals("method")) { return 6 }
     if (kind.equals("prop")) { return 7 }
-    if (kind.equals("struct") or kind.equals("typelist")) { return 23 }
+    if (kind.equals("struct") or kind.equals("typelist") or kind.equals("typealias")) { return 23 }
     if (kind.equals("enum") or kind.equals("codeset")) { return 10 }
     if (kind.equals("variant") or kind.equals("code")) { return 22 }
     if (kind.equals("trait")) { return 11 }

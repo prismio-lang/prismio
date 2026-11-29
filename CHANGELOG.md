@@ -43,6 +43,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Type aliases.** `type Id = Int` and `type Grid<T> = Vec<Vec<T>>`, expanded before checking, so an alias is the
+  type itself. `private type` is its file's own.
 - **Compound assignment on a place.** `p.x += 1`, `v[i] += 1`, `grid[r].cells[c] -= 2`, `counts[key] += 1`, tuple
   elements and typed-pointer fields. The target is evaluated once; a path starting at a call is still refused (`P3302`).
 - **Asking for a type.** `typeName(x)` folds to the written name of `x`'s type (`Vec<String>`, `(Int, String)`,

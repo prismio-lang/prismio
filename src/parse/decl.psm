@@ -70,6 +70,7 @@ impl Parser {
         if (self.checkVal(TokenType.KEYWORD, "enum")) { return self.parseEnumDecl() }
         if (self.atCodesetDecl()) { return self.parseCodesetDecl() }
         if (self.atTypelistDecl()) { return self.parseTypelistDecl() }
+        if (self.atTypeAliasDecl()) { return self.parseTypeAliasDecl() }
         if (self.checkVal(TokenType.KEYWORD, "impl")) { return self.parseImplDecl() }
         if (self.checkVal(TokenType.KEYWORD, "trait")) { return self.parseTraitDecl() }
         if (self.atWorkload()) { return self.parseWorkloadDecl() }
@@ -292,6 +293,7 @@ impl Parser {
         if (next.type == TokenType.IDENTIFIER and next.value.equals("prop")) { return level }
         if (next.type == TokenType.IDENTIFIER and next.value.equals("codeset")) { return level }
         if (next.type == TokenType.IDENTIFIER and next.value.equals("typelist")) { return level }
+        if (next.value.equals("type")) { return level }
         if (next.type == TokenType.IDENTIFIER and self.isFnModifierWord(next.value)) { return level }
         if (next.type == TokenType.IDENTIFIER and self.isStructModifierWord(next.value)) { return level }
         if (next.type != TokenType.KEYWORD) { return -1 }
@@ -332,7 +334,7 @@ impl Parser {
         let next = self.peek()
         return next.value.equals("fn") or next.value.equals("extern") or next.value.equals("prop")
             or next.value.equals("let") or next.value.equals("struct") or next.value.equals("enum")
-            or next.value.equals("codeset") or next.value.equals("typelist")
+            or next.value.equals("codeset") or next.value.equals("typelist") or next.value.equals("type")
             or self.isStructModifierWord(next.value)
             or self.isFnModifierWord(next.value)
     }
@@ -2613,5 +2615,27 @@ impl Parser {
         }
 
         return typeNode
+    }
+}
+
+impl Parser {
+    // `type` is **contextual**, like `typelist`: a declaration only when a name follows.
+    internal fn atTypeAliasDecl(self) -> Bool {
+        if (self.current().value.equals("type") == false) { return false }
+        return self.peek().type == TokenType.IDENTIFIER
+    }
+
+    // `type Name = T` and `type Name<A, B> = T`.
+    internal fn parseTypeAliasDecl(self) -> ASTNode {
+        let alias = self.node(NodeKind.TYPE_ALIAS_DECL)
+        alias.i2 = enumDefaultVisibility()
+        self.advance()
+        let name = self.current()
+        alias.s1 = name.value
+        self.expectToken(TokenType.IDENTIFIER, "type alias name")
+        alias.s2 = self.parseGenericParams(alias)
+        self.expectVal(TokenType.ASSIGNMENT_OPERATOR, "=", "type alias")
+        alias.child1 = node_to_ptr(self.parseTypeAnnotation())
+        return alias
     }
 }
