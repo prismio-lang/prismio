@@ -363,7 +363,8 @@ private fn pirVerifyBranch(types: PirTypes, f: PirFunc, report: PirReport, node:
             }
         }
     }
-    if (arms < 2) { pirFinding(f, report, node, "a branch has fewer than two arms") }
+    // One arm is a `match` that covers every value with it: an enum of one variant.
+    if (arms < 1) { pirFinding(f, report, node, "a branch has no arms") }
 }
 
 private fn pirVerifyLoop(types: PirTypes, f: PirFunc, report: PirReport, node: Int) {

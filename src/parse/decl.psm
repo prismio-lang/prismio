@@ -1011,6 +1011,25 @@ impl Parser {
             return typeNode
         }
 
+        // `fn(Int, String) -> Bool` -- a function value (sema/fn_types.psm). s1 `fn$type`, child1
+        // the parameter types, child2 the result, or null when there is none.
+        if (self.checkVal(TokenType.KEYWORD, "fn") and self.peek().value.equals("(")) {
+            self.advance()
+            self.advance()
+            typeNode.s1 = "fn$type"
+            let params = nodeList()
+            if (self.checkVal(TokenType.SEPARATOR, ")") == false) {
+                loop {
+                    nodeListPush(params, self.parseTypeAnnotation())
+                    if (self.matchVal(TokenType.SEPARATOR, ",") == false) { break }
+                }
+            }
+            self.expectVal(TokenType.SEPARATOR, ")", "a function type's parameter list")
+            typeNode.child1 = params.head
+            if (self.matchVal(TokenType.ARROW, "->")) { typeNode.child2 = node_to_ptr(self.parseTypeAnnotation()) }
+            return typeNode
+        }
+
         // `(Int, String)` -- a tuple type, written as the generic struct it is (parse/tuples.psm).
         if (self.checkVal(TokenType.SEPARATOR, "(")) { return self.parseTupleType(typeNode) }
 

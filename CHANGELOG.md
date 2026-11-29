@@ -43,6 +43,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Function types.** `fn(A) -> R` and `fn(A)`: a closure or a named function as a value, in a field, a `Vec` or a
+  return, composed and called (`f(x)`, `holder.field(x)`, `ops[1](x)`). Compiled by defunctionalization into a payload
+  enum per signature, so ownership and release are the enum's. A closure capturing a borrowed value is refused.
 - **Type aliases.** `type Id = Int` and `type Grid<T> = Vec<Vec<T>>`, expanded before checking, so an alias is the
   type itself. `private type` is its file's own.
 - **Compound assignment on a place.** `p.x += 1`, `v[i] += 1`, `grid[r].cells[c] -= 2`, `counts[key] += 1`, tuple
@@ -354,6 +357,7 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A `match` on an enum with one payload variant failed PIR verification** (`P1140`).
 - **A recursive type built through a helper was freed twice.** `fn link(next: Chain) -> Chain { return Chain.Link(next) }`
   left the caller releasing `next` as well, for a payload enum or a struct that holds its own type.
 - **A reassigned `String` could be freed while something still held it.** `let mut error = ""`, then

@@ -1,0 +1,38 @@
+// What a function value refuses: a shape that does not match, a capture that is only borrowed, a use
+// after it was moved, and a task.
+
+fn keep(name: String) -> fn() -> Int {
+    // expect-error: this closure captures `name`, which is borrowed here, so it cannot be kept as a function value
+    return || name.length
+}
+
+fn shape() {
+    // expect-error: this function does not match `fn(Int) -> Int`
+    let g: fn(Int) -> Int = |x: String| 1
+}
+
+fn answered() {
+    // expect-error: this function does not match `fn(Int)`
+    let h: fn(Int) = |x: Int| x
+}
+
+fn one() -> fn() -> Int { return || 1 }
+
+fn moved() -> Int {
+    let a = one()
+    let b = a
+    // expect-error: use of moved value `a`
+    return a()
+}
+
+fn job(f: fn() -> Int) -> Int { return f() }
+
+fn task() {
+    let f: fn() -> Int = || 3
+    scope {
+        // expect-error: a function value cannot be handed to a spawned task yet
+        let t = spawn job(f)
+    }
+}
+
+fn main() -> Int { return 0 }

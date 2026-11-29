@@ -103,7 +103,7 @@ private fn fmtAllowedInAngles(text: String, tokens: FmtTokens, at: Int, adjacent
     }
     if (kind == FmtKind.KEYWORD) {
         let word = fmtText(text, tokens, at)
-        return word.equals("mut") or (adjacent and word.equals("sink"))
+        return word.equals("mut") or (adjacent and (word.equals("sink") or word.equals("fn")))
     }
     if (kind == FmtKind.ARITH and fmtSingle(text, tokens, at) == 43) { return true }
     if (adjacent) {

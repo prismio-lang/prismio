@@ -47,7 +47,7 @@ F1, F2 and F6 are [built](#built): `==` between two optionals is refused and `a.
 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
-| C2 | A function type `fn(Int) -> Int`; storing or returning a closure; inferred closure parameter types | `closures.md` "Not in 0.3"; `XEFY_PLAN.md` X1 and `SIMPLIFICATION_AUDIT.md` rows 7 and 19 depend on it | P1 |
+| C2 | Inferred closure parameter types; the rest of [function types](CLOSURES_PLAN.md): the capture-assignment diagnostic, optional function types, spawn | `closures.md` "Not in 0.3" | P1 |
 | C1 | Operator overloading for `+ - * /` and unary `-` (`Add`, `Sub`, `Neg`). `==` already goes through `Eq`, and indexing through `at` | `operator + requires numeric operands` | P1 |
 | C4 | `@derive(Eq, Display, …)`. Tags exist (`src/sema/tags.psm`), but every tag so far is a marker or a hint. A derive generates an `impl`, so it needs its own lowering | `SIMPLIFICATION_AUDIT.md` row 18 | P1 |
 | C3 | Named and default arguments ([design](#named-and-default-arguments-c3)); expression-bodied functions | `functions.md` "Not implemented"; P0 in `XEFY_PLAN.md` X3 | P1 |
@@ -119,7 +119,7 @@ text("a", bold: true)               // size takes its default
 
 ## Order
 
-1. **C2, then D1.** Three plans wait on function types.
+1. **D1** (needs the function types built for C2). What is left of C2 is in `CLOSURES_PLAN.md`.
 2. **C1 and C4** (`@derive`), then C3, A5 and A6.
 3. **The B leftovers (B10–B13), then the P2 rows.**
 
@@ -133,6 +133,7 @@ Each line is what was built and what it left out. The commit message has the res
 | E1 | `typeName(x)` and `check --type-of`. A position inside a generic template has no type | 2026-11-29 |
 | A8 | `+=` and friends on a field, element, map entry or tuple element, the target evaluated once. Overwriting a `String` field still leaks as `=` does (KNOWN_ISSUES, displaced field values) | 2026-11-29 |
 | A9 | `type Name = T`, generic and `private`. `internal` is not checked at a package edge, and messages name the expanded type | 2026-11-29 |
+| C2 (first part) | `fn(A) -> R` values by defunctionalization: closures and named functions stored, returned, composed and called; borrowed captures refused | 2026-11-29 |
 | A1 | Nested structs: inline `f: struct { … }` and scoped `struct Name { … }`, reached as `Owner.Name`; hoisted by the parser to `Owner$$name`; a brace literal works wherever a struct is expected. Not inside a generic parent (A12) | `238aed9` |
 | A3 | Destructuring `let P { x, y: b, .. } = p`. `let` only (A13) | `6b369bc` |
 | A2 | Tuples `(A, B)`, `(a, b)`, `t.0`, `let (a, b) = t`, as `Tuple2`–`Tuple4` in `std/core/tuple.psm`. No `Ord`/`Key`/`Display`, no one-element tuple or `()` | `100cdfe` |

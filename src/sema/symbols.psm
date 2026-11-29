@@ -1,5 +1,6 @@
 // Name mangling, the function symbol table, and overload resolution.
 
+import sema.fn_types
 import symbols.declarations
 import symbols.library
 import ast.nodes
@@ -292,6 +293,7 @@ private fn semaArgMatchesType(module: ASTNode, argNode: ASTNode, expected: TypeI
     // `Option.None` for an `Option<Int>` parameter; semaCheckValue qualifies it
     // once this candidate is chosen.
     if (enumFitsExpected(module, argNode, expected)) { return true }
+    if (semaFnTypeOf(expected) >= 0) { return semaFnAccepts(module, argNode, expected) }
     let actual = semaExpr(module, argNode)
     if (semaTypesMatch(expected, actual)) { return true }
     // A pointer to a scalar where the scalar is wanted: read through once this overload
@@ -323,7 +325,11 @@ private fn semaSignatureMatchesCall(module: ASTNode, fnNode: ASTNode, argPtr: Pt
         let argNode = ptr_to_node(arg)
         let paramNode = ptr_to_node(param)
         let paramT = semaAnnotationType(module, ptr_to_node(paramNode.child1))
-        if (semaArgMatchesType(module, argNode, paramT) == false) {
+        // The value a function type's `call` is called on is of that type already: a closure
+        // converts where it is handed over, not here, where it would tie with its own `call`.
+        if (param == fnNode.child1 and fnTypeIsCall(node_to_ptr(fnNode))) {
+            if (typeEquals(semaExpr(module, argNode), paramT) == false) { return false }
+        } else if (semaArgMatchesType(module, argNode, paramT) == false) {
             return false
         }
         arg = argNode.next

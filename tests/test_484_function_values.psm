@@ -1,0 +1,88 @@
+// `fn(A) -> R` is a function held as a value: a closure or a named function, stored in a binding, a
+// field, a `Vec`, returned, composed and called. The ownership probes hold this to 0 leaked.
+
+import std.io
+import std.string
+
+struct Button { label: String, onClick: fn(Int) -> String }
+struct Bus { handlers: Vec<fn(Int)> }
+struct Holder<T> { make: fn() -> T }
+
+fn double(x: Int) -> Int { return x * 2 }
+fn size(name: String) -> Int { return name.length }
+fn size(n: Int) -> Int { return n + 1 }
+
+fn adder(n: Int) -> fn(Int) -> Int { return |x: Int| x + n }
+fn prefixed(sink text: String) -> fn(Int) -> String { return |x: Int| text.concat(x.toString()) }
+fn compose(sink f: fn(Int) -> Int, sink g: fn(Int) -> Int) -> fn(Int) -> Int { return |x: Int| g(f(x)) }
+fn pick(which: Int) -> fn(Int) -> Int {
+    if (which == 0) { return |x: Int| x }
+    return double
+}
+
+fn button(i: Int) -> Button {
+    let prefix = "a captured prefix #".concat(i.toString())
+    return Button { label: "button number ".concat(i.toString()),
+                    onClick: |x: Int| prefix.concat(x.toString()) }
+}
+
+fn run(f: fn(Int) -> Int, x: Int) -> Int { return f(x) }
+fn bounded<F: Fn(Int) -> Int>(f: F, x: Int) -> Int { return f(x) }
+fn twice<T>(f: fn(T) -> T, x: T) -> T { return f(f(x)) }
+fn made<T>(h: Holder<T>) -> T { return h.make() }
+
+fn fail(message: String) -> Int {
+    println("FAIL: ".concat(message))
+    return 1
+}
+
+fn main() -> Int {
+    let a = adder(5)
+    if (a(1) != 6 or run(a, 2) != 7) { return fail("a returned closure") }
+    if (run(double, 21) != 42) { return fail("a named function") }
+    if (run(|x: Int| x - 1, 10) != 9) { return fail("a closure as an argument") }
+    if (bounded(a, 3) != 8 or twice(adder(2), 1) != 5) { return fail("a generic") }
+
+    let named: fn(String) -> Int = size
+    let numbered: fn(Int) -> Int = size
+    if (named("four") + numbered(1) != 6) { return fail("an overload chosen by the type") }
+
+    let mut ops = Vec<fn(Int) -> Int>()
+    ops.push(double)
+    ops.push(adder(100))
+    let k = 7
+    ops.push(|x: Int| x * k)
+    let mut total = 0
+    for op in ops { total += op(3) }
+    if (total != 6 + 103 + 21 or ops[1](1) != 101) { return fail("a Vec of functions") }
+
+    let b = button(7)
+    if (b.onClick(5).equals("a captured prefix #75") == false) { return fail("a field") }
+
+    let mut texts = Vec<fn(Int) -> String>()
+    for i in 0..<20 { texts.push(prefixed("a long captured prefix ".concat(i.toString()))) }
+    if (texts[19](1).equals("a long captured prefix 191") == false) { return fail("owned captures") }
+
+    let mut bus = Bus { handlers: [] }
+    let heard = "a long prefix for what was heard ".concat("")
+    bus.handlers.push(|x: Int| println(heard.concat(x.toString())))
+    for handler in bus.handlers { handler(5) }
+
+    for i in 0..<10 {
+        let h = compose(adder(i), compose(adder(100), adder(1000)))
+        if (h(1) != 1101 + i) { return fail("a function holding functions of its own type") }
+    }
+    if (pick(0)(4) != 4 or pick(1)(4) != 8) { return fail("a call of a call") }
+
+    // A closure that keeps state of its own.
+    let mut n = 0
+    let next: fn() -> Int = || { n = n + 1
+        n }
+    if (next() != 1 or next() != 2) { return fail("state kept between calls") }
+
+    let held: Holder<Int> = { make: || 5 }
+    if (made(held) != 5) { return fail("a function in a generic struct") }
+
+    println("PASS")
+    return 0
+}

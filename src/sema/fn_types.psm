@@ -1,0 +1,156 @@
+// `fn(A) -> R`: a function held as a value (docs/CLOSURES_PLAN.md).
+//
+// Defunctionalization: each function type is a payload enum the compiler makes, `fnval$...`, with one variant
+// for every closure the program turns into that type, and a `call` that matches on it.
+//
+//     enum fnval$i32$$i32 { C0(Closure$12$1), C1(Closure$20$2) }
+//     fn call(self: fnval$i32$$i32, a0: Int) -> Int { match (self) { ...C0(f) => { return call(f, a0) } ... } }
+//
+// So a function value is moved, stored and released by the rules an enum already has, there is no function
+// pointer anywhere, and `f(x)` is the `call(f, x)` a closure's own call already becomes. A named function
+// becomes a closure that calls it. Variants are added while bodies are checked, which is why the `call`
+// bodies are written last (fnTypesFinish).
+
+import ast.nodes
+import ast.types
+import sema.enums
+import symbols.bindings
+import symbols.declarations
+import driver.imports
+import ir.bridge
+import common.diagnostics
+import std.collections.vec
+import std.string
+
+// One function type the program names: its enum's name, the written annotations of its signature (a chain
+// of parameter types and the result, or null), and how many variants it has so far.
+struct FnType {
+    name: String,
+    params: Ptr,
+    result: Ptr,
+    enumDecl: Ptr,
+    structDecl: Ptr,
+    callDecl: Ptr,
+    variants: Vec<String>
+}
+
+let mut fnTypes: Vec<FnType>
+
+public fn fnTypesReset() {
+    fnTypes = []
+}
+
+public fn fnTypePrefix() -> String { return "fnval$" }
+
+public fn fnTypeIsName(name: String) -> Bool { return name.startsWith(fnTypePrefix()) }
+
+// The index of the function type named `name`, or -1.
+public fn fnTypeIndex(name: String) -> Int {
+    for i in 0..<fnTypes.length {
+        if (fnTypes[i].name.equals(name)) { return i }
+    }
+    return -1
+}
+
+public fn fnTypeParams(index: Int) -> Ptr { return fnTypes[index].params }
+
+public fn fnTypeResult(index: Int) -> Ptr { return fnTypes[index].result }
+
+public fn fnTypeNameAt(index: Int) -> String { return fnTypes[index].name.clone() }
+
+public fn fnTypeIsCall(decl: Ptr) -> Bool {
+    for i in 0..<fnTypes.length {
+        if (fnTypes[i].callDecl == decl) { return true }
+    }
+    return false
+}
+
+public fn fnTypeCount() -> Int { return fnTypes.length }
+
+public fn fnTypeCall(index: Int) -> Ptr { return fnTypes[index].callDecl }
+
+// `fn(Int, String) -> Bool`, as a program writes it.
+public fn fnTypeWritten(name: String) -> String {
+    let index = fnTypeIndex(name)
+    if (index < 0) { return "fn(...)" }
+    let mut text = "fn("
+    let mut p = fnTypes[index].params
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        if (p != fnTypes[index].params) { text = text.concat(", ") }
+        text = text.concat(typeWritten(nodeGetType(param)))
+        p = param.next
+    }
+    text = text.concat(")")
+    let result = fnTypes[index].result
+    if (nodeExists(result)) { text = text.concat(" -> ", typeWritten(nodeGetType(ptr_to_node(result)))) }
+    return text
+}
+
+// Records a function type whose enum, struct and `call` the checker has made.
+public fn fnTypeRecord(name: String, params: Ptr, result: Ptr, enumDecl: Ptr, structDecl: Ptr, callDecl: Ptr) {
+    fnTypes.push(FnType { name: name.clone(), params: params, result: result, enumDecl: enumDecl,
+                          structDecl: structDecl, callDecl: callDecl, variants: [] })
+}
+
+// The variant of the function type `index` that holds the closure type `closure`, adding it if the program
+// has not turned that closure into this type before. Answers the variant's name.
+public fn fnTypeVariant(module: ASTNode, index: Int, closure: String, at: ASTNode) -> String {
+    for i in 0..<fnTypes[index].variants.length {
+        if (fnTypes[index].variants[i].equals(closure)) { return "C".concat(i.toString()) }
+    }
+    let variantName = "C".concat(fnTypes[index].variants.length.toString())
+    fnTypes[index].variants.push(closure.clone())
+
+    let payload = createNode(NodeKind.TYPE_ANNOTATION)
+    nodeSpanFrom(payload, at)
+    payload.s1 = closure.clone()
+    let variant = createNode(NodeKind.ENUM_VARIANT)
+    nodeSpanFrom(variant, at)
+    variant.s1 = variantName.clone()
+    variant.child1 = node_to_ptr(payload)
+    let shadow = ptr_to_node(fnTypes[index].enumDecl)
+    fnAppendChild(shadow, node_to_ptr(variant))
+
+    let field = createNode(NodeKind.STRUCT_FIELD)
+    nodeSpanFrom(field, at)
+    field.s1 = enumPayloadField(variantName, 0)
+    let fieldType = createNode(NodeKind.TYPE_ANNOTATION)
+    nodeSpanFrom(fieldType, at)
+    fieldType.s1 = closure.clone()
+    field.child1 = node_to_ptr(fieldType)
+    fnAppendChild(ptr_to_node(fnTypes[index].structDecl), node_to_ptr(field))
+    return variantName
+}
+
+private fn fnAppendChild(owner: ASTNode, child: Ptr) {
+    if (nodeIsNull(owner.child1)) {
+        owner.child1 = child
+        return
+    }
+    let mut last = ptr_to_node(owner.child1)
+    while (nodeExists(last.next)) { last = ptr_to_node(last.next) }
+    last.next = child
+}
+
+// The body of every `call`: a `match` over the variants, or `unreachable()` for a type nothing was ever
+// made into. Written once every function has been checked, so every variant is known.
+public fn fnTypeBody(index: Int) -> String {
+    let t = fnTypes[index]
+    let mut args = ""
+    let mut p = t.params
+    let mut i = 0
+    while (nodeExists(p)) {
+        args = args.concat(", a", i.toString())
+        i = i + 1
+        p = ptr_to_node(p).next
+    }
+    if (t.variants.length == 0) { return "fn body() { unreachable() }\n" }
+    let mut returned = ""
+    if (nodeExists(t.result)) { returned = "return " }
+    let mut text = "fn body() {\n    match (self) {\n"
+    for v in 0..<t.variants.length {
+        text = text.concat("        FnValue.C", v.toString(), "(held) => { ", returned, "call(held", args, ") }\n")
+    }
+    return text.concat("    }\n}\n")
+}

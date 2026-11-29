@@ -7,6 +7,7 @@ import ir.bridge
 import common.text
 import common.target
 import std.string
+import sema.fn_types
 import std.core.option
 import aifcore.ownership
 import common.lang_items
@@ -768,6 +769,7 @@ private fn typeSpelling(t: TypeInfo, vecName: String) -> String {
             // A trait object is a synthesised struct named `dyn$Show`, and `$` cannot
             // occur in a source identifier -- so printing the internal name shows the
             // reader a type they did not write and cannot spell.
+            if (fnTypeIsName(t.name)) { return fnTypeWritten(t.name) }
             if (t.name.startsWith("dyn$")) {
                 return "dyn ".concat(t.name.substring(4, t.name.length - 4))
             }

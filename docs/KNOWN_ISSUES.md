@@ -270,6 +270,18 @@ A value that a function makes a child of its own type belongs to the new parent,
 The question is asked of the function, not of the path taken. 10 calls down the unstored path leak 20 blocks (10
 double frees before 2026-11-29, down the stored one).
 
+### A reassigned enum binding whose values are never read leaks them
+
+```
+struct A { n: Int }
+enum E { C0(A), C1(A) }
+fn pick(w: Int) -> E { if (w == 0) { return E.C0(A { n: 1 }) } return E.C1(A { n: 2 }) }
+fn main() -> Int { let mut cur: E = E.C0(A { n: 9 })  for i in 0..<3 { cur = pick(i) }  return 0 }
+```
+
+`--verify`: 3 allocated, 0 released (2026-11-29, also at `fbce756`). A function value reassigned the same way does the
+same.
+
 ### The argument a pass-through function does not return is leaked
 
 ```

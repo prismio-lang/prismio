@@ -289,6 +289,7 @@ impl Parser {
         if (ptr_to_token(tok).value.equals("<") == false) { return false }
 
         let mut depth = 1
+        let mut functionType = false
         tok = ptr_to_token(tok).tokNext
         while (nodeExists(tok) and depth > 0) {
             let current = ptr_to_token(tok)
@@ -311,6 +312,11 @@ impl Parser {
             } else if (current.type == TokenType.KEYWORD and current.value.equals("mut")) {
                 // nothing to do: a pointer's capability, `Ptr<mut T>.at(address)`. `mut`
                 // cannot begin an expression, so a `<` before it is never a comparison.
+            } else if (current.type == TokenType.KEYWORD and current.value.equals("fn")) {
+                functionType = true       // `Vec<fn(Int) -> Int>()`
+            } else if (functionType and (current.value.equals("(") or current.value.equals(")")
+                    or current.value.equals("->"))) {
+                // nothing to do: the signature of a function type
             } else {
                 return false
             }

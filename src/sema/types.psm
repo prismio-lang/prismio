@@ -100,6 +100,11 @@ internal fn semaRegisterNamedTypes(module: ASTNode) {
 // documentation spells it, and it predates v0.1's channels -- `build/tbaa3` fails
 // the same way. `tests/test_65_map.psm` missed it by writing `let m = mapNew<...>`
 // with no annotation, which is the one form that works.
+// Whether every function's symbol has been predeclared, so a declaration made from here on registers itself.
+let mut semaFunctionsRegistered = false
+
+internal fn semaSetFunctionsRegistered(registered: Bool) { semaFunctionsRegistered = registered }
+
 internal fn semaAnnotationType(module: ASTNode, tn: ASTNode) -> TypeInfo {
     let resolved = semaAnnotationTypeOf(module, tn)
     nodeSetType(tn, resolved)
@@ -128,6 +133,14 @@ private fn semaAnnotationInner(module: ASTNode, tn: ASTNode) -> TypeInfo {
     if (tn.s1.equals("$infer")) {
         if (nodeHasType(tn)) { return nodeGetType(tn) }
         return typeInvalid()
+    }
+    // `fn(A) -> R`: the annotation becomes the name of the type's enum (sema/fn_types.psm).
+    if (tn.s1.equals("fn$type")) {
+        let named = semaEnsureFnType(module, tn, semaFunctionsRegistered)
+        if (named.equals("")) { return typeInvalid() }
+        tn.s1 = named
+        tn.child1 = ptr_null()
+        tn.child2 = ptr_null()
     }
     if (tn.i1 == 1) {
         // `Array<T, N>`. Where a length may be written was settled once, by

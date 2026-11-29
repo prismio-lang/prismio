@@ -242,7 +242,7 @@ private fn hasNamedTopLevel(module: ASTNode, stmt: ASTNode) -> Bool {
     return false
 }
 
-internal fn parseSource(content: String, file: Int) -> ASTNode {
+public fn parseSource(content: String, file: Int) -> ASTNode {
     let lex = Lexer.create(content, file)
     let headToken = lex.allTokens()
     let p = parserCreate(headToken)

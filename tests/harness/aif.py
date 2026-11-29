@@ -2276,6 +2276,8 @@ OWNERSHIP_PROBES = (
     ("test_480_type_aliases.psm", "PASS", True),
     # A value a helper makes a child of its own type was released by the caller too.
     ("test_483_recursive_enum_helpers.psm", "PASS", True),
+    # Function values own their captures: stored, composed, replaced and called.
+    ("test_484_function_values.psm", "PASS", True),
 )
 
 
