@@ -15,6 +15,42 @@ from harness.common import *
 
 
 @harness_test(suite="tooling")
+def run_check_type_of_test():
+    """`check <entry> --type-of <file> <line> <column>` prints the type of what is written there,
+    for a name, an operator, a call and a literal, and says P1147 where nothing has a type."""
+    print(f"\n{BLUE}--- Running check_type_of ---{RESET}")
+    problems = []
+    source = ("struct Point { x: Int, y: Int }\n"
+              "\n"
+              "fn main() -> Int {\n"
+              "    let p = Point { x: 1, y: 2 }\n"
+              "    let wide = p.x as I64\n"
+              "    let flag = wide > 1\n"
+              "    if (flag) { return 1 }\n"
+              "    return 0\n"
+              "}\n")
+    expected = {(4, 9): "Point", (5, 9): "I64", (5, 16): "Point", (5, 18): "Int", (6, 21): "Bool",
+                (7, 9): "Bool"}
+    with tempfile.TemporaryDirectory(prefix="prismio-type-of-") as tmp:
+        entry = Path(tmp).resolve() / "main.psm"
+        entry.write_text(source)
+        for (line, column), want in expected.items():
+            result = run_command([str(PRISMIO_EXE), "check", str(entry), "--type-of", str(entry),
+                                  str(line), str(column)])
+            if result.returncode != 0 or result.stdout.strip() != want:
+                problems.append(f"{line}:{column} wanted {want}, got {result.stdout!r} {result.stderr!r}")
+        result = run_command([str(PRISMIO_EXE), "check", str(entry), "--type-of", str(entry), "2", "1"])
+        if result.returncode == 0 or "P1147" not in result.stderr:
+            problems.append(f"an empty line: {result.returncode} {result.stderr!r}")
+
+    if problems:
+        for problem in problems:
+            print(f"{RED}{problem}{RESET}")
+        return False
+    return True
+
+
+@harness_test(suite="tooling")
 def run_check_overlay_test():
     """`check --overlay` and `--module`: one file of a program, checked as the editor sees it.
 

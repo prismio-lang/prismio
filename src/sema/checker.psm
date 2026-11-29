@@ -1787,8 +1787,36 @@ private fn semaTypeCall(module: ASTNode, expr: ASTNode, callee: ASTNode) -> Int 
     return semaVecRewritten()
 }
 
+// `typeName(x)`: the type of `x` as a program writes it, folded to a String literal. `x` is
+// checked and never evaluated. A function the program declares under the name is called instead.
+private fn semaTypeNameCall(module: ASTNode, expr: ASTNode) -> TypeInfo {
+    if (nodeIsNull(expr.child2) or nodeExists(ptr_to_node(expr.child2).next)) {
+        semaErrorAt(expr, "`typeName` takes one value")
+        nodeSetType(expr, typeInvalid())
+        return typeInvalid()
+    }
+    let argument = ptr_to_node(expr.child2)
+    let argumentT = semaExpr(module, argument)
+    if (typeIsValid(argumentT) == false) {
+        nodeSetType(expr, typeInvalid())
+        return typeInvalid()
+    }
+    expr.kind = NodeKind.LITERAL_EXPR
+    expr.i1 = TokenType.STRING_LITERAL as Int
+    expr.s1 = typeWritten(argumentT)
+    expr.child1 = ptr_null()
+    expr.child2 = ptr_null()
+    nodeSetType(expr, typeString())
+    return typeString()
+}
+
 private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     let callee = ptr_to_node(expr.child1)
+    if (callee.kind == NodeKind.IDENTIFIER_EXPR and callee.s1.equals("typeName")
+            and expr.s1.equals("") and ir_decl_count("typeName") == 0
+            and ir_has_var_type("typeName") == 0) {
+        return semaTypeNameCall(module, expr)
+    }
     let typeCall = semaTypeCall(module, expr, callee)
     if (typeCall == semaVecRewritten()) { return semaExpr(module, expr) }
     if (typeCall == semaVecRejected()) { return typeInvalid() }

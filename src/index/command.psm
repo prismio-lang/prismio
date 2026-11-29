@@ -32,7 +32,7 @@ import std.string
 // (the entry and the files an editor has open are the user's whatever they are called). `build` is not the
 // user's either: it is the manifest's values, written in memory by the import (driver/imports.psm), so it has
 // no file to open and nothing in it is theirs to rename.
-fn ixIsUserPath(file: Int, module: String, userPaths: Vec<String>) -> Bool {
+internal fn ixIsUserPath(file: Int, module: String, userPaths: Vec<String>) -> Bool {
     let path = diag_file_path(file)
     for known in userPaths {
         if (known.equals(path)) { return true }

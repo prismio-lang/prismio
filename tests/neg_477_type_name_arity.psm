@@ -1,0 +1,9 @@
+// `typeName` takes exactly one value.
+
+@expect("P4001", message: "`typeName` takes one value")
+fn none_given() -> String { return typeName() }
+
+@expect("P4001", message: "`typeName` takes one value")
+fn two_given() -> String { return typeName(1, 2) }
+
+fn main() -> Int { return 0 }

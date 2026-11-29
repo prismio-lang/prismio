@@ -48,13 +48,19 @@ public struct IxWalk {
     // Where completion is asked for (the placeholder's position), or file -1.
     public cursorFile: Int,
     public cursorLine: Int,
-    public cursorCol: Int
+    public cursorCol: Int,
+    // `check --type-of`: the position asked about, or file -1, and the type of the name written there.
+    public queryFile: Int,
+    public queryLine: Int,
+    public queryCol: Int,
+    public queryType: String
 }
 
 public fn ixWalkCreate() -> IxWalk {
     return IxWalk { names: [], ids: [], marks: [], typeNames: [], typeIds: [], typeMarks: [], fnDecl: 0 - 1,
                     captures: ixMap(), resolved: 0, builtin: 0, unresolved: 0,
-                    cursorFile: 0 - 1, cursorLine: 0, cursorCol: 0 }
+                    cursorFile: 0 - 1, cursorLine: 0, cursorCol: 0,
+                    queryFile: 0 - 1, queryLine: 0, queryCol: 0, queryType: "" }
 }
 
 fn ixPushScope(inout w: IxWalk) {
@@ -106,6 +112,12 @@ fn ixIsUserFile(ix: Ix, file: Int) -> Bool {
     return file >= 0 and file < ix.userFiles.length and ix.userFiles[file]
 }
 
+// Keeps `type` when the name from `col`, `len` long, covers the position `--type-of` asked about.
+fn ixAnswerQuery(inout w: IxWalk, file: Int, line: Int, col: Int, len: Int, type: String) {
+    if (file != w.queryFile or line != w.queryLine or type.equals("")) { return }
+    if (w.queryCol >= col and w.queryCol < col + len) { w.queryType = type.clone() }
+}
+
 // Writes the reference at the token `token` (of the file `file`). `to` is -1 for something the
 // compiler provides. Answers whether it was written (it is not if the position was taken).
 fn ixEmitAt(inout ix: Ix, inout src: IxSources, inout w: IxWalk, file: Int, slot: Int, token: Int, to: Int,
@@ -120,6 +132,7 @@ fn ixEmitAt(inout ix: Ix, inout src: IxSources, inout w: IxWalk, file: Int, slot
     } else {
         w.builtin = w.builtin + 1
     }
+    ixAnswerQuery(w, file, line, col, ixTokenLen(src, slot, token), type)
     ix.out.push(ixRefLine(file, line, col, ixTokenLen(src, slot, token), to, role, type, builtin))
     return true
 }
@@ -142,6 +155,7 @@ fn ixEmitLoweredMember(inout ix: Ix, inout src: IxSources, inout w: IxWalk, call
     w.builtin = w.builtin + 1
     let mut role = "call"
     if (sig.startsWith("prop ")) { role = "prop" }
+    ixAnswerQuery(w, callee.file, line, col, ixTokenLen(src, slot, token), ixNodeType(call))
     ix.out.push(ixMemberRefLine(callee.file, line, col, ixTokenLen(src, slot, token), role, ixNodeType(call), sig,
                                 ixLoweredDoc(head, name)))
     return true
@@ -901,6 +915,31 @@ fn ixWalkFoldedLength(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node:
     if (id >= 0) { ixEmitAt(ix, src, w, node.file, slot, token - 2, id, "read", "", "") }
 }
 
+// `typeName(x)`: sema folded the call to the type's name, so the variables it was asked about are
+// the words inside the parentheses.
+fn ixWalkFoldedTypeName(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node: ASTNode) {
+    if (node.line < 1 or ixIsUserFile(ix, node.file) == false) { return }
+    let slot = ixView(src, node.file)
+    let token = ixTokenAt(src, slot, node.line, node.col)
+    if (slot < 0 or token < 0 or ixTokenText(src, slot, token).equals("typeName") == false) { return }
+    ixEmitAt(ix, src, w, node.file, slot, token, 0 - 1, "call", "String", "function")
+    let mut at = token + 1
+    let mut depth = 0
+    while (at < ixTokenCount(src, slot)) {
+        let text = ixTokenText(src, slot, at)
+        if (text.equals("(")) { depth = depth + 1 }
+        if (text.equals(")")) {
+            depth = depth - 1
+            if (depth <= 0) { return }
+        }
+        if (ixKindAt(src, slot, at) == FmtKind.WORD and ixKindAt(src, slot, at - 1) != FmtKind.DOT) {
+            let id = ixLookupLocal(w, text)
+            if (id >= 0) { ixEmitAt(ix, src, w, node.file, slot, at, id, "read", ix.dType[id], "") }
+        }
+        at = at + 1
+    }
+}
+
 fn ixWalkExpr(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node: ASTNode, role: String) {
     match (node.kind) {
         NodeKind.IDENTIFIER_EXPR => { ixWalkIdentifier(ix, src, w, node, role) }
@@ -909,7 +948,10 @@ fn ixWalkExpr(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node: ASTNode
         NodeKind.STRUCT_LITERAL_EXPR => { ixWalkStructLiteral(ix, src, w, node) }
         NodeKind.CLOSURE_EXPR => { ixWalkClosure(ix, src, w, node) }
         NodeKind.TYPE_ANNOTATION => { ixWalkAnnotation(ix, src, w, node_to_ptr(node)) }
-        NodeKind.LITERAL_EXPR => { ixWalkFoldedLength(ix, src, w, node) }
+        NodeKind.LITERAL_EXPR => {
+            ixWalkFoldedLength(ix, src, w, node)
+            ixWalkFoldedTypeName(ix, src, w, node)
+        }
         NodeKind.NONE_LITERAL_EXPR => { }
         NodeKind.CAST_EXPR => {
             ixWalkChain(ix, src, w, node.child1, "read")

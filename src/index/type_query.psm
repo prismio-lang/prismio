@@ -1,0 +1,76 @@
+// `prismio check <entry> --type-of <file> <line> <column>`: the type of what is written at a position.
+//
+// A name answers as it hovers (the index's declarations and references); anything else -- a literal,
+// an operator, a call's result -- answers from the narrowest typed expression that covers the column.
+
+import ast.nodes
+import common.source_files
+import index.collect
+import index.command
+import index.source
+import index.tables
+import index.walk
+import std.string
+
+// The narrowest typed expression found so far, and how many columns it spans.
+struct TypeAt {
+    file: Int,
+    line: Int,
+    col: Int,
+    width: Int,
+    type: String
+}
+
+fn typeAtExpressions(inout best: TypeAt, head: Ptr) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        let mut width = node.len
+        if (width < 1) { width = 1 }
+        if (node.file == best.file and node.line == best.line and best.col >= node.col
+                and best.col < node.col + width and width <= best.width) {
+            let type = ixNodeType(node)
+            if (type.equals("") == false) {
+                best.width = width
+                best.type = type
+            }
+        }
+        typeAtExpressions(best, node.child1)
+        typeAtExpressions(best, node.child2)
+        typeAtExpressions(best, node.child3)
+        p = node.next
+    }
+}
+
+// The type at `line`, `col` (1-based) of the file `path`, or "" when nothing typed is written there.
+// `path` is the entry or an overlaid file as the command line names it, or the end of a module's path.
+public fn typeAtPosition(merged: ASTNode, userPaths: Vec<String>, path: String, line: Int, col: Int) -> String {
+    let mut ix = ixCreate()
+    let mut src = ixSources()
+    let mut w = ixWalkCreate()
+    let mut file = 0
+    while (file < diag_file_count()) {
+        ix.userFiles.push(ixIsUserPath(file, diag_file_module(file), userPaths))
+        let known = diag_file_path(file)
+        if (w.queryFile < 0 and (known.equals(path) or known.endsWith("/".concat(path)))) { w.queryFile = file }
+        file = file + 1
+    }
+    if (w.queryFile < 0) { return "".clone() }
+    w.queryLine = line
+    w.queryCol = col
+    ixCollect(ix, src, merged)
+    ixCollectImports(ix, src)
+    ixWalk(ix, src, w, merged)
+    let mut id = 0
+    while (id < ix.dKind.length) {
+        if (ix.dFile[id] == w.queryFile and ix.dLine[id] == line and col >= ix.dCol[id]
+                and col < ix.dCol[id] + ix.dLen[id] and ix.dType[id].equals("") == false) {
+            return ix.dType[id].clone()
+        }
+        id = id + 1
+    }
+    if (w.queryType.equals("") == false) { return w.queryType.clone() }
+    let mut best = TypeAt { file: w.queryFile, line: line, col: col, width: 1000000, type: "" }
+    typeAtExpressions(best, merged.child1)
+    return best.type.clone()
+}

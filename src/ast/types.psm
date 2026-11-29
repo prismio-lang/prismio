@@ -646,6 +646,27 @@ public fn typeIsValid(t: TypeInfo) -> Bool {
 
 // How a type is written, for a person reading a diagnostic. The vector type is
 // `Vec`, which is what a program spells.
+// A type as a person writes it: the compiler's `List<Int>` is `Vec<Int>`, an instance `Box$Int` is
+// `Box<Int>`, and a closure's invented struct is just a closure.
+public fn typeWrittenName(display: String) -> String {
+    if (display.equals("")) { return "".clone() }
+    if (display.startsWith("Closure")) { return "closure".clone() }
+    let mut text = display.replaceAll("List<", "Vec<")
+    if (text.contains("$")) {
+        let parts = text.split("$")
+        let mut out = parts[0].clone()
+        let mut i = 1
+        while (i < parts.length) {
+            if (i == 1) { out = out.concat("<", parts[i]) } else { out = out.concat(", ", parts[i]) }
+            i = i + 1
+        }
+        text = out.concat(">")
+    }
+    return text
+}
+
+public fn typeWritten(t: TypeInfo) -> String { return typeWrittenName(typeDisplay(t)) }
+
 public fn typeDisplay(t: TypeInfo) -> String {
     return typeInstancesAsWritten(typeSpelling(t, "Vec"))
 }

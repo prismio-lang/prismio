@@ -74,7 +74,6 @@ F1, F2 and F6 are [built](#built): `==` between two optionals is refused and `a.
 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
-| E1 | Ask the compiler for a type: `prismio check --type-of <file> <line> <col>` (hover already computes it), and a `typeName(x)` builtin that folds to a literal | nothing in `src/sema/builtins.psm` | P0 |
 | E6 | Editor leftovers. Go-to-definition on an inline struct lands on its field. `t.0.1` is coloured as a float. The snippets use the old spellings. There is no outline entry for an inline struct. Hover and rename on `$` temporaries are untested. Editor support for B3–B6 and A4 is unchecked past the index | the 2026-11-11 editor pass | P1 |
 | E2 | A linter for programs (`prismio gate`'s lint is the compiler's own) | roadmap | P2 |
 | E3 | A package registry and version solving | roadmap, KNOWN_ISSUES | P2 |
@@ -122,11 +121,10 @@ text("a", bold: true)               // size takes its default
 
 ## Order
 
-1. **E1.** No syntax and no seed, and the cheapest P0 left.
-2. **A8 and A9.** Both are small, and A8 is a recurring annoyance in `src/` itself.
-3. **C2, then D1.** Three plans wait on function types.
-4. **C1 and C4** (`@derive`), then C3, A5 and A6.
-5. **The B leftovers (B10–B13), then the P2 rows.**
+1. **A8 and A9.** Both are small, and A8 is a recurring annoyance in `src/` itself.
+2. **C2, then D1.** Three plans wait on function types.
+3. **C1 and C4** (`@derive`), then C3, A5 and A6.
+4. **The B leftovers (B10–B13), then the P2 rows.**
 
 ## Built
 
@@ -135,6 +133,7 @@ Each line is what was built and what it left out. The commit message has the res
 | Row | What | Commit |
 |---|---|---|
 | F1, F2, F6 | `==`/`!=` between two optionals is an error; `a.matches(b)` in `std/core/eq.psm`. `(a ?? 0) == (b ?? 0)` stays legal (the fallback is the program's choice) and is documented; generic `Eq` on a scalar `T?` still counts two `none`s as equal | 2026-11-29 |
+| E1 | `typeName(x)` and `check --type-of`. A position inside a generic template has no type | 2026-11-29 |
 | A1 | Nested structs: inline `f: struct { … }` and scoped `struct Name { … }`, reached as `Owner.Name`; hoisted by the parser to `Owner$$name`; a brace literal works wherever a struct is expected. Not inside a generic parent (A12) | `238aed9` |
 | A3 | Destructuring `let P { x, y: b, .. } = p`. `let` only (A13) | `6b369bc` |
 | A2 | Tuples `(A, B)`, `(a, b)`, `t.0`, `let (a, b) = t`, as `Tuple2`–`Tuple4` in `std/core/tuple.psm`. No `Ord`/`Key`/`Display`, no one-element tuple or `()` | `100cdfe` |

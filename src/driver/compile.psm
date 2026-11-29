@@ -26,6 +26,7 @@ import aifcore.solver
 from std import {fs, io, string}
 from std.core import {option}
 import index.command
+import index.type_query
 import build.BUILD_VERSION
 from lexer import { scanner, token, identifier_security }
 from driver import { imports, workload, prune }
@@ -262,6 +263,13 @@ public fn dumpAstCommand(path: String, plan: Bool) -> Int {
     return 0
 }
 
+// `check --type-of <file> <line> <column>`; an empty `path` when it was not asked.
+public struct TypeQuery {
+    public path: String,
+    public line: Int,
+    public col: Int
+}
+
 // The IDE-facing compile boundary: the complete frontend, with no AIF, IR,
 // native toolchain or output file. A successful JSON run still emits a summary,
 // which gives a long-lived client an explicit signal to clear stale diagnostics.
@@ -273,7 +281,7 @@ public fn dumpAstCommand(path: String, plan: Bool) -> Int {
 // A module no program is at hand for is checked alone, as `module` ("" when
 // the file is a program).
 public fn checkCommand(path: String, overlays: Vec<String>, module: String, indexPath: String,
-                         cursorPath: String, cursorLine: Int, cursorCol: Int) -> Int {
+                         cursorPath: String, cursorLine: Int, cursorCol: Int, query: TypeQuery) -> Int {
     importPackagesEagerly(cursorPath.equals("") == false)
     diag_progress_begin(path)
     // `overlays` is pairs: the file, then the file holding its text.
@@ -284,14 +292,24 @@ public fn checkCommand(path: String, overlays: Vec<String>, module: String, inde
     }
     setEntryModuleName(module)
     // The index wants the whole library the program imported, not what a build would keep.
-    let merged = analyzedModule(path, indexPath.equals(""))
-    if (indexPath.equals("") == false) {
-        let mut userPaths: Vec<String> = [path.clone()]
-        at = 0
-        while (at + 1 < overlays.length) {
-            userPaths.push(overlays[at].clone())
-            at = at + 2
+    let merged = analyzedModule(path, indexPath.equals("") and query.path.equals(""))
+    let mut userPaths: Vec<String> = [path.clone()]
+    at = 0
+    while (at + 1 < overlays.length) {
+        userPaths.push(overlays[at].clone())
+        at = at + 2
+    }
+    let mut typed = ""
+    if (query.path.equals("") == false) {
+        typed = typeAtPosition(merged, userPaths, query.path, query.line, query.col)
+        if (typed.equals("")) {
+            diag_error_code(DIAG_DRIVER_TYPE_OF_NOTHING, "nothing with a type is written at ".concat(
+                query.path, ":", query.line.toString(), ":", query.col.toString()))
+        } else {
+            println(typed)
         }
+    }
+    if (indexPath.equals("") == false) {
         if (indexProgram(merged, userPaths, indexPath, cursorPath, cursorLine, cursorCol) == false) {
             diag_error_code(DIAG_DRIVER_INDEX_UNWRITABLE, "cannot write the index ".concat(diagQuote(indexPath)))
         }
@@ -308,7 +326,9 @@ public fn checkCommand(path: String, overlays: Vec<String>, module: String, inde
     if (diag_error_count() > 0) {
         return 1
     }
-    // Quiet on a pipe, as it always was: a clean `check` prints nothing there.
+    // Quiet on a pipe, as it always was: a clean `check` prints nothing there. `--type-of`
+    // prints the type and nothing else.
+    if (query.path.equals("") == false) { return 0 }
     diag_result("", "Checked", path, checkedDetail())
     return 0
 }

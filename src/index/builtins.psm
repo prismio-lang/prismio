@@ -60,6 +60,7 @@ private fn ixBuiltinWidth(inout ix: Ix, width: String) {
 
 // Writes one completion line for each builtin the compiler knows.
 public fn ixCompleteCompilerBuiltins(inout ix: Ix) {
+    ixBuiltinLine(ix, "typeName", "value", "String", "the type of a value, as source writes it; the value is not evaluated")
     ixBuiltinWidth(ix, "u8")
     ixBuiltinWidth(ix, "u16")
     ixBuiltinWidth(ix, "u32")

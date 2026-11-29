@@ -43,6 +43,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Asking for a type.** `typeName(x)` folds to the written name of `x`'s type (`Vec<String>`, `(Int, String)`,
+  `U8?`) without evaluating `x`, and `prismio check <entry> --type-of <file> <line> <column>` prints the type of what is
+  written at a position (`P1147` where nothing has one).
 - **Built-in tags**, `@name` and `@name(args)` above a declaration or in front of a loop or an `if`
   (`docs/TAG_PLAN.md`). A tag never changes what a program computes; an unknown tag is an error.
   - API lifecycle: `@deprecated`, `@unavailable`, `@experimental` (opt in with `--experimental`), `@since`, `@nodiscard`.

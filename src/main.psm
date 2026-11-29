@@ -55,6 +55,7 @@ let USAGE =
       prismio check <source.psm> [--diagnostic-format=json] [--partial] [--experimental] [--expect-headers]
                     [--overlay <file.psm> <text>]... [--module <name>]
                     [--emit-index <file> [--complete <file.psm> <line> <column>]]
+                    [--type-of <file.psm> <line> <column>]
       prismio fmt <source.psm>... [--check] [--write] [--range <from>:<to>]
                                    format source, or check that it is formatted
       prismio lsp                  the language server, over standard input and output
@@ -348,6 +349,7 @@ private fn cliCheck() -> Int {
     let mut cursorPath = ""
     let mut cursorLine = 0
     let mut cursorCol = 0
+    let mut query = TypeQuery { path: "", line: 0, col: 0 }
     let mut checkArg = 3
     while (checkArg < process.args.count) {
         let option = process.args[checkArg]
@@ -386,6 +388,16 @@ private fn cliCheck() -> Int {
             cursorLine = process.args[checkArg + 2].parseIntOr(0)
             cursorCol = process.args[checkArg + 3].parseIntOr(0)
             checkArg = checkArg + 3
+        } else if (option.equals("--type-of")) {
+            if (checkArg + 3 >= process.args.count) {
+                diag_error_code(DIAG_CLI_CHECK_TYPE_OF_NEEDS_POSITION, "`--type-of` needs the file, the line and the column")
+                pointAtUsage()
+                return 1
+            }
+            query.path = process.args[checkArg + 1].clone()
+            query.line = process.args[checkArg + 2].parseIntOr(0)
+            query.col = process.args[checkArg + 3].parseIntOr(0)
+            checkArg = checkArg + 3
         } else if (option.equals("--module")) {
             if (checkArg + 1 >= process.args.count) {
                 diag_error_code(DIAG_CLI_CHECK_MODULE_NEEDS_NAME, "`--module` needs the name the file is imported by")
@@ -403,7 +415,7 @@ private fn cliCheck() -> Int {
     }
 
     if (process.args[2].endsWith(".ums")) { return checkUmsManifest(process.args[2], overlays) }
-    return checkCommand(process.args[2], overlays, module, indexPath, cursorPath, cursorLine, cursorCol)
+    return checkCommand(process.args[2], overlays, module, indexPath, cursorPath, cursorLine, cursorCol, query)
 }
 
 // `prismio test file.psm [name...]`: the tests of one program.
