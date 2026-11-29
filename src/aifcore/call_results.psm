@@ -748,6 +748,83 @@ private fn callResultHeld(vs0: Int, fnId: Int) -> Bool {
     return held
 }
 
+// Whether a value written into `symbol`'s binding `name` may also be held by a field of any struct, a container
+// or a global. Asked for a binding that would own a value with no allocation site of its own to answer for it --
+// the clone codegen makes of a literal, and a `+` result, whose one site backs every `+` in the program. Every
+// field counts, released or not: an unreleased field still reads the block after the binding has freed it. An
+// unknown function answers yes, which fails towards the leak.
+//
+// A bare `return name` is not a holder, since codegen reads the `return` statements itself; reaching the return
+// through anything else is, because `return same(name)` of a literal has no site for aif_fn_may_return_param to
+// answer by. Another binding of this function is not one either: aif_binding_reaches asks about those, one at a
+// time, because only codegen knows whether that binding outlives a release.
+public fn aif_binding_value_held(symbol: String, name: String) -> Int {
+    if (bindingFlowReaches(aif_fn_lookup(symbol), name, "")) { return 1 }
+    return 0
+}
+
+// Whether a value in `symbol`'s binding `name` may arrive in its binding `other`, through calls included.
+public fn aif_binding_reaches(symbol: String, name: String, other: String) -> Int {
+    if (bindingFlowReaches(aif_fn_lookup(symbol), name, other)) { return 1 }
+    return 0
+}
+
+// Every key the function has for `name`, one per declaration (aif_var_note_scope).
+private fn bindingKeys(fnId: Int, name: String) -> Vec<Int> {
+    let mut keys: Vec<Int> = []
+    let mut spelled = name.clone()
+    let mut ordinal = 1
+    while (true) {
+        let k = keyFind(AIF_KEY_VAR, fnId, irNameId(spelled))
+        if (k < 0 or k >= flowKeys) { break }
+        keys.push(k)
+        spelled = name.concat("#", ordinal.toString())
+        ordinal = ordinal + 1
+    }
+    return keys
+}
+
+// Forward along the value-flow graph from every declaration of `name`, to a holder when `other` is empty and to a
+// declaration of `other` otherwise. It stops at `String.concat`'s parameters, which are copied and not kept.
+private fn bindingFlowReaches(fnId: Int, name: String, other: String) -> Bool {
+    if (fnId < 0) { return true }
+    flowBuild()
+
+    let mut work = bindingKeys(fnId, name)
+    if (work.length == 0) { return true }
+    let own = work.length
+    let mut wanted: Vec<Int> = []
+    if (other.length > 0) { wanted = bindingKeys(fnId, other) }
+
+    flowGeneration = flowGeneration + 1
+    let seen = flowGeneration
+    for i in 0..<own { keyMark[work[i]] = seen }
+
+    let mut next = 0
+    while (next < work.length) {
+        let k = work[next]
+        if (other.length == 0) {
+            if (flowHolder[k] != 0 or keyKind[k] == AIF_KEY_FIELD) { return true }
+            if (keyKind[k] == AIF_KEY_VAR and keyA[k] < 0) { return true }
+        } else if (next >= own and wanted.contains(k)) {
+            return true
+        }
+        next = next + 1
+        for i in 0..<flowSucc[k].length {
+            let t = flowSucc[k][i]
+            if (keyMark[t] == seen) { continue }
+            if (keyIsRet(t) and keyA[t] == fnId) {
+                if (other.length == 0 and next > own) { return true }
+                continue
+            }
+            if (keyKind[t] == AIF_KEY_PARAM and aif_fn_symbol(keyA[t]).startsWith("concat__String")) { continue }
+            keyMark[t] = seen
+            work.push(t)
+        }
+    }
+    return false
+}
+
 // A call node the walk never saw answers yes: an unknown keeper is assumed, which fails towards the leak.
 public fn aif_call_arg_retained(node: Ptr, index: Int) -> Int {
     let at = argNodeOf(node)

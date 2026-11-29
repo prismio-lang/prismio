@@ -52,6 +52,16 @@ history at `c9f71ef`: `git show c9f71ef:aif/evidence/RESULTS-<name>.md`
 [`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md). Run 2026-11-29 with the local toolchain built 2026-11-28.
 The plan has the decided fix for each.
 
+### `--verify` does not see a read of a freed block
+
+The ledger records allocations and releases. A release that is legal in itself, with a read of the block afterwards,
+counts as clean: the reassigned `String` that was stored in a struct and then freed (fixed 2026-11-29,
+`../tests/test_452_string_binding_held.psm`) read `4 allocated, 4 released, 0 leaked, 0 violations` and printed
+another String's bytes. A violation appears only when the second holder also releases. A fixture for this shape has to
+assert the value, after allocating a block of the same size so the freed one is reused. Seeing it would take
+instrumented loads (AddressSanitizer on the emitted IR); poisoning freed blocks changes the bytes read but reports
+nothing.
+
 ### An index into a `[T]` parameter is not checked
 
 A `[T]` parameter has no length, so nothing can check it (plan §2, the view with a length).
@@ -427,6 +437,13 @@ releases what its fields were given. Still open:
 - **A `let mut s = "lit"` that is not an owning accumulator** (so the literal is not cloned),
   later given both an owned value and an unowned one that is not itself a literal source, and
   returned. See `keyMayReturnUntracked` in `../src/aifcore/`.
+- **A reassigned binding whose value something else may hold releases nothing.** `irOwningAccumulator`
+  (`../src/ir/expr.psm`) declines a binding that another binding may still name at a later assignment, that is
+  returned through a call, or, when it is given a literal or a `+` result, that may reach a field or a container.
+  Its literals then stay static, but its `+` and call results have no owner: 8 blocks in
+  `../tests/test_453_string_binding_aliased.psm`, 1 in `../tests/test_452_string_binding_held.psm` (2026-11-29).
+  The flow question joins every caller of a shared callee, so it can decline a binding nothing holds. Releasing
+  them takes per-value ownership at the store (a copy there, or a drop flag).
 
 ### Library producers share one allocation site
 

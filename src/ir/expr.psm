@@ -264,22 +264,84 @@ private fn chainAssignsUnowned(head: Ptr, name: String) -> Bool {
 
 // Whether `name` is a binding whose slot holds memory it owns at every point.
 //
-// Two questions: it is reassigned at all -- otherwise nothing here changes -- and
-// every value it receives is one this scope owns, because a release that displaces
-// a borrow frees a value someone else still holds. The declaration's own
-// initialiser is the caller's to ask, because only the caller has it.
+// It is reassigned at all -- otherwise nothing here changes -- every value it receives is one this scope owns,
+// because a release that displaces a borrow frees a value someone else still holds, and nothing can still reach
+// one of them after its release. The declaration's own initialiser is the caller's to ask, because only the
+// caller has it.
 //
-// **There was a third, and the language had already answered it.** A value moved
-// into a second binding -- `let t = s` -- has an owner the model cannot see, since
-// an identifier initialiser registers no site, so releasing at the next `s = ...`
-// would free what `t` names. That guard was written and then deleted: sema rejects
-// assigning to a moved binding at all ("use of moved value"), in the loop form and
-// the straight-line form both, so the shape never reaches codegen. Deleting it is
-// worth more than keeping it, because a guard that cannot fire reads like a
-// hazard that has been handled.
+// The last is a question for each way out. Another binding given the value, or a view of it, must not live past
+// the next assignment (chainOutlivesAssignment):
+//
+//     let again = same(s)
+//     s = other                     // frees what `again` names
+//
+// and a `return` through a call outlives the scope exit's release. Neither is a move sema would reject.
+//
+// A literal or a `+` is owned only because codegen copies the one and the other always allocates, so no
+// allocation site says whether a field or a container kept it. `let mut e = ""; e = "..."; return Opts { f: e }`
+// freed the struct's String. aif_binding_value_held is asked for those; every other source answers for itself
+// in nodeProducesOwnedValue.
 internal fn irOwningAccumulator(name: String) -> Bool {
     if (chainAssignsName(irFunctionBody, name) == false) { return false }
-    return chainAssignsUnowned(irFunctionBody, name) == false
+    if (chainAssignsUnowned(irFunctionBody, name)) { return false }
+    if (chainAssignsAliasOf(irFunctionBody, name)) { return false }
+    if (chainOutlivesAssignment(irFunctionBody, name)) { return false }
+    if (chainReturnsAliasBeyondBare(irFunctionBody, name)) { return false }
+    if (chainGivesUnsitedValue(irFunctionBody, name) == false) { return true }
+    // A workload body has no declaration to name it by.
+    if (nodeIsNull(irFunctionDecl)) { return false }
+    return aif_binding_value_held(functionSymbolName(ptr_to_node(irFunctionDecl)), name) == 0
+}
+
+// Whether `name` is ever given a string literal or a `+` result, at its declaration or after.
+private fn nodeGivesUnsitedValue(n: ASTNode, name: String) -> Bool {
+    let mut value = ptr_null()
+    if (n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(name)) { value = n.child2 }
+    if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)) {
+        let target = ptr_to_node(n.child1)
+        if (target.kind == NodeKind.IDENTIFIER_EXPR and target.s1.equals(name)) { value = n.child2 }
+    }
+    return nodeIsStringLiteralExpr(value) or nodeIsStringConcatOperator(value)
+}
+
+private fn chainGivesUnsitedValue(head: Ptr, name: String) -> Bool {
+    return astAnyChain(head, |n: ASTNode| nodeGivesUnsitedValue(n, name))
+}
+
+// Whether another binding may take `name`'s value and still be in scope when `name` is next assigned.
+//
+// A `let` counts only when a later statement of its own block assigns `name`: one declared in a loop body after
+// the assignment is gone before the next iteration reaches it, and `let head = line.substring(0, 2)` there must
+// not cost `line` its releases. An assignment into another binding counts wherever it is, since where that
+// binding was declared is not known here.
+//
+// A callee that hands back a literal-sourced argument has no site for aif_fn_may_return_param to compare, so the
+// value flow is asked as well, of a value computed from `name`. Asked of the flow alone it joins every caller of
+// a shared callee: `let before = text.slice(..)` read as taking whatever another `slice` was given.
+private fn nodeOutlivesAssignment(n: ASTNode, name: String) -> Bool {
+    if (n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(name) == false and nodeExists(n.child2)) {
+        if (chainAssignsName(n.next, name) == false) { return false }
+        // `let cut = path.length` takes a number from it, not the String.
+        if (nodeHasType(n) and scalarInlineBytes(storageType(typeIrKey(nodeGetType(n)))) > 0) { return false }
+        return irValueAliasesName(n.child2, name, 0)
+            or (irValueReadsName(n.child2, name) and irBindingReaches(name, n.s1))
+    }
+    if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)) {
+        let target = ptr_to_node(n.child1)
+        if (target.kind != NodeKind.IDENTIFIER_EXPR or target.s1.equals(name)) { return false }
+        return chainGivesUnsitedValue(irFunctionBody, name) and irValueReadsName(n.child2, name)
+            and irBindingReaches(name, target.s1)
+    }
+    return false
+}
+
+private fn irBindingReaches(name: String, other: String) -> Bool {
+    if (nodeIsNull(irFunctionDecl)) { return true }
+    return aif_binding_reaches(functionSymbolName(ptr_to_node(irFunctionDecl)), name, other) == 1
+}
+
+private fn chainOutlivesAssignment(head: Ptr, name: String) -> Bool {
+    return astAnyChain(head, |n: ASTNode| nodeOutlivesAssignment(n, name))
 }
 
 // Whether `name` is ever returned from the function being generated.
@@ -493,6 +555,18 @@ internal fn chainAssignsAliasOf(head: Ptr, name: String) -> Bool {
 // the cap is a limit on how much this is willing to prove, so it has to fail
 // towards the leak. Eight is far past anything in the tree; the deepest real
 // chain is two.
+// Set while irValueReadsName asks irValueAliasesName's question of the syntax alone: any call may then hand an
+// argument back.
+private let mut irAliasAnyCall = false
+
+// Whether `exprPtr` is computed from `name`, directly or through bindings, whatever the callees do with it.
+private fn irValueReadsName(exprPtr: Ptr, name: String) -> Bool {
+    irAliasAnyCall = true
+    let reads = irValueAliasesName(exprPtr, name, 0)
+    irAliasAnyCall = false
+    return reads
+}
+
 // Whether this call's callee is an `extern fn` whose return is declared `alias`.
 //
 // FFI 5.2: `alias` names no argument, so the result may be any of them -- which
@@ -564,7 +638,8 @@ private fn irValueAliasesName(exprPtr: Ptr, name: String, hops: Int) -> Bool {
         // compares sites, and a payload's are not the Option's -- but it lives
         // only as long as `o` does. Freeing `o` at the scope exit while the view
         // was returned is the same use-after-free one step removed.
-        if (aif_fn_may_return_param(e.s2) == 0 and aif_fn_may_return_view_of_param(e.s2) == 0
+        if (irAliasAnyCall == false
+                and aif_fn_may_return_param(e.s2) == 0 and aif_fn_may_return_view_of_param(e.s2) == 0
                 and irCallReturnsAlias(e) == false) {
             return false
         }

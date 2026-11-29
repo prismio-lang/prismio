@@ -1,0 +1,214 @@
+// A `String` binding given a literal owns the copy it makes of it, and releases it when it is reassigned or its
+// scope ends. That is wrong once something else holds the value: a struct field, a Vec, an enum payload, a tuple
+// or another binding. The function below read back as other bytes, and `--verify` reported it clean, because the
+// release was a legal one and the read after it is not something the ledger sees.
+//
+//     let mut error = ""
+//     if (flag == 1) { error = "missing app name" }
+//     return Opts { error: error }
+//
+// Each case allocates a block of the same size after the call, so a freed String is overwritten before it is
+// compared. Strings are longer than twelve bytes: a shorter one is stored inline and owns nothing.
+
+import std.string
+
+struct Opts { error: String }
+enum Outcome { Failed(String), Fine }
+
+fn expected() -> String { return "missing app name" }
+
+fn branch(flag: Int) -> Opts {
+    let mut error = ""
+    if (flag == 1) { error = "missing app name" }
+    return Opts { error: error }
+}
+
+fn unconditional() -> Opts {
+    let mut error = ""
+    error = "missing app name"
+    return Opts { error: error }
+}
+
+fn longFirst(flag: Int) -> Opts {
+    let mut error = "a long first literal here"
+    if (flag == 1) { error = "missing app name" }
+    return Opts { error: error }
+}
+
+fn boundFirst(flag: Int) -> Opts {
+    let mut error = ""
+    if (flag == 1) { error = "missing app name" }
+    let made = Opts { error: error }
+    return made
+}
+
+fn fieldStore(flag: Int) -> Opts {
+    let mut error = ""
+    if (flag == 1) { error = "missing app name" }
+    let mut made = Opts { error: "" }
+    made.error = error
+    return made
+}
+
+fn innerStore(flag: Int) -> Opts {
+    let mut error = ""
+    if (flag == 1) { error = "missing app name" }
+    let mut made = Opts { error: "" }
+    if (flag >= 0) { made = Opts { error: error } }
+    return made
+}
+
+fn inLoop(flag: Int) -> Opts {
+    let mut error = ""
+    for i in 0..<flag { error = "missing app name" }
+    return Opts { error: error }
+}
+
+fn earlyReturn(flag: Int) -> Opts {
+    let mut error = ""
+    if (flag == 1) { error = "missing app name" }
+    if (flag == 0) { return Opts { error: "nothing" } }
+    return Opts { error: error }
+}
+
+fn inMatch(flag: Int) -> Opts {
+    let mut error = ""
+    match flag {
+        1 => { error = "missing app name" }
+        _ => { }
+    }
+    return Opts { error: error }
+}
+
+fn pushed() -> Vec<String> {
+    let mut error = ""
+    error = "missing app name"
+    let mut all: Vec<String> = []
+    all.push(error)
+    return all
+}
+
+fn payload() -> Outcome {
+    let mut error = ""
+    error = "missing app name"
+    return Outcome.Failed(error)
+}
+
+fn paired() -> (String, Int) {
+    let mut error = ""
+    error = "missing app name"
+    return (error, 1)
+}
+
+fn wrap(text: String) -> Opts { return Opts { error: text } }
+
+fn same(text: String) -> String { return text }
+
+fn throughCallee() -> Opts {
+    let mut error = ""
+    error = "missing app name"
+    return wrap(error)
+}
+
+fn throughPassThrough() -> Opts {
+    let mut error = ""
+    error = "missing app name"
+    let again = same(error)
+    return Opts { error: again }
+}
+
+fn returnedThroughCall() -> String {
+    let mut error = ""
+    error = "missing app name"
+    return same(error)
+}
+
+fn returnedThroughBinding() -> String {
+    let mut error = ""
+    error = "missing app name"
+    let again = same(error)
+    return again
+}
+
+fn reassignedAfterStore() -> Opts {
+    let mut error = ""
+    error = "missing app name"
+    let made = Opts { error: error }
+    error = "another long literal"
+    if (error.length == 0) { return Opts { error: "nothing" } }
+    return made
+}
+
+fn joined(part: String) -> Opts {
+    let mut error = ""
+    error = "missing " + part
+    return Opts { error: error }
+}
+
+fn joinedThenReassigned(part: String) -> Opts {
+    let mut error = ""
+    error = "missing " + part
+    let made = Opts { error: error }
+    error = "another " + part
+    if (error.length == 0) { return Opts { error: "nothing" } }
+    return made
+}
+
+fn first(outcome: Outcome) -> String {
+    match outcome {
+        Outcome.Failed(text) => { return text.clone() }
+        Outcome.Fine => { return "fine" }
+    }
+}
+
+fn check(text: String, wanted: String, code: Int) -> Int {
+    let noise = "z".repeat(wanted.length)
+    if (text != wanted or noise.length != wanted.length) { return code }
+    return 0
+}
+
+fn main() -> Int {
+    let a = branch(1)
+    if (check(a.error, expected(), 1) != 0) { return 1 }
+    let b = branch(0)
+    if (check(b.error, "", 2) != 0) { return 2 }
+    let c = unconditional()
+    if (check(c.error, expected(), 3) != 0) { return 3 }
+    let d = longFirst(1)
+    if (check(d.error, expected(), 4) != 0) { return 4 }
+    let e = longFirst(0)
+    if (check(e.error, "a long first literal here", 5) != 0) { return 5 }
+    let f = boundFirst(1)
+    if (check(f.error, expected(), 6) != 0) { return 6 }
+    let g = fieldStore(1)
+    if (check(g.error, expected(), 7) != 0) { return 7 }
+    let h = innerStore(1)
+    if (check(h.error, expected(), 8) != 0) { return 8 }
+    let i = inLoop(1)
+    if (check(i.error, expected(), 9) != 0) { return 9 }
+    let j = earlyReturn(1)
+    if (check(j.error, expected(), 10) != 0) { return 10 }
+    let k = inMatch(1)
+    if (check(k.error, expected(), 11) != 0) { return 11 }
+    let l = pushed()
+    if (check(l[0], expected(), 12) != 0) { return 12 }
+    let m = first(payload())
+    if (check(m, expected(), 13) != 0) { return 13 }
+    let n = paired()
+    if (check(n.0, expected(), 14) != 0) { return 14 }
+    let o = throughCallee()
+    if (check(o.error, expected(), 15) != 0) { return 15 }
+    let p = throughPassThrough()
+    if (check(p.error, expected(), 16) != 0) { return 16 }
+    let q = returnedThroughCall()
+    if (check(q, expected(), 17) != 0) { return 17 }
+    let r = returnedThroughBinding()
+    if (check(r, expected(), 18) != 0) { return 18 }
+    let s = reassignedAfterStore()
+    if (check(s.error, expected(), 19) != 0) { return 19 }
+    let t = joined("app name")
+    if (check(t.error, expected(), 20) != 0) { return 20 }
+    let u = joinedThenReassigned("app name")
+    if (check(u.error, expected(), 21) != 0) { return 21 }
+    return 0
+}

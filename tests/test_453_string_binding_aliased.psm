@@ -1,0 +1,128 @@
+// A reassigned `String` binding releases the value it displaces, and its last one at the end of its scope. Neither
+// is its to release while a call has handed the value to someone else:
+//
+//     let again = same(text)       // `again` is `text`'s allocation
+//     text = other()               // freed it under `again`
+//
+//     return same(text)            // freed it under the caller
+//
+// Both read back as other bytes, whatever the binding was assigned from.
+
+import std.string
+
+fn same(text: String) -> String { return text }
+
+fn made(letter: String) -> String { return letter.repeat(20) }
+
+fn check(text: String, wanted: String) -> Bool {
+    let noise = "z".repeat(wanted.length)
+    return text == wanted and noise.length == wanted.length
+}
+
+fn aliasedLiteral() -> String {
+    let mut text = ""
+    text = "the first long literal"
+    let again = same(text)
+    text = "the other long literal"
+    if (text.length == 0) { return "nothing" }
+    return again.clone()
+}
+
+fn aliasedCall() -> String {
+    let mut text = made("a")
+    text = made("b")
+    let again = same(text)
+    text = made("c")
+    if (text.length == 0) { return "nothing" }
+    return again.clone()
+}
+
+fn aliasedJoin(part: String) -> String {
+    let mut text = ""
+    text = "first " + part
+    let again = same(text)
+    text = "other " + part
+    if (text.length == 0) { return "nothing" }
+    return again.clone()
+}
+
+fn returnedCall() -> String {
+    let mut text = made("a")
+    text = made("b")
+    return same(text)
+}
+
+fn returnedMethod() -> String {
+    let mut text = "a".repeat(20)
+    text = "b".repeat(20)
+    return same(text)
+}
+
+fn returnedClone() -> String {
+    let mut text = made("a").clone()
+    text = made("b").clone()
+    return same(text)
+}
+
+// The binding is assigned in a later turn of a loop, or into a binding declared above.
+fn aliasedAcrossTurns() -> String {
+    let mut text = ""
+    text = "the first long literal"
+    let again = same(text)
+    for i in 0..<3 { text = "the other long literal" }
+    if (text.length == 0) { return "nothing" }
+    return again.clone()
+}
+
+fn aliasedOutward() -> String {
+    let mut kept = ""
+    let mut text = ""
+    text = "the first long literal"
+    kept = same(text)
+    text = "the other long literal"
+    if (text.length == 0) { return "nothing" }
+    return kept.clone()
+}
+
+// An alias that is gone before the next assignment costs the binding nothing: every value it displaces is still
+// released.
+fn headOfEach(rounds: Int) -> Int {
+    let mut total = 0
+    let mut line = ""
+    for i in 0..<rounds {
+        line = line + "abcdefghijklmnop"
+        let head = line.substring(0, 14)
+        total = total + head.length
+    }
+    return total
+}
+
+// The idiom that must stay owned: built up, read, and returned by name.
+fn built(rounds: Int) -> String {
+    let mut text = ""
+    for i in 0..<rounds { text = text + "ab" }
+    return text
+}
+
+fn main() -> Int {
+    let a = aliasedLiteral()
+    if (check(a, "the first long literal") == false) { return 1 }
+    let b = aliasedCall()
+    if (check(b, "b".repeat(20)) == false) { return 2 }
+    let c = aliasedJoin("long enough part")
+    if (check(c, "first long enough part") == false) { return 3 }
+    let d = returnedCall()
+    if (check(d, "b".repeat(20)) == false) { return 4 }
+    let e = returnedMethod()
+    if (check(e, "b".repeat(20)) == false) { return 5 }
+    let f = returnedClone()
+    if (check(f, "b".repeat(20)) == false) { return 6 }
+    let g = built(20)
+    if (check(g, "ab".repeat(20)) == false) { return 7 }
+    let h = aliasedAcrossTurns()
+    if (check(h, "the first long literal") == false) { return 8 }
+    let i = aliasedOutward()
+    if (check(i, "the first long literal") == false) { return 9 }
+    if (headOfEach(20) != 280) { return 10 }
+    return 0
+}

@@ -3193,6 +3193,14 @@ def run_aif_verify_test():
         # the global still pointed at it, which reports as a violation and, in the
         # fixture's own exit code, as the wrong string.
         "test_352_global_store_escapes": 59,
+        # A String binding given a literal or a `+` result, and then stored or handed
+        # back. 0 violations and the fixtures' own exit codes are the guard; the
+        # leaks are the values the binding no longer owns once something else may
+        # hold them: one `+` result in test_452, eight call and `+` results aliased
+        # in test_453. A binding that owned them again would free a live String, and
+        # the ledger would not see the read after it.
+        "test_452_string_binding_held": 1,
+        "test_453_string_binding_aliased": 8,
     }
 
     max_allocations = {
