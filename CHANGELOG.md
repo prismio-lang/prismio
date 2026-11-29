@@ -1,12 +1,36 @@
 # Changelog
 
-This file records what is changing in **0.3.0**, the release being prepared, and what has landed on `main` for
-the one after it. It does not carry earlier
+This file records what is changing in **0.3.0**, the release being prepared. It does not carry earlier
 releases: those are on the [release notes page](https://docs.prismio.org/releases). The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/) (pre-1.0, so a minor release may still break things).
 
-## [0.4.0] - Unreleased
+## [0.3.0] - Unreleased
+
+### Removed
+
+- `tests/test_runner.py` and `tools/release_gate.py`, wrappers nothing called: use `prismio suite full` and
+  `prismio gate`.
+- **`std.errno`** (`std/sys/errno.psm`, its `test_372_errno` and its old-path alias). It held the Linux kernel's
+  error-pointer convention in the standard library; a program binding that kernel writes the five functions itself.
+  `std.sys`'s syscall results are unchanged.
+
+### Changed
+
+- The modifiers `inline`, `noinline`, `hot`, `cold` and `noreturn` still work and now warn (`P4122`) with the tag to
+  write. Files of the toolchain's own library are not warned about. `std` and the compiler now write only the tags.
+- **PIR's plan runs on every build** (of a file or a project, `aif`, `dump-ast`, `--emit plib`). PIR is a stage of the compiler
+  like the AST and LLVM IR, so the leaks stages P2 and P3 close (below) are closed without a flag. `--pir=off`, given to `build`
+  or `run` with a source file, to `aif` or to `dump-ast`, leaves the plan out, for comparisons; `--pir=plan` is still accepted
+  there and names the default. Measured 2026-11-28, `build src/main.psm -o x.ll`,
+  default against `--pir=off`, median of 5: **8.7% more instructions** (62.90 G against 57.87 G), 11.7% more wall time (2.97 s
+  against 2.66 s) and **16.2% more peak memory** (1,707 MiB against 1,470 MiB). That is over the 5% budget the default was
+  held to, and accepted; bringing it under is the first item of 0.4 (`docs/PIR_PLAN.md` §20.5). The compiler's own IR is
+  identical with the plan on and off (it releases none of the compiler's values yet) and a fixpoint over two generations. Of
+  `tests/` and `benchmarks/hosted/prismio/` five programs' IR moves, all fixtures of the plan (`test_205`, `test_273`,
+  `test_399`, `test_406`, `test_407`); the benchmarks' IR is identical, and `--pir=off` emits what the compiler did before
+  (up to the standard library's own paths). `tests/` and the PIR probes leak 942 blocks under `--verify` against 4,942 with
+  `--pir=off`, 0 violations in both. `test_205` and `test_273` are now held at 0 leaked (10 and 300 before).
 
 ### Added
 
@@ -37,42 +61,6 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   the message, and the declaration it is about) in place of substring lines; 155 `test_*.psm` fixtures are `@test`
   functions; nine tag fixtures became `test_450_tag_refusals.psm`. Each conversion was kept only after reporting the
   same diagnostics, or passing with the same output, `--verify` ledger and PIR result as before.
-
-### Removed
-
-- `tests/test_runner.py` and `tools/release_gate.py`, wrappers nothing called: use `prismio suite full` and
-  `prismio gate`.
-
-### Changed
-
-- The modifiers `inline`, `noinline`, `hot`, `cold` and `noreturn` still work and now warn (`P4122`) with the tag to
-  write. Files of the toolchain's own library are not warned about. `std` and the compiler now write only the tags.
-
-## [0.3.0] - Unreleased
-
-### Removed
-
-- **`std.errno`** (`std/sys/errno.psm`, its `test_372_errno` and its old-path alias). It held the Linux kernel's
-  error-pointer convention in the standard library; a program binding that kernel writes the five functions itself.
-  `std.sys`'s syscall results are unchanged.
-
-### Changed
-
-- **PIR's plan runs on every build** (of a file or a project, `aif`, `dump-ast`, `--emit plib`). PIR is a stage of the compiler
-  like the AST and LLVM IR, so the leaks stages P2 and P3 close (below) are closed without a flag. `--pir=off`, given to `build`
-  or `run` with a source file, to `aif` or to `dump-ast`, leaves the plan out, for comparisons; `--pir=plan` is still accepted
-  there and names the default. Measured 2026-11-28, `build src/main.psm -o x.ll`,
-  default against `--pir=off`, median of 5: **8.7% more instructions** (62.90 G against 57.87 G), 11.7% more wall time (2.97 s
-  against 2.66 s) and **16.2% more peak memory** (1,707 MiB against 1,470 MiB). That is over the 5% budget the default was
-  held to, and accepted; bringing it under is the first item of 0.4 (`docs/PIR_PLAN.md` §20.5). The compiler's own IR is
-  identical with the plan on and off (it releases none of the compiler's values yet) and a fixpoint over two generations. Of
-  `tests/` and `benchmarks/hosted/prismio/` five programs' IR moves, all fixtures of the plan (`test_205`, `test_273`,
-  `test_399`, `test_406`, `test_407`); the benchmarks' IR is identical, and `--pir=off` emits what the compiler did before
-  (up to the standard library's own paths). `tests/` and the PIR probes leak 942 blocks under `--verify` against 4,942 with
-  `--pir=off`, 0 violations in both. `test_205` and `test_273` are now held at 0 leaked (10 and 300 before).
-
-### Added
-
 - **PIR stage P3, first slice: drops on exit edges (`docs/PIR_PLAN.md` §20.3).** Two shapes codegen alone leaks and PIR
   can prove (`src/pir/drops.psm`). An owned temporary on the right of `and`/`or` that an element is read off, or whose callee may hand
   it back, is released at the end of that arm (`words(i)[0].length`: 300 of 601 blocks leaked, now 0). A binding some `return` carries
@@ -350,6 +338,16 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A reassigned `String` could be freed while something still held it.** `let mut error = ""`, then
+  `error = "missing app name"` in a branch, then `return Opts { error: error }` read back as other bytes. A binding
+  that copies its literals released the copy at the end of its scope even when a struct field, `Vec`, enum payload,
+  tuple or callee had kept it. A binding given a literal or a `+` result now owns it only if nothing else may hold
+  it. A binding from any source no longer releases a value that a call handed to another binding (`let again =
+  same(text)` before `text` is assigned again) or returned through (`return same(text)`). `--verify` had reported
+  the first shape clean. Some values that were freed too early now leak instead
+  (`test_453_string_binding_aliased`: 8 blocks; `test_452_string_binding_held`: 1). String-building loops release
+  what they released before; of the programs of `tests/` and `benchmarks/hosted/prismio/`, only the two new
+  fixtures change their IR.
 - **A plain struct held inside something else could be stored by address.** A field of plain data, or a `match`
   payload, pushed or inserted into a `Vec`, kept in a global or returned left the new holder pointing into the old one:
   wrong values, and AddressSanitizer reported overflows and bad frees in safe code (one push of a payload was enough).
