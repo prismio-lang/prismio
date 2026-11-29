@@ -144,6 +144,13 @@ let mut irProfileMode = false
 // all (W3: a workload must not be able to see how the build was invoked).
 let mut irProfilePath = ""
 
+// `prismio test`: the program's own `main` is replaced by the one that runs a test.
+let mut irTestMode = false
+
+public fn irSetTestMode(enabled: Bool) {
+    irTestMode = enabled
+}
+
 public fn irSetProfileMode(enabled: Bool, profilePath: String) {
     irProfileMode = enabled
     irProfilePath = profilePath

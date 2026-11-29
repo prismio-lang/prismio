@@ -1,8 +1,0 @@
-// expect-error: `@deprecated` cannot tag a local
-// expect-error: only a declaration other code can name is API
-
-fn main() -> Int {
-    @deprecated
-    let x = 0
-    return x
-}

@@ -2,6 +2,7 @@
 
     positive:  K1? -> front end to IR -> K2? -> build and link -> K3? -> run
     negative:  K1? -> build, which must be rejected for the stated reason
+    `@expect`: K1? -> `prismio test`, which must pass
 """
 import difflib
 import hashlib
@@ -107,6 +108,29 @@ class Fixture:
         return Result(self.test, PASS, keys=self.keys, deps=tuple(self.deps),
                       stdout_hash=_hash(diagnostics))
 
+    # ----- `@test` ---------------------------------------------------------------------
+
+    def unit(self) -> Result:
+        """`prismio test` over the file: every test in it must pass."""
+        depfile = self.tmp / "deps.txt"
+        found = process.run([self.context.compiler, "test", self.relative, f"--emit-deps={depfile}"],
+                            timeout=self.test.timeout, cwd=str(self.context.root),
+                            env=self.context.environment(self.test))
+        self.deps = self.context.fingerprint.depfile(depfile)
+        if found.timed_out:
+            return self.failed(f"`prismio test` ran past {self.test.timeout}s", found.stdout)
+        if found.returncode != 0:
+            return self.failed(f"`prismio test` exited with code {found.returncode}",
+                               found.stdout.strip(), found.stderr.strip())
+        # Without this a runner that planned nothing would pass.
+        if not re.search(r"^[1-9]\d* passed, 0 failed", found.stdout, re.M):
+            return self.failed("no test passed", found.stdout.strip())
+        self.record_inputs()
+        # The first line names the temporary the test program was built as.
+        said = "\n".join(l for l in found.stdout.splitlines() if not l.startswith("Built "))
+        return Result(self.test, PASS, keys=self.keys, deps=tuple(self.deps), stdout=said,
+                      stdout_hash=_hash(said))
+
     # ----- positive ------------------------------------------------------------------
 
     def run(self) -> Result:
@@ -198,4 +222,6 @@ def run_fixture(test, context) -> Result:
         hit = fixture.input_hit()
         if hit:
             return hit
+    if test.kind == "unit":
+        return fixture.unit()
     return fixture.reject() if test.kind == "reject" else fixture.run()

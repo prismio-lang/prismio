@@ -564,7 +564,8 @@ fn featureInRange(line: Int, from: Int, to: Int) -> Bool {
 
 // Types after bindings that did not write one, and the parameter each argument fills. `fromLine` and
 // `toLine` are 1-based and inclusive.
-public fn featureInlayHints(q: FeatureQuery, docs: Documents, loc: Locator, fromLine: Int, toLine: Int) -> String {
+public fn featureInlayHints(q: FeatureQuery, docs: Documents, loc: Locator, fromLine: Int, toLine: Int,
+                             expected: String) -> String {
     let out = JsonWriter()
     out.beginArray()
     for decl in indexDeclsOfFile(q.index, q.file) {
@@ -601,6 +602,26 @@ public fn featureInlayHints(q: FeatureQuery, docs: Documents, loc: Locator, from
         out.key("kind")
         out.int(2)
         out.key("paddingRight")
+        out.bool(true)
+        out.endObject()
+    }
+    // What a check met that the text asked for, after the line it was reported on.
+    for hint in expected.split("\n") {
+        let parts = hint.split("\t")
+        if (parts.length < 3) { continue }
+        let line = parts[0].parseInt().unwrapOr(0)
+        if (featureInRange(line + 1, fromLine, toLine) == false) { continue }
+        out.beginObject()
+        out.key("position")
+        out.beginObject()
+        out.key("line")
+        out.int(line)
+        out.key("character")
+        out.int(parts[1].parseInt().unwrapOr(0))
+        out.endObject()
+        out.key("label")
+        out.string(parts[2])
+        out.key("paddingLeft")
         out.bool(true)
         out.endObject()
     }

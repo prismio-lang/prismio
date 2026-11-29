@@ -91,7 +91,6 @@ Four hazards, each of which has cost a session:
 
 The test engine is `tools/testkit/` (how to use it: the developer docs' testing overview; design and
 measured numbers, removed from the tree: `git show 3df157c:docs/TEST_ORCHESTRATION_PLAN.md`).
-`tests/test_runner.py` is a compatibility shim; do not add tests to it.
 
 Pick the profile by what the change is, and say which one ran:
 
@@ -111,8 +110,10 @@ Pick the profile by what the change is, and say which one ran:
 - **Skipping is decided by cache keys alone, never by which files changed.** `--changed` widens to
   every test for any edit under `src/`, `runtime/`, `std/`, `lsp/` or the engine. Do not add a
   path-to-test shortcut that skips.
-- **A new file fixture** is `tests/test_*.psm` (must exit 0; `// expect-trap: <arg> => <message>`,
-  `// expect-output: file.out`) or `tests/neg_*.psm` (`// expect-error:` substrings required). An
+- **A new file fixture** is `tests/test_*.psm` (`@test` functions and no `main`, or a `main` that
+  exits 0 when the whole program is the subject: `// expect-trap: <arg> => <message>`,
+  `// expect-output: file.out`) or `tests/neg_*.psm` (`@expect("P4xxx", message: "…")` on the code
+  that is refused; `// expect-error:` substrings only for what `@expect` cannot state). An
   optional `// test: suite=... tags=... resources=... cache=never` header; use `cache=never` for a
   program whose result depends on timing, threads racing or the machine.
 - **A new harness test** goes in `tests/harness/<suite>.py` with

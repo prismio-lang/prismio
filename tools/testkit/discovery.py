@@ -59,10 +59,19 @@ def _tags(stem: str, text: str) -> set:
     return tags
 
 
+# A fixture that expects diagnostics, or has a test that must trap or is skipped, is run by
+# `prismio test`. Any other with `@test` functions and no `main` builds into a program that
+# runs them, so it is an ordinary fixture and the differentials build it too.
+TEST_TAG = re.compile(r"^\s*@expect\(|^@test\((?:traps|skip):", re.M)
+
+
 def fixture(path, order: int) -> Test:
     text = path.read_text(encoding="utf-8", errors="replace")
     reject = path.name.startswith("neg_")
-    test = Test(id=path.stem, kind="reject" if reject else "run",
+    # `// expect-error:` states a rejection, whatever tags the file holds.
+    unit = TEST_TAG.search(text) is not None and "// expect-error:" not in text
+    kind = "unit" if unit else "reject" if reject else "run"
+    test = Test(id=path.stem, kind=kind,
                 suite="diagnostics" if reject else "run", path=path, order=order,
                 tags=_tags(path.stem, text), timeout=60)
     header = _header(text)
@@ -77,7 +86,7 @@ def fixture(path, order: int) -> Test:
         else:
             test.resources[name] = EXCLUSIVE
     test.timeout = int(header.get("timeout", test.timeout))
-    if header.get("cache") == "never" or (not reject and MACHINE_STATE.search(text)):
+    if header.get("cache") == "never" or (kind == "run" and MACHINE_STATE.search(text)):
         test.cache = False
     return test
 

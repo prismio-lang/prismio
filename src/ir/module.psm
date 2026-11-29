@@ -27,6 +27,7 @@ import aifcore.layout_search
 import common.native
 import common.library_emission
 import sema.decl_index
+import sema.testing
 
 // A PLIB contributes the original non-generic definitions for its module as
 // bitcode. Generic instantiations remain program-specific and are emitted from
@@ -257,6 +258,74 @@ private fn moduleTreeUsesDataView(nodePtr: Ptr) -> Bool {
     return moduleTreeUsesDataView(node.next)
 }
 
+// What every `main` does first.
+private fn generateProcessStart() {
+    ir_store_global("i32", "%p_argc", "prismio_argc")
+    ir_store_global("ptr", "%p_argv", "prismio_argv")
+    // Windows only: _O_BINARY is 0x8000. See where `_setmode` is declared.
+    if (targetOsCode() == 1) {
+        for fd in 0..<3 {
+            ir_call_begin()
+            ir_call_arg("i32", fd.toString())
+            ir_call_arg("i32", "32768")
+            ir_call_end("i32", "_setmode")
+        }
+    }
+}
+
+// The `main` of a test build. `prismio test` names one test in `PRISMIO_TEST_INDEX` and
+// starts a process for it, so a trap ends that test and no other. Run with nothing named,
+// the program runs every test that is not skipped, in order.
+private fn generateTestDriver() {
+    ir_function_begin("main", "i32")
+    ir_function_param("i32", "p_argc")
+    ir_function_param("ptr", "p_argv")
+    ir_function_body_start()
+    ir_clear_local_var_types()
+    ir_clear_returned()
+    generateProcessStart()
+    ir_scope_push()
+
+    let chosen = "%test_chosen"
+    ir_alloca("i32", chosen)
+    ir_store("i32", "-1", chosen)
+
+    ir_call_begin()
+    ir_call_arg("ptr", ir_get_temp_name(ir_const_cstring("PRISMIO_TEST_INDEX")))
+    let named = ir_get_temp_name(ir_call_end("ptr", "getenv"))
+    let readLabel = ir_get_label()
+    let startLabel = ir_get_label()
+    ir_cond_br_numbered(ir_get_temp_name(ir_icmp_eq("ptr", named, "null")), startLabel, readLabel)
+    ir_label_numbered(readLabel)
+    ir_call_begin()
+    ir_call_arg("ptr", named)
+    ir_store("i32", ir_get_temp_name(ir_call_end("i32", "atoi")), chosen)
+    ir_br_numbered(startLabel)
+    ir_label_numbered(startLabel)
+
+    for i in 0..<testingCount() {
+        let test = testingCase(i)
+        if (test.compileTime or test.skip.length > 0) { continue }
+        let runLabel = ir_get_label()
+        let otherLabel = ir_get_label()
+        let nextLabel = ir_get_label()
+        let wanted = ir_get_temp_name(ir_load("i32", chosen))
+        ir_cond_br_numbered(ir_get_temp_name(ir_icmp_eq("i32", wanted, i.toString())), runLabel, otherLabel)
+        ir_label_numbered(otherLabel)
+        let again = ir_get_temp_name(ir_load("i32", chosen))
+        ir_cond_br_numbered(ir_get_temp_name(ir_icmp_eq("i32", again, "-1")), runLabel, nextLabel)
+        ir_label_numbered(runLabel)
+        ir_call_begin()
+        ir_call_end("void", functionSymbolName(ptr_to_node(test.node)))
+        ir_br_numbered(nextLabel)
+        ir_label_numbered(nextLabel)
+    }
+
+    ir_scope_pop()
+    ir_ret("i32", "0")
+    ir_function_end()
+}
+
 private fn generateFunction(func: ASTNode) {
     let funcName = func.s1
     let emittedName = functionSymbolName(func)
@@ -356,19 +425,7 @@ private fn generateFunction(func: ASTNode) {
     // has debug info to carry a location.
     debugOpenFunction(func, emittedName)
 
-    if (isMain == 1) {
-        ir_store_global("i32", "%p_argc", "prismio_argc")
-        ir_store_global("ptr", "%p_argv", "prismio_argv")
-        // Windows only: _O_BINARY is 0x8000. See where `_setmode` is declared.
-        if (targetOsCode() == 1) {
-            for fd in 0..<3 {
-                ir_call_begin()
-                ir_call_arg("i32", fd.toString())
-                ir_call_arg("i32", "32768")
-                ir_call_end("i32", "_setmode")
-            }
-        }
-    }
+    if (isMain == 1) { generateProcessStart() }
 
     // Parameter scope, outside the body block, matching semaFunction.
     ir_scope_push()
@@ -2755,8 +2812,8 @@ public fn generateModule(module: ASTNode) {
             // is skipped rather than emitted and shadowed. Two definitions of one
             // symbol is a link error, and picking which one wins by link order is
             // exactly the kind of thing that works until it does not.
-            if (irProfileMode and stmt2.s1.equals("main")) {
-                // replaced by generateWorkloadDriver
+            if ((irProfileMode or irTestMode) and stmt2.s1.equals("main")) {
+                // replaced by generateWorkloadDriver or generateTestDriver
             } else if (shouldEmitFunctionFromSource(stmt2)) {
                 generateFunction(stmt2)
                 if (stmt2.i3 == 1) { generateTaskThunk(stmt2) }
@@ -2784,6 +2841,9 @@ public fn generateModule(module: ASTNode) {
             generateWorkloadDriver(wl, irProfilePath)
         }
     }
+
+    // A workload build of a test program profiles it, and has a `main` already.
+    if (irTestMode and irProfileMode == false) { generateTestDriver() }
 
     // T15. **After every function, and that ordering is the whole reason this is
     // here** rather than beside the impl it describes: a vtable entry is the

@@ -22,6 +22,26 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   - `@noalloc`, checked against the memory analysis; `@symbol` on an `extern fn`.
   - `@inline`, `@inline(always)`, `@inline(never)`, `@hot`, `@cold` and `@noreturn`.
   - The formatter puts each tag on its own line. An editor's hover shows `@since` and `@deprecated`.
+- **`@test`** on a function: `prismio test` runs each one in a process of its own, with `@test(traps: "words")` for
+  one that must trap and `@test(skip: "reason")`. An ordinary build checks tests and leaves them out.
+  `prismio test <file.psm> [name...]` runs one file's; a name that is no test target filters a project's tests.
+  Test targets without `@test` pass by exiting 0, as before.
+- **`@expect("P4xxx", message: "words")`** on a statement of a `@test` function, or on a function, struct, enum or
+  global: the checker must report that diagnostic there. It passes the test without running it, fails with `P4125`
+  when nothing is reported, and leaves any other error standing. Only the checker's codes can be expected.
+- **Expected diagnostics in editors:** JSON severity `expected`; the language server publishes it as a hint with an
+  end-of-line inlay hint, and honours `// expect-error:` headers (`check --expect-headers`).
+- A program with `@test` functions and no `main` builds into a program that runs them all, so `--verify` and the
+  differentials cover test code.
+- The compiler's own suite uses both tags. 170 `neg_*.psm` fixtures state their diagnostics with `@expect` (a code,
+  the message, and the declaration it is about) in place of substring lines; 155 `test_*.psm` fixtures are `@test`
+  functions; nine tag fixtures became `test_450_tag_refusals.psm`. Each conversion was kept only after reporting the
+  same diagnostics, or passing with the same output, `--verify` ledger and PIR result as before.
+
+### Removed
+
+- `tests/test_runner.py` and `tools/release_gate.py`, wrappers nothing called: use `prismio suite full` and
+  `prismio gate`.
 
 ### Changed
 

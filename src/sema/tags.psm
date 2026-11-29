@@ -24,6 +24,7 @@ import parse.modifiers
 import common.diagnostics
 import common.source_files
 import common.diag_codes
+import common.expectations
 import std.string
 import std.core.option
 import std.collections.vec
@@ -55,7 +56,7 @@ private fn tagKnown(name: String) -> Bool {
     return tagMarksApi(name) or name.equals("nodiscard") or tagIsLint(name) or tagIsHint(name)
         or name.equals("unroll") or name.equals("vectorize") or name.equals("interleave")
         or name.equals("likely") or name.equals("unlikely") or name.equals("noalloc")
-        or name.equals("symbol")
+        or name.equals("symbol") or name.equals("test") or name.equals("expect")
 }
 
 private fn tagMarksApi(name: String) -> Bool {
@@ -88,9 +89,20 @@ private fn targetIsDeclaration(t: TagTarget) -> Bool {
     return targetIsApi(t) or targetHasBody(t) or t == TagTarget.IMPL or t == TagTarget.TRAIT_IMPL_ITEM
 }
 
+// The declarations `@expect` can reject whole.
+private fn targetIsRejectable(t: TagTarget) -> Bool {
+    return t == TagTarget.FUNCTION or t == TagTarget.STRUCT or t == TagTarget.ENUM or t == TagTarget.GLOBAL
+}
+
+private fn targetIsStatement(t: TagTarget) -> Bool {
+    return t == TagTarget.STATEMENT or t == TagTarget.LOCAL or t == TagTarget.LOOP or t == TagTarget.IF
+}
+
 private fn targetAllowed(name: String, t: TagTarget) -> Bool {
     if (tagMarksApi(name)) { return targetIsApi(t) }
     if (tagIsLint(name)) { return targetIsDeclaration(t) }
+    if (name.equals("test")) { return t == TagTarget.FUNCTION }
+    if (name.equals("expect")) { return targetIsRejectable(t) or targetIsStatement(t) }
     if (tagIsHint(name) or name.equals("noalloc")) { return targetHasBody(t) }
     if (name.equals("nodiscard")) {
         return targetHasBody(t) or t == TagTarget.TRAIT_METHOD or t == TagTarget.EXTERN_FN
@@ -145,6 +157,10 @@ private fn tagPlace(name: String) -> String {
     if (name.equals("nodiscard")) { return "it goes above a function" }
     if (name.equals("likely") or name.equals("unlikely")) { return "it goes in front of an `if`" }
     if (name.equals("symbol")) { return "it goes above an `extern fn`" }
+    if (name.equals("test")) { return "it goes above a top-level function" }
+    if (name.equals("expect")) {
+        return "it goes above a function, struct, enum or global, or a statement of a `@test` function"
+    }
     return "it goes in front of a loop"
 }
 
@@ -195,6 +211,12 @@ private fn isVersion(text: String) -> Bool {
     return true
 }
 
+// `P4` and three digits: the checker's own codes. The memory analysis and later stages run
+// after the program an expectation rejects has left it.
+private fn isDiagnosticCode(text: String) -> Bool {
+    return text.length == 5 and text.startsWith("P4") and isNumberText(text.substring(2, 3))
+}
+
 // Why `tag`'s arguments are not what it takes, or "" when they are.
 private fn argumentProblem(tag: ASTNode) -> String {
     let count = chainLength(tag.child1)
@@ -223,6 +245,29 @@ private fn argumentProblem(tag: ASTNode) -> String {
             p = argument.next
         }
         return "".clone()
+    }
+    if (tagName.equals("test")) {
+        let mut p = tag.child1
+        while (nodeExists(p)) {
+            let argument = ptr_to_node(p)
+            if ((argument.s1.equals("traps") == false and argument.s1.equals("skip") == false)
+                    or argument.i1 != TokenType.STRING_LITERAL as Int or argument.s2.equals("")) {
+                return "`@test` takes nothing, `traps: \"message\"` or `skip: \"reason\"`"
+            }
+            p = argument.next
+        }
+        return "".clone()
+    }
+    if (tagName.equals("expect")) {
+        if (count >= 1 and count <= 2 and name.equals("") and isString and isDiagnosticCode(value)) {
+            if (count == 1) { return "".clone() }
+            let second = ptr_to_node(first.next)
+            if (second.s1.equals("message") and second.i1 == TokenType.STRING_LITERAL as Int
+                    and second.s2.equals("") == false) {
+                return "".clone()
+            }
+        }
+        return "`@expect` takes a type-checking code, and optionally words of its message: `@expect(\"P4120\", message: \"use total\")`"
     }
     if (tagName.equals("deprecated")) {
         if (count == 0 or (count == 1 and name.equals("") and isString)) { return "".clone() }
@@ -344,6 +389,49 @@ private fn declaresResult(node: ASTNode) -> Bool {
     return ptr_to_node(annotation).s1.equals("Void") == false
 }
 
+// A test is called by the generated `main` with nothing, and its result read by nobody.
+private fn checkTestSignature(tag: ASTNode, node: ASTNode) {
+    if (node.s1.equals("main")) { tagError(tag, "`main` cannot be a `@test`") }
+    if (nodeExists(node.child1)) { tagError(tag, "a `@test` function takes no parameters") }
+    if (declaresResult(node)) { tagError(tag, "a `@test` function returns nothing; it fails by trapping, as `assert` does") }
+    if (nodeExists(node.genericInfo)) { tagError(tag, "a `@test` function cannot be generic") }
+    if (node.i3 == 1) { tagError(tag, "a `@test` function cannot be `async`") }
+}
+
+private fn insideTest(statement: Int) -> Bool {
+    let file = tagsSiteFile(statement)
+    let line = tagsSiteStartLine(statement)
+    let column = tagsSiteStartColumn(statement)
+    for i in 0..<tagsSiteCount() {
+        if (tagsSiteTarget(i) == TagTarget.FUNCTION and siteHas(i, "test")
+                and tagsSiteContains(i, file, line, column)) {
+            return true
+        }
+    }
+    return false
+}
+
+// Every `@expect` that is written correctly, told to the diagnostics before any tag is
+// checked, so that one can expect a tag's own refusal.
+private fn registerExpectations(site: Int) {
+    let target = tagsSiteTarget(site)
+    if (targetIsRejectable(target) == false and targetIsStatement(target) == false) { return }
+    // Refused below, and an expectation that can claim nothing would only add noise.
+    if (targetIsStatement(target) and insideTest(site) == false) { return }
+    let mut p = tagsSiteTags(site)
+    while (nodeExists(p)) {
+        let tag = ptr_to_node(p)
+        if (tag.s1.equals("expect") and argumentProblem(tag).equals("")) {
+            let code = ptr_to_node(tag.child1)
+            let mut message = "".clone()
+            if (nodeExists(code.next)) { message = ptr_to_node(code.next).s2.clone() }
+            expectAdd(code.s2, message, tagsSiteFile(site), tagsSiteStartLine(site), tagsSiteStartColumn(site),
+                      tagsSiteEndLine(site), tagsSiteEndColumn(site), tag.line, tag.col, tag.len)
+        }
+        p = tag.next
+    }
+}
+
 // One site: every tag on it is known, allowed there, given what it takes, written once and
 // not at odds with another.
 private fn checkSite(site: Int) {
@@ -383,6 +471,13 @@ private fn checkSite(site: Int) {
             }
             continue
         }
+        // The one tag that repeats: each asks for a diagnostic of its own.
+        if (tag.s1.equals("expect")) {
+            if (targetIsStatement(target) and insideTest(site) == false) {
+                tagError(tag, "`@expect` on a statement belongs in a `@test` function")
+            }
+            continue
+        }
         if (seen.contains("|".concat(tag.s1, "|"))) {
             tagError(tag, "`@".concat(tag.s1, "` is given twice"))
             continue
@@ -391,6 +486,7 @@ private fn checkSite(site: Int) {
         checkConflict(list, tag, "likely", "unlikely")
         checkConflict(list, tag, "deprecated", "unavailable")
         checkConflict(list, tag, "experimental", "unavailable")
+        if (tag.s1.equals("test")) { checkTestSignature(tag, ptr_to_node(tagsSiteNode(site))) }
         if (tag.s1.equals("nodiscard") and declaresResult(ptr_to_node(tagsSiteNode(site))) == false) {
             tagError(tag, "`@nodiscard` is on a function that returns nothing")
         }
@@ -452,7 +548,7 @@ private fn insideMarked(at: ASTNode, first: String, second: String) -> Bool {
 }
 
 // A declaration's name as it was written: `outer$name` is `name`.
-private fn writtenName(name: String) -> String {
+public fn tagsWrittenName(name: String) -> String {
     if (name.contains("$$")) { return name.replaceAll("$$", ".") }
     let at = name.lastIndexOf("$")
     if (at < 0) { return name.clone() }
@@ -499,9 +595,19 @@ private fn warnExperimental(site: Int, name: String, at: ASTNode) {
     diag_note("build with `--experimental`, or put `@allow(experimental)` above the declaration that uses it")
 }
 
+// A declaration under `@expect` leaves the program, so nothing may name it.
+private fn refuseRemoved(site: Int, name: String, at: ASTNode) {
+    if (tagsSiteContains(site, at.file, at.line, at.col)) { return }
+    if (firstTime("x", at, site) == false) { return }
+    diag_error_at_code(DIAG_SEMA_REJECTED_USED, at.file, at.line, at.col, at.len,
+        diagQuote(name).concat(" is under `@expect`, which removes it from the program, so it cannot be used"))
+    declaredHere(site)
+}
+
 private fn reportUse(site: Int, at: ASTNode) {
     if (at.line <= 0) { return }
-    let name = writtenName(ptr_to_node(tagsSiteNode(site)).s1)
+    let name = tagsWrittenName(ptr_to_node(tagsSiteNode(site)).s1)
+    if (siteHas(site, "expect") and targetIsRejectable(tagsSiteTarget(site))) { refuseRemoved(site, name, at) }
     if (siteHas(site, "deprecated")) { warnDeprecated(site, name, at) }
     if (siteHas(site, "unavailable")) { refuseUnavailable(site, name, at) }
     if (siteHas(site, "experimental")) { warnExperimental(site, name, at) }
@@ -536,10 +642,16 @@ public fn tagsUseCall(expr: ASTNode, fnNode: ASTNode, at: ASTNode) {
     let site = siteFor(tagKeyAt(functionKey(fnNode), fnNode))
     if (site < 0) { return }
     reportUse(site, at)
+    if (siteHas(site, "test") and firstTime("t", at, site)) {
+        diag_error_at_code(DIAG_SEMA_TEST_CALLED, at.file, at.line, at.col, at.len,
+            diagQuote(tagsWrittenName(ptr_to_node(tagsSiteNode(site)).s1)).concat(
+                " is a `@test` function, which only `prismio test` calls"))
+        declaredHere(site)
+    }
     if (siteHas(site, "nodiscard") and nodeExists(discarded) and discarded == node_to_ptr(expr)) {
         if (firstTime("n", at, site)) {
             diag_warning_at_code(DIAG_SEMA_NODISCARD, at.file, at.line, at.col, at.len,
-                "the result of ".concat(diagQuote(writtenName(ptr_to_node(tagsSiteNode(site)).s1)),
+                "the result of ".concat(diagQuote(tagsWrittenName(ptr_to_node(tagsSiteNode(site)).s1)),
                                         " is dropped, and it is declared `@nodiscard`"))
             diag_note("use the value, or bind it with `let`")
         }
@@ -639,7 +751,7 @@ private fn useTypeName(name: String, at: ASTNode, generics: String, readBack: Bo
         }
         let declaration = ptr_to_node(tagsSiteNode(site))
         if (declaration.s1.equals(name) == false) { continue }
-        if (readBack and sourceSpells(at, writtenName(name)) == false and sourceSpells(at, "dyn ") == false) {
+        if (readBack and sourceSpells(at, tagsWrittenName(name)) == false and sourceSpells(at, "dyn ") == false) {
             return
         }
         reportUse(site, at)
@@ -847,14 +959,16 @@ public fn tagsCheckModule(module: ASTNode) {
     let spellings = tagsOldSpellingCount()
     if (sites == 0 and spellings == 0) { return }
     for i in 0..<sites { registerLints(i) }
+    for i in 0..<sites { registerExpectations(i) }
     for i in 0..<spellings { warnOldSpelling(ptr_to_node(tagsOldSpellingAt(i))) }
     for i in 0..<sites {
         checkSite(i)
-        if (siteHas(i, "deprecated") or siteHas(i, "unavailable") or siteHas(i, "experimental")) {
+        if (siteHas(i, "deprecated") or siteHas(i, "unavailable") or siteHas(i, "experimental")
+                or (siteHas(i, "expect") and targetIsRejectable(tagsSiteTarget(i)))) {
             marked.push(i)
         }
         if (siteHas(i, "nodiscard") or siteHas(i, "deprecated") or siteHas(i, "unavailable")
-                or siteHas(i, "experimental")) {
+                or siteHas(i, "experimental") or siteHas(i, "test") or siteHas(i, "expect")) {
             tagsActive = true
         }
     }

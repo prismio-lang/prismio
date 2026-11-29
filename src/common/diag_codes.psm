@@ -213,6 +213,10 @@ public const DIAG_SEMA_UNAVAILABLE = "P4120"
 public const DIAG_SEMA_TAG = "P4121"
 public const DIAG_SEMA_OLD_MODIFIER = "P4122"
 public const DIAG_SEMA_SYMBOL = "P4123"
+public const DIAG_SEMA_TEST_CALLED = "P4124"
+public const DIAG_SEMA_EXPECT_UNMET = "P4125"
+public const DIAG_SEMA_REJECTED_USED = "P4126"
+public const DIAG_SEMA_EXPECT_HEADER_UNMET = "P4127"
 // --- P5xxx: the memory analysis (AIF) --------------------------------------
 
 public const DIAG_AIF_PROFILE_MATCHED_NOTHING = "P5001"
@@ -233,6 +237,7 @@ public const DIAG_CLI_EMIT_PIR_NEEDS_PATH = "P1141"
 public const DIAG_DRIVER_PIR_PLAN_UNEMITTED = "P1142"
 public const DIAG_CLI_DUMP_AST_UNKNOWN_ARGUMENT = "P1143"
 public const DIAG_CLI_EMIT_FILE_NEEDS_PATH = "P1144"
+public const DIAG_CLI_TEST_UNKNOWN_ARGUMENT = "P1145"
 
 // --- what `@allow`, `@warn` and `@deny` can name ------------------------------
 

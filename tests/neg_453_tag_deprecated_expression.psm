@@ -1,6 +1,0 @@
-// expect-error: `@deprecated` cannot tag an expression
-// expect-error: only a declaration other code can name is API
-
-fn main() -> Int {
-    return 0 + @deprecated 0
-}

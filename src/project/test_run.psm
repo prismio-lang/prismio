@@ -1,0 +1,254 @@
+// Running tests and reporting them, for both forms of `prismio test`: the project's
+// targets and a single source file.
+//
+// Two kinds of thing are a test. A program with `@test` functions gives one for each, and
+// the compile that built it says which (sema/testing.psm): those that hold an `@expect`
+// are already decided, and the rest run in a process of their own, so that a trap ends one
+// test. A program without any is one test, which passes when it exits 0.
+
+import std.io
+import std.string
+import std.collections.vec
+import std.core.option
+import std.process
+import std.task.poll
+import std.fs
+import driver.compile
+import sema.testing
+import common.diagnostics
+import common.terminal
+import common.native
+
+private extern fn host_is_windows() -> Int
+
+public enum TestOutcome {
+    PASS
+    FAIL
+    SKIP
+}
+
+// What one test came to, and what to say under its line.
+public struct TestResult {
+    public outcome: TestOutcome,
+    // Beside the name: why it was skipped, what a compile-time test found.
+    public note: String,
+    // Under the line: why it failed, and what it printed.
+    public detail: String
+}
+
+// A test that has been built and not yet decided.
+public struct PlannedTest {
+    public name: String,
+    public binary: String,
+    // The number the program's `main` knows it by, -1 for a program that is one test.
+    public index: Int,
+    public built: Bool,
+    public compileTime: Bool,
+    public expected: Int,
+    public failure: String,
+    public traps: String,
+    public skip: String
+}
+
+private fn result(outcome: TestOutcome, note: String, detail: String) -> TestResult {
+    return TestResult { outcome: outcome, note: note.clone(), detail: detail.clone() }
+}
+
+private fn passed(note: String) -> TestResult { return result(TestOutcome.PASS, note, "") }
+private fn failed(note: String, detail: String) -> TestResult { return result(TestOutcome.FAIL, note, detail) }
+private fn skipped(reason: String) -> TestResult { return result(TestOutcome.SKIP, reason, "") }
+
+// The counts of a run. Every line and the summary are printed here, so the outcomes look
+// the same wherever they came from.
+public struct TestReport {
+    public passes: Int,
+    public failures: Int,
+    public skips: Int
+}
+
+public fn testReport() -> TestReport {
+    return TestReport { passes: 0, failures: 0, skips: 0 }
+}
+
+private fn indented(text: String) -> String {
+    let lines = text.split("\n")
+    let mut out = "".clone()
+    for i in 0..<lines.length {
+        if (i == lines.length - 1 and lines[i].length == 0) { break }
+        out = out.concat("          ", lines[i], "\n")
+    }
+    return out
+}
+
+impl TestReport {
+    public fn record(self, name: String, outcome: TestResult) {
+        match (outcome.outcome) {
+            TestOutcome.PASS => {
+                self.passes = self.passes + 1
+                diag_styled("ok", "  ok    ")
+            }
+            TestOutcome.FAIL => {
+                self.failures = self.failures + 1
+                diag_styled("fail", "  FAIL  ")
+            }
+            TestOutcome.SKIP => {
+                self.skips = self.skips + 1
+                print("  skip  ")
+            }
+        }
+        print(name)
+        if (outcome.note.length > 0) { print("  (".concat(outcome.note, ")")) }
+        println("")
+        if (outcome.detail.length > 0) { print(indented(outcome.detail)) }
+    }
+
+    // Prints the summary and answers the command's exit status.
+    public fn finish(self) -> Int {
+        diag_styled("ok", self.passes.toString().concat(" passed"))
+        print(", ")
+        if (self.failures > 0) {
+            diag_styled("fail", self.failures.toString().concat(" failed"))
+        } else {
+            print(self.failures)
+            print(" failed")
+        }
+        if (self.skips > 0) { print(", ".concat(self.skips.toString(), " skipped")) }
+        println("")
+        if (self.failures > 0) { return 1 }
+        return 0
+    }
+}
+
+// Everything a child writes to either stream, read as it comes so that a full pipe
+// cannot stall it.
+private fn drain(child: Child) -> String {
+    let mut text = "".clone()
+    let mut out = child.stdout.descriptor
+    let mut err = child.stderr.descriptor
+    while (out >= 0 or err >= 0) {
+        let ready = waitReadable(out, err, 1000) ?? (0 - 1)
+        if (ready == 0) {
+            let part = child.stdout.readSome(4096)
+            if (part.length == 0) {
+                child.stdout.close()
+                out = 0 - 1
+            }
+            text = text.concat(part)
+        } else if (ready == 1) {
+            let part = child.stderr.readSome(4096)
+            if (part.length == 0) {
+                child.stderr.close()
+                err = 0 - 1
+            }
+            text = text.concat(part)
+        }
+    }
+    return text
+}
+
+// One `@test` function, in a process that runs it alone.
+private fn runFunction(test: PlannedTest) -> TestResult {
+    process.setEnv("PRISMIO_TEST_INDEX", test.index.toString())
+    let command = Process()
+    command.program = runnablePath(test.binary)
+    command.stdout = StreamMode.Pipe
+    command.stderr = StreamMode.Pipe
+    let child = command.spawn()
+    process.removeEnv("PRISMIO_TEST_INDEX")
+    if (child.handle < 0) { return failed("could not start", test.binary) }
+    let output = drain(child)
+    let status = child.wait()
+
+    if (test.traps.length == 0) {
+        if (status == 0) { return passed("") }
+        return failed("exit status ".concat(status.toString()), output)
+    }
+    if (status == 0) {
+        return failed("", "expected a trap saying `".concat(test.traps, "`, but it returned\n", output))
+    }
+    if (output.contains(test.traps)) { return passed("") }
+    return failed("", "expected a trap saying `".concat(test.traps, "`\n", output))
+}
+
+private fn countOf(n: Int, word: String) -> String {
+    if (n == 1) { return "1 ".concat(word) }
+    return n.toString().concat(" ", word, "s")
+}
+
+public fn runPlannedTest(test: PlannedTest, directory: String) -> TestResult {
+    if (test.skip.length > 0) { return skipped(test.skip) }
+    if (test.built == false) { return failed("did not build", "") }
+    if (test.compileTime) {
+        if (test.failure.length > 0) { return failed("", test.failure) }
+        return passed(countOf(test.expected, "diagnostic").concat(" expected"))
+    }
+    if (test.index >= 0) { return runFunction(test) }
+    if (compiler_spawn_wait(runnablePath(test.binary), directory) == 0) { return passed("") }
+    return failed("", "")
+}
+
+private fn wanted(name: String, filters: Vec<String>) -> Bool {
+    if (filters.length == 0) { return true }
+    for i in 0..<filters.length {
+        if (name.contains(filters[i])) { return true }
+    }
+    return false
+}
+
+// Adds the tests of the compile that has just finished to `plan`: its `@test` functions,
+// or the program itself, called `name`, when it has none. `filters` picks by name.
+public fn planBuilt(inout plan: Vec<PlannedTest>, name: String, binary: String, built: Bool, filters: Vec<String>) {
+    if (built == false or testingCount() == 0) {
+        if (wanted(name, filters)) {
+            plan.push(PlannedTest { name: name.clone(), binary: binary.clone(), index: 0 - 1, built: built,
+                                    compileTime: false, expected: 0, failure: "".clone(),
+                                    traps: "".clone(), skip: "".clone() })
+        }
+        return
+    }
+    for i in 0..<testingCount() {
+        let found = testingCase(i)
+        if (wanted(found.name, filters) == false) { continue }
+        plan.push(PlannedTest { name: found.name.clone(), binary: binary.clone(), index: i, built: true,
+                                compileTime: found.compileTime, expected: found.expected,
+                                failure: found.failure.clone(), traps: found.traps.clone(),
+                                skip: found.skip.clone() })
+    }
+}
+
+public fn runTestPlan(plan: Vec<PlannedTest>, directory: String) -> Int {
+    println("running ".concat(plan.length.toString(), " test(s)"))
+    let report = testReport()
+    for i in 0..<plan.length {
+        report.record(plan[i].name, runPlannedTest(plan[i], directory))
+    }
+    return report.finish()
+}
+
+// Compiles one test program, keeping its tests.
+public fn compileTestProgram(source: String, binary: String, options: CompileOptions) -> Bool {
+    diag_begin_compile()
+    diag_defer_unmet(true)
+    options.testMode = true
+    let built = compileSource(source, binary, options) == 0
+    diag_defer_unmet(false)
+    return built
+}
+
+// `prismio test file.psm [name...]`.
+public fn testSourceFile(source: String, filters: Vec<String>, options: CompileOptions) -> Int {
+    let mut binary = compiler_temp_private_path(source, "test")
+    if (host_is_windows() == 1) { binary = binary.concat(".exe") }
+    options.quiet = true
+    if (compileTestProgram(source, binary, options) == false) { return 1 }
+    let mut plan: Vec<PlannedTest> = []
+    planBuilt(plan, source, binary, true, filters)
+    if (plan.length == 0) {
+        println("no test matches")
+        deleteFile(binary)
+        return 1
+    }
+    let status = runTestPlan(plan, "")
+    deleteFile(binary)
+    return status
+}

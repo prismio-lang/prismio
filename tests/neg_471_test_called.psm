@@ -1,0 +1,13 @@
+// expect-error: `checks` is a `@test` function, which only `prismio test` calls
+// expect-error: `broken` is under `@expect`, which removes it from the program
+
+@test
+fn checks() {}
+
+@expect("P4001")
+fn broken() -> Int { return missing }
+
+fn main() -> Int {
+    checks()
+    return broken()
+}

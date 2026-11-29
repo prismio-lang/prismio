@@ -13,6 +13,8 @@ import std.string
 import std.core.option
 import std.process
 import driver.compile
+import project.test_run
+import sema.testing
 import ums.ums
 import ums.model.workspace
 import ums.model.diagnostic
@@ -509,36 +511,37 @@ public fn buildUmsProject(request: ProjectRequest, runAfterBuild: Bool) -> Int {
     return status
 }
 
-// `prismio test [name...]` -- build the test targets, then run them.
+// `prismio test [name...]` -- build the test targets, then run their tests.
 //
-// **A test passes when it exits 0.** That is the entire protocol, and it is
-// deliberate: Prismio has no assertion library and no test attribute, so
-// inventing a richer contract here would be a promise the language cannot keep.
-// It is also what `tests/test_runner.py` already does for the compiler's own
-// suite, so a project's tests and the compiler's are checked the same way.
+// A target with `@test` functions gives one test for each; one without is a test that
+// passes when it exits 0 (project/test_run.psm). A name picks a test target, and failing
+// that the tests whose names contain it.
 //
-// Every test is built before any is run, and every test runs even after one
-// fails -- a run that stops at the first failure tells you about one test when
-// you asked about all of them. A test that does not build is a failed test, not
-// the end of the run. Each runs from the project root, where the manifest's
-// relative paths -- and a test's fixtures -- are.
+// Every test is built before any is run, and every test runs even after one fails -- a run
+// that stops at the first failure tells you about one test when you asked about all of
+// them. A target that does not build is a failed test, not the end of the run. Each runs
+// from the project root, where the manifest's relative paths -- and a test's fixtures --
+// are.
 public fn testUmsProject(request: ProjectRequest) -> Int {
     if (request.valid == false) { return 1 }
     let workspace = umsLoadProject(".", request.profile)
     if (umsProjectUsable(workspace) == false) { return 1 }
 
     let mut selected: Vec<Int> = []
-    if (request.names.length > 0) {
-        for i in 0..<request.names.length {
-            let index = requireTarget(workspace, request.names[i])
-            if (index < 0) { return 1 }
-            if (workspace.target(index).kind != UmsTargetKind.TEST) {
-                diag_error_code(DIAG_PROJECT_NOT_A_TEST_TARGET, diagQuote(request.names[i]).concat(" is not a test target"))
-                return 1
-            }
-            selected.push(index)
+    let mut filters: Vec<String> = []
+    for i in 0..<request.names.length {
+        let index = umsTargetFind(workspace.project.targets, request.names[i])
+        if (index < 0) {
+            filters.push(request.names[i].clone())
+            continue
         }
-    } else {
+        if (workspace.target(index).kind != UmsTargetKind.TEST) {
+            diag_error_code(DIAG_PROJECT_NOT_A_TEST_TARGET, diagQuote(request.names[i]).concat(" is not a test target"))
+            return 1
+        }
+        selected.push(index)
+    }
+    if (selected.length == 0) {
         for i in 0..<workspace.targetCount() {
             if (workspace.target(i).kind == UmsTargetKind.TEST) { selected.push(i) }
         }
@@ -550,43 +553,27 @@ public fn testUmsProject(request: ProjectRequest) -> Int {
         return 0
     }
 
-    let mut built: Vec<Bool> = []
-    for i in 0..<selected.length {
-        built.push(buildUmsTarget(workspace, workspace.target(selected[i])) == 0)
-    }
-
-    print("running ")
-    print(selected.length)
-    println(" test(s)")
-
-    let mut passed = 0
-    let mut failed = 0
+    let mut plan: Vec<PlannedTest> = []
     for i in 0..<selected.length {
         let target = workspace.target(selected[i])
-        if (built[i] and compiler_spawn_wait(target.outputPath, workspace.project.root) == 0) {
-            diag_styled("ok", "  ok    ")
-            println(target.name)
-            passed = passed + 1
-        } else {
-            diag_styled("fail", "  FAIL  ")
-            print(target.name)
-            if (built[i] == false) { print("  (did not build)") }
-            println("")
-            failed = failed + 1
-        }
+        let built = buildUmsTestTarget(workspace, target)
+        planBuilt(plan, target.name, target.outputPath, built, filters)
     }
+    if (plan.length == 0) {
+        println("no test matches")
+        return 1
+    }
+    return runTestPlan(plan, workspace.project.root)
+}
 
-    diag_styled("ok", passed.toString().concat(" passed"))
-    print(", ")
-    if (failed > 0) {
-        diag_styled("fail", failed.toString().concat(" failed"))
-    } else {
-        print(failed)
-        print(" failed")
-    }
-    println("")
-    if (failed > 0) { return 1 }
-    return 0
+private fn buildUmsTestTarget(workspace: UmsWorkspace, target: UmsTarget) -> Bool {
+    if (configureUmsTargetLink(workspace.project.root, target) != 0) { return false }
+    let options = umsProfileOptions(workspace)
+    options.installedRuntime = target.runtime.equals("none") == false
+    if (compileTestProgram(target.sourcePath, target.outputPath, options) == false) { return false }
+    // Tests the compile decided leave no program for a step to work on.
+    if (testingCount() > 0 and testingHasRunnable() == false) { return true }
+    return runUmsAfterSteps(workspace, target, target.outputPath) == 0
 }
 
 // Remove what this profile's build wrote: the whole profile directory, tools and

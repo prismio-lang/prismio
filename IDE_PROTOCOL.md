@@ -33,7 +33,10 @@ Located and unlocated messages use this schema:
 {"kind":"diagnostic","schemaVersion":1,"severity":"error","code":"P4001","file":"src/main.psm","line":12,"column":5,"length":4,"message":"unknown name `item`"}
 ```
 
-- `severity` is `error`, `warning`, or `note`. A `note` explains the diagnostic
+- `severity` is `error`, `warning`, `note`, or `expected`. An `expected` diagnostic
+  is one the program asked for, with `@expect` or, under `--expect-headers`, with an
+  `// expect-error:` line: it is not counted in the summary, a run that has only those
+  succeeds, and an editor shows it as a hint, never as a problem. A `note` explains the diagnostic
   immediately before it, usually with no location of its own; show it with that
   diagnostic, not as a finding of its own.
 - `code` is the stable `P####` compiler diagnostic identifier for errors and
@@ -62,6 +65,10 @@ Human-readable diagnostics carry the same identifier, for example
 renumbered when wording changes; new sites receive new codes in their compiler
 area (`P1xxx` CLI/toolchain, `P2xxx` lexer, `P3xxx` parser, `P4xxx` semantic
 analysis, and `P5xxx` allocation inference).
+
+`check --expect-headers` honours `// expect-error: <words>` lines in the checked file:
+an error whose message holds the words is `expected`, and a line nothing satisfies is a
+warning (`P4127`). `build` ignores them.
 
 ## Checking one file of a program
 

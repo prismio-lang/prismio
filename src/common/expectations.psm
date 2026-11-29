@@ -1,0 +1,126 @@
+// The diagnostics a program says it should get: `@expect` above code, and the
+// `// expect-error:` lines of a file that is meant to be rejected.
+//
+// common/diagnostics.psm asks `expectClaim` about every error and warning before it
+// reports one. A claimed diagnostic is the expected outcome: it is not counted, a terminal
+// does not print it, and an editor receives it with the severity `expected`. What nothing
+// claimed is reported as it always was, so an unexpected second error stays an error.
+
+import std.collections.vec
+import std.string
+
+// One entry per expectation. A tag's covers the text from `startLine:startColumn` up to
+// `endLine:endColumn` and names a code; a file header's covers the whole file and has no
+// code, only the words.
+private let mut codes: Vec<String>
+private let mut words: Vec<String>
+private let mut files: Vec<Int>
+private let mut startLines: Vec<Int>
+private let mut startColumns: Vec<Int>
+private let mut endLines: Vec<Int>
+private let mut endColumns: Vec<Int>
+// Where the expectation is written, which is where an unmet one is reported.
+private let mut atLines: Vec<Int>
+private let mut atColumns: Vec<Int>
+private let mut atLengths: Vec<Int>
+private let mut metCounts: Vec<Int>
+private let mut opened = false
+
+public fn expectReset() {
+    codes = []
+    words = []
+    files = []
+    startLines = []
+    startColumns = []
+    endLines = []
+    endColumns = []
+    atLines = []
+    atColumns = []
+    atLengths = []
+    metCounts = []
+    opened = true
+}
+
+public fn expectCount() -> Int {
+    if (opened == false) { return 0 }
+    return codes.length
+}
+
+// `@expect` written at `atLine:atColumn`, covering the text of what it tags. `message` is
+// "" when any words will do.
+public fn expectAdd(code: String, message: String, file: Int, startLine: Int, startColumn: Int,
+                    endLine: Int, endColumn: Int, atLine: Int, atColumn: Int, atLength: Int) {
+    if (opened == false) { expectReset() }
+    codes.push(code.clone())
+    words.push(message.clone())
+    files.push(file)
+    startLines.push(startLine)
+    startColumns.push(startColumn)
+    endLines.push(endLine)
+    endColumns.push(endColumn)
+    atLines.push(atLine)
+    atColumns.push(atColumn)
+    atLengths.push(atLength)
+    metCounts.push(0)
+}
+
+// An `// expect-error: words` line at `atLine:atColumn` of `file`.
+public fn expectAddHeader(message: String, file: Int, atLine: Int, atColumn: Int, atLength: Int) {
+    expectAdd("", message, file, 1, 1, 2147483647, 1, atLine, atColumn, atLength)
+}
+
+private fn covers(i: Int, file: Int, line: Int, column: Int) -> Bool {
+    if (files[i] != file or line < startLines[i] or line > endLines[i]) { return false }
+    if (line == startLines[i] and column < startColumns[i]) { return false }
+    return line < endLines[i] or column < endColumns[i]
+}
+
+private fn says(i: Int, message: String) -> Bool {
+    return words[i].length == 0 or message.contains(words[i])
+}
+
+// Whether an expectation asked for this diagnostic, marking it met if so. Where several
+// do, one not yet met takes it, so two expectations of one code on one statement are
+// satisfied by two diagnostics.
+public fn expectClaim(code: String, file: Int, line: Int, column: Int, message: String) -> Bool {
+    if (opened == false) { return false }
+    let mut found = 0 - 1
+    for i in 0..<codes.length {
+        if (codes[i].length > 0 and codes[i].equals(code) == false) { continue }
+        if (covers(i, file, line, column) == false or says(i, message) == false) { continue }
+        found = i
+        if (metCounts[i] == 0) { break }
+    }
+    if (found < 0) { return false }
+    metCounts[found] = metCounts[found] + 1
+    return true
+}
+
+// A header's words may be in a note rather than in the error the note explains.
+public fn expectNote(file: Int, message: String) {
+    if (opened == false) { return }
+    for i in 0..<codes.length {
+        if (codes[i].length == 0 and (file < 0 or files[i] == file) and says(i, message)) {
+            metCounts[i] = metCounts[i] + 1
+        }
+    }
+}
+
+public fn expectMet(i: Int) -> Int { return metCounts[i] }
+public fn expectCode(i: Int) -> String { return codes[i].clone() }
+public fn expectWords(i: Int) -> String { return words[i].clone() }
+public fn expectFile(i: Int) -> Int { return files[i] }
+public fn expectLine(i: Int) -> Int { return atLines[i] }
+public fn expectColumn(i: Int) -> Int { return atColumns[i] }
+public fn expectLength(i: Int) -> Int { return atLengths[i] }
+
+// What an unmet expectation says.
+public fn expectUnmetMessage(i: Int) -> String {
+    let mut said = "".clone()
+    if (codes[i].length == 0) {
+        return "expected an error saying `".concat(words[i], "`, and nothing said it")
+    }
+    said = "expected ".concat(codes[i])
+    if (words[i].length > 0) { said = said.concat(" saying `", words[i], "`") }
+    return said.concat(" here, and nothing was reported")
+}

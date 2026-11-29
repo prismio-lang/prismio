@@ -1,7 +1,7 @@
 """The checks that are not tests of one program: what `verify`, `gate` and `release` add.
 
 Each is a function of a `Check` context that returns (ok, detail) -- ok is None for "skipped,
-and why". `gate`'s are everything tools/release_gate.py checked, in the order a failure is
+and why". `gate`'s are in the order a failure is
 cheapest to diagnose: correctness before performance, generated code before timings.
 """
 import filecmp

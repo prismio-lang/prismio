@@ -14,7 +14,7 @@ PASS, FAIL, CACHED, SKIP = "pass", "fail", "cached", "skip"
 @dataclass
 class Test:
     id: str
-    kind: str                      # "run", "reject", "harness" or "check"
+    kind: str                      # "run", "reject", "unit", "harness" or "check"
     suite: str
     tags: set = field(default_factory=set)
     path: Optional[Path] = None    # a fixture's source

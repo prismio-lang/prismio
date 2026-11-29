@@ -1,4 +1,4 @@
-"""Terminal presentation shared by tools/gate.py and tools/release_gate.py.
+"""Terminal presentation shared by tools/gate.py and tools/release.py.
 
 One place decides colour, glyphs, column widths and durations, so the two scripts
 print the same rows whether they run together under `prismio gate` or alone.

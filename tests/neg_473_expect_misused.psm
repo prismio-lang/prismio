@@ -1,0 +1,30 @@
+// expect-error: `@expect` on a statement belongs in a `@test` function
+// expect-error: `@expect` takes a type-checking code
+// expect-error: a `@test` function takes no parameters
+// expect-error: a `@test` function returns nothing
+// expect-error: `@test` takes nothing, `traps: "message"` or `skip: "reason"`
+// expect-error: `main` cannot be a `@test`
+
+@expect("P5008")
+fn lateStage() {}
+
+@test
+fn withParameter(x: Int) {}
+
+@test
+fn withResult() -> Int { return 0 }
+
+@test("name")
+fn withText() {}
+
+@test
+fn main() -> Int {
+    @expect("P4001")
+    let x = 0
+    return x
+}
+
+fn outside() {
+    @expect("P4001")
+    let y = 0
+}

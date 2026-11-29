@@ -166,8 +166,7 @@ differential, the corpus, a `--verify` sweep, curated-runtime-off,
 object-cache-off, JIT, cross-target, and the packaged toolchain. It packages the
 compiler first and puts the pinned LLVM on `PATH`, because a bare bootstrap
 generation has no installed runtime and the system's `clang` cannot read LLVM 23
-bitcode; running `tools/release_gate.py` by hand against `build/gen2` fails for
-exactly those reasons.
+bitcode, so a bare bootstrap generation cannot be gated by hand.
 
 ### If you changed the syntax
 

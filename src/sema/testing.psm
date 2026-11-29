@@ -1,0 +1,204 @@
+// What `@test` and `@expect` mean once the program has been checked: which tests it has,
+// and which declarations never reach code generation.
+//
+// A `@test` function is checked like any other and left out of an ordinary build, as is a
+// declaration under `@expect`, which does not type check by design. A test build keeps
+// the tests that can run, and generates a `main` that runs them (ir/module.psm). A build
+// is a test build under `prismio test`, and for a program that has tests and no `main`,
+// which can be nothing else.
+// A test holding an `@expect` is decided here, by the checker, and is never run.
+
+import ast.nodes
+import ast.tags
+import common.diagnostics
+import common.expectations
+import common.source_files
+import sema.tags
+import std.string
+import std.core.option
+import std.collections.vec
+
+public struct TestCase {
+    // `module.function`, as `prismio test` prints and filters it.
+    public name: String,
+    // Its function, for the generated `main`.
+    public node: Ptr,
+    // Settled by the compile: it holds an `@expect`, so there is nothing to run.
+    public compileTime: Bool,
+    // How many diagnostics it expected and got.
+    public expected: Int,
+    // Why a compile-time test failed, "" when it passed.
+    public failure: String,
+    // The words its trap must say, "" for a test that must return.
+    public traps: String,
+    // Why it is not run, "" when it is.
+    public skip: String
+}
+
+private let mut cases: Vec<TestCase>
+private let mut casesOpened = false
+
+public fn testingCount() -> Int {
+    if (casesOpened == false) { return 0 }
+    return cases.length
+}
+
+public fn testingCase(index: Int) -> TestCase { return cases[index] }
+
+// A tag's argument called `name`, "" when it has none.
+private fn namedArgument(tag: Ptr, name: String) -> String {
+    if (nodeIsNull(tag)) { return "".clone() }
+    let mut p = ptr_to_node(tag).child1
+    while (nodeExists(p)) {
+        let argument = ptr_to_node(p)
+        if (argument.s1.equals(name)) { return argument.s2.clone() }
+        p = argument.next
+    }
+    return "".clone()
+}
+
+private fn isTestSite(site: Int) -> Bool {
+    return tagsSiteTarget(site) == TagTarget.FUNCTION and nodeExists(tagNamed(tagsSiteTags(site), "test"))
+}
+
+// `@expect` on a whole declaration, which therefore leaves the program.
+private fn isRejectedDeclaration(site: Int) -> Bool {
+    let target = tagsSiteTarget(site)
+    if (target != TagTarget.FUNCTION and target != TagTarget.STRUCT and target != TagTarget.ENUM
+            and target != TagTarget.GLOBAL) {
+        return false
+    }
+    return nodeExists(tagNamed(tagsSiteTags(site), "expect"))
+}
+
+private fn expectationInside(site: Int, i: Int) -> Bool {
+    return tagsSiteContains(site, expectFile(i), expectLine(i), expectColumn(i))
+}
+
+private fn holdsExpectation(site: Int) -> Bool {
+    for i in 0..<expectCount() {
+        if (expectationInside(site, i)) { return true }
+    }
+    return false
+}
+
+private fn moduleName(file: Int) -> String {
+    let path = diag_file_path(file)
+    let slash = path.lastIndexOf("/")
+    let mut name = path.substring(slash + 1, path.length - slash - 1)
+    if (name.endsWith(".psm")) { name = name.substring(0, name.length - 4) }
+    return name
+}
+
+private fn caseFor(site: Int) -> TestCase {
+    let node = ptr_to_node(tagsSiteNode(site))
+    let testTag = tagNamed(tagsSiteTags(site), "test")
+    let mut expected = 0
+    let mut failure = "".clone()
+    let mut compileTime = false
+    for i in 0..<expectCount() {
+        if (expectationInside(site, i) == false) { continue }
+        compileTime = true
+        if (expectMet(i) > 0) {
+            expected = expected + expectMet(i)
+        } else {
+            if (failure.length > 0) { failure = failure.concat("\n") }
+            failure = failure.concat(diag_file_path(expectFile(i)), ":", expectLine(i).toString(), ": ").concat(
+                expectUnmetMessage(i))
+        }
+    }
+    return TestCase {
+        name: moduleName(node.file).concat(".", tagsWrittenName(node.s1)),
+        node: tagsSiteNode(site),
+        compileTime: compileTime,
+        expected: expected,
+        failure: failure,
+        traps: namedArgument(testTag, "traps"),
+        skip: namedArgument(testTag, "skip")
+    }
+}
+
+// The tests of the program, in the order written. A library's own tests are not the
+// program's.
+private fn collect() {
+    for site in 0..<tagsSiteCount() {
+        if (isTestSite(site) == false and isRejectedDeclaration(site) == false) { continue }
+        if (fileFromLibraryRoot(tagsSiteFile(site))) { continue }
+        cases.push(caseFor(site))
+    }
+}
+
+private fn leavesProgram(node: ASTNode, testMode: Bool) -> Bool {
+    for site in 0..<tagsSiteCount() {
+        let rejected = isRejectedDeclaration(site)
+        if (rejected == false and isTestSite(site) == false) { continue }
+        if (tagsSiteContains(site, node.file, node.line, node.col) == false) { continue }
+        // A test build keeps the tests it can run; a skipped one is kept too, and not called.
+        if (rejected or testMode == false or holdsExpectation(site)) { return true }
+    }
+    return false
+}
+
+private fn strip(module: ASTNode, testMode: Bool) {
+    let mut previous = ptr_null()
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        let following = node.next
+        if (leavesProgram(node, testMode)) {
+            if (nodeIsNull(previous)) {
+                module.child1 = following
+            } else {
+                ptr_to_node(previous).next = following
+            }
+        } else {
+            previous = p
+        }
+        p = following
+    }
+}
+
+private fn declaresMain(module: ASTNode) -> Bool {
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.FUNCTION and node.s1.equals("main")) { return true }
+        p = node.next
+    }
+    return false
+}
+
+private fn hasRunnableSite() -> Bool {
+    for site in 0..<tagsSiteCount() {
+        if (isTestSite(site) and fileFromLibraryRoot(tagsSiteFile(site)) == false
+                and isRejectedDeclaration(site) == false and holdsExpectation(site) == false) {
+            return true
+        }
+    }
+    return false
+}
+
+// Whether any of the tests collected has to be run, so that a program is needed.
+public fn testingHasRunnable() -> Bool {
+    for i in 0..<testingCount() {
+        if (cases[i].compileTime == false and cases[i].skip.length == 0) { return true }
+    }
+    return false
+}
+
+// Run once, after the checker and before anything reads the tree to emit it. `asked` is
+// `prismio test`; `program` is false for a library module compiled on its own. Answers
+// whether this is a test build.
+public fn testingPrepare(module: ASTNode, asked: Bool, program: Bool) -> Bool {
+    cases = []
+    casesOpened = true
+    let mut any = false
+    for site in 0..<tagsSiteCount() {
+        if (isTestSite(site) or isRejectedDeclaration(site)) { any = true }
+    }
+    if (any == false) { return false }
+    let testMode = asked or (program and declaresMain(module) == false and hasRunnableSite())
+    if (testMode) { collect() }
+    strip(module, testMode)
+    return testMode
+}

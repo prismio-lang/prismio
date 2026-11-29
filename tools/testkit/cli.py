@@ -25,7 +25,7 @@ from testkit.store import Store
 from testkit.toolchain import Copy, ToolchainError, find_compiler
 
 # What a test is expected to take before it has ever run, in seconds.
-EXPECTED = {"run": 0.6, "reject": 0.1, "harness": 15.0, "check": 60.0}
+EXPECTED = {"run": 0.6, "reject": 0.1, "unit": 0.6, "harness": 15.0, "check": 60.0}
 
 
 def parser() -> argparse.ArgumentParser:

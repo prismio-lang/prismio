@@ -1,0 +1,64 @@
+// `@test`: what runs, what traps, what is skipped, and what a test build leaves out.
+// `prismio test` runs it; an ordinary build runs `main` alone.
+
+import std.io
+
+private let mut ran = 0
+
+fn twice(x: Int) -> Int { return x * 2 }
+
+@test
+fn returns() {
+    assert(twice(21) == 42, "twice")
+}
+
+// Each test has a process to itself, so what another wrote is not seen.
+@test
+fn startsClean() {
+    assert(ran == 0, "a test saw another's global")
+    ran = ran + 1
+}
+
+@test
+fn startsCleanAgain() {
+    assert(ran == 0, "a test saw another's global")
+    ran = ran + 1
+}
+
+@test
+fn loops() {
+    let mut total = 0
+    for i in 0..<10 { total = total + twice(i) }
+    assert(total == 90, "sum")
+}
+
+@test(traps: "the expected words")
+fn trapsWithItsMessage() {
+    panic("the expected words")
+}
+
+@test(traps: "is out of range for a Vec of length 1")
+fn trapsOnABadIndex() {
+    let values: Vec<Int> = [1]
+    println(values[5])
+}
+
+@test(skip: "shows that a skipped test is not run")
+fn skippedTest() {
+    panic("a skipped test ran")
+}
+
+// Rejected declarations leave the program, in a test build too.
+@expect("P4001", message: "expected Int, found String")
+fn rejected() -> Int { return "text" }
+
+@test
+fn rejectsStatements() {
+    @expect("P4001", message: "expected Int")
+    let n: Int = "text"
+}
+
+fn main() -> Int {
+    assert(ran == 0, "a test ran in an ordinary build")
+    return 0
+}

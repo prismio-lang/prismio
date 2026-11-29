@@ -35,6 +35,8 @@ import common.native
 import common.diag_codes
 import common.build_deps
 import common.library_emission
+import common.expectations
+import sema.testing
 import ast.lang_marks
 import common.prelude_needs
 
@@ -68,6 +70,8 @@ public struct CompileOptions {
     // PIR's moves at last use and exit-edge drops reach the analysis and the emitted
     // program. On unless `--pir=off`.
     public pirPlan: Bool,
+    // `prismio test`: keep the `@test` functions and generate the `main` that runs them.
+    public testMode: Bool,
     runDirectory: String
 }
 
@@ -87,6 +91,7 @@ public fn compileOptions() -> CompileOptions {
         pirCoverage: false,
         pirRun: false,
         pirPlan: true,
+        testMode: false,
         runDirectory: "".clone()
     }
 }
@@ -94,7 +99,7 @@ public fn compileOptions() -> CompileOptions {
 // A program started by the name `run` built. A bare name would be looked up on
 // PATH, which can run a different program of the same name than the one just
 // built.
-private fn runnablePath(outputFile: String) -> String {
+public fn runnablePath(outputFile: String) -> String {
     if (outputFile.contains("/") or outputFile.contains("\\")) { return outputFile.clone() }
     return "./".concat(outputFile)
 }
@@ -143,6 +148,25 @@ private fn checkRuntimeFreshness() {
     exit(1)
 }
 
+// `check --expect-headers`: a file that says what it should be refused for, as the
+// compiler's own `neg_` fixtures do, is checked against that.
+private let mut honourHeaders = false
+
+public fn checkHonoursHeaders() {
+    honourHeaders = true
+}
+
+private fn expectHeaders(file: Int, content: String) {
+    let marker = "// expect-error:"
+    if (content.contains(marker) == false) { return }
+    let lines = content.split("\n")
+    for i in 0..<lines.length {
+        if (lines[i].startsWith(marker) == false) { continue }
+        let words = lines[i].substring(marker.length, lines[i].length - marker.length).trim()
+        if (words.length > 0) { expectAddHeader(words, file, i + 1, 1, lines[i].length) }
+    }
+}
+
 // Front half of compileSource -- lex, parse, resolve imports, type check -- and
 // nothing after it. The commands that analyse rather than build all need exactly
 // this and none of them may proceed past a diagnostic, so it is one function
@@ -170,8 +194,10 @@ private fn analyzedModule(path: String, prune: Bool) -> ASTNode {
     langMarksReset()
     preludeReset()
     tagsReset()
+    expectReset()
     fnAttrsReset()
     let rootFile = diag_add_file(path, content)
+    if (honourHeaders) { expectHeaders(rootFile, content) }
     if (entryModule().equals("") == false) { markEntryModule(rootFile, entryModule()) }
     diag_progress("parsing")
     let lex = Lexer.create(content, rootFile)
@@ -197,10 +223,12 @@ private fn analyzedModule(path: String, prune: Bool) -> ASTNode {
 
     diag_progress("checking types")
     analyzeModule(mergedAst)
+    diag_check_expectations()
 
     if (diag_error_count() > 0) {
         diag_finish()
     } else if (prune) {
+        testingPrepare(mergedAst, false, entryModule().equals(""))
         pruneUnreachableLibrary(mergedAst)
     }
 
@@ -396,6 +424,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     langMarksReset()
     preludeReset()
     tagsReset()
+    expectReset()
     fnAttrsReset()
     let rootFile = diag_add_file(path, content)
     if (libraryEmissionModule().equals("") == false) { markEntryModule(rootFile, libraryEmissionModule()) }
@@ -420,6 +449,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
 
     diag_progress("checking types")
     analyzeModule(mergedAst)
+    diag_check_expectations()
 
     // Sema reports every error it finds rather than stopping at the first, so the
     // decision to give up belongs here rather than inside the checker.
@@ -428,6 +458,11 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
         return 1
     }
 
+    // Tests leave an ordinary build, and so does whatever `@expect` rejects.
+    let testBuild = testingPrepare(mergedAst, options.testMode, libraryEmissionModule().equals(""))
+    irSetTestMode(testBuild and testingCount() > 0)
+    // Tests the checker has already decided need no program.
+    if (options.testMode and testingCount() > 0 and testingHasRunnable() == false) { return 0 }
     pruneUnreachableLibrary(mergedAst)
 
     // The stage-A plan (docs/PIR_PLAN.md §20) is made before the analysis, which reads
@@ -669,7 +704,9 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
 
     deleteFile(outFile)
 
-    diag_result("Built ", "Built", outputFile, buildDetail(options.debugInfo, options.verify))
+    if (options.quiet == false) {
+        diag_result("Built ", "Built", outputFile, buildDetail(options.debugInfo, options.verify))
+    }
 
     if (options.runAfterBuild) {
         diag_status("Running", outputFile)

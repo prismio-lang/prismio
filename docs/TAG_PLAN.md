@@ -31,6 +31,18 @@ What is still open for tags. What landed is described in the docs (`apps/docs` `
 - [ ] **`build.ums` key** for opting into `@experimental` (today: `--experimental` or
       `@allow(experimental)`).
 
+- [ ] **`@expect` past the checker:** `P5xxx` (`@noalloc`) and parse errors cannot be expected, because the
+      rejected code has left the program before those stages see it. Such tests stay `neg_*.psm`.
+- [ ] **`@expect` notes:** it matches the error's message, not its notes, so a note is still asserted by an
+      `// expect-error:` line.
+- [ ] **Fixtures still written the old way** (2026-11-29). `neg_*.psm`: 228 of 401 keep `// expect-error:` lines,
+      most because the diagnostic is not the checker's, the asserted words are in a note, the error is inside an
+      `impl`, `trait`, `typelist`, `extern` or `codeset` (none takes `@expect`), or removing the declaration breaks
+      its users. `test_*.psm`: 224 of 381 keep a `main`, 143 because a harness test reads them, the rest because the
+      whole program is the subject or `main` uses `?`.
+- [ ] **Test runner:** `assertEqual` with both values in the message, parallel runs, timeouts.
+- [ ] **Editors:** run and debug marks on `@test` in the VS Code and JetBrains plugins; see how each draws the hint.
+
 ## Later
 
 - `@noescape`: checked by AIF's escape analysis

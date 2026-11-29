@@ -17,6 +17,7 @@ import std.io
 import std.core.option
 import std.string
 import common.diag_codes
+import common.expectations
 
 // Past this many errors the compiler stops rather than continuing to recover. Beyond roughly this
 // point the output is cascade, not information, and every further recovery step is another chance
@@ -33,6 +34,10 @@ const DIAG_SEEN_LIMIT = 256
 
 private let mut errorCount = 0
 private let mut warningCount = 0
+// Diagnostics an expectation claimed (common/expectations.psm); they count as neither.
+private let mut expectedCount = 0
+// `prismio test` reports an unmet expectation as that test's failure, not as an error.
+private let mut deferUnmet = false
 private let mut finished = false
 private let mut dropNotes = false
 private let mut seenFiles: Vec<Int>
@@ -348,9 +353,60 @@ private fn alreadyReported(code: String, file: Int, line: Int, column: Int, mess
     return false
 }
 
+// Takes a diagnostic an expectation asked for: told to an editor as `expected`, silent on
+// a terminal, and counted apart. Its notes go with it.
+private fn claimed(code: String, file: Int, line: Int, col: Int, len: Int, message: String) -> Bool {
+    if (expectClaim(code, file, line, col, message) == false) { return false }
+    dropNotes = true
+    if (alreadyReported(code, file, line, col, message)) { return true }
+    expectedCount = expectedCount + 1
+    if (diagJsonMode()) { emit("expected", code, file, line, col, len, message) }
+    return true
+}
+
+// A new compile in the same process: the counts and expectations of the last are over.
+public fn diag_begin_compile() {
+    errorCount = 0
+    warningCount = 0
+    expectedCount = 0
+    finished = false
+    dropNotes = false
+    expectReset()
+}
+
+public fn diag_defer_unmet(on: Bool) {
+    deferUnmet = on
+}
+
+// Reports each expectation nothing met, once, after the checker has finished. A file
+// header matches by words alone, so an unmet one only warns.
+public fn diag_check_expectations() {
+    if (deferUnmet) { return }
+    for i in 0..<expectCount() {
+        if (expectMet(i) > 0) { continue }
+        let file = expectFile(i)
+        if (expectCode(i).length == 0) {
+            warningCount = warningCount + 1
+            emit("warning", DIAG_SEMA_EXPECT_HEADER_UNMET, file, expectLine(i), expectColumn(i), expectLength(i),
+                 expectUnmetMessage(i))
+        } else {
+            finished = false
+            errorCount = errorCount + 1
+            emit("error", DIAG_SEMA_EXPECT_UNMET, file, expectLine(i), expectColumn(i), expectLength(i),
+                 expectUnmetMessage(i))
+        }
+    }
+    expectReset()
+}
+
+public fn diag_expected_count() -> Int {
+    return expectedCount
+}
+
 public fn diag_error_at_code(code: String, file: Int, line: Int, col: Int, len: Int, message: String) {
     finished = false
     dropNotes = false
+    if (file >= 0 and claimed(code, file, line, col, len, message)) { return }
     if (partialMode and code.equals(DIAG_SEMA_ERROR) and diag_hides(message)) {
         dropNotes = true
         return
@@ -395,6 +451,8 @@ public fn diag_error_code(code: String, message: String) {
 
 public fn diag_warning_at_code(code: String, file: Int, line: Int, col: Int, len: Int, message: String) {
     finished = false
+    if (file >= 0 and claimed(code, file, line, col, len, message)) { return }
+    dropNotes = false
     let level = lintLevelAt(code, file, line, col)
     // The notes of a warning that is allowed go with it.
     dropNotes = level == 0
@@ -429,6 +487,7 @@ public fn diag_warning_code(code: String, message: String) {
 // "the loop starts here". Indented so it reads as subordinate rather than as a second, unrelated
 // error.
 public fn diag_note_at(file: Int, line: Int, col: Int, len: Int, message: String) {
+    expectNote(file, message)
     if (dropNotes) { return }
     if (diagJsonMode()) {
         emit("note", "", file, line, col, len, message)
@@ -453,6 +512,7 @@ public fn diag_note_add_import(module: String, message: String) {
 }
 
 public fn diag_note(message: String) {
+    expectNote(-1, message)
     if (dropNotes) { return }
     if (diagJsonMode()) {
         emit("note", "", -1, 0, 0, 0, message)

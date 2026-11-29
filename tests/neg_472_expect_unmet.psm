@@ -1,0 +1,10 @@
+// expect-error: expected P4001 here, and nothing was reported
+// expect-error: expected P4001 saying `other words` here
+
+@expect("P4001")
+fn fine() -> Int { return 0 }
+
+@expect("P4001", message: "other words")
+fn wrongWords() -> Int { return missing }
+
+fn main() -> Int { return 0 }

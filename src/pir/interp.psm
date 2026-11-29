@@ -8,6 +8,7 @@
 // model ends with `pir ineligible:` and status 125, and an inconsistency of its own with
 // `pir internal error:` and status 126.
 
+import sema.testing
 import std.collections.vec
 import std.collections.map
 import std.string
@@ -418,13 +419,29 @@ public fn pirInterpret(program: PirProgram, module: ASTNode, argv0: String, leak
     }
     pirLoadGlobals(program, shapes, heap, tables, m, module)
 
-    let entry = tables.funcByName.getOr("main", -1)
-    if (entry < 0) {
-        pirStop(m, "no main")
-    } else if (program.funcs[entry].refusal.equals("") == false) {
-        pirStop(m, "refused ".concat(program.funcs[entry].refusal, " in main"))
-    } else if (m.halted == false) {
-        pirExecute(program, shapes, heap, tables, m, entry)
+    // A test build has no `main` of its own: its tests run in order, as the generated one
+    // runs them, until one stops the program.
+    let mut entries: Vec<String> = []
+    let mut tests = false
+    for i in 0..<testingCount() {
+        let found = testingCase(i)
+        if (found.compileTime or found.skip.length > 0) { continue }
+        let node = ptr_to_node(found.node)
+        if (node.s2.length > 0) { entries.push(node.s2.clone()) } else { entries.push(node.s1.clone()) }
+        tests = true
+    }
+    if (tests == false) { entries.push("main".clone()) }
+    for i in 0..<entries.length {
+        let entry = tables.funcByName.getOr(entries[i], -1)
+        if (entry < 0) {
+            pirStop(m, "no ".concat(entries[i]))
+        } else if (program.funcs[entry].refusal.equals("") == false) {
+            pirStop(m, "refused ".concat(program.funcs[entry].refusal, " in ", entries[i]))
+        } else if (m.halted == false) {
+            pirExecute(program, shapes, heap, tables, m, entry)
+        }
+        if (m.status != 0 or i == entries.length - 1) { break }
+        m.halted = false
     }
     pirReportHazards(program, heap, m)
     if (leaks) { pirReportLeaks(program, heap, m) }

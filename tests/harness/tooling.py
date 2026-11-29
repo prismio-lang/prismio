@@ -1161,6 +1161,115 @@ def process_rss_kib(pid):
     return int(out.stdout.strip() or 0) if out.returncode == 0 else 0
 
 
+@harness_test(suite="tooling", resources={"cpu": 2, "mem": 500})
+def run_test_command_test():
+    """`prismio test`, and what an editor is told about `@expect`.
+
+    The runner's lines and exit status for each outcome (passed, failed, skipped, an unmet
+    expectation, a target that does not build), a name picking tests, project mode over test
+    targets with and without `@test`, the `expected` severity in JSON, `--expect-headers`, and
+    the language server publishing an expected diagnostic as a hint with an inlay hint.
+    """
+    print(f"\n{BLUE}--- Running test_command ---{RESET}")
+    sys.path.insert(0, str(TEST_DIR))
+    from lsp_client import LspClient
+    problems, note = lsp_problems()
+    mixed = ('import std.io\n\n@unavailable("use total")\n'
+             'fn gone() -> Int { return 0 }\n\n'
+             '@test\nfn good() { assert(1 + 1 == 2, "sum") }\n\n'
+             '@test\nfn bad() {\n    println("printed by bad")\n    assert(false, "bad assert")\n}\n\n'
+             '@test(traps: "never said")\nfn returns() {}\n\n'
+             '@test(skip: "later")\nfn later() { panic("ran") }\n\n'
+             '@test\nfn unmet() {\n    @expect("P4001")\n    let x = 1\n}\n\n'
+             '@test\nfn met() {\n    @expect("P4120")\n    let y = gone()\n}\n')
+    rejected = ('@unavailable("use total")\n'
+                'fn gone() -> Int { return 0 }\n\n'
+                '@test\nfn met() {\n    @expect("P4120")\n    let y = gone()\n}\n\n'
+                'fn main() -> Int { return 0 }\n')
+
+    with tempfile.TemporaryDirectory(prefix="prismio-testcmd-") as tmp:
+        root = Path(tmp).resolve()
+
+        def prismio(*arguments):
+            return subprocess.run([str(PRISMIO_EXE), *arguments], cwd=str(root), capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace",
+                                  env={**os.environ, "PRISMIO_INTERNAL_HOSTED": "1"})
+
+        (root / "mixed.psm").write_text(mixed)
+        ran = prismio("test", "mixed.psm")
+        note(ran.returncode == 1, f"a failing test fails the command: {ran.returncode}")
+        for wanted in ("ok    mixed.good", "FAIL  mixed.bad", "printed by bad", "bad assert",
+                       "FAIL  mixed.returns", "skip  mixed.later  (later)", "FAIL  mixed.unmet",
+                       "expected P4001 here", "ok    mixed.met  (1 diagnostic expected)",
+                       "2 passed, 3 failed, 1 skipped"):
+            note(wanted in ran.stdout, f"the run should show {wanted!r}: {elide_middle(ran.stdout)}")
+        note(not list(root.glob(".prismio-*")), "the test binary is removed")
+        picked = prismio("test", "mixed.psm", "good")
+        note(picked.returncode == 0 and "1 passed, 0 failed" in picked.stdout,
+             f"a name picks tests: {picked.stdout}")
+        none = prismio("test", "mixed.psm", "nothing-has-this-name")
+        note(none.returncode == 1 and "no test matches" in none.stdout, f"no match fails: {none.stdout}")
+
+        (root / "build.ums").write_text(
+            'project {\n    name = "p"\n    version = "0.1.0"\n    prismio = "0.1.0"\n}\n\ntargets {\n'
+            '    test("unit") {\n        entry = "unit.psm"\n    }\n'
+            '    test("plain") {\n        entry = "plain.psm"\n    }\n'
+            '    test("broken") {\n        entry = "broken.psm"\n    }\n}\n')
+        (root / "unit.psm").write_text('import helper\n\n@test\nfn works() { assert(twice(2) == 4, "twice") }\n')
+        (root / "helper.psm").write_text('public fn twice(x: Int) -> Int { return x * 2 }\n\n'
+                                         '@test\nfn fromImport() { assert(twice(1) == 2, "t") }\n')
+        (root / "plain.psm").write_text("fn main() -> Int { return 0 }\n")
+        (root / "broken.psm").write_text("fn main() -> Int { return missing }\n")
+        project = prismio("test")
+        for wanted in ("ok    unit.works", "ok    helper.fromImport", "ok    plain",
+                       "FAIL  broken  (did not build)", "3 passed, 1 failed"):
+            note(wanted in project.stdout, f"project mode should show {wanted!r}: {elide_middle(project.stdout)}")
+        filtered = prismio("test", "fromImport")
+        note("running 1 test(s)" in filtered.stdout and "ok    helper.fromImport" in filtered.stdout,
+             f"a name that is no target filters tests: {filtered.stdout}")
+
+        source = root / "rejected.psm"
+        source.write_text(rejected)
+        checked = prismio("check", "rejected.psm", "--diagnostic-format=json")
+        records = [json.loads(line) for line in checked.stderr.splitlines() if line.startswith("{")]
+        note(checked.returncode == 0, f"expected diagnostics do not fail a check: {checked.stderr}")
+        note([(r.get("severity"), r.get("code")) for r in records if r.get("kind") == "diagnostic"]
+             == [("expected", "P4120")], f"one expected diagnostic: {records}")
+        plain = prismio("check", "rejected.psm")
+        note(plain.returncode == 0 and "P4120" not in plain.stderr, f"a terminal is not told: {plain.stderr}")
+
+        header = root / "header.psm"
+        header.write_text("// expect-error: unknown identifier\nfn main() -> Int { return missing }\n")
+        note(prismio("check", "header.psm").returncode == 1, "a header means nothing without the flag")
+        flagged = prismio("check", "header.psm", "--expect-headers")
+        note(flagged.returncode == 0, f"--expect-headers takes the error: {flagged.stderr}")
+        note(prismio("build", "header.psm", "-o", "header").returncode == 1, "a build still rejects it")
+
+        client = LspClient([str(PRISMIO_EXE), "lsp"], env={"PRISMIO_INTERNAL_HOSTED": "1"})
+        try:
+            client.initialize(root.as_uri(), {"general": {"positionEncodings": ["utf-16"]}})
+            for path in (source, header):
+                client.notify("textDocument/didOpen", {"textDocument": {
+                    "uri": path.as_uri(), "languageId": "prismio", "version": 1, "text": path.read_text()}})
+                shown = client.diagnostics_for(path.as_uri(), timeout=30)["diagnostics"]
+                note(len(shown) == 1 and shown[0]["severity"] == 4
+                     and shown[0]["message"].startswith("expected P4"),
+                     f"{path.name}: an expected diagnostic is a hint: {shown}")
+                reply = client.request("textDocument/inlayHint", {
+                    "textDocument": {"uri": path.as_uri()},
+                    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 20, "character": 0}}})
+                labels = [h["label"] for h in reply.get("result") or []]
+                note(any(label.startswith("expected P4") for label in labels),
+                     f"{path.name}: and is shown at the end of its line: {reply}")
+            client.shutdown()
+        except Exception as error:
+            problems.append(f"the language server failed: {type(error).__name__}: {error}")
+            client.close()
+
+    return lsp_report("test_command", problems,
+                      "test_command: outcomes, filters, project targets, expected diagnostics and their hints")
+
+
 def lsp_problems():
     """(problems, note): `note` records `message` when `condition` is false, and returns it."""
     problems = []

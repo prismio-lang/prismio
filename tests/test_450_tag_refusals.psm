@@ -1,0 +1,168 @@
+// Tags written where they cannot go, with arguments they do not take, or at odds with each
+// other. Each `@expect` asks for one refusal on the code it is written above.
+
+import std.io
+
+trait Speak { fn speak(self) -> Int }
+
+@unavailable("removed, use total")
+fn gone() -> Int { return 0 }
+
+@unavailable("merged into Found")
+struct Lost { n: Int }
+
+struct Pair {
+    @unavailable("use b")
+    a: Int,
+    b: Int
+}
+
+// Where a tag cannot go.
+
+@expect("P4121", message: "`@deprecated` cannot tag a generic parameter")
+fn same<@deprecated T>(x: T) -> T { return x }
+
+@test
+fn refusedInsideABody() {
+    @expect("P4121", message: "`@deprecated` cannot tag a local")
+    @deprecated
+    let x = 0
+
+    @expect("P4121", message: "`@deprecated` cannot tag an expression")
+    let y = 0 + @deprecated 0
+
+    let mut z = 0
+    @expect("P4121", message: "`@deprecated` cannot tag this statement")
+    @deprecated
+    z = 1
+
+    @expect("P4121", message: "`@deprecated` cannot tag this statement")
+    @deprecated
+    region work {
+    }
+}
+
+// Tags that do not exist.
+
+@expect("P4121", message: "unknown tag `@pure`")
+@pure
+fn unknownA() {}
+
+@expect("P4121", message: "unknown tag `@availableSince`")
+@availableSince("0.4")
+fn unknownB() {}
+
+// Arguments.
+
+@expect("P4121", message: "`@inline` takes nothing, `always` or `never`")
+@inline(sometimes)
+fn argumentsInline() {}
+
+@expect("P4121", message: "`@hot` takes no arguments")
+@hot(1)
+fn argumentsHot() {}
+
+@expect("P4121", message: "`@since` takes a version as a string")
+@since(4)
+fn argumentsSince() {}
+
+@expect("P4121", message: "`@unavailable` takes the reason")
+@unavailable
+fn argumentsUnavailable() {}
+
+@expect("P4121", message: "`@deprecated` takes nothing, or a message")
+@deprecated(message: "x")
+fn argumentsDeprecated() {}
+
+@expect("P4121", message: "`nonsense` is not a warning `@allow` can name")
+@allow(nonsense)
+fn argumentsAllow() {}
+
+@expect("P4121", message: "`@deny` names the warnings it applies to")
+@deny
+fn argumentsDeny() {}
+
+@test
+fn loopArguments() {
+    @expect("P4121", message: "`@unroll` takes a count from 2 to 1024, `full` or `never`")
+    @unroll(1)
+    for i in 0..<1 {}
+
+    @expect("P4121", message: "`@vectorize` takes `never`, or `width: n`")
+    @vectorize(width: 3)
+    for i in 0..<1 {}
+
+    @expect("P4121", message: "`@interleave` takes a count that is a power of two")
+    @interleave(6)
+    for i in 0..<1 {}
+
+    @expect("P4121", message: "a positional argument cannot follow a named one")
+    @expect("P4121", message: "`@vectorize` takes")
+    @vectorize(width: 4, 2)
+    for i in 0..<1 {}
+}
+
+// Contradictions.
+
+@expect("P4121", message: "`@hot` is given twice")
+@hot
+@hot
+fn twice() {}
+
+@expect("P4121", message: "a function cannot be both `cold` and `hot`")
+@hot
+@cold
+fn hotAndCold() {}
+
+@expect("P4121", message: "a function cannot be both `inline(always)` and `noinline`")
+@expect("P4122")
+@inline(always)
+noinline fn inlineBoth() {}
+
+@expect("P4121", message: "`@cold` says what the modifier on this function already does")
+@expect("P4122")
+@cold
+cold fn coldTwice() {}
+
+@expect("P4121", message: "a declaration cannot be both `@deprecated` and `@unavailable`")
+@deprecated
+@unavailable("gone")
+fn deprecatedAndGone() {}
+
+@expect("P4121", message: "a declaration cannot be both `@experimental` and `@unavailable`")
+@experimental
+@unavailable("gone")
+fn experimentalAndGone() {}
+
+@expect("P4121", message: "the level of `deprecated` is set twice on one declaration")
+@allow(deprecated)
+@deny(deprecated)
+fn levelTwice() {}
+
+@expect("P4121", message: "`@nodiscard` is on a function that returns nothing")
+@nodiscard
+fn nothingToDiscard() {}
+
+@test
+fn contradictoryBranch() {
+    @expect("P4121", message: "a declaration cannot be both `@likely` and `@unlikely`")
+    @likely
+    @unlikely
+    if (true) {}
+}
+
+// `@unavailable` at each kind of use.
+
+@test
+fn unavailableUses() {
+    @expect("P4120", message: "`gone` is unavailable: removed, use total")
+    let x = gone()
+
+    @expect("P4120", message: "`Lost` is unavailable: merged into Found")
+    let lost = Lost { n: 0 }
+
+    @expect("P4120", message: "`a` is unavailable: use b")
+    let pair = Pair { a: 0, b: 0 }
+}
+
+fn main() -> Int { return 0 }

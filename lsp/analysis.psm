@@ -63,6 +63,7 @@ impl Analysis {
         arguments.push(program.entry.clone())
         arguments.push("--diagnostic-format=json")
         arguments.push("--partial")
+        arguments.push("--expect-headers")
         // The index of the program, for the features that read it. A run that is killed leaves a file
         // nobody takes; one that finishes is moved to where the server looks.
         arguments.push("--emit-index")
