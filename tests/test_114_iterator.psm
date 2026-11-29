@@ -35,20 +35,27 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut c = Countdown { remaining: 4 }
     let mut total = 0
     for x in c {
         total = total + x
     }
-    if (total != 6) { return fail("for over an Iterator") }
+    if (total != 6) {
+        assert((fail("for over an Iterator")) == 0, "a check failed")
+        return
+    }
 
     let mut l = Letters { left: 3 }
     let mut joined = ""
     for s in l {
         joined = joined.concat(s)
     }
-    if (joined.equals("xxx") == false) { return fail("second Item type") }
+    if (joined.equals("xxx") == false) {
+        assert((fail("second Item type")) == 0, "a check failed")
+        return
+    }
 
     // A String still iterates as it always did. It is bound first because the
     // collection in a `for ... in` must be a name, which is a pre-existing rule
@@ -58,8 +65,10 @@ fn main() -> Int {
     for ch in word {
         chars = chars + 1
     }
-    if (chars != 3) { return fail("String iteration is unchanged") }
+    if (chars != 3) {
+        assert((fail("String iteration is unchanged")) == 0, "a check failed")
+        return
+    }
 
     println("test_114 ok")
-    return 0
 }

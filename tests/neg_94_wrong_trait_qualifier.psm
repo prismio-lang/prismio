@@ -1,4 +1,3 @@
-// expect-error: speak
 // A qualifier restricts the call to that trait's methods. `Soft` declares no
 // `speak` for this type, so naming it finds nothing rather than falling back.
 struct Dog { n: Int }
@@ -9,6 +8,7 @@ trait Soft { fn whisper(self) -> Int }
 impl Loud for Dog { fn speak(self) -> Int { return 1 } }
 impl Soft for Dog { fn whisper(self) -> Int { return 2 } }
 
+@expect("P4001", message: "speak")
 fn main() -> Int {
     return Soft.speak(Dog { n: 0 })
 }

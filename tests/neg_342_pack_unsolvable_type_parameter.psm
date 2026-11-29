@@ -1,7 +1,7 @@
-// expect-error: cannot infer the type parameter `T` of `f` from the arguments
 import std.core.display
 typelist Printable { Display }
 fn f<T, Ts: Printable>(...xs: Ts) { }
+@expect("P4001", message: "cannot infer the type parameter `T` of `f` from the arguments")
 fn main() -> Int {
     f(1)
     return 0

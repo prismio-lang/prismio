@@ -1,4 +1,3 @@
-// expect-error: indexing Point needs an `at` method
 //
 // `x[i]` on a struct rewrites to `at(x, i)`, so a struct that declares no `at`
 // has to say that rather than repeat the old list of built-in indexable kinds --
@@ -8,6 +7,7 @@ struct Point {
     y: Int
 }
 
+@expect("P4001", message: "indexing Point needs an `at` method")
 fn main() -> Int {
     let p = Point { x: 1, y: 2 }
     return p[0]

@@ -1,12 +1,13 @@
-// expect-error: duplicate definition of `same` with the same parameter types
 fn same(value: Int) -> Int {
     return value
 }
 
+@expect("P4001", message: "duplicate definition of `same` with the same parameter types")
 fn same(other: Int) -> Int {
     return other + 1
 }
 
+@expect("P4001", message: "ambiguous call to `same`: more than one overload matches these arguments")
 fn main() -> Int {
     return same(1)
 }

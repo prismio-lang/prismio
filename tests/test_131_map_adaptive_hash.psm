@@ -176,7 +176,8 @@ fn stringKeys(n: Int) -> Int {
     return wrong
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
     let n = 3000
 
@@ -211,7 +212,6 @@ fn main() -> Int {
     bad = bad + check("FAIL: empty length", empty.count, 0)
     bad = bad + check("FAIL: empty lookup", empty.getOr(65537, 0 - 5), 0 - 5)
 
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: adaptive map hashing")
-    return 0
 }

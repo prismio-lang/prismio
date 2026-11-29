@@ -1,6 +1,6 @@
-// expect-error: cannot change what `s` views: the view is read-only
 import {vec} from std
 
+@expect("P4001", message: "cannot change what `s` views: the view is read-only")
 fn main() -> Int {
     let v: Vec<Int> = [1, 2, 3]
     let mut s = v[0..<2]

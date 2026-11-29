@@ -15,7 +15,8 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
 
     if (Duration.fromSeconds(3).asMillis != 3000) { bad = bad + fail("fromSeconds") }
@@ -53,7 +54,6 @@ fn main() -> Int {
     let now = unixTime().asSeconds
     if (now < 1704067200.0 or now > 7258118400.0) { bad = bad + fail("the wall clock") }
 
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: time")
-    return 0
 }

@@ -1,6 +1,6 @@
-// expect-error: initializer for `plain`: expected Int, found Int?
 // A `T` goes where a `T?` is expected, and not the other way: taking the value
 // out is `expect`, `unwrapOr` or a comparison with `none`.
+@expect("P4001", message: "initializer for `plain`: expected Int, found Int?")
 fn main() -> Int {
     let maybe: Int? = 5
     let plain: Int = maybe

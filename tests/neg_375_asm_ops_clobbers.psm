@@ -1,7 +1,6 @@
-// expect-error: the assembly text and the clobbered registers of `__builtin_asm_ops` must be string literals
-
 import std.sys
 
+@expect("P4001", message: "the assembly text and the clobbered registers of `__builtin_asm_ops` must be string literals")
 fn main() -> Int {
     let registers = "x0"
     asmOps("nop", registers)

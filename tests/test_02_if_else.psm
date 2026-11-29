@@ -25,27 +25,32 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (max(5, 10) != 10) {
-        return fail("max should choose the larger right-hand value")
+        assert((fail("max should choose the larger right-hand value")) == 0, "a check failed")
+        return
     }
 
     if (max(12, 3) != 12) {
-        return fail("max should choose the larger left-hand value")
+        assert((fail("max should choose the larger left-hand value")) == 0, "a check failed")
+        return
     }
 
     if (test_nested_if(5) != 0) {
-        return fail("nested if should return 0 for low values")
+        assert((fail("nested if should return 0 for low values")) == 0, "a check failed")
+        return
     }
 
     if (test_nested_if(15) != 1) {
-        return fail("nested if should return 1 for mid values")
+        assert((fail("nested if should return 1 for mid values")) == 0, "a check failed")
+        return
     }
 
     if (test_nested_if(25) != 2) {
-        return fail("nested if should return 2 for high values")
+        assert((fail("nested if should return 2 for high values")) == 0, "a check failed")
+        return
     }
 
     println("PASS: if and else")
-    return 0
 }

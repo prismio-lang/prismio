@@ -33,35 +33,42 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (classify_number(0 - 3) != 0) {
-        return fail("negative numbers should classify as 0")
+        assert((fail("negative numbers should classify as 0")) == 0, "a check failed")
+        return
     }
 
     if (classify_number(0) != 1) {
-        return fail("zero should classify as 1")
+        assert((fail("zero should classify as 1")) == 0, "a check failed")
+        return
     }
 
     if (classify_number(5) != 2) {
-        return fail("single-digit positives should classify as 2")
+        assert((fail("single-digit positives should classify as 2")) == 0, "a check failed")
+        return
     }
 
     if (classify_number(12) != 3) {
-        return fail("larger positives should classify as 3")
+        assert((fail("larger positives should classify as 3")) == 0, "a check failed")
+        return
     }
 
     if (early_return(0 - 1) != 0) {
-        return fail("early return should handle negatives")
+        assert((fail("early return should handle negatives")) == 0, "a check failed")
+        return
     }
 
     if (early_return(0) != 1) {
-        return fail("early return should handle zero")
+        assert((fail("early return should handle zero")) == 0, "a check failed")
+        return
     }
 
     if (early_return(10) != 20) {
-        return fail("fallthrough return should double positives")
+        assert((fail("fallthrough return should double positives")) == 0, "a check failed")
+        return
     }
 
     println("PASS: returns")
-    return 0
 }

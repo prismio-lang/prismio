@@ -81,7 +81,8 @@ fn roundTrip(text: String) -> Int {
     return 0
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut failed = 0
     failed = failed + fmt(0, "0")
     failed = failed + fmt(9223372036854775808, "-0")
@@ -195,8 +196,7 @@ fn main() -> Int {
     failed = failed + roundTrip("100")
     if (failed != 0) {
         println("FAIL ".concat(failed.toString(), " rows"))
-        return 1
+        panic("check 1 failed")
     }
     println("PASS")
-    return 0
 }

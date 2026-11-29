@@ -1,7 +1,7 @@
-// expect-error: `list_push` is internal to the standard library
-// expect-error: `list_len` is internal to the standard library
 // The runtime entry points Vec's methods lower to are std's to call. A program
 // writes the method, and the diagnostic names it.
+@expect("P4001", message: "`list_push` is internal to the standard library")
+@expect("P4001", message: "`list_len` is internal to the standard library")
 fn main() -> Int {
     let mut v: Vec<Int> = []
     list_push(v, 1)

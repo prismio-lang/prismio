@@ -7,13 +7,13 @@ import std.vec
 import std.raw
 from std import {string, map}
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut counts: HashMap<String, Int> = {}
     let words: Vec<String> = ["a", "b", "a"]
     for word in words {
         counts[word.clone()] = (counts.get(word) ?? 0) + 1
     }
-    if ((counts.get("a") ?? 0) != 2) { return 1 }
+    if ((counts.get("a") ?? 0) != 2) { panic("check 1 failed") }
     println("PASS: old std paths resolve")
-    return 0
 }

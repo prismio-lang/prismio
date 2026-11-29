@@ -5,11 +5,11 @@ import std.io
 import build.BUILD_VERSION
 import build.BUILD_NAME
 
-fn main() -> Int {
+@test
+fn checks() {
     if (BUILD_NAME.length == 0 or BUILD_VERSION.length == 0) {
         println("FAIL: a selected build value is empty")
-        return 1
+        panic("check 1 failed")
     }
     println("PASS: import build.NAME")
-    return 0
 }

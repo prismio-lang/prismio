@@ -17,18 +17,18 @@ fn 合計(左: Int, 右: Int) -> Int {
     return 左 + 右
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let p = Точка { x: 1, y: 2 }
-    if (合計(p.x, p.y) != 3) { return 1 }
+    if (合計(p.x, p.y) != 3) { panic("check 1 failed") }
 
     let café = 4
-    if (café != 4) { return 2 }
+    if (café != 4) { panic("check 2 failed") }
 
     let π = 3
     let _ñ = π + 1
     let x١ = 5
-    if (_ñ + x١ != 9) { return 3 }
+    if (_ñ + x١ != 9) { panic("check 3 failed") }
 
     println("test_200 ok")
-    return 0
 }

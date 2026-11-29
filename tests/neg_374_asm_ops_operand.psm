@@ -1,7 +1,6 @@
-// expect-error: an assembly operand is an integer or a pointer, and this is String
-
 import std.sys
 
+@expect("P4001", message: "an assembly operand is an integer or a pointer, and this is String")
 fn main() -> Int {
     asmOps("nop", "", "text")
     return 0

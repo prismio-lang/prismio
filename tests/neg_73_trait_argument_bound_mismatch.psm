@@ -1,4 +1,3 @@
-// expect-error: does not implement `From<Int>`
 trait From<T> {
     fn from(value: T) -> Self
 }
@@ -9,6 +8,7 @@ impl From<Bool> for String {
 
 fn requireFromInt<T: From<Int>>(value: T) -> T { return value }
 
+@expect("P4001", message: "does not implement `From<Int>`")
 fn main() -> Int {
     let value = requireFromInt<String>("x")
     return 0

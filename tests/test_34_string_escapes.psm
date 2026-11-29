@@ -18,74 +18,88 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // \n decodes to one character, not two
     let nl = "a\nb"
     if (nl.length != 3) {
-        return fail("\\n should decode to a single character")
+        assert((fail("\\n should decode to a single character")) == 0, "a check failed")
+        return
     }
     if (nl.charAt(1) != '\n') {
-        return fail("\\n decoded to the wrong character")
+        assert((fail("\\n decoded to the wrong character")) == 0, "a check failed")
+        return
     }
 
     // \t
     let tab = "a\tb"
     if (tab.length != 3) {
-        return fail("\\t should decode to a single character")
+        assert((fail("\\t should decode to a single character")) == 0, "a check failed")
+        return
     }
     if (tab.charAt(1) != '\t') {
-        return fail("\\t decoded to the wrong character")
+        assert((fail("\\t decoded to the wrong character")) == 0, "a check failed")
+        return
     }
 
     // \\ collapses to one backslash
     let back = "a\\b"
     if (back.length != 3) {
-        return fail("\\\\ should decode to a single backslash")
+        assert((fail("\\\\ should decode to a single backslash")) == 0, "a check failed")
+        return
     }
     if (back.charAt(1) != '\\') {
-        return fail("\\\\ decoded to the wrong character")
+        assert((fail("\\\\ decoded to the wrong character")) == 0, "a check failed")
+        return
     }
 
     // \" does not terminate the literal
     let quoted = "say \"hi\""
     if (quoted.length != 8) {
-        return fail("escaped quotes should not end the literal")
+        assert((fail("escaped quotes should not end the literal")) == 0, "a check failed")
+        return
     }
     if (quoted.charAt(4) != '"') {
-        return fail("\\\" decoded to the wrong character")
+        assert((fail("\\\" decoded to the wrong character")) == 0, "a check failed")
+        return
     }
 
     // \r and \'
     if ("x\ry".charAt(1) != '\r') {
-        return fail("\\r decoded to the wrong character")
+        assert((fail("\\r decoded to the wrong character")) == 0, "a check failed")
+        return
     }
     if ("x\'y".charAt(1) != '\'') {
-        return fail("\\' decoded to the wrong character")
+        assert((fail("\\' decoded to the wrong character")) == 0, "a check failed")
+        return
     }
 
     // a windows-style path round-trips
     let path = "C:\\dir\\file.txt"
     if (path.equals("C:\\dir\\file.txt") == false) {
-        return fail("path with escaped backslashes did not round-trip")
+        assert((fail("path with escaped backslashes did not round-trip")) == 0, "a check failed")
+        return
     }
     if (path.length != 15) {
-        return fail("path length after decoding is wrong")
+        assert((fail("path length after decoding is wrong")) == 0, "a check failed")
+        return
     }
 
     // strings with no escapes still work (the fast path)
     let plain = "no escapes here"
     if (plain.length != 15) {
-        return fail("plain string length changed")
+        assert((fail("plain string length changed")) == 0, "a check failed")
+        return
     }
 
     // an empty string is still empty
     if (("").length != 0) {
-        return fail("empty string should stay empty")
+        assert((fail("empty string should stay empty")) == 0, "a check failed")
+        return
     }
 
     // escapes reach the output: this prints two lines and a tab
     print("escaped output:\n\tindented\n")
 
     println("PASS: string escapes")
-    return 0
 }

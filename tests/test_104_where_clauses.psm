@@ -65,15 +65,36 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
-    if (render(7).equals("7") == false) { return fail("where on a function") }
-    if (render(true).equals("yes") == false) { return fail("second instance") }
-    if (renderBoth(1, false).equals("1no") == false) { return fail("two clauses") }
-    if (heavy(21) != 42) { return fail("clause unions with a list bound") }
-    if (both(5) != 11) { return fail("`+` inside a clause") }
-    if (describe(Box<Int> { value: 3 }).equals("3") == false) { return fail("where on an impl") }
+@test
+fn checks() {
+    if (render(7).equals("7") == false) {
+        assert((fail("where on a function")) == 0, "a check failed")
+        return
+    }
+    if (render(true).equals("yes") == false) {
+        assert((fail("second instance")) == 0, "a check failed")
+        return
+    }
+    if (renderBoth(1, false).equals("1no") == false) {
+        assert((fail("two clauses")) == 0, "a check failed")
+        return
+    }
+    if (heavy(21) != 42) {
+        assert((fail("clause unions with a list bound")) == 0, "a check failed")
+        return
+    }
+    if (both(5) != 11) {
+        assert((fail("`+` inside a clause")) == 0, "a check failed")
+        return
+    }
+    if (describe(Box<Int> { value: 3 }).equals("3") == false) {
+        assert((fail("where on an impl")) == 0, "a check failed")
+        return
+    }
     let w = Wrapper<Int> { inner: 9 }
-    if (show(w.inner).equals("9") == false) { return fail("where on a struct") }
+    if (show(w.inner).equals("9") == false) {
+        assert((fail("where on a struct")) == 0, "a check failed")
+        return
+    }
     println("test_104 ok")
-    return 0
 }

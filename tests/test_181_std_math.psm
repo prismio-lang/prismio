@@ -67,7 +67,8 @@ fn sumOfRootsInline(n: Int) -> Float {
     return acc
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
     let zero = 0.0
     let nan = zero / zero
@@ -201,7 +202,6 @@ fn main() -> Int {
     // -- 4. a guarded loop calling them ---------------------------------------
     bad = bad + checkBool("loop through sqrt/max/floor", same(sumOfRoots(1000), sumOfRootsInline(1000)))
 
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: std.math")
-    return 0
 }

@@ -1,9 +1,9 @@
-// expect-error: use of moved value
 // Strings are affine as of AIF Level 4, so binding one to a second name transfers
 // ownership -- and the scope exit frees it exactly once, through the new name.
 import std.io
 import std.string
 
+@expect("P4001", message: "use of moved value")
 fn main() -> Int {
     let a = "ab".concat("cd")
     let b = a

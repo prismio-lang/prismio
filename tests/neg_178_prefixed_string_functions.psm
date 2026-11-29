@@ -1,8 +1,8 @@
-// expect-error: `strTrim` is internal to the package that declares it
 // The `str*` free functions are std.string's implementation; the surface is the
 // method, `"  x ".trim()`.
 import std.string
 
+@expect("P4001", message: "`strTrim` is internal to the package that declares it")
 fn main() -> Int {
     return strTrim("  x ").length
 }

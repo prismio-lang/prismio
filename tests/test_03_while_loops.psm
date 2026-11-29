@@ -27,23 +27,27 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (sum_to_n(0) != 0) {
-        return fail("sum_to_n(0) should be 0")
+        assert((fail("sum_to_n(0) should be 0")) == 0, "a check failed")
+        return
     }
 
     if (sum_to_n(10) != 55) {
-        return fail("sum_to_n(10) should be 55")
+        assert((fail("sum_to_n(10) should be 55")) == 0, "a check failed")
+        return
     }
 
     if (factorial(0) != 1) {
-        return fail("factorial(0) should be 1")
+        assert((fail("factorial(0) should be 1")) == 0, "a check failed")
+        return
     }
 
     if (factorial(7) != 5040) {
-        return fail("factorial(7) should be 5040")
+        assert((fail("factorial(7) should be 5040")) == 0, "a check failed")
+        return
     }
 
     println("PASS: while loops")
-    return 0
 }

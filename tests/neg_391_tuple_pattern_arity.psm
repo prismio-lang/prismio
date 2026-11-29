@@ -1,5 +1,5 @@
-// expect-error: has no field `_2`
 // A pattern with more names than the tuple has elements: the third name reads an element that is not there.
+@expect("P4001", message: "has no field `_2`")
 fn main() -> Int {
     let t = (1, 2)
     let (a, b, c) = t

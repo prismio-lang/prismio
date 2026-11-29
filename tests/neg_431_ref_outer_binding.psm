@@ -1,4 +1,4 @@
-// expect-error: is declared outside its block
+@expect("P4001", message: "is declared outside its block")
 fn main() -> Int {
     let y = 1
     let mut p = &y

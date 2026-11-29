@@ -40,7 +40,8 @@ fn advance(view: DataView<Row>, dt: Float) {
     }
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let rows = buildRows(64)
     let view: DataView<Row> = soa(rows)
 
@@ -50,8 +51,7 @@ fn main() -> Int {
     let materialised = aos(view)
     if (materialised.length != 64) {
         println("FAIL: materialising back gave the wrong length")
-        return 1
+        panic("check 1 failed")
     }
     println("data view from a helper ok")
-    return 0
 }

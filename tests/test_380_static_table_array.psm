@@ -31,7 +31,8 @@ fn fail(message: String) -> Int {
 
 fn idOf(i: Int) -> U32 { return table[i].id }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
     if (table[0].id != 1 or table[1].id != 2) { bad = bad + fail("ids") }
     if (idOf(1) != 2) { bad = bad + fail("through a function") }
@@ -45,7 +46,6 @@ fn main() -> Int {
     }
     if (slots[2].id != 12 or slots[3].handler != functionAddress("entry_a")) { bad = bad + fail("a writable table") }
     if (sizeOf<Entry>() != 16) { bad = bad + fail("the stride is the struct's") }
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: static table array")
-    return 0
 }

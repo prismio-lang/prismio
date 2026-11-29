@@ -12,16 +12,28 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let ids: Vec<I64> = [1, 2, 2]
-    if (ids.contains(2) == false or ids.contains(3)) { return fail("Vec<I64>.contains") }
-    if (ids.indexOf(2) != 1 or ids.lastIndexOf(2) != 2 or ids.countOf(2) != 2) { return fail("I64 searches") }
+    if (ids.contains(2) == false or ids.contains(3)) {
+        assert((fail("Vec<I64>.contains")) == 0, "a check failed")
+        return
+    }
+    if (ids.indexOf(2) != 1 or ids.lastIndexOf(2) != 2 or ids.countOf(2) != 2) {
+        assert((fail("I64 searches")) == 0, "a check failed")
+        return
+    }
 
     let bytes: Vec<U8> = [65, 66]
-    if (bytes.contains(66) == false or bytes.countOf(65) != 1) { return fail("Vec<U8>") }
+    if (bytes.contains(66) == false or bytes.countOf(65) != 1) {
+        assert((fail("Vec<U8>")) == 0, "a check failed")
+        return
+    }
 
     let wide: Array<I64, 2> = [5, 6]
-    if (wide.contains(6) == false or wide.indexOf(5) != 0) { return fail("Array<I64, 2>") }
+    if (wide.contains(6) == false or wide.indexOf(5) != 0) {
+        assert((fail("Array<I64, 2>")) == 0, "a check failed")
+        return
+    }
     println("ok")
-    return 0
 }

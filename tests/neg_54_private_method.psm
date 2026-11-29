@@ -1,7 +1,7 @@
-// expect-error: `doubled` is private to the file that declares it
 import std.io
 import visibility.alpha
 
+@expect("P4001", message: "`doubled` is private to the file that declares it")
 fn main() -> Int {
     let c = Counter { n: 2 }
     return c.doubled()

@@ -1,7 +1,8 @@
 // A compare-and-swap takes the address, the value expected and the value wanted.
 
 import std.sys
+@expect("P4001", message: "no overload of `atomicCompareExchangeU32` accepts")
+@expect("P4001", message: "cast: expected Int, found Invalid")
 fn main() -> Int {
     return atomicCompareExchangeU32(0x1000, 1) as Int
 }
-// expect-error: no overload of `atomicCompareExchangeU32` accepts

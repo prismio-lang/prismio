@@ -1,8 +1,8 @@
-// expect-error: initializer for `c`: expected Color, found Int
 // An Int might be no variant at all, so it does not go where a Color is
 // expected; `n as Color?` is the checked way across.
 enum Color { Red, Green }
 
+@expect("P4001", message: "initializer for `c`: expected Color, found Int")
 fn main() -> Int {
     let c: Color = 1
     return 0

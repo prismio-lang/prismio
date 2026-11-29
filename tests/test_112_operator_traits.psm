@@ -30,23 +30,47 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let a = Version { major: 1, minor: 2 }
     let b = Version { major: 1, minor: 9 }
     let c = Version { major: 1, minor: 2 }
 
-    if ((a < b) == false) { return fail("less than") }
-    if ((b > a) == false) { return fail("greater than") }
-    if ((a <= c) == false) { return fail("less or equal") }
-    if ((a >= c) == false) { return fail("greater or equal") }
-    if ((a == c) == false) { return fail("equality through Eq") }
-    if ((a != b) == false) { return fail("inequality through Eq") }
-    if (a > b) { return fail("strictly greater is false here") }
+    if ((a < b) == false) {
+        assert((fail("less than")) == 0, "a check failed")
+        return
+    }
+    if ((b > a) == false) {
+        assert((fail("greater than")) == 0, "a check failed")
+        return
+    }
+    if ((a <= c) == false) {
+        assert((fail("less or equal")) == 0, "a check failed")
+        return
+    }
+    if ((a >= c) == false) {
+        assert((fail("greater or equal")) == 0, "a check failed")
+        return
+    }
+    if ((a == c) == false) {
+        assert((fail("equality through Eq")) == 0, "a check failed")
+        return
+    }
+    if ((a != b) == false) {
+        assert((fail("inequality through Eq")) == 0, "a check failed")
+        return
+    }
+    if (a > b) {
+        assert((fail("strictly greater is false here")) == 0, "a check failed")
+        return
+    }
 
     // Primitives are unaffected: their comparison is still a machine
     // instruction, not a call.
-    if ((1 < 2) == false) { return fail("primitive comparison") }
+    if ((1 < 2) == false) {
+        assert((fail("primitive comparison")) == 0, "a check failed")
+        return
+    }
 
     println("test_112 ok")
-    return 0
 }

@@ -23,29 +23,44 @@ fn total(s: Slice<Int>) -> Int {
     return sum
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut v: Vec<Int> = [1, 2, 3]
     let mut s = v[0..<2]
     s[0] = 9
-    if (v[0] != 9) { return fail("a store through a `let mut` view of a `let mut` Vec") }
+    if (v[0] != 9) {
+        assert((fail("a store through a `let mut` view of a `let mut` Vec")) == 0, "a check failed")
+        return
+    }
 
     let mut h = head(v)
     h[1] = 8
-    if (v[1] != 8) { return fail("a view returned by a function with an `inout` parameter") }
+    if (v[1] != 8) {
+        assert((fail("a view returned by a function with an `inout` parameter")) == 0, "a check failed")
+        return
+    }
 
     poke(s, 7)
     poke(v[1..<3], 6)
-    if (v[0] != 7 or v[1] != 6) { return fail("an `inout` Slice argument") }
+    if (v[0] != 7 or v[1] != 6) {
+        assert((fail("an `inout` Slice argument")) == 0, "a check failed")
+        return
+    }
 
     let mut t = s[0..<1]
     t[0] = 5
-    if (v[0] != 5) { return fail("a view of a view") }
+    if (v[0] != 5) {
+        assert((fail("a view of a view")) == 0, "a check failed")
+        return
+    }
 
     let frozen: Vec<Int> = [10, 20, 30]
     let mut r = frozen[0..<1]
     r = frozen[1..<3]
-    if (total(r) != 50) { return fail("rebinding a read-only view to another") }
+    if (total(r) != 50) {
+        assert((fail("rebinding a read-only view to another")) == 0, "a check failed")
+        return
+    }
 
     println("test_174 ok")
-    return 0
 }

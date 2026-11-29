@@ -62,34 +62,64 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
-    if grade(95) != "A" or grade(70) != "B" or grade(10) != "C" { return fail("if chain") }
-    if kind(Color.Green) != 2 or kind(Color.Blue) != 3 { return fail("a match over every variant") }
-    if early(true) != 10 or early(false) != 0 - 1 { return fail("a branch that returns") }
-    if viaPanic(4) != 4 { return fail("a branch that panics") }
-    if firstBig(20) != 5 { return fail("assigned before a break") }
-    if made().y != 4 { return fail("a struct assigned whole") }
+@test
+fn checks() {
+    if grade(95) != "A" or grade(70) != "B" or grade(10) != "C" {
+        assert((fail("if chain")) == 0, "a check failed")
+        return
+    }
+    if kind(Color.Green) != 2 or kind(Color.Blue) != 3 {
+        assert((fail("a match over every variant")) == 0, "a check failed")
+        return
+    }
+    if early(true) != 10 or early(false) != 0 - 1 {
+        assert((fail("a branch that returns")) == 0, "a check failed")
+        return
+    }
+    if viaPanic(4) != 4 {
+        assert((fail("a branch that panics")) == 0, "a check failed")
+        return
+    }
+    if firstBig(20) != 5 {
+        assert((fail("assigned before a break")) == 0, "a check failed")
+        return
+    }
+    if made().y != 4 {
+        assert((fail("a struct assigned whole")) == 0, "a check failed")
+        return
+    }
 
     // `mut` may be assigned again, and a loop may assign a variable declared before it.
     let mut total: Int
     total = 0
     for k in 0..<5 { total = total + k }
-    if total != 10 { return fail("a mutable local") }
+    if total != 10 {
+        assert((fail("a mutable local")) == 0, "a check failed")
+        return
+    }
 
     let doubled: Int
     let base = 21
     doubled = base * 2
-    if doubled != 42 { return fail("an immutable local, assigned once") }
+    if doubled != 42 {
+        assert((fail("an immutable local, assigned once")) == 0, "a check failed")
+        return
+    }
 
     // Declared in a block, hiding a name that waits for a value outside it.
     let outer: Int
     if base > 0 {
         let outer = 5
-        if outer != 5 { return fail("shadowing") }
+        if outer != 5 {
+            assert((fail("shadowing")) == 0, "a check failed")
+            return
+        }
     }
     outer = 7
-    if outer != 7 { return fail("the outer name after a shadow") }
+    if outer != 7 {
+        assert((fail("the outer name after a shadow")) == 0, "a check failed")
+        return
+    }
 
     println("ok")
-    return 0
 }

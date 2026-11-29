@@ -88,16 +88,26 @@ fn checkAlphabet(alphabet: Int, seed: Int) -> Int {
     return 0
 }
 
-fn main() -> Int {
-    if (checkAlphabet(2, 11) != 0) { return 1 }
-    if (checkAlphabet(3, 29) != 0) { return 1 }
-    if (checkAlphabet(26, 5) != 0) { return 1 }
+@test
+fn checks() {
+    if (checkAlphabet(2, 11) != 0) { panic("check 1 failed") }
+    if (checkAlphabet(3, 29) != 0) { panic("check 1 failed") }
+    if (checkAlphabet(26, 5) != 0) { panic("check 1 failed") }
 
     // The first and the last legal start.
     let text = "needle in a haystack with a needle"
-    if (text.indexOf("needle", 0) != 0) { return fail("a match at the first start") }
-    if (text.indexOf("needle", 1) != 28) { return fail("a match at the last start") }
-    if (text.indexOf("needle", 29) != -1) { return fail("from past the last match") }
+    if (text.indexOf("needle", 0) != 0) {
+        assert((fail("a match at the first start")) == 0, "a check failed")
+        return
+    }
+    if (text.indexOf("needle", 1) != 28) {
+        assert((fail("a match at the last start")) == 0, "a check failed")
+        return
+    }
+    if (text.indexOf("needle", 29) != -1) {
+        assert((fail("from past the last match")) == 0, "a check failed")
+        return
+    }
 
     // Every `b` is a candidate and none matches: the pair filter sees 100 near
     // misses seven bytes apart and has to hand over to Two-Way, which then finds
@@ -108,19 +118,31 @@ fn main() -> Int {
         dense = dense + "aaaaaab"
         r = r + 1
     }
-    if (dense.indexOf("aaaaaaab", 0) != -1) { return fail("dense near misses") }
+    if (dense.indexOf("aaaaaaab", 0) != -1) {
+        assert((fail("dense near misses")) == 0, "a check failed")
+        return
+    }
     dense = dense + "aaaaaaab"
-    if (dense.indexOf("aaaaaaab", 0) != 700) { return fail("Two-Way after the handoff") }
-    if (dense.indexOf("aaaaaaab", 650) != 700) { return fail("the handoff from an offset") }
+    if (dense.indexOf("aaaaaaab", 0) != 700) {
+        assert((fail("Two-Way after the handoff")) == 0, "a check failed")
+        return
+    }
+    if (dense.indexOf("aaaaaaab", 650) != 700) {
+        assert((fail("the handoff from an offset")) == 0, "a check failed")
+        return
+    }
 
     // A view as the haystack: the search must stop at the view's end, not at the
     // terminator of the string it points into.
     let wide = "xxxxneedlexxxxxxxxxxxxxxxxxxxxxxxneedle"
     if (wide.slice(2, 30).indexOf("needle", 5) != -1) {
-        return fail("a view haystack read past its end")
+        assert((fail("a view haystack read past its end")) == 0, "a check failed")
+        return
     }
-    if (wide.slice(2, 39).indexOf("needle", 5) != 31) { return fail("a view haystack") }
+    if (wide.slice(2, 39).indexOf("needle", 5) != 31) {
+        assert((fail("a view haystack")) == 0, "a check failed")
+        return
+    }
 
     println("PASS")
-    return 0
 }

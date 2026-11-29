@@ -1,7 +1,7 @@
-// expect-error: `GLOBAL_INTERNAL` is internal to the package that declares it
 import std.io
 import visibility.globals
 
+@expect("P4001", message: "`GLOBAL_INTERNAL` is internal to the package that declares it")
 fn main() -> Int {
     println(GLOBAL_INTERNAL)
     return 0

@@ -1,10 +1,10 @@
-// expect-error: Plain does not implement `Default`
 import std.core.default
 
 struct Plain { n: Int }
 
 fn fresh<T: Default>() -> T { return T.default() }
 
+@expect("P4001", message: "Plain does not implement `Default`")
 fn main() -> Int {
     let p = fresh<Plain>()
     return 0

@@ -1,6 +1,6 @@
-// expect-error: cannot infer the type arguments of `Result` here; write them, as `Result<...>.Ok`
 import std.core.option
 
+@expect("P4001", message: "cannot infer the type arguments of `Result` here; write them, as `Result<...>.Ok`")
 fn main() -> Int {
     let e = Result.Ok(1)
     return 0

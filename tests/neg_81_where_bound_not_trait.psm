@@ -1,4 +1,3 @@
-// expect-error: Missing
 // A `where` clause naming something that is not a trait is refused the same way
 // the parameter-list spelling is.
 trait Show { fn show(self) -> Int }
@@ -7,6 +6,7 @@ fn render<T>(value: T) -> Int where T: Missing {
     return 0
 }
 
+@expect("P4001", message: "Missing")
 fn main() -> Int {
     return render(1)
 }

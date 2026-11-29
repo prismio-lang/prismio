@@ -24,7 +24,8 @@ fn make(i: Int) -> Doc {
 
 fn take(sink d: Doc) -> Int { return d.meta.rev.n }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut total = 0
     for i in 0..<50 {
         let d = make(i)
@@ -35,8 +36,7 @@ fn main() -> Int {
     }
     if (total != 1325) {
         println("FAIL: total is wrong")
-        return 1
+        panic("check 1 failed")
     }
     println("PASS: nested structs, owned")
-    return 0
 }

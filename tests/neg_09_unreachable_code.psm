@@ -1,4 +1,3 @@
-// expect-error: unreachable code
 // Code after a statement control cannot continue past is an error.
 //
 // This used to be emitted anyway, putting instructions after a terminator in
@@ -6,6 +5,7 @@
 // instruction opcode", pointing at generated output instead of at this line.
 
 import std.io
+@expect("P4001", message: "unreachable code")
 fn main() -> Int {
     println("before")
     return 0

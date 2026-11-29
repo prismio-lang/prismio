@@ -67,14 +67,35 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
-    if (pick(Bag { n: 7 }) != 7) { return fail("Int projection") }
-    if (pick(Sack { s: "abcd" }).equals("abcd") == false) { return fail("String projection") }
-    if (matches(Bag { n: 3 }, 3) == false) { return fail("projection in parameter position") }
-    if (matches(Sack { s: "hi" }, "hi") == false) { return fail("second parameter instance") }
-    if (tag(Cell<Int> { value: 1 }) != 1) { return fail("associated type on a generic impl") }
-    if (intContainer(Bag { n: 5 }) != 5) { return fail("equality constraint accepts the match") }
-    if (stringContainer(Sack { s: "abc" }) != 3) { return fail("second equality constraint") }
+@test
+fn checks() {
+    if (pick(Bag { n: 7 }) != 7) {
+        assert((fail("Int projection")) == 0, "a check failed")
+        return
+    }
+    if (pick(Sack { s: "abcd" }).equals("abcd") == false) {
+        assert((fail("String projection")) == 0, "a check failed")
+        return
+    }
+    if (matches(Bag { n: 3 }, 3) == false) {
+        assert((fail("projection in parameter position")) == 0, "a check failed")
+        return
+    }
+    if (matches(Sack { s: "hi" }, "hi") == false) {
+        assert((fail("second parameter instance")) == 0, "a check failed")
+        return
+    }
+    if (tag(Cell<Int> { value: 1 }) != 1) {
+        assert((fail("associated type on a generic impl")) == 0, "a check failed")
+        return
+    }
+    if (intContainer(Bag { n: 5 }) != 5) {
+        assert((fail("equality constraint accepts the match")) == 0, "a check failed")
+        return
+    }
+    if (stringContainer(Sack { s: "abc" }) != 3) {
+        assert((fail("second equality constraint")) == 0, "a check failed")
+        return
+    }
     println("test_107 ok")
-    return 0
 }

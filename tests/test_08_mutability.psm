@@ -26,15 +26,17 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (test_mutation() != 6) {
-        return fail("sequential mutation should produce 6")
+        assert((fail("sequential mutation should produce 6")) == 0, "a check failed")
+        return
     }
 
     if (test_complex_mutation() != 30) {
-        return fail("swap-style mutation should preserve x + y")
+        assert((fail("swap-style mutation should preserve x + y")) == 0, "a check failed")
+        return
     }
 
     println("PASS: mutability")
-    return 0
 }

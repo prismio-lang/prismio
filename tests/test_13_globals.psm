@@ -14,15 +14,17 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (use_globals() != 11025) {
-        return fail("first global read should include incremented counter")
+        assert((fail("first global read should include incremented counter")) == 0, "a check failed")
+        return
     }
 
     if (use_globals() != 11026) {
-        return fail("second global read should preserve counter mutation")
+        assert((fail("second global read should preserve counter mutation")) == 0, "a check failed")
+        return
     }
 
     println("PASS: globals")
-    return 0
 }

@@ -1,4 +1,3 @@
-// expect-error: Point does not implement `Ord`
 trait Ord {
     fn cmp(self, other: Self) -> Int
 }
@@ -18,6 +17,7 @@ fn maxOf<T: Ord>(a: T, b: T) -> T {
     return b
 }
 
+@expect("P4001", message: "Point does not implement `Ord`")
 fn main() -> Int {
     let p = Point { x: 1 }
     let q = Point { x: 2 }

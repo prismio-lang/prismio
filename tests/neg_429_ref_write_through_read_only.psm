@@ -1,4 +1,4 @@
-// expect-error: which is read-only
+@expect("P4001", message: "which is read-only")
 fn main() -> Int {
     let mut x = 5
     let p = &x

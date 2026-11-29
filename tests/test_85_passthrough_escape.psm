@@ -60,7 +60,8 @@ fn fail(what: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let a = escaping()
     // Allocate across the read: a freed block that is never reused can still
     // hold the right bytes, and a test that passes on that proves nothing.
@@ -70,8 +71,14 @@ fn main() -> Int {
         churn.push(i * 3)
         i = i + 1
     }
-    if (a.seed != 7919) { return fail("escaping(): seed read after free") }
-    if (a.steps != 32) { return fail("escaping(): steps read after free") }
+    if (a.seed != 7919) {
+        assert((fail("escaping(): seed read after free")) == 0, "a check failed")
+        return
+    }
+    if (a.steps != 32) {
+        assert((fail("escaping(): steps read after free")) == 0, "a check failed")
+        return
+    }
 
     let b = escapingNested()
     let mut churn2: Vec<Int> = []
@@ -80,9 +87,14 @@ fn main() -> Int {
         churn2.push(j * 5)
         j = j + 1
     }
-    if (b.seed != 15838) { return fail("escapingNested(): seed read after free") }
-    if (b.steps != 32) { return fail("escapingNested(): steps read after free") }
+    if (b.seed != 15838) {
+        assert((fail("escapingNested(): seed read after free")) == 0, "a check failed")
+        return
+    }
+    if (b.steps != 32) {
+        assert((fail("escapingNested(): steps read after free")) == 0, "a check failed")
+        return
+    }
 
     println("PASS: passthrough escape")
-    return 0
 }

@@ -24,14 +24,32 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let keyword: Config = default
-    if (keyword.retries != 0) { return fail("the keyword ignores the impl") }
-    if (Config.default().retries != 3) { return fail("Config.default()") }
-    if (fresh<Config>().name.equals("app") == false) { return fail("T.default() in generic code") }
-    if (fresh<Int>() != 0) { return fail("a builtin's Default") }
-    if (fresh<String>().equals("") == false) { return fail("String's Default") }
-    if (fresh<Bool>()) { return fail("Bool's Default") }
+    if (keyword.retries != 0) {
+        assert((fail("the keyword ignores the impl")) == 0, "a check failed")
+        return
+    }
+    if (Config.default().retries != 3) {
+        assert((fail("Config.default()")) == 0, "a check failed")
+        return
+    }
+    if (fresh<Config>().name.equals("app") == false) {
+        assert((fail("T.default() in generic code")) == 0, "a check failed")
+        return
+    }
+    if (fresh<Int>() != 0) {
+        assert((fail("a builtin's Default")) == 0, "a check failed")
+        return
+    }
+    if (fresh<String>().equals("") == false) {
+        assert((fail("String's Default")) == 0, "a check failed")
+        return
+    }
+    if (fresh<Bool>()) {
+        assert((fail("Bool's Default")) == 0, "a check failed")
+        return
+    }
     println("test_178 ok")
-    return 0
 }

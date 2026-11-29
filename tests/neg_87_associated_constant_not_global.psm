@@ -1,4 +1,3 @@
-// expect-error: MAX
 // An associated constant is reached through its type. It never enters the
 // global value namespace, so the bare name is not in scope.
 import std.string
@@ -13,6 +12,7 @@ impl Bounded for String {
     fn current(self) -> Int { return 1 }
 }
 
+@expect("P4001", message: "MAX")
 fn main() -> Int {
     return MAX
 }

@@ -23,27 +23,52 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut log: Vec<Int> = []
 
     println(step(log, 1), step(log, 2), step(log, 3))
-    if (log.length != 3) { return fail("three values, three evaluations") }
-    if (log[0] != 1) { return fail("first value first") }
-    if (log[1] != 2) { return fail("second value second") }
-    if (log[2] != 3) { return fail("third value third") }
+    if (log.length != 3) {
+        assert((fail("three values, three evaluations")) == 0, "a check failed")
+        return
+    }
+    if (log[0] != 1) {
+        assert((fail("first value first")) == 0, "a check failed")
+        return
+    }
+    if (log[1] != 2) {
+        assert((fail("second value second")) == 0, "a check failed")
+        return
+    }
+    if (log[2] != 3) {
+        assert((fail("third value third")) == 0, "a check failed")
+        return
+    }
 
     // The separator is not one of the values, and consuming it must not disturb
     // the ones it sits after.
     println(step(log, 4), step(log, 5), separator(" | "))
-    if (log.length != 5) { return fail("the marker is not a value") }
-    if (log[3] != 4) { return fail("order holds with a separator") }
-    if (log[4] != 5) { return fail("order holds with a separator") }
+    if (log.length != 5) {
+        assert((fail("the marker is not a value")) == 0, "a check failed")
+        return
+    }
+    if (log[3] != 4) {
+        assert((fail("order holds with a separator")) == 0, "a check failed")
+        return
+    }
+    if (log[4] != 5) {
+        assert((fail("order holds with a separator")) == 0, "a check failed")
+        return
+    }
 
     // One value and a separator: nothing to put between, and the marker still
     // comes off rather than reaching overload resolution as an argument.
     print(step(log, 6), separator("!"))
     println()
-    if (log.length != 6) { return fail("a lone value with a separator") }
+    if (log.length != 6) {
+        assert((fail("a lone value with a separator")) == 0, "a check failed")
+        return
+    }
 
     // Every overload the split can land on, mixed in one call.
     println("mixed:", 1, true, 'c', 2.5)
@@ -52,7 +77,10 @@ fn main() -> Int {
     // A name, not a literal -- read once per gap and never moved.
     let bar = " | "
     println("a", "b", "c", separator(bar))
-    if (bar.length != 3) { return fail("the separator name survives the split") }
+    if (bar.length != 3) {
+        assert((fail("the separator name survives the split")) == 0, "a check failed")
+        return
+    }
 
     // The single-argument calls these are built out of are untouched, and the
     // empty `println` is the line on its own.
@@ -72,5 +100,4 @@ fn main() -> Int {
     eprintln()
 
     println("test_134 ok")
-    return 0
 }

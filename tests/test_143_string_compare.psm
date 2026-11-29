@@ -52,7 +52,8 @@ fn agrees(a: String, b: String) -> Bool {
     return sign(a.compare(b)) == expected
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut words: Vec<String> = []
     // Inline, built whole: every length the key's two halves split at.
     words.push("")
@@ -93,7 +94,8 @@ fn main() -> Int {
         let mut j = 0
         while (j < n) {
             if (agrees(words[i], words[j]) == false) {
-                return fail("order of word ".concat(i.toString(), " against word ", j.toString()))
+                assert((fail("order of word ".concat(i.toString(), " against word ", j.toString()))) == 0, "a check failed")
+                return
             }
             j = j + 1
         }
@@ -107,27 +109,44 @@ fn main() -> Int {
     let head = source.slice(0, 13)
     let longer = source.slice(0, 14)
     let shifted = source.slice(1, 15)
-    if (agrees(head, longer) == false) { return fail("a view against its own extension") }
-    if (agrees(head, shifted) == false) { return fail("two views of one source") }
-    if (agrees(head, "abcdefghijklm") == false) { return fail("a view against an equal literal") }
-    if (sign(head.compare("abcdefghijklm")) != 0) { return fail("a view equal to a literal") }
+    if (agrees(head, longer) == false) {
+        assert((fail("a view against its own extension")) == 0, "a check failed")
+        return
+    }
+    if (agrees(head, shifted) == false) {
+        assert((fail("two views of one source")) == 0, "a check failed")
+        return
+    }
+    if (agrees(head, "abcdefghijklm") == false) {
+        assert((fail("a view against an equal literal")) == 0, "a check failed")
+        return
+    }
+    if (sign(head.compare("abcdefghijklm")) != 0) {
+        assert((fail("a view equal to a literal")) == 0, "a check failed")
+        return
+    }
     let mut k = 0
     while (k < n) {
         if (agrees(head, words[k]) == false) {
-            return fail("a view against word ".concat(k.toString()))
+            assert((fail("a view against word ".concat(k.toString()))) == 0, "a check failed")
+            return
         }
         if (agrees(words[k], shifted) == false) {
-            return fail("word ".concat(k.toString(), " against a view"))
+            assert((fail("word ".concat(k.toString(), " against a view"))) == 0, "a check failed")
+            return
         }
         k = k + 1
     }
 
     // An owned temporary on either side is dropped after the answer is in hand.
     if (sign("ab".concat("c").compare("abd")) != -1) {
-        return fail("an owned temporary operand")
+        assert((fail("an owned temporary operand")) == 0, "a check failed")
+        return
     }
-    if (sign("abd".compare("ab".concat("c"))) != 1) { return fail("an owned temporary argument") }
+    if (sign("abd".compare("ab".concat("c"))) != 1) {
+        assert((fail("an owned temporary argument")) == 0, "a check failed")
+        return
+    }
 
     println("PASS")
-    return 0
 }

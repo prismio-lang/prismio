@@ -4,15 +4,15 @@ import std.io
 import visibility.alpha
 import visibility.gamma
 
-fn main() -> Int {
+@test
+fn checks() {
     if (visibilityUsesOwnPrivate(1) != 2) {
         println("FAIL: direct import")
-        return 1
+        panic("check 1 failed")
     }
     if (visibilityThroughMiddle(1) != 2) {
         println("FAIL: through the middle module")
-        return 1
+        panic("check 1 failed")
     }
     println("PASS: explicit imports")
-    return 0
 }

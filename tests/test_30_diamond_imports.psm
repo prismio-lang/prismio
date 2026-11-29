@@ -24,23 +24,27 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (shared_double(4) != 8) {
-        return fail("shared_double should be merged exactly once and callable")
+        assert((fail("shared_double should be merged exactly once and callable")) == 0, "a check failed")
+        return
     }
 
     if (left_value(3) != 7) {
-        return fail("left_value should reach shared_double")
+        assert((fail("left_value should reach shared_double")) == 0, "a check failed")
+        return
     }
 
     if (right_value(3) != 8) {
-        return fail("right_value should reach the same shared_double")
+        assert((fail("right_value should reach the same shared_double")) == 0, "a check failed")
+        return
     }
 
     if ("abcd".equals("abcd") == false) {
-        return fail("extern declared in three modules should collapse to one")
+        assert((fail("extern declared in three modules should collapse to one")) == 0, "a check failed")
+        return
     }
 
     println("PASS: diamond imports")
-    return 0
 }

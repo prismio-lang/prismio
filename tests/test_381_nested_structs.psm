@@ -51,7 +51,8 @@ fn fail(what: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
 
     let win = Window {
@@ -83,7 +84,6 @@ fn main() -> Int {
     let holder = Holder { plain: { id: 7 } }
     if (holder.plain.id != 7) { bad = bad + fail("brace literal for a plain struct") }
 
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: nested structs")
-    return 0
 }

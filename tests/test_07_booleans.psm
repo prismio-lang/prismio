@@ -13,27 +13,32 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (test_equal(7, 7) == false) {
-        return fail("equality should return true for equal values")
+        assert((fail("equality should return true for equal values")) == 0, "a check failed")
+        return
     }
 
     if (test_equal(5, 10)) {
-        return fail("equality should return false for different values")
+        assert((fail("equality should return false for different values")) == 0, "a check failed")
+        return
     }
 
     if (is_between(5) == false) {
-        return fail("and expression should keep true values")
+        assert((fail("and expression should keep true values")) == 0, "a check failed")
+        return
     }
 
     if (is_between(9)) {
-        return fail("and expression should reject out-of-range values")
+        assert((fail("and expression should reject out-of-range values")) == 0, "a check failed")
+        return
     }
 
     if ((false or true) == false) {
-        return fail("or expression should produce true")
+        assert((fail("or expression should produce true")) == 0, "a check failed")
+        return
     }
 
     println("PASS: booleans")
-    return 0
 }

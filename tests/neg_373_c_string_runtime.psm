@@ -1,8 +1,7 @@
-// expect-error: `cString` takes one string literal; a String built at run time is not read-only data
-
 import std.sys
 import std.string
 
+@expect("P4001", message: "`cString` takes one string literal; a String built at run time is not read-only data")
 fn main() -> Int {
     let text = "abc".concat("def")
     let p = cString(text)

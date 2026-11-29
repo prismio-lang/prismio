@@ -1,5 +1,5 @@
-// expect-error: while a pointer made from it may be in use
 struct Point { x: Int }
+@expect("P4001", message: "while a pointer made from it may be in use")
 fn main() -> Int {
     let mut s = Point { x: 1 }
     let p = &mut s

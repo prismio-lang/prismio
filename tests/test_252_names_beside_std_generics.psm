@@ -32,15 +32,30 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let p = Parser { pos: 3 }
-    if (p.take(3) == false or p.take(4)) { return fail("method take") }
-    if (p.find(4) != 7 or p.min(9) != 3) { return fail("methods find and min") }
-    if (filter(5) == false or filter(1)) { return fail("free function filter") }
+    if (p.take(3) == false or p.take(4)) {
+        assert((fail("method take")) == 0, "a check failed")
+        return
+    }
+    if (p.find(4) != 7 or p.min(9) != 3) {
+        assert((fail("methods find and min")) == 0, "a check failed")
+        return
+    }
+    if (filter(5) == false or filter(1)) {
+        assert((fail("free function filter")) == 0, "a check failed")
+        return
+    }
 
     let v: Vec<Int> = [1, 2, 3, 4]
-    if (v.take(2).length != 2 or v.filter(|x: Int| x > 2).length != 2) { return fail("the library's, on a Vec") }
-    if (v.find(|x: Int| x > 2).unwrapOr(0) != 3 or v.min().unwrapOr(0) != 1) { return fail("find and min on a Vec") }
+    if (v.take(2).length != 2 or v.filter(|x: Int| x > 2).length != 2) {
+        assert((fail("the library's, on a Vec")) == 0, "a check failed")
+        return
+    }
+    if (v.find(|x: Int| x > 2).unwrapOr(0) != 3 or v.min().unwrapOr(0) != 1) {
+        assert((fail("find and min on a Vec")) == 0, "a check failed")
+        return
+    }
     println("ok")
-    return 0
 }

@@ -14,43 +14,97 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let m = mapNew<Int, Int>()
-    if (m.count != 0) { return fail("a new map is not empty") }
-    if (m.contains(3)) { return fail("a new map claims to hold a key") }
+    if (m.count != 0) {
+        assert((fail("a new map is not empty")) == 0, "a check failed")
+        return
+    }
+    if (m.contains(3)) {
+        assert((fail("a new map claims to hold a key")) == 0, "a check failed")
+        return
+    }
 
-    if (m.set(3, 30) != none) { return fail("first insert reported an overwrite") }
-    if (m.set(4, 40) != none) { return fail("second insert reported an overwrite") }
-    if (m.count != 2) { return fail("two inserts did not give length two") }
+    if (m.set(3, 30) != none) {
+        assert((fail("first insert reported an overwrite")) == 0, "a check failed")
+        return
+    }
+    if (m.set(4, 40) != none) {
+        assert((fail("second insert reported an overwrite")) == 0, "a check failed")
+        return
+    }
+    if (m.count != 2) {
+        assert((fail("two inserts did not give length two")) == 0, "a check failed")
+        return
+    }
 
-    if (m.getOr(3, 0) != 30) { return fail("lookup of 3") }
-    if (m.getOr(4, 0) != 40) { return fail("lookup of 4") }
-    if (m.getOr(99, 7) != 7) { return fail("absent key did not fall back") }
+    if (m.getOr(3, 0) != 30) {
+        assert((fail("lookup of 3")) == 0, "a check failed")
+        return
+    }
+    if (m.getOr(4, 0) != 40) {
+        assert((fail("lookup of 4")) == 0, "a check failed")
+        return
+    }
+    if (m.getOr(99, 7) != 7) {
+        assert((fail("absent key did not fall back")) == 0, "a check failed")
+        return
+    }
 
     // Overwrite: reports true, replaces the value, does not grow the map.
-    if (m.set(3, 33) == none) { return fail("overwrite not reported") }
-    if (m.getOr(3, 0) != 33) { return fail("overwrite did not take") }
-    if (m.count != 2) { return fail("overwrite grew the map") }
+    if (m.set(3, 33) == none) {
+        assert((fail("overwrite not reported")) == 0, "a check failed")
+        return
+    }
+    if (m.getOr(3, 0) != 33) {
+        assert((fail("overwrite did not take")) == 0, "a check failed")
+        return
+    }
+    if (m.count != 2) {
+        assert((fail("overwrite grew the map")) == 0, "a check failed")
+        return
+    }
 
     // Iteration in insertion order.
-    if (m.keyAt(0) != 3) { return fail("first key") }
-    if (m.valueAt(1) != 40) { return fail("second value") }
+    if (m.keyAt(0) != 3) {
+        assert((fail("first key")) == 0, "a check failed")
+        return
+    }
+    if (m.valueAt(1) != 40) {
+        assert((fail("second value")) == 0, "a check failed")
+        return
+    }
 
     // A second instantiation of the same template, with a different V. This is
     // the part that would collide if the mangled name ignored V.
     let flags = mapNew<Int, Bool>()
     flags.set(1, true)
-    if (flags.getOr(1, false) == false) { return fail("HashMap<Int, Bool>") }
-    if (flags.getOr(2, false)) { return fail("HashMap<Int, Bool> absent key") }
+    if (flags.getOr(1, false) == false) {
+        assert((fail("HashMap<Int, Bool>")) == 0, "a check failed")
+        return
+    }
+    if (flags.getOr(2, false)) {
+        assert((fail("HashMap<Int, Bool> absent key")) == 0, "a check failed")
+        return
+    }
 
     // mapGet answers with an Option, which is the lookup that can tell "absent"
     // apart from "present and equal to the fallback". mapGetOr cannot: a stored
     // 0 and a missing key give it the same answer.
     m.set(9, 0)
-    if ((m.get(9) == none)) { return fail("a stored zero read as absent") }
-    if ((m.get(12345) != none)) { return fail("a missing key read as present") }
-    if (unwrapOr(m.get(3), 0) != 33) { return fail("mapGet value") }
+    if ((m.get(9) == none)) {
+        assert((fail("a stored zero read as absent")) == 0, "a check failed")
+        return
+    }
+    if ((m.get(12345) != none)) {
+        assert((fail("a missing key read as present")) == 0, "a check failed")
+        return
+    }
+    if (unwrapOr(m.get(3), 0) != 33) {
+        assert((fail("mapGet value")) == 0, "a check failed")
+        return
+    }
 
     println("PASS: map")
-    return 0
 }

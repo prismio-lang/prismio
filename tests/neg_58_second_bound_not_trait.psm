@@ -1,4 +1,3 @@
-// expect-error: `Bag` is not a trait, so `T: Bag` cannot be a bound
 trait Scored {
     fn score(self) -> Int
 }
@@ -15,6 +14,7 @@ fn scoreWith<T: Scored + Bag>(value: T) -> Int {
     return score(value)
 }
 
+@expect("P4001", message: "`Bag` is not a trait, so `T: Bag` cannot be a bound")
 fn main() -> Int {
     return scoreWith(7)
 }

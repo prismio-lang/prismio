@@ -3,55 +3,55 @@
 
 import std.string
 
-fn main() -> Int {
-    if ("abc".charAt(1) != 'b') { return 1 }
-    if ("abc".charAt(9) != '\0') { return 2 }
-    if ("same".equals("same") == false) { return 3 }
-    if ("same".equals("some")) { return 4 }
-    if ("abc".compare("abd") >= 0) { return 5 }
-    if ("abc".compare("ab") <= 0) { return 6 }
+@test
+fn checks() {
+    if ("abc".charAt(1) != 'b') { panic("check 1 failed") }
+    if ("abc".charAt(9) != '\0') { panic("check 2 failed") }
+    if ("same".equals("same") == false) { panic("check 3 failed") }
+    if ("same".equals("some")) { panic("check 4 failed") }
+    if ("abc".compare("abd") >= 0) { panic("check 5 failed") }
+    if ("abc".compare("ab") <= 0) { panic("check 6 failed") }
 
     let empty = "".clone()
-    if (empty.length != 0) { return 7 }
+    if (empty.length != 0) { panic("check 7 failed") }
     let cloned = "copy".clone()
-    if (cloned.equals("copy") == false) { return 8 }
+    if (cloned.equals("copy") == false) { panic("check 8 failed") }
     let one = 'Q'.toString()
-    if (one.equals("Q") == false) { return 9 }
+    if (one.equals("Q") == false) { panic("check 9 failed") }
     let nul = '\0'.toString()
-    if (nul.length != 0) { return 25 }
+    if (nul.length != 0) { panic("check 25 failed") }
     let joined = "left".concat("right")
-    if (joined.equals("leftright") == false) { return 10 }
+    if (joined.equals("leftright") == false) { panic("check 10 failed") }
 
     let slice = "abcdef".substring(2, 3)
-    if (slice.equals("cde") == false) { return 11 }
+    if (slice.equals("cde") == false) { panic("check 11 failed") }
     let clamped = "abcdef".substring(4, 99)
-    if (clamped.equals("ef") == false) { return 12 }
+    if (clamped.equals("ef") == false) { panic("check 12 failed") }
     let missing = "abcdef".substring(99, 2)
-    if (missing.length != 0) { return 13 }
+    if (missing.length != 0) { panic("check 13 failed") }
     let negative = "abcdef".substring(2, 0 - 1)
-    if (negative.length != 0) { return 14 }
+    if (negative.length != 0) { panic("check 14 failed") }
 
     let trimmed = "  text  ".trim()
-    if (trimmed.equals("text") == false) { return 15 }
+    if (trimmed.equals("text") == false) { panic("check 15 failed") }
     let padded = "7".padStart(3, '0')
-    if (padded.equals("007") == false) { return 16 }
+    if (padded.equals("007") == false) { panic("check 16 failed") }
     let unchanged = "wide".padEnd(2, '.')
-    if (unchanged.equals("wide") == false) { return 17 }
+    if (unchanged.equals("wide") == false) { panic("check 17 failed") }
     let first = "a-b-c".replaceFirst("-", "+")
-    if (first.equals("a+b-c") == false) { return 18 }
+    if (first.equals("a+b-c") == false) { panic("check 18 failed") }
     let all = "a-b-c".replaceAll("-", "++")
-    if (all.equals("a++b++c") == false) { return 19 }
+    if (all.equals("a++b++c") == false) { panic("check 19 failed") }
 
     let parts = "a,bb,ccc".split(',')
-    if (parts.length != 3) { return 20 }
-    if (parts[1].equals("bb") == false) { return 21 }
+    if (parts.length != 3) { panic("check 20 failed") }
+    if (parts[1].equals("bb") == false) { panic("check 21 failed") }
     let rejoined = parts.join(",")
-    if (rejoined.equals("a,bb,ccc") == false) { return 22 }
+    if (rejoined.equals("a,bb,ccc") == false) { panic("check 22 failed") }
 
     let onSep = "a::b::c".splitOn("::")
-    if (onSep.length != 3) { return 23 }
+    if (onSep.length != 3) { panic("check 23 failed") }
     let words = "  one  two ".splitWhitespace()
-    if (words.length != 2) { return 24 }
+    if (words.length != 2) { panic("check 24 failed") }
 
-    return 0
 }

@@ -33,20 +33,47 @@ fn classify(code: U16) -> Int {
     }
 }
 
-fn main() -> Int {
-    if (describe(200) != "ok") { return fail("a literal equals the constant") }
-    if (describe(Status.Success) != "ok") { return fail("aliases are the same number") }
-    if (describe(Status.Teapot) != "other") { return fail("computed entry") }
-    if ((Status.Teapot as Int) != 418) { return fail("400 + 18") }
-    if (classify(404) != 2) { return fail("match on a constant") }
+@test
+fn checks() {
+    if (describe(200) != "ok") {
+        assert((fail("a literal equals the constant")) == 0, "a check failed")
+        return
+    }
+    if (describe(Status.Success) != "ok") {
+        assert((fail("aliases are the same number")) == 0, "a check failed")
+        return
+    }
+    if (describe(Status.Teapot) != "other") {
+        assert((fail("computed entry")) == 0, "a check failed")
+        return
+    }
+    if ((Status.Teapot as Int) != 418) {
+        assert((fail("400 + 18")) == 0, "a check failed")
+        return
+    }
+    if (classify(404) != 2) {
+        assert((fail("match on a constant")) == 0, "a check failed")
+        return
+    }
 
     let code: U16 = Status.NotFound
-    if (code != 404) { return fail("typed as U16") }
+    if (code != 404) {
+        assert((fail("typed as U16")) == 0, "a check failed")
+        return
+    }
 
-    if (Delta.Back != -1) { return fail("negative entry") }
-    if (Delta.Stay != 0) { return fail("implicit after negative") }
-    if (Delta.Forward != 1) { return fail("implicit") }
+    if (Delta.Back != -1) {
+        assert((fail("negative entry")) == 0, "a check failed")
+        return
+    }
+    if (Delta.Stay != 0) {
+        assert((fail("implicit after negative")) == 0, "a check failed")
+        return
+    }
+    if (Delta.Forward != 1) {
+        assert((fail("implicit")) == 0, "a check failed")
+        return
+    }
 
     println("test_328 ok")
-    return 0
 }

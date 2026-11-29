@@ -1,6 +1,6 @@
-// expect-error: a read-only view cannot replace `s`, which views something changeable
 import {vec} from std
 
+@expect("P4001", message: "a read-only view cannot replace `s`, which views something changeable")
 fn main() -> Int {
     let frozen: Vec<Int> = [1, 2, 3]
     let mut open: Vec<Int> = [4, 5]

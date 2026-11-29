@@ -27,14 +27,23 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let v: Vec<Int> = [3, 4, 5]
     each(v, |x: Int| add(x))
-    if (total != 12) { return fail("a user generic called with a void closure") }
+    if (total != 12) {
+        assert((fail("a user generic called with a void closure")) == 0, "a check failed")
+        return
+    }
     v.forEach(|x: Int| add(x))
-    if (total != 24) { return fail("Vec.forEach") }
+    if (total != 24) {
+        assert((fail("Vec.forEach")) == 0, "a check failed")
+        return
+    }
     twice(|n: Int| add(n * 10))
-    if (total != 54) { return fail("a closure called twice") }
+    if (total != 54) {
+        assert((fail("a closure called twice")) == 0, "a check failed")
+        return
+    }
     println("ok")
-    return 0
 }

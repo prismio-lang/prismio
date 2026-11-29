@@ -6,11 +6,11 @@ import std.io
 import visibility.globals
 import visibility.globals_sibling
 
-fn main() -> Int {
-    if GLOBAL_PUBLIC != 11 { return 1 }
-    if GLOBAL_OPEN != 44 { return 2 }
-    if globalsOwnPrivate() != 22 { return 3 }
-    if globalsInternalFromSibling() != 33 { return 4 }
+@test
+fn checks() {
+    if GLOBAL_PUBLIC != 11 { panic("check 1 failed") }
+    if GLOBAL_OPEN != 44 { panic("check 2 failed") }
+    if globalsOwnPrivate() != 22 { panic("check 3 failed") }
+    if globalsInternalFromSibling() != 33 { panic("check 4 failed") }
     println("ok")
-    return 0
 }

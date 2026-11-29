@@ -1,7 +1,7 @@
-// expect-error: `GLOBAL_PRIVATE` is private to the file that declares it
 import std.io
 import visibility.globals
 
+@expect("P4001", message: "`GLOBAL_PRIVATE` is private to the file that declares it")
 fn main() -> Int {
     println(GLOBAL_PRIVATE)
     return 0

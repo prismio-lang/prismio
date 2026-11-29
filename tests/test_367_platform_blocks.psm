@@ -35,9 +35,13 @@ fn expectedCode() -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // The declaration for this target is the one that exists.
-    if (code() != expectedCode()) { return fail("the block around declarations") }
+    if (code() != expectedCode()) {
+        assert((fail("the block around declarations")) == 0, "a check failed")
+        return
+    }
 
     // A `let` in a block ends with it, and exactly one of the three blocks runs.
     let mut ran = 0
@@ -53,9 +57,18 @@ fn main() -> Int {
         let inside = 30
         ran = ran + inside
     }
-    if (expectedCode() == 2 and ran != 10) { return fail("linux block") }
-    if (expectedCode() == 3 and ran != 20) { return fail("macos block") }
-    if (expectedCode() == 1 and ran != 30) { return fail("windows block") }
+    if (expectedCode() == 2 and ran != 10) {
+        assert((fail("linux block")) == 0, "a check failed")
+        return
+    }
+    if (expectedCode() == 3 and ran != 20) {
+        assert((fail("macos block")) == 0, "a check failed")
+        return
+    }
+    if (expectedCode() == 1 and ran != 30) {
+        assert((fail("windows block")) == 0, "a check failed")
+        return
+    }
 
     // Blocks nest, and a block that does not match hides everything in it.
     let mut nested = 0
@@ -71,11 +84,16 @@ fn main() -> Int {
         linux { thisFunctionExistsNowhere() }
         nested = nested + 1
     }
-    if (nested != 1) { return fail("nested blocks") }
+    if (nested != 1) {
+        assert((fail("nested blocks")) == 0, "a check failed")
+        return
+    }
 
     // A variable called `linux` is still a variable: the word is a block only before `{`.
     let linux = 5
-    if (linux + 1 != 6) { return fail("a variable named linux") }
+    if (linux + 1 != 6) {
+        assert((fail("a variable named linux")) == 0, "a check failed")
+        return
+    }
     println("ok")
-    return 0
 }

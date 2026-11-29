@@ -1,8 +1,10 @@
-// expect-error: cannot change `v`, which is not declared `mut`
 // A `let` binding's Vec keeps its contents: pushing, storing and sorting all
 // need `let mut`.
 import std.collections.vec
 
+@expect("P4001", message: "cannot change `v`, which is not declared `mut`")
+@expect("P4001", message: "cannot change `v`, which is not declared `mut`")
+@expect("P4001", message: "cannot change `v`, which is not declared `mut`")
 fn main() -> Int {
     let v: Vec<Int> = [1, 2]
     v.push(3)

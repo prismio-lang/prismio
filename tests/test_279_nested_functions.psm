@@ -55,14 +55,29 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // helper(3) = deep(3) + helper(2) = 6 + 4 + 2 = 12; other adds one.
-    if outer(3) != 13 { return fail("recursion and nesting") }
-    if second(3) != 2 { return fail("a second `helper` of its own") }
+    if outer(3) != 13 {
+        assert((fail("recursion and nesting")) == 0, "a check failed")
+        return
+    }
+    if second(3) != 2 {
+        assert((fail("a second `helper` of its own")) == 0, "a check failed")
+        return
+    }
     let c = Counter { n: 5 }
-    if c.run() != 15 { return fail("a nested function in a method") }
-    if c.other() != 10 { return fail("the same name in another method") }
-    if scoped(true) != 41 { return fail("a block's nested functions") }
+    if c.run() != 15 {
+        assert((fail("a nested function in a method")) == 0, "a check failed")
+        return
+    }
+    if c.other() != 10 {
+        assert((fail("the same name in another method")) == 0, "a check failed")
+        return
+    }
+    if scoped(true) != 41 {
+        assert((fail("a block's nested functions")) == 0, "a check failed")
+        return
+    }
     println("ok")
-    return 0
 }

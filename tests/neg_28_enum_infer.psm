@@ -1,4 +1,3 @@
-// expect-error: cannot infer the type arguments of `Result`
 //
 // `Result.Ok(5)` cannot solve `E`: no argument mentions it, and there is no
 // inference from the expected type to fall back on. Worth a fixture because
@@ -10,6 +9,7 @@ enum Result<T, E> {
     Ok(T)
 }
 
+@expect("P4001", message: "cannot infer the type arguments of `Result`")
 fn main() -> Int {
     let r = Result.Ok(5)
     return 0

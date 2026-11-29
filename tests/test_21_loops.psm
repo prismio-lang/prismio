@@ -48,16 +48,19 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (count_to(5) != 15) {
-        return fail("loop+break should sum 1..5 = 15")
+        assert((fail("loop+break should sum 1..5 = 15")) == 0, "a check failed")
+        return
     }
     if (skip_evens() != 25) {
-        return fail("while+continue should sum odds = 25")
+        assert((fail("while+continue should sum odds = 25")) == 0, "a check failed")
+        return
     }
     if (nested() != 9) {
-        return fail("nested while+loop should count to 9")
+        assert((fail("nested while+loop should count to 9")) == 0, "a check failed")
+        return
     }
     println("PASS: loop/break/continue")
-    return 0
 }

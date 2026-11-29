@@ -1,4 +1,3 @@
-// expect-error: use of moved value
 // A move in one arm still reaches the code after the `if` when that arm falls
 // through, so using the value there is rejected. Exclusive branches make the other
 // arm see the value whole; they do not make the join forget the move.
@@ -8,6 +7,7 @@ struct Node {
     value: Int
 }
 
+@expect("P4001", message: "use of moved value")
 fn main() -> Int {
     let mut ring: Vec<Node> = Vec<Node>.withCapacity(2)
     let n = Node { value: 1 }

@@ -23,19 +23,22 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (eval_expression(10, 5, 3) != 26) {
-        return fail("mixed arithmetic precedence should produce 26")
+        assert((fail("mixed arithmetic precedence should produce 26")) == 0, "a check failed")
+        return
     }
 
     if (nested_expressions() != 30) {
-        return fail("parenthesized expression should produce 30")
+        assert((fail("parenthesized expression should produce 30")) == 0, "a check failed")
+        return
     }
 
     if (compare_expression(3, 4, 3) == false) {
-        return fail("comparison and boolean expression should be true")
+        assert((fail("comparison and boolean expression should be true")) == 0, "a check failed")
+        return
     }
 
     println("PASS: expressions")
-    return 0
 }

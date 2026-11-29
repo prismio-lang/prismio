@@ -1,5 +1,5 @@
-// expect-error: cannot change `primes`, which is not declared `mut`
 let primes = [3, 1, 2]
+@expect("P4001", message: "cannot change `primes`, which is not declared `mut`")
 fn main() -> Int {
     primes[0] = 9
     return 0

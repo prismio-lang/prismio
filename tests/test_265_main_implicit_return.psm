@@ -14,7 +14,8 @@ fn total(items: Vec<Int>) -> Int {
     return sum
 }
 
-fn main() {
+@test
+fn checks() {
     let numbers: Vec<Int> = [1, 2, 3]
     let label = "total".concat(": ", total(numbers).toString())
     if (total(numbers) != 6) { return }

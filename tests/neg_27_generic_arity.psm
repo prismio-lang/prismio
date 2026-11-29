@@ -1,4 +1,3 @@
-// expect-error: takes type parameters <K,V>
 //
 // A generic used with the wrong number of type arguments. Worth a fixture
 // because the failure is otherwise silent in a specific way: the mangled name is
@@ -11,6 +10,8 @@ struct Pair<K, V> {
     value: V
 }
 
+@expect("P4001", message: "takes type parameters <K,V>")
+@expect("P4001", message: "unknown generic struct `Pair`")
 fn main() -> Int {
     let p = Pair<Int> { key: 1, value: 2 }
     return p.key

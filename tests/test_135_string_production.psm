@@ -16,115 +16,289 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // -- Float text ---------------------------------------------------------
     //
     // `Float` was the one type that could be printed and parsed but never
     // converted. The text is the shortest form with at most fifteen significant
     // digits (DBL_DIG): every literal comes back as written, and the binary
     // noise past that -- `0.1 + 0.2` is 0.30000000000000004 -- is not printed.
-    if ((0.1).toString().equals("0.1") == false) { return fail("strFromFloat(0.1)") }
-    if ((100.0).toString().equals("100") == false) { return fail("a round value is not exponential") }
-    if ((0.1 + 0.2).toString().equals("0.3") == false) { return fail("0.1 + 0.2 prints as 0.3") }
-    if ((1.0 / 3.0).toString().equals("0.333333333333333") == false) {
-        return fail("a third stops at fifteen digits")
+    if ((0.1).toString().equals("0.1") == false) {
+        assert((fail("strFromFloat(0.1)")) == 0, "a check failed")
+        return
     }
-    if (123456789.0.toString().equals("123456789") == false) { return fail("nine digits stay whole") }
-    if (1.0e21.toString().equals("1e+21") == false) { return fail("a large value stays exponential") }
-    if ((1.0 / 3.0).toString(2).equals("0.33") == false) { return fail("fixed decimals") }
-    if (show(2.5).equals("2.5") == false) { return fail("Display for Float") }
-    if ((2.5).toString().equals("2.5") == false) { return fail("Float.toString") }
+    if ((100.0).toString().equals("100") == false) {
+        assert((fail("a round value is not exponential")) == 0, "a check failed")
+        return
+    }
+    if ((0.1 + 0.2).toString().equals("0.3") == false) {
+        assert((fail("0.1 + 0.2 prints as 0.3")) == 0, "a check failed")
+        return
+    }
+    if ((1.0 / 3.0).toString().equals("0.333333333333333") == false) {
+        assert((fail("a third stops at fifteen digits")) == 0, "a check failed")
+        return
+    }
+    if (123456789.0.toString().equals("123456789") == false) {
+        assert((fail("nine digits stay whole")) == 0, "a check failed")
+        return
+    }
+    if (1.0e21.toString().equals("1e+21") == false) {
+        assert((fail("a large value stays exponential")) == 0, "a check failed")
+        return
+    }
+    if ((1.0 / 3.0).toString(2).equals("0.33") == false) {
+        assert((fail("fixed decimals")) == 0, "a check failed")
+        return
+    }
+    if (show(2.5).equals("2.5") == false) {
+        assert((fail("Display for Float")) == 0, "a check failed")
+        return
+    }
+    if ((2.5).toString().equals("2.5") == false) {
+        assert((fail("Float.toString")) == 0, "a check failed")
+        return
+    }
 
     // Anything written with fifteen digits or fewer reads back as the same double.
     let fifteen = 0.123456789012345
     let back = fifteen.toString().parseFloat().unwrapOr(0.0)
-    if (back != fifteen) { return fail("fifteen digits round-trip through the text") }
+    if (back != fifteen) {
+        assert((fail("fifteen digits round-trip through the text")) == 0, "a check failed")
+        return
+    }
     let huge = 1.0e21.toString().parseFloat().unwrapOr(0.0)
-    if (huge != 1.0e21) { return fail("an exponent round-trips") }
+    if (huge != 1.0e21) {
+        assert((fail("an exponent round-trips")) == 0, "a check failed")
+        return
+    }
     // Thirteen digits overflowed the old parser's 32-bit mantissa.
     if ("1234567890123".parseFloat().unwrapOr(0.0) != 1234567890123.0) {
-        return fail("a long mantissa parses")
+        assert((fail("a long mantissa parses")) == 0, "a check failed")
+        return
     }
-    if ("1.5kg".parseFloat() != none) { return fail("trailing text is not a number") }
-    if (" 1.5".parseFloat() != none) { return fail("leading space is not a number") }
+    if ("1.5kg".parseFloat() != none) {
+        assert((fail("trailing text is not a number")) == 0, "a check failed")
+        return
+    }
+    if (" 1.5".parseFloat() != none) {
+        assert((fail("leading space is not a number")) == 0, "a check failed")
+        return
+    }
 
     // -- UTF-8 --------------------------------------------------------------
     let accented = "héllo wörld"
-    if (accented.length != 13) { return fail("length is bytes") }
-    if (accented.scalarCount != 11) { return fail("scalarCount is characters") }
-    if (accented.isValidUtf8 == false) { return fail("valid UTF-8") }
-    if (accented.isAscii) { return fail("not ASCII") }
-    if ("plain".isAscii == false) { return fail("ASCII") }
+    if (accented.length != 13) {
+        assert((fail("length is bytes")) == 0, "a check failed")
+        return
+    }
+    if (accented.scalarCount != 11) {
+        assert((fail("scalarCount is characters")) == 0, "a check failed")
+        return
+    }
+    if (accented.isValidUtf8 == false) {
+        assert((fail("valid UTF-8")) == 0, "a check failed")
+        return
+    }
+    if (accented.isAscii) {
+        assert((fail("not ASCII")) == 0, "a check failed")
+        return
+    }
+    if ("plain".isAscii == false) {
+        assert((fail("ASCII")) == 0, "a check failed")
+        return
+    }
 
     // Reversing bytes would put half of an `é` where a character belongs.
-    if (accented.reverse().equals("dlröw olléh") == false) { return fail("reverse moves characters") }
-    if (accented.reverse().isValidUtf8 == false) { return fail("reverse leaves valid UTF-8") }
-    if ("abc".reverse().equals("cba") == false) { return fail("reverse on ASCII") }
+    if (accented.reverse().equals("dlröw olléh") == false) {
+        assert((fail("reverse moves characters")) == 0, "a check failed")
+        return
+    }
+    if (accented.reverse().isValidUtf8 == false) {
+        assert((fail("reverse leaves valid UTF-8")) == 0, "a check failed")
+        return
+    }
+    if ("abc".reverse().equals("cba") == false) {
+        assert((fail("reverse on ASCII")) == 0, "a check failed")
+        return
+    }
 
-    if (accented.scalarAt(1) != 233) { return fail("é is U+00E9") }
-    if (accented.scalarWidthAt(1) != 2) { return fail("é is two bytes") }
-    if (accented.isCharBoundary(1) == false) { return fail("byte 1 begins a character") }
-    if (accented.isCharBoundary(2)) { return fail("byte 2 is inside one") }
-    if (accented.scalarSubstring(1, 4).equals("éllo") == false) { return fail("scalarSubstring") }
+    if (accented.scalarAt(1) != 233) {
+        assert((fail("é is U+00E9")) == 0, "a check failed")
+        return
+    }
+    if (accented.scalarWidthAt(1) != 2) {
+        assert((fail("é is two bytes")) == 0, "a check failed")
+        return
+    }
+    if (accented.isCharBoundary(1) == false) {
+        assert((fail("byte 1 begins a character")) == 0, "a check failed")
+        return
+    }
+    if (accented.isCharBoundary(2)) {
+        assert((fail("byte 2 is inside one")) == 0, "a check failed")
+        return
+    }
+    if (accented.scalarSubstring(1, 4).equals("éllo") == false) {
+        assert((fail("scalarSubstring")) == 0, "a check failed")
+        return
+    }
 
-    if (strFromScalar(233).equals("é") == false) { return fail("encode two bytes") }
-    if (strFromScalar(128169).length != 4) { return fail("encode four bytes") }
-    if (strFromScalar(233).scalarAt(0) != 233) { return fail("encode and decode agree") }
+    if (strFromScalar(233).equals("é") == false) {
+        assert((fail("encode two bytes")) == 0, "a check failed")
+        return
+    }
+    if (strFromScalar(128169).length != 4) {
+        assert((fail("encode four bytes")) == 0, "a check failed")
+        return
+    }
+    if (strFromScalar(233).scalarAt(0) != 233) {
+        assert((fail("encode and decode agree")) == 0, "a check failed")
+        return
+    }
     // A surrogate is not a scalar and encodes as U+FFFD rather than as bytes no
     // reader could take.
-    if (strFromScalar(55296).scalarAt(0) != 65533) { return fail("a surrogate is refused") }
+    if (strFromScalar(55296).scalarAt(0) != 65533) {
+        assert((fail("a surrogate is refused")) == 0, "a check failed")
+        return
+    }
 
     let marks = accented.scalars()
-    if (marks.length != 11) { return fail("scalars decodes every character") }
-    if (marks[1] != 233) { return fail("scalars keeps order") }
+    if (marks.length != 11) {
+        assert((fail("scalars decodes every character")) == 0, "a check failed")
+        return
+    }
+    if (marks[1] != 233) {
+        assert((fail("scalars keeps order")) == 0, "a check failed")
+        return
+    }
 
     // A width is characters, so a padded column lines up whatever alphabet it is
     // in. Counted in bytes, this string is two short.
-    if (accented.padStart(13, '.').scalarCount != 13) { return fail("padStart counts characters") }
-    if (accented.padEnd(13, '.').scalarCount != 13) { return fail("padEnd counts characters") }
-    if ("ab".padCenter(6, '-').equals("--ab--") == false) { return fail("padCenter") }
+    if (accented.padStart(13, '.').scalarCount != 13) {
+        assert((fail("padStart counts characters")) == 0, "a check failed")
+        return
+    }
+    if (accented.padEnd(13, '.').scalarCount != 13) {
+        assert((fail("padEnd counts characters")) == 0, "a check failed")
+        return
+    }
+    if ("ab".padCenter(6, '-').equals("--ab--") == false) {
+        assert((fail("padCenter")) == 0, "a check failed")
+        return
+    }
 
     // -- Parsing, with the range checked ------------------------------------
-    if ("42".parseInt().unwrapOr(0) != 42) { return fail("parseInt") }
-    if ("-42".parseInt().unwrapOr(0) != 0 - 42) { return fail("parseInt negative") }
-    if ("99999999999".parseInt() != none) { return fail("overflow is None") }
-    if ("2147483648".parseInt() != none) { return fail("Int max + 1 is None") }
-    if ("2147483647".parseInt().unwrapOr(0) != 2147483647) { return fail("Int max parses") }
+    if ("42".parseInt().unwrapOr(0) != 42) {
+        assert((fail("parseInt")) == 0, "a check failed")
+        return
+    }
+    if ("-42".parseInt().unwrapOr(0) != 0 - 42) {
+        assert((fail("parseInt negative")) == 0, "a check failed")
+        return
+    }
+    if ("99999999999".parseInt() != none) {
+        assert((fail("overflow is None")) == 0, "a check failed")
+        return
+    }
+    if ("2147483648".parseInt() != none) {
+        assert((fail("Int max + 1 is None")) == 0, "a check failed")
+        return
+    }
+    if ("2147483647".parseInt().unwrapOr(0) != 2147483647) {
+        assert((fail("Int max parses")) == 0, "a check failed")
+        return
+    }
     // `-2147483648` is folded into the literal by the parser, so it fits `Int`.
     // `0 - 2147483648` does not and is a diagnostic: the operand alone is out of
     // range, exactly as it is in Rust.
-    if ("-2147483648".parseInt().unwrapOr(0) != -2147483648) { return fail("Int min parses") }
-    if ("banana".parseInt() != none) { return fail("text is not a number") }
-    if ("".parseInt() != none) { return fail("empty is not a number") }
+    if ("-2147483648".parseInt().unwrapOr(0) != -2147483648) {
+        assert((fail("Int min parses")) == 0, "a check failed")
+        return
+    }
+    if ("banana".parseInt() != none) {
+        assert((fail("text is not a number")) == 0, "a check failed")
+        return
+    }
+    if ("".parseInt() != none) {
+        assert((fail("empty is not a number")) == 0, "a check failed")
+        return
+    }
 
     let biggest = "18446744073709551615".parseU64().unwrapOr(0 as U64)
-    if (biggest != 18446744073709551615) { return fail("U64 max parses") }
-    if ("18446744073709551616".parseU64() != none) { return fail("U64 max + 1 is None") }
-    if ("-1".parseU64() != none) { return fail("unsigned has no negative") }
+    if (biggest != 18446744073709551615) {
+        assert((fail("U64 max parses")) == 0, "a check failed")
+        return
+    }
+    if ("18446744073709551616".parseU64() != none) {
+        assert((fail("U64 max + 1 is None")) == 0, "a check failed")
+        return
+    }
+    if ("-1".parseU64() != none) {
+        assert((fail("unsigned has no negative")) == 0, "a check failed")
+        return
+    }
 
     // min + max == -1 exactly, in two's complement. Spelled with casts because a
     // bare `0 - 1` is an `Int` and this comparison is between I64s.
     let smallest = "-9223372036854775808".parseI64().unwrapOr(0 as I64)
     let largest = "9223372036854775807".parseI64().unwrapOr(0 as I64)
-    if (smallest + largest != (0 as I64) - (1 as I64)) { return fail("I64 min parses") }
-    if ("9223372036854775808".parseI64() != none) { return fail("I64 max + 1 is None") }
+    if (smallest + largest != (0 as I64) - (1 as I64)) {
+        assert((fail("I64 min parses")) == 0, "a check failed")
+        return
+    }
+    if ("9223372036854775808".parseI64() != none) {
+        assert((fail("I64 max + 1 is None")) == 0, "a check failed")
+        return
+    }
 
-    if ("ff".parseInt(16).unwrapOr(0) != 255) { return fail("hex") }
-    if ("FF".parseInt(16).unwrapOr(0) != 255) { return fail("hex is case-insensitive") }
-    if ("1010".parseInt(2).unwrapOr(0) != 10) { return fail("binary") }
-    if ("12".parseInt(99) != none) { return fail("a radix out of range is None") }
-    if ("2".parseInt(2) != none) { return fail("a digit the radix has no room for") }
+    if ("ff".parseInt(16).unwrapOr(0) != 255) {
+        assert((fail("hex")) == 0, "a check failed")
+        return
+    }
+    if ("FF".parseInt(16).unwrapOr(0) != 255) {
+        assert((fail("hex is case-insensitive")) == 0, "a check failed")
+        return
+    }
+    if ("1010".parseInt(2).unwrapOr(0) != 10) {
+        assert((fail("binary")) == 0, "a check failed")
+        return
+    }
+    if ("12".parseInt(99) != none) {
+        assert((fail("a radix out of range is None")) == 0, "a check failed")
+        return
+    }
+    if ("2".parseInt(2) != none) {
+        assert((fail("a digit the radix has no room for")) == 0, "a check failed")
+        return
+    }
 
     // -- Radix formatting ---------------------------------------------------
-    if ((255 as U64).toHex().equals("ff") == false) { return fail("strHex") }
-    if ((5 as U64).toBinary().equals("101") == false) { return fail("strBinary") }
-    if ((8 as U64).toOctal().equals("10") == false) { return fail("strOctal") }
-    if ((0 - 255).toString(16).equals("-ff") == false) { return fail("a negative in hex") }
-    if ((123456).toString(36).parseInt(36).unwrapOr(0) != 123456) {
-        return fail("radix round-trips")
+    if ((255 as U64).toHex().equals("ff") == false) {
+        assert((fail("strHex")) == 0, "a check failed")
+        return
     }
-    if ((255 as U64).toHex().equals("ff") == false) { return fail("U64.toHex") }
+    if ((5 as U64).toBinary().equals("101") == false) {
+        assert((fail("strBinary")) == 0, "a check failed")
+        return
+    }
+    if ((8 as U64).toOctal().equals("10") == false) {
+        assert((fail("strOctal")) == 0, "a check failed")
+        return
+    }
+    if ((0 - 255).toString(16).equals("-ff") == false) {
+        assert((fail("a negative in hex")) == 0, "a check failed")
+        return
+    }
+    if ((123456).toString(36).parseInt(36).unwrapOr(0) != 123456) {
+        assert((fail("radix round-trips")) == 0, "a check failed")
+        return
+    }
+    if ((255 as U64).toHex().equals("ff") == false) {
+        assert((fail("U64.toHex")) == 0, "a check failed")
+        return
+    }
 
     println("test_135 ok")
-    return 0
 }

@@ -1,10 +1,9 @@
-// expect-error: `replace` requires a boxed struct element type
-
 struct Flat {
     x: Int,
     y: Int
 }
 
+@expect("P4001", message: "`replace` requires a boxed struct element type")
 fn main() -> Int {
     let mut items: Vec<Flat> = []
     items.push(Flat { x: 1, y: 2 })

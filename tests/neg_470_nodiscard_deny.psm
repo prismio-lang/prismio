@@ -1,8 +1,7 @@
-// expect-error: error[P4119]
-
 @nodiscard
 fn important() -> Int { return 0 }
 
+@expect("P4119", message: "the result of `important` is dropped, and it is declared `@nodiscard`")
 @deny(nodiscard)
 fn main() -> Int {
     important()

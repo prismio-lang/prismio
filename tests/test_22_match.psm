@@ -37,22 +37,27 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (describe(Color.Red) != 100) {
-        return fail("match enum Red should give 100")
+        assert((fail("match enum Red should give 100")) == 0, "a check failed")
+        return
     }
     if (describe(Color.Green) != 200) {
-        return fail("match enum Green should give 200")
+        assert((fail("match enum Green should give 200")) == 0, "a check failed")
+        return
     }
     if (describe(Color.Blue) != 999) {
-        return fail("match wildcard should give 999")
+        assert((fail("match wildcard should give 999")) == 0, "a check failed")
+        return
     }
     if (classify(0) != 10) {
-        return fail("match int literal 0")
+        assert((fail("match int literal 0")) == 0, "a check failed")
+        return
     }
     if (classify(7) != 0) {
-        return fail("match int wildcard")
+        assert((fail("match int wildcard")) == 0, "a check failed")
+        return
     }
     println("PASS: match")
-    return 0
 }

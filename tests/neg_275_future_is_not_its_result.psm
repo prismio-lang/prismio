@@ -1,11 +1,11 @@
 // Calling an `async fn` gives the future, not the answer; writing the answer's type there
 // is the mistake the type exists to catch.
-// expect-error: expected Int, found Future<Int>
 
 async fn answer() -> Int {
     return 42
 }
 
+@expect("P4001", message: "expected Int, found Future<Int>")
 async fn main() -> Int {
     let n: Int = answer()
     return n

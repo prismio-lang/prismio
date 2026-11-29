@@ -1,7 +1,7 @@
-// expect-error: Float does not implement `Key`
 import std.collections.map
 import std.core.key
 
+@expect("P4001", message: "Float does not implement `Key`")
 fn main() -> Int {
     let m = mapNew<Float, Int>()
     m.set(1.5, 1)

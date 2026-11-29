@@ -40,30 +40,63 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let a = Colour { r: 1, g: 2, b: 3 }
     let b = Colour { r: 1, g: 2, b: 3 }
     let c = Colour { r: 9, g: 9, b: 9 }
 
-    if ((a == b) == false) { return fail("equality through Eq") }
-    if ((a != c) == false) { return fail("inequality through Eq") }
+    if ((a == b) == false) {
+        assert((fail("equality through Eq")) == 0, "a check failed")
+        return
+    }
+    if ((a != c) == false) {
+        assert((fail("inequality through Eq")) == 0, "a check failed")
+        return
+    }
 
     // Ord-only: every operator, including equality.
     let v1 = Version { n: 1 }
     let v2 = Version { n: 2 }
-    if ((v1 == Version { n: 1 }) == false) { return fail("equality falls back to Ord") }
-    if ((v1 != v2) == false) { return fail("inequality falls back to Ord") }
-    if ((v1 < v2) == false) { return fail("relational through Ord") }
+    if ((v1 == Version { n: 1 }) == false) {
+        assert((fail("equality falls back to Ord")) == 0, "a check failed")
+        return
+    }
+    if ((v1 != v2) == false) {
+        assert((fail("inequality falls back to Ord")) == 0, "a check failed")
+        return
+    }
+    if ((v1 < v2) == false) {
+        assert((fail("relational through Ord")) == 0, "a check failed")
+        return
+    }
 
     // Display, on a user type and on builtins, through a bound.
-    if (describe(a).equals("#1") == false) { return fail("Display on a user type") }
-    if (describe(42).equals("42") == false) { return fail("Display on Int") }
-    if (describe(true).equals("true") == false) { return fail("Display on Bool") }
-    if (describe("hi").equals("hi") == false) { return fail("Display on String") }
+    if (describe(a).equals("#1") == false) {
+        assert((fail("Display on a user type")) == 0, "a check failed")
+        return
+    }
+    if (describe(42).equals("42") == false) {
+        assert((fail("Display on Int")) == 0, "a check failed")
+        return
+    }
+    if (describe(true).equals("true") == false) {
+        assert((fail("Display on Bool")) == 0, "a check failed")
+        return
+    }
+    if (describe("hi").equals("hi") == false) {
+        assert((fail("Display on String")) == 0, "a check failed")
+        return
+    }
 
-    if (same(1, 1) == false) { return fail("Eq on a builtin") }
-    if (same("a", "b")) { return fail("Eq on String compares by value") }
+    if (same(1, 1) == false) {
+        assert((fail("Eq on a builtin")) == 0, "a check failed")
+        return
+    }
+    if (same("a", "b")) {
+        assert((fail("Eq on String compares by value")) == 0, "a check failed")
+        return
+    }
 
     println("test_113 ok")
-    return 0
 }

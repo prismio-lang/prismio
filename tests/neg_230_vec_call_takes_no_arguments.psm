@@ -1,6 +1,6 @@
-// expect-error: `Vec<T>()` takes no arguments; found 1
 import std.io
 
+@expect("P4001", message: "`Vec<T>()` takes no arguments; found 1")
 fn main() -> Int {
     let v = Vec<Int>(3)
     return v.length

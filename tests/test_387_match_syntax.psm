@@ -61,7 +61,8 @@ fn fail(what: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
     if (show(Shape.Circle) != 1 or show(Shape.Square) != 100 or show(Shape.Tri(4)) != 8) { bad = bad + fail("one statement per arm") }
     if (quiet(Shape.Circle) != 1 or quiet(Shape.Square) != 0) { bad = bad + fail("an empty arm") }
@@ -76,7 +77,6 @@ fn main() -> Int {
     }
     if (t != 1) { bad = bad + fail("a struct literal in the scrutinee, parenthesised") }
 
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: match syntax")
-    return 0
 }

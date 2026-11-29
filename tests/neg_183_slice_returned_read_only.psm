@@ -1,9 +1,9 @@
-// expect-error: cannot change what `s` views: the view is read-only
 import {vec} from std
 
 // No `inout` parameter, so the view it returns can only be read.
 fn firstTwo(v: Vec<Int>) -> Slice<Int> { return v[0..<2] }
 
+@expect("P4001", message: "cannot change what `s` views: the view is read-only")
 fn main() -> Int {
     let mut v: Vec<Int> = [1, 2, 3]
     let mut s = firstTwo(v)

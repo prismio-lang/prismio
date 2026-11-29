@@ -24,23 +24,27 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (add3(1, 2, 3) != 6) {
-        return fail("three-argument call should sum correctly")
+        assert((fail("three-argument call should sum correctly")) == 0, "a check failed")
+        return
     }
 
     if (add4(1, 2, 3, 4) != 10) {
-        return fail("four-argument call should sum correctly")
+        assert((fail("four-argument call should sum correctly")) == 0, "a check failed")
+        return
     }
 
     if (add5(1, 2, 3, 4, 5) != 15) {
-        return fail("five-argument call should sum correctly")
+        assert((fail("five-argument call should sum correctly")) == 0, "a check failed")
+        return
     }
 
     if (nested_calls(5) != 62) {
-        return fail("nested multi-argument calls should preserve argument order")
+        assert((fail("nested multi-argument calls should preserve argument order")) == 0, "a check failed")
+        return
     }
 
     println("PASS: multiple arguments")
-    return 0
 }

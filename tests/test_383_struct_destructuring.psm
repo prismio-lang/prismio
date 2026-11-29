@@ -37,7 +37,8 @@ fn fail(what: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
 
     let p = Point { x: 3, y: 4 }
@@ -64,7 +65,6 @@ fn main() -> Int {
     }
     if (total != 370) { bad = bad + fail("nested patterns, owned fields") }
 
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: struct destructuring")
-    return 0
 }

@@ -1,4 +1,3 @@
-// expect-error: has an associated type
 // An object would have to fix the associated type at the use site, and there is
 // no spelling for that yet, so the trait cannot be made into one.
 trait Container {
@@ -6,6 +5,8 @@ trait Container {
     fn size(self) -> Int
 }
 
+@expect("P4001", message: "has an associated type")
+@expect("P4001", message: "unknown type `dyn$Container`")
 fn f(v: dyn Container) -> Int { return 0 }
 
 fn main() -> Int { return 0 }

@@ -12,25 +12,25 @@ fn print(value: String) -> Int {
     return str.length(value)
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (print("abcd") != 4) {
         io.println("FAIL: the local `print` should win unqualified")
-        return 1
+        panic("check 1 failed")
     }
     if (str.length("abcde") != 5) {
         io.println("FAIL: alias qualifier")
-        return 1
+        panic("check 1 failed")
     }
     // The real import path keeps working: an alias adds a name, it does not
     // take one away.
     if (std.string.length("ab") != 2) {
         io.println("FAIL: full path still qualifies")
-        return 1
+        panic("check 1 failed")
     }
     if (alpha.visibilityPublic(3) != 6) {
         io.println("FAIL: alias of a non-std module")
-        return 1
+        panic("check 1 failed")
     }
     io.println("PASS: import alias")
-    return 0
 }

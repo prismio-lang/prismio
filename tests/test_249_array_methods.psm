@@ -17,31 +17,64 @@ fn total(xs: [Int], n: Int) -> Int {
     return sum
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // Unannotated, so an `Array<Int, 4>` and not a Vec: the case that used to
     // report "no overload of `contains`".
     let a = [1, 2, 3, 2]
-    if (a.length != 4) { return fail("length of an inferred array") }
-    if (a.contains(3) == false or a.contains(9)) { return fail("contains") }
-    if (a.indexOf(2) != 1 or a.indexOf(9) != 0 - 1) { return fail("indexOf") }
-    if (a.lastIndexOf(2) != 3 or a.lastIndexOf(9) != 0 - 1) { return fail("lastIndexOf") }
-    if (a.countOf(2) != 2 or a.countOf(9) != 0) { return fail("countOf") }
+    if (a.length != 4) {
+        assert((fail("length of an inferred array")) == 0, "a check failed")
+        return
+    }
+    if (a.contains(3) == false or a.contains(9)) {
+        assert((fail("contains")) == 0, "a check failed")
+        return
+    }
+    if (a.indexOf(2) != 1 or a.indexOf(9) != 0 - 1) {
+        assert((fail("indexOf")) == 0, "a check failed")
+        return
+    }
+    if (a.lastIndexOf(2) != 3 or a.lastIndexOf(9) != 0 - 1) {
+        assert((fail("lastIndexOf")) == 0, "a check failed")
+        return
+    }
+    if (a.countOf(2) != 2 or a.countOf(9) != 0) {
+        assert((fail("countOf")) == 0, "a check failed")
+        return
+    }
 
     // Other element types; the needle's type is the element's.
     let f = [1.5, 2.5]
-    if (f.contains(2.5) == false or f.contains(3.5)) { return fail("Float") }
+    if (f.contains(2.5) == false or f.contains(3.5)) {
+        assert((fail("Float")) == 0, "a check failed")
+        return
+    }
     let wide: Array<I64, 3> = [7, 7, 8]
-    if (wide.countOf(7 as I64) != 2 or wide.length != 3) { return fail("I64") }
+    if (wide.countOf(7 as I64) != 2 or wide.length != 3) {
+        assert((fail("I64")) == 0, "a check failed")
+        return
+    }
     let flags: Array<Bool, 2> = [true, false]
-    if (flags.contains(false) == false) { return fail("Bool") }
+    if (flags.contains(false) == false) {
+        assert((fail("Bool")) == 0, "a check failed")
+        return
+    }
 
     // The spelling a `[T]` parameter's owner uses.
-    if (contains(a, a.length, 3) == false) { return fail("contains(xs, n, x)") }
-    if (total(a, a.length) != 8) { return fail("array as a view with its length") }
+    if (contains(a, a.length, 3) == false) {
+        assert((fail("contains(xs, n, x)")) == 0, "a check failed")
+        return
+    }
+    if (total(a, a.length) != 8) {
+        assert((fail("array as a view with its length")) == 0, "a check failed")
+        return
+    }
 
     // A Vec is unchanged.
     let v: Vec<Int> = [1, 2, 3]
-    if (v.contains(2) == false or v.indexOf(3) != 2 or v.length != 3) { return fail("Vec") }
+    if (v.contains(2) == false or v.indexOf(3) != 2 or v.length != 3) {
+        assert((fail("Vec")) == 0, "a check failed")
+        return
+    }
     println("ok")
-    return 0
 }

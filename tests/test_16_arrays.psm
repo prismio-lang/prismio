@@ -28,19 +28,22 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (array_edges() != 6) {
-        return fail("array indexing should read first and last elements")
+        assert((fail("array indexing should read first and last elements")) == 0, "a check failed")
+        return
     }
 
     if (array_sum() != 100) {
-        return fail("array indexing inside loops should be stable")
+        assert((fail("array indexing inside loops should be stable")) == 0, "a check failed")
+        return
     }
 
     if (matrix_diagonal() != 5) {
-        return fail("nested array indexing should read 2D values")
+        assert((fail("nested array indexing should read 2D values")) == 0, "a check failed")
+        return
     }
 
     println("PASS: arrays")
-    return 0
 }

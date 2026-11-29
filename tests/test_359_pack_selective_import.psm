@@ -4,10 +4,10 @@
 import std.io.print
 import std.io.println
 
-fn main() -> Int {
+@test
+fn checks() {
     print("test_359", "ok")
     println()
     println(1)
     println("a", 2, true)
-    return 0
 }

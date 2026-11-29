@@ -1,4 +1,4 @@
-// expect-error: which owns memory
+@expect("P4001", message: "which owns memory")
 fn main() -> Int {
     let s = "a string"
     let p = &s

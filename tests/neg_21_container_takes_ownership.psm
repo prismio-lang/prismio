@@ -1,4 +1,3 @@
-// expect-error: use of moved value
 // AIF item 3. A container releases its elements at teardown, so a push is an
 // ownership transfer and is move-checked as one. Pushing the same name twice
 // would put one value under one owner twice, and no fact can see it: `list_push`
@@ -11,6 +10,7 @@ struct Item {
     value: Int
 }
 
+@expect("P4001", message: "use of moved value")
 fn main() -> Int {
     let mut items: Vec<Item> = []
     let e = Item { value: 1 }

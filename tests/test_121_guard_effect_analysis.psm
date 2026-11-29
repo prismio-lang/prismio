@@ -110,7 +110,8 @@ fn plain(n: Int) -> Int {
     return acc
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
 
     // 0+1+..+7 = 28.
@@ -126,7 +127,6 @@ fn main() -> Int {
     bad = bad + check("FAIL: reader changed the answer", withReader(8), 56)
     bad = bad + check("FAIL: writer changed the answer", withWriter(8), 28)
 
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: guard effect analysis")
-    return 0
 }

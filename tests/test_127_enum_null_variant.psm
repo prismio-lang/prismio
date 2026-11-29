@@ -81,40 +81,40 @@ fn makeInner() -> Maybe<String> { return Maybe.Some("nested owned string".clone(
 
 fn makeThree() -> Three { return Three.Text("many variants".clone()) }
 
-fn main() -> Int {
+@test
+fn checks() {
     let t = makeTree(2)
     let changed = add(t, 2)
-    if (sum(changed) != 10) { return 1 }
-    if (sum(add(Tree.Empty, 100)) != 0) { return 2 }
-    if (wildcard(Tree.Empty) != 1 or wildcard(changed) != 2) { return 3 }
+    if (sum(changed) != 10) { panic("check 1 failed") }
+    if (sum(add(Tree.Empty, 100)) != 0) { panic("check 2 failed") }
+    if (wildcard(Tree.Empty) != 1 or wildcard(changed) != 2) { panic("check 3 failed") }
 
     let mut trees: Vec<Tree> = []
     trees.push(Tree.Empty)
     trees.push(Tree.Node(Tree.Empty, 23, Tree.Empty))
     trees.push(Tree.Empty)
-    if (trees.length != 3) { return 4 }
+    if (trees.length != 3) { panic("check 4 failed") }
     if (sum(trees[0]) != 0 or sum(trees[1]) != 23
-        or sum(trees[2]) != 0) { return 5 }
+        or sum(trees[2]) != 0) { panic("check 5 failed") }
 
-    if (reversedLength(Reversed.Empty) != 0) { return 6 }
-    if (reversedLength(makeReversed()) != 24) { return 7 }
+    if (reversedLength(Reversed.Empty) != 0) { panic("check 6 failed") }
+    if (reversedLength(makeReversed()) != 24) { panic("check 7 failed") }
 
     // The outer Some must remain non-null even when its payload is None.
-    if (nested(Maybe<Maybe<String>>.None) != 1) { return 8 }
-    if (nested(Maybe.Some(Maybe<String>.None)) != 2) { return 9 }
-    if (nested(makeNested()) != 19) { return 10 }
+    if (nested(Maybe<Maybe<String>>.None) != 1) { panic("check 8 failed") }
+    if (nested(Maybe.Some(Maybe<String>.None)) != 2) { panic("check 9 failed") }
+    if (nested(makeNested()) != 19) { panic("check 10 failed") }
 
     // POD enums remain inline, both in another struct and in a List.
     let wrapped = Wrapped { number: Maybe.Some(42) }
-    if (number(wrapped.number) != 42) { return 11 }
+    if (number(wrapped.number) != 42) { panic("check 11 failed") }
     let mut numbers: Vec<Maybe<Int>> = []
     numbers.push(Maybe<Int>.None)
     numbers.push(Maybe.Some(31))
-    if (number(numbers[0]) != 0 or number(numbers[1]) != 31) { return 12 }
+    if (number(numbers[0]) != 0 or number(numbers[1]) != 31) { panic("check 12 failed") }
 
     // More than two variants retain their tagged representation.
     if (three(Three.First) != 1 or three(Three.Last) != 3
-        or three(makeThree()) != 13) { return 13 }
+        or three(makeThree()) != 13) { panic("check 13 failed") }
     println("PASS: null enum variants")
-    return 0
 }

@@ -2,9 +2,9 @@
 // to a U8 store is refused rather than truncated.
 
 import std.sys
+@expect("P4001", message: "no overload of `volatileStoreU8` accepts")
 fn main() -> Int {
     let wide: U32 = 300
     volatileStoreU8(0x1000, wide)
     return 0
 }
-// expect-error: no overload of `volatileStoreU8` accepts

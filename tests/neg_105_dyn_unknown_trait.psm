@@ -1,7 +1,8 @@
-// expect-error: names no trait
 // `dyn` needs a trait; anything else has no methods to build a table from.
 struct Dog { n: Int }
 
+@expect("P4001", message: "names no trait")
+@expect("P4001", message: "unknown type `dyn$Dog`")
 fn f(v: dyn Dog) -> Int { return 0 }
 
 fn main() -> Int { return 0 }

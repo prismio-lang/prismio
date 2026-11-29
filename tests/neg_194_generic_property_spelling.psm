@@ -1,10 +1,10 @@
-// expect-error: `isOk` is a property, not a method
-// expect-error: `unwrapOr` is a method, not a property
 // The spelling rules hold for a property declared on a generic type, which
 // semaPropertyRewrite finds among the templates rather than the declaration
 // index. neg_191 is the same for a concrete type.
 import std.core.option
 
+@expect("P4001", message: "`isOk` is a property, not a method")
+@expect("P4001", message: "`unwrapOr` is a method, not a property")
 fn main() -> Int {
     let o = Result<Int, String>.Ok(1)
     if (o.isOk()) { return 1 }

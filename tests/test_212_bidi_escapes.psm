@@ -14,20 +14,35 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let rlo = "a\u{202E}b"
-    if (rlo.length != 5) { return fail("\\u{202E} is three bytes") }
-    if (rlo.scalarAt(1) != 8238) { return fail("\\u{202E} is U+202E") }
+    if (rlo.length != 5) {
+        assert((fail("\\u{202E} is three bytes")) == 0, "a check failed")
+        return
+    }
+    if (rlo.scalarAt(1) != 8238) {
+        assert((fail("\\u{202E} is U+202E")) == 0, "a check failed")
+        return
+    }
     let isolate = "\u{2066}x\u{2069}"
-    if (isolate.scalarCount != 3) { return fail("isolates by escape") }
+    if (isolate.scalarCount != 3) {
+        assert((fail("isolates by escape")) == 0, "a check failed")
+        return
+    }
 
     let prose = "one — two → three …"
-    if (prose.scalarCount != 19) { return fail("em dash, arrow, ellipsis") }
+    if (prose.scalarCount != 19) {
+        assert((fail("em dash, arrow, ellipsis")) == 0, "a check failed")
+        return
+    }
     let multi = """
 a — b
 """
-    if (multi.contains("—") == false) { return fail("an em dash in a triple-quoted string") }
+    if (multi.contains("—") == false) {
+        assert((fail("an em dash in a triple-quoted string")) == 0, "a check failed")
+        return
+    }
 
     println("test_212 ok")
-    return 0
 }

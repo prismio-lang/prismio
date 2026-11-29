@@ -74,16 +74,17 @@ fn checkInts(n: Int, kind: Int) -> Int {
     return 0
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut kind = 0
     while (kind < 8) {
         // Sizes below, at and above the insertion and ninther cutoffs.
-        if (checkInts(0, kind) != 0) { return 1 }
-        if (checkInts(1, kind) != 0) { return 1 }
-        if (checkInts(23, kind) != 0) { return 1 }
-        if (checkInts(24, kind) != 0) { return 1 }
-        if (checkInts(129, kind) != 0) { return 1 }
-        if (checkInts(5000, kind) != 0) { return 1 }
+        if (checkInts(0, kind) != 0) { panic("check 1 failed") }
+        if (checkInts(1, kind) != 0) { panic("check 1 failed") }
+        if (checkInts(23, kind) != 0) { panic("check 1 failed") }
+        if (checkInts(24, kind) != 0) { panic("check 1 failed") }
+        if (checkInts(129, kind) != 0) { panic("check 1 failed") }
+        if (checkInts(5000, kind) != 0) { panic("check 1 failed") }
         kind = kind + 1
     }
 
@@ -104,18 +105,24 @@ fn main() -> Int {
     let mut k = 1
     while (k < words.length) {
         if (words[k - 1].compare(words[k]) > 0) {
-            return fail("strings unsorted at ".concat(k.toString()))
+            assert((fail("strings unsorted at ".concat(k.toString()))) == 0, "a check failed")
+            return
         }
         k = k + 1
     }
-    if (words.length != 3000) { return fail("string count") }
+    if (words.length != 3000) {
+        assert((fail("string count")) == 0, "a check failed")
+        return
+    }
 
     // A comparator that is not a strict weak order must not hang or read past
     // the end; the result is merely unspecified.
     let mut noisy = shape(3000, 0)
     sortBy(noisy, |a: Int, b: Int| (a * 7 + b * 3) % 5 - 2)
-    if (noisy.length != 3000) { return fail("an inconsistent comparator lost elements") }
+    if (noisy.length != 3000) {
+        assert((fail("an inconsistent comparator lost elements")) == 0, "a check failed")
+        return
+    }
 
     println("PASS")
-    return 0
 }

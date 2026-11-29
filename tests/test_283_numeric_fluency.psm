@@ -21,14 +21,16 @@ fn digits(values: Vec<Int>) -> String {
     return out
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // Constant array lengths: arithmetic on numbers and on non-`mut` globals.
     let mut grid: Array<Int, N * N>
     let mut flat: Array<Int, CELLS>
     let mut wide: Array<Int, (N + 1) * 2 + 0x2>
     let mut shifted: Array<Int, SHIFTED>
     if grid.length != 16 or flat.length != 16 or wide.length != 12 or shifted.length != 8 {
-        return fail("array lengths from constants")
+        assert((fail("array lengths from constants")) == 0, "a check failed")
+        return
     }
 
     // Ranges over `Usize`, index by `Usize`, arithmetic in `Usize`.
@@ -37,46 +39,73 @@ fn main() -> Int {
             grid[i * N + j] = (i * 10 + j) as Int
         }
     }
-    if grid[0] != 0 or grid[5] != 11 or grid[15] != 33 { return fail("Usize index arithmetic") }
+    if grid[0] != 0 or grid[5] != 11 or grid[15] != 33 {
+        assert((fail("Usize index arithmetic")) == 0, "a check failed")
+        return
+    }
 
     let mut total: Usize = 0
     for i in 0..<CELLS { total = total + i }
-    if total != 120 { return fail("a Usize range sums its values") }
+    if total != 120 {
+        assert((fail("a Usize range sums its values")) == 0, "a check failed")
+        return
+    }
 
     // Direction, inclusiveness and step in every integer type.
     let up: U32 = 5
     let mut seen = Vec<Int>()
     for i in 0..<up { seen.push(i as Int) }
-    if digits(seen) != "01234" { return fail("U32 0..<5") }
+    if digits(seen) != "01234" {
+        assert((fail("U32 0..<5")) == 0, "a check failed")
+        return
+    }
 
     seen = Vec<Int>()
     for i in up..0 { seen.push(i as Int) }
-    if digits(seen) != "543210" { return fail("U32 5..0 counts down and includes 0") }
+    if digits(seen) != "543210" {
+        assert((fail("U32 5..0 counts down and includes 0")) == 0, "a check failed")
+        return
+    }
 
     seen = Vec<Int>()
     for i in up..<0 { seen.push(i as Int) }
-    if digits(seen) != "54321" { return fail("U32 5..<0 excludes 0") }
+    if digits(seen) != "54321" {
+        assert((fail("U32 5..<0 excludes 0")) == 0, "a check failed")
+        return
+    }
 
     let low: I64 = -2
     let high: I64 = 3
     seen = Vec<Int>()
     for i in low..high { seen.push(i as Int + 2) }
-    if digits(seen) != "012345" { return fail("I64 -2..3") }
+    if digits(seen) != "012345" {
+        assert((fail("I64 -2..3")) == 0, "a check failed")
+        return
+    }
 
     seen = Vec<Int>()
     for i in high..low step 2 { seen.push(i as Int + 2) }
-    if digits(seen) != "531" { return fail("I64 3..-2 step 2") }
+    if digits(seen) != "531" {
+        assert((fail("I64 3..-2 step 2")) == 0, "a check failed")
+        return
+    }
 
     let top: U8 = 255
     let mut visited = 0
     for b in 250..top { visited = visited + 1 }
-    if visited != 6 { return fail("a range to the top of U8 stops there and does not wrap") }
+    if visited != 6 {
+        assert((fail("a range to the top of U8 stops there and does not wrap")) == 0, "a check failed")
+        return
+    }
 
     visited = 0
     for i in 5..5 { visited = visited + 1 }
     for i in 5..<5 { visited = visited + 1 }
     for i in up..<up { visited = visited + 1 }
-    if visited != 1 { return fail("a..a runs once, a..<a never (the first loop is an Int one)") }
+    if visited != 1 {
+        assert((fail("a..a runs once, a..<a never (the first loop is an Int one)")) == 0, "a check failed")
+        return
+    }
 
     // break, continue and labels are the loop's own.
     let limit: Usize = 5
@@ -86,7 +115,10 @@ fn main() -> Int {
         if i == 4 { break }
         evens = evens + 1
     }
-    if evens != 3 { return fail("break and continue in a Usize range") }
+    if evens != 3 {
+        assert((fail("break and continue in a Usize range")) == 0, "a check failed")
+        return
+    }
 
     let mut pairs = 0
     outer@ for i in 0..<limit {
@@ -95,23 +127,37 @@ fn main() -> Int {
             pairs = pairs + 1
         }
     }
-    if pairs != 10 { return fail("a labelled continue in a Usize range") }
+    if pairs != 10 {
+        assert((fail("a labelled continue in a Usize range")) == 0, "a check failed")
+        return
+    }
 
     // Any integer type indexes a Vec, an array and a String.
     let v: Vec<Int> = [10, 20, 30, 40]
     let small: U8 = 2
     let medium: U32 = 3
     let signed: I64 = 1
-    if v[small] != 30 or v[medium] != 40 or v[signed] != 20 { return fail("indexing a Vec") }
+    if v[small] != 30 or v[medium] != 40 or v[signed] != 20 {
+        assert((fail("indexing a Vec")) == 0, "a check failed")
+        return
+    }
     let text = "abc"
-    if text[small] != 'c' { return fail("indexing a String") }
+    if text[small] != 'c' {
+        assert((fail("indexing a String")) == 0, "a check failed")
+        return
+    }
 
     let mut w = v.clone()
     w[medium] = 99
-    if w[3] != 99 { return fail("storing through a U32 index") }
+    if w[3] != 99 {
+        assert((fail("storing through a U32 index")) == 0, "a check failed")
+        return
+    }
     grid[small] = 7
-    if grid[2] != 7 { return fail("storing into an array through a U8 index") }
+    if grid[2] != 7 {
+        assert((fail("storing into an array through a U8 index")) == 0, "a check failed")
+        return
+    }
 
     println("ok")
-    return 0
 }

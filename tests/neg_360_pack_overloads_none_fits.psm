@@ -1,4 +1,3 @@
-// expect-error: argument 1 has type `Float`, which is not in `Plain`
 trait Shown {
     fn shown(self) -> String
 }
@@ -7,6 +6,7 @@ typelist Plain { String, Int }
 typelist Anything { Shown }
 fn say<Ts: Plain>(...args: Ts) -> Int { return 1 }
 fn say<Ts: Anything>(...args: Ts) -> Int { return 2 }
+@expect("P4001", message: "argument 1 has type `Float`, which is not in `Plain`")
 fn main() -> Int {
     say(2.5)
     return 0

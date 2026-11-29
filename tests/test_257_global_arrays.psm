@@ -24,20 +24,44 @@ fn sum() -> Int {
     return total
 }
 
-fn main() -> Int {
-    if (known("beta") == false) { return fail("a listed word is not found") }
-    if (known("delta")) { return fail("an unlisted word is found") }
-    if (sum() != 28) { return fail("iterating a global array") }
-    if (primes[3] != 7) { return fail("indexing a global Int array") }
-    if (words[2] != "gamma") { return fail("indexing a global String array") }
-    if (ratios[1] != 1.5) { return fail("a global Float array") }
-    if (letters[1] != 'b') { return fail("a global Char array") }
+@test
+fn checks() {
+    if (known("beta") == false) {
+        assert((fail("a listed word is not found")) == 0, "a check failed")
+        return
+    }
+    if (known("delta")) {
+        assert((fail("an unlisted word is found")) == 0, "a check failed")
+        return
+    }
+    if (sum() != 28) {
+        assert((fail("iterating a global array")) == 0, "a check failed")
+        return
+    }
+    if (primes[3] != 7) {
+        assert((fail("indexing a global Int array")) == 0, "a check failed")
+        return
+    }
+    if (words[2] != "gamma") {
+        assert((fail("indexing a global String array")) == 0, "a check failed")
+        return
+    }
+    if (ratios[1] != 1.5) {
+        assert((fail("a global Float array")) == 0, "a check failed")
+        return
+    }
+    if (letters[1] != 'b') {
+        assert((fail("a global Char array")) == 0, "a check failed")
+        return
+    }
 
     // A binding copies an array whose length is known, so this one is writable.
     let mut copy = primes
     copy[0] = 100
-    if (copy[0] + primes[0] != 102) { return fail("a copy is independent of the global") }
+    if (copy[0] + primes[0] != 102) {
+        assert((fail("a copy is independent of the global")) == 0, "a check failed")
+        return
+    }
 
     println("PASS: global arrays")
-    return 0
 }

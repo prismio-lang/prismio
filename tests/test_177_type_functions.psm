@@ -40,14 +40,32 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
-    if (Config.default().retries != 3) { return fail("a type's own default") }
+@test
+fn checks() {
+    if (Config.default().retries != 3) {
+        assert((fail("a type's own default")) == 0, "a check failed")
+        return
+    }
     let zero: Config = default
-    if (zero.retries != 0 or zero.name.equals("") == false) { return fail("the keyword stays the compiler's zero") }
-    if (Config.named("web").describe().equals("web:3") == false) { return fail("Self.default() inside the impl") }
-    if (Server.default().port != 8080) { return fail("a second type's `default`") }
-    if (Box.new(5).value != 5) { return fail("a generic type's function, inferred") }
-    if (Box<String>.new("x").value.equals("x") == false) { return fail("a generic type's function, written") }
+    if (zero.retries != 0 or zero.name.equals("") == false) {
+        assert((fail("the keyword stays the compiler's zero")) == 0, "a check failed")
+        return
+    }
+    if (Config.named("web").describe().equals("web:3") == false) {
+        assert((fail("Self.default() inside the impl")) == 0, "a check failed")
+        return
+    }
+    if (Server.default().port != 8080) {
+        assert((fail("a second type's `default`")) == 0, "a check failed")
+        return
+    }
+    if (Box.new(5).value != 5) {
+        assert((fail("a generic type's function, inferred")) == 0, "a check failed")
+        return
+    }
+    if (Box<String>.new("x").value.equals("x") == false) {
+        assert((fail("a generic type's function, written")) == 0, "a check failed")
+        return
+    }
     println("test_177 ok")
-    return 0
 }

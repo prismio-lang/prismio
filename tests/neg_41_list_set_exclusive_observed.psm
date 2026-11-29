@@ -1,10 +1,9 @@
-// expect-error: `replace` requires an unobserved local Vec
-
 struct Named {
     label: String,
     value: Int
 }
 
+@expect("P4001", message: "`replace` requires an unobserved local Vec")
 fn main() -> Int {
     let mut items: Vec<Named> = []
     items.push(Named { label: "first", value: 3 })

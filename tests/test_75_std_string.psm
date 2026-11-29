@@ -49,102 +49,127 @@ fn referenceIndexOf(haystack: String, needle: String) -> Int {
     return 0 - 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let nativeConcat = "left".concat("right")
     if (nativeConcat.equals("leftright") == false) {
-        return fail("concat should append both inputs")
+        assert((fail("concat should append both inputs")) == 0, "a check failed")
+        return
     }
     let nativeEmptyConcat = "".concat("")
     if (nativeEmptyConcat.equals("") == false) {
-        return fail("concat should accept two empty inputs")
+        assert((fail("concat should accept two empty inputs")) == 0, "a check failed")
+        return
     }
 
     if ("abc".charAt(1) != 'b') {
-        return fail("charAt should read an in-range byte")
+        assert((fail("charAt should read an in-range byte")) == 0, "a check failed")
+        return
     }
     if ("abc".charAt(3) != '\0') {
-        return fail("charAt should return NUL out of range")
+        assert((fail("charAt should return NUL out of range")) == 0, "a check failed")
+        return
     }
     if ("same".equals("same") == false) {
-        return fail("strEquals should accept equal input")
+        assert((fail("strEquals should accept equal input")) == 0, "a check failed")
+        return
     }
     if ("same".equals("some")) {
-        return fail("strEquals should reject unequal input")
+        assert((fail("strEquals should reject unequal input")) == 0, "a check failed")
+        return
     }
     if ("abc".compare("abd") >= 0) {
-        return fail("compare should order differing bytes")
+        assert((fail("compare should order differing bytes")) == 0, "a check failed")
+        return
     }
     if ("abc".compare("abcd") >= 0) {
-        return fail("compare should order a prefix before the longer string")
+        assert((fail("compare should order a prefix before the longer string")) == 0, "a check failed")
+        return
     }
 
     let nativeSlice = "abcdef".substring(2, 3)
     if (nativeSlice.equals("cde") == false) {
-        return fail("strSubstring should copy the requested range")
+        assert((fail("strSubstring should copy the requested range")) == 0, "a check failed")
+        return
     }
     drop(nativeSlice)
     let nativeClampedSlice = "abcdef".substring(4, 99)
     if (nativeClampedSlice.equals("ef") == false) {
-        return fail("strSubstring should clamp at the end")
+        assert((fail("strSubstring should clamp at the end")) == 0, "a check failed")
+        return
     }
     drop(nativeClampedSlice)
     let nativeMissingSlice = "abcdef".substring(99, 2)
     if (nativeMissingSlice.equals("") == false) {
-        return fail("strSubstring should be empty when start is out of range")
+        assert((fail("strSubstring should be empty when start is out of range")) == 0, "a check failed")
+        return
     }
     drop(nativeMissingSlice)
 
     let nativeChar = 'Q'.toString()
     if (nativeChar.equals("Q") == false) {
-        return fail("strFromChar should produce one byte")
+        assert((fail("strFromChar should produce one byte")) == 0, "a check failed")
+        return
     }
     let nativeNulChar = '\0'.toString()
     if (nativeNulChar.length != 0) {
-        return fail("strFromChar should map NUL to the empty string")
+        assert((fail("strFromChar should map NUL to the empty string")) == 0, "a check failed")
+        return
     }
     let nativeClone = "copy".clone()
     if (nativeClone.equals("copy") == false) {
-        return fail("clone should return an equal fresh string")
+        assert((fail("clone should return an equal fresh string")) == 0, "a check failed")
+        return
     }
     let nativeEmpty = "".clone()
     if (nativeEmpty.equals("") == false) {
-        return fail("an empty clone should be an owned empty string")
+        assert((fail("an empty clone should be an owned empty string")) == 0, "a check failed")
+        return
     }
 
     let trimmedPadded = "  x  ".trim()
     if (trimmedPadded.equals("x") == false) {
-        return fail("strTrim should remove padding")
+        assert((fail("strTrim should remove padding")) == 0, "a check failed")
+        return
     }
     let trimmedEmpty = "".trim()
     if (trimmedEmpty.equals("") == false) {
-        return fail("strTrim should accept empty input")
+        assert((fail("strTrim should accept empty input")) == 0, "a check failed")
+        return
     }
     let trimmedWhitespace = "   ".trim()
     if (trimmedWhitespace.equals("") == false) {
-        return fail("strTrim should empty all-whitespace input")
+        assert((fail("strTrim should empty all-whitespace input")) == 0, "a check failed")
+        return
     }
     let trimmedPlain = "none".trim()
     if (trimmedPlain.equals("none") == false) {
-        return fail("strTrim should preserve unpadded input")
+        assert((fail("strTrim should preserve unpadded input")) == 0, "a check failed")
+        return
     }
 
     let replacedFirst = "a-b-c".replaceFirst("-", "+")
     if (replacedFirst.equals("a+b-c") == false) {
-        return fail("strReplaceFirst should replace only the first match")
+        assert((fail("strReplaceFirst should replace only the first match")) == 0, "a check failed")
+        return
     }
     let replacedMissing = "hello".replaceFirst("z", "Z")
     if (replacedMissing.equals("hello") == false) {
-        return fail("strReplaceFirst should preserve input when the pattern is absent")
+        assert((fail("strReplaceFirst should preserve input when the pattern is absent")) == 0, "a check failed")
+        return
     }
 
     if ("hello world".indexOf("world") != 6) {
-        return fail("strIndexOf should find a suffix")
+        assert((fail("strIndexOf should find a suffix")) == 0, "a check failed")
+        return
     }
     if ("hello".indexOf("xyz") != 0 - 1) {
-        return fail("strIndexOf should return -1 on a miss")
+        assert((fail("strIndexOf should return -1 on a miss")) == 0, "a check failed")
+        return
     }
     if ("aaa".indexOf("aa") != 0) {
-        return fail("strIndexOf should return the first overlapping match")
+        assert((fail("strIndexOf should return the first overlapping match")) == 0, "a check failed")
+        return
     }
     // Both predictive bytes occur at every four-byte candidate, but the third
     // byte rejects each one. This drives the packed-pair effectiveness check
@@ -152,23 +177,27 @@ fn main() -> Int {
     // path.
     let denseCandidates = "jzxe".repeat(80)
     if (denseCandidates.indexOf("jzde") != 0 - 1) {
-        return fail("strIndexOf should reject dense false candidates")
+        assert((fail("strIndexOf should reject dense false candidates")) == 0, "a check failed")
+        return
     }
     // Needles above the packed-pair cutoff always use Two-Way. Cover aperiodic
     // and short-period needles, both hit and miss.
     let longHaystack = "prefix-0123456789abcdefghijklmnopqrstuv-WXYZ-suffix"
     let longNeedle = "0123456789abcdefghijklmnopqrstuv-WXYZ"
     if (longHaystack.indexOf(longNeedle) != 7) {
-        return fail("strIndexOf should find a long aperiodic needle")
+        assert((fail("strIndexOf should find a long aperiodic needle")) == 0, "a check failed")
+        return
     }
     let periodicHaystack = "ab".repeat(96)
     let periodicNeedle = "abababababababababababababababababababab"
     if (periodicHaystack.indexOf(periodicNeedle) != 0) {
-        return fail("strIndexOf should find a long periodic needle")
+        assert((fail("strIndexOf should find a long periodic needle")) == 0, "a check failed")
+        return
     }
     let longMiss = "abababababababababababababababababababac"
     if (periodicHaystack.indexOf(longMiss) != 0 - 1) {
-        return fail("strIndexOf should reject a long periodic miss")
+        assert((fail("strIndexOf should reject a long periodic miss")) == 0, "a check failed")
+        return
     }
     // Sweep both sides of the 32-byte cutoff. Even cases slice a guaranteed
     // match from the haystack; odd cases use independently generated needles.
@@ -183,14 +212,16 @@ fn main() -> Int {
             let generatedNeedle = generatedHaystack.substring(start, needleLength)
             if (generatedHaystack.indexOf(generatedNeedle) !=
                 referenceIndexOf(generatedHaystack, generatedNeedle)) {
-                return fail("strIndexOf disagrees on a generated match")
+                assert((fail("strIndexOf disagrees on a generated match")) == 0, "a check failed")
+                return
             }
             drop(generatedNeedle)
         } else {
             let generatedNeedle = searchFixture(searchCase + 333, needleLength)
             if (generatedHaystack.indexOf(generatedNeedle) !=
                 referenceIndexOf(generatedHaystack, generatedNeedle)) {
-                return fail("strIndexOf disagrees on a generated independent needle")
+                assert((fail("strIndexOf disagrees on a generated independent needle")) == 0, "a check failed")
+                return
             }
             drop(generatedNeedle)
         }
@@ -199,53 +230,65 @@ fn main() -> Int {
     }
 
     if ("hello".contains("ell") == false) {
-        return fail("strContains should find an interior match")
+        assert((fail("strContains should find an interior match")) == 0, "a check failed")
+        return
     }
     if ("hello".startsWith("he") == false) {
-        return fail("strStartsWith should find a prefix")
+        assert((fail("strStartsWith should find a prefix")) == 0, "a check failed")
+        return
     }
     if ("hello".endsWith("lo") == false) {
-        return fail("strEndsWith should find a suffix")
+        assert((fail("strEndsWith should find a suffix")) == 0, "a check failed")
+        return
     }
     if ("he".startsWith("hello")) {
-        return fail("strStartsWith should reject an overlong prefix")
+        assert((fail("strStartsWith should reject an overlong prefix")) == 0, "a check failed")
+        return
     }
 
     let formattedZero = (0).toString()
     if (formattedZero.equals("0") == false) {
-        return fail("strFromInt should format zero")
+        assert((fail("strFromInt should format zero")) == 0, "a check failed")
+        return
     }
     let formattedNegative = (-4321).toString()
     if (formattedNegative.equals("-4321") == false) {
-        return fail("strFromInt should format a negative number")
+        assert((fail("strFromInt should format a negative number")) == 0, "a check failed")
+        return
     }
     let formattedMax = (2147483647).toString()
     if (formattedMax.equals("2147483647") == false) {
-        return fail("strFromInt should format the 32-bit maximum")
+        assert((fail("strFromInt should format the 32-bit maximum")) == 0, "a check failed")
+        return
     }
 
     let parts = "a,bb,ccc".split(',')
     if (parts.length != 3) {
-        return fail("strSplit should produce one part per separator, plus one")
+        assert((fail("strSplit should produce one part per separator, plus one")) == 0, "a check failed")
+        return
     }
     if (parts[2].equals("ccc") == false) {
-        return fail("strSplit should keep the final part")
+        assert((fail("strSplit should keep the final part")) == 0, "a check failed")
+        return
     }
     let rejoined = parts.join(",")
     if (rejoined.equals("a,bb,ccc") == false) {
-        return fail("strJoin should invert strSplit on the same separator")
+        assert((fail("strJoin should invert strSplit on the same separator")) == 0, "a check failed")
+        return
     }
     drop(parts)
 
     let words = "  a  b  c ".splitWhitespace()
     if (words.length != 3) {
-        return fail("strSplitWhitespace should discard empty parts")
+        assert((fail("strSplitWhitespace should discard empty parts")) == 0, "a check failed")
+        return
     }
     drop(words)
 
     let onSep = "a::b::c".splitOn("::")
     if (onSep.length != 3) {
-        return fail("strSplitOn should split on a multi-character separator")
+        assert((fail("strSplitOn should split on a multi-character separator")) == 0, "a check failed")
+        return
     }
     drop(onSep)
 
@@ -253,62 +296,91 @@ fn main() -> Int {
     // `a` -> `aa` terminates rather than looping.
     let replacedAll = "a-b-c".replaceAll("-", "+")
     if (replacedAll.equals("a+b+c") == false) {
-        return fail("strReplaceAll should replace every occurrence")
+        assert((fail("strReplaceAll should replace every occurrence")) == 0, "a check failed")
+        return
     }
     let replacementGrowth = "aa".replaceAll("a", "aa")
     if (replacementGrowth.equals("aaaa") == false) {
-        return fail("strReplaceAll should not rescan its own replacement")
+        assert((fail("strReplaceAll should not rescan its own replacement")) == 0, "a check failed")
+        return
     }
 
     let parsedPositive = "123".parseInt()
-    if (parsedPositive == none) { return fail("strParseInt should accept \"123\"") }
-    if (expect(parsedPositive) != 123) { return fail("strParseInt should parse a positive integer") }
+    if (parsedPositive == none) {
+        assert((fail("strParseInt should accept \"123\"")) == 0, "a check failed")
+        return
+    }
+    if (expect(parsedPositive) != 123) {
+        assert((fail("strParseInt should parse a positive integer")) == 0, "a check failed")
+        return
+    }
     let parsedNegative = "-7".parseInt()
-    if (parsedNegative == none) { return fail("strParseInt should accept \"-7\"") }
-    if (expect(parsedNegative) != 0 - 7) { return fail("strParseInt should parse a negative integer") }
+    if (parsedNegative == none) {
+        assert((fail("strParseInt should accept \"-7\"")) == 0, "a check failed")
+        return
+    }
+    if (expect(parsedNegative) != 0 - 7) {
+        assert((fail("strParseInt should parse a negative integer")) == 0, "a check failed")
+        return
+    }
     // Parsing must distinguish malformed input from the valid integer zero.
-    if ("12x".parseInt() != none) { return fail("strParseInt should reject trailing garbage") }
-    if ("".parseInt() != none) { return fail("strParseInt should reject the empty string") }
+    if ("12x".parseInt() != none) {
+        assert((fail("strParseInt should reject trailing garbage")) == 0, "a check failed")
+        return
+    }
+    if ("".parseInt() != none) {
+        assert((fail("strParseInt should reject the empty string")) == 0, "a check failed")
+        return
+    }
 
     let repeated = "ab".repeat(3)
     if (repeated.equals("ababab") == false) {
-        return fail("strRepeat should concatenate n copies")
+        assert((fail("strRepeat should concatenate n copies")) == 0, "a check failed")
+        return
     }
     let repeatedEmpty = "ab".repeat(0)
     if (repeatedEmpty.equals("") == false) {
-        return fail("strRepeat should produce an empty string for a count of zero")
+        assert((fail("strRepeat should produce an empty string for a count of zero")) == 0, "a check failed")
+        return
     }
     let reversed = "abcd".reverse()
     if (reversed.equals("dcba") == false) {
-        return fail("strReverse should reverse the bytes")
+        assert((fail("strReverse should reverse the bytes")) == 0, "a check failed")
+        return
     }
     let upper = "aBc1".toUpper()
     if (upper.equals("ABC1") == false) {
-        return fail("strToUpper should upcase letters and leave other bytes alone")
+        assert((fail("strToUpper should upcase letters and leave other bytes alone")) == 0, "a check failed")
+        return
     }
     let lower = "AbC1".toLower()
     if (lower.equals("abc1") == false) {
-        return fail("strToLower should downcase letters and leave other bytes alone")
+        assert((fail("strToLower should downcase letters and leave other bytes alone")) == 0, "a check failed")
+        return
     }
     let paddedStart = "7".padStart(3, '0')
     if (paddedStart.equals("007") == false) {
-        return fail("strPadStart should pad on the left to the requested width")
+        assert((fail("strPadStart should pad on the left to the requested width")) == 0, "a check failed")
+        return
     }
     let paddedEnd = "7".padEnd(3, '.')
     if (paddedEnd.equals("7..") == false) {
-        return fail("strPadEnd should pad on the right to the requested width")
+        assert((fail("strPadEnd should pad on the right to the requested width")) == 0, "a check failed")
+        return
     }
     let unchangedPad = "long".padStart(2, '0')
     if (unchangedPad.equals("long") == false) {
-        return fail("strPadStart should not truncate a string wider than the target")
+        assert((fail("strPadStart should not truncate a string wider than the target")) == 0, "a check failed")
+        return
     }
     if ("abcabc".countOf("abc") != 2) {
-        return fail("strCountOf should count non-overlapping occurrences")
+        assert((fail("strCountOf should count non-overlapping occurrences")) == 0, "a check failed")
+        return
     }
     if ("abcabc".lastIndexOf("abc") != 3) {
-        return fail("strLastIndexOf should find the rightmost occurrence")
+        assert((fail("strLastIndexOf should find the rightmost occurrence")) == 0, "a check failed")
+        return
     }
 
     println("std.string tests passed")
-    return 0
 }

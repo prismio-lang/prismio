@@ -1,10 +1,10 @@
-// expect-error: panic message: expected String, found Int
-// expect-error: assert condition: expected Bool, found Int
-// expect-error: exit status: expected Int, found String
-// expect-error: `unreachable` expects an optional message, found 2 arguments
+@expect("P4001", message: "panic message: expected String, found Int")
 fn a() { panic(5) }
+@expect("P4001", message: "assert condition: expected Bool, found Int")
 fn b() { assert(1) }
+@expect("P4001", message: "exit status: expected Int, found String")
 fn c() { exit("x") }
+@expect("P4001", message: "`unreachable` expects an optional message, found 2 arguments")
 fn d() { unreachable("a", "b") }
 
 fn main() -> Int { return 0 }

@@ -1,4 +1,3 @@
-// expect-error: takes trait arguments <T>
 trait From<T> {
     fn from(value: T) -> Self
 }
@@ -9,6 +8,7 @@ impl From<Int> for String {
 
 fn requireFrom<T: From>(value: T) -> T { return value }
 
+@expect("P4001", message: "takes trait arguments <T>")
 fn main() -> Int {
     let value = requireFrom<String>("x")
     return 0

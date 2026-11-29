@@ -14,40 +14,50 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut held = 0
     if (platform.isWindows) { held = held + 1 }
     if (platform.isLinux) { held = held + 1 }
     if (platform.isMacOS) { held = held + 1 }
-    if (held != 1) { return fail("exactly one of isWindows, isLinux and isMacOS") }
+    if (held != 1) {
+        assert((fail("exactly one of isWindows, isLinux and isMacOS")) == 0, "a check failed")
+        return
+    }
 
     if (platform.isWindows != (platform.current == Platform.Windows)) {
-        return fail("isWindows against current")
+        assert((fail("isWindows against current")) == 0, "a check failed")
+        return
     }
     if (platform.isLinux != (platform.current == Platform.Linux)) {
-        return fail("isLinux against current")
+        assert((fail("isLinux against current")) == 0, "a check failed")
+        return
     }
     if (platform.isMacOS != (platform.current == Platform.MacOS)) {
-        return fail("isMacOS against current")
+        assert((fail("isMacOS against current")) == 0, "a check failed")
+        return
     }
 
     if (platform.architecture != Architecture.X86_64
             and platform.architecture != Architecture.ARM64) {
-        return fail("a CI host is x86_64 or arm64")
+        assert((fail("a CI host is x86_64 or arm64")) == 0, "a check failed")
+        return
     }
 
     if (platform.isMacOS and platform.environment != Environment.Unknown) {
-        return fail("macOS has no environment")
+        assert((fail("macOS has no environment")) == 0, "a check failed")
+        return
     }
     if (platform.isWindows and platform.environment != Environment.MSVC
             and platform.environment != Environment.MinGW) {
-        return fail("Windows is MSVC or MinGW")
+        assert((fail("Windows is MSVC or MinGW")) == 0, "a check failed")
+        return
     }
     if (platform.isLinux and platform.environment != Environment.GNU
             and platform.environment != Environment.Musl) {
-        return fail("Linux is GNU or musl")
+        assert((fail("Linux is GNU or musl")) == 0, "a check failed")
+        return
     }
 
     println("PASS")
-    return 0
 }

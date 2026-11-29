@@ -19,25 +19,47 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // pointers
     let words = ["alpha", "beta", "gamma"]
-    if (words[0].equals("alpha") == false) { return fail("String array index 0") }
-    if (words[1].equals("beta") == false) { return fail("String array index 1") }
-    if (words[2].equals("gamma") == false) { return fail("String array index 2") }
+    if (words[0].equals("alpha") == false) {
+        assert((fail("String array index 0")) == 0, "a check failed")
+        return
+    }
+    if (words[1].equals("beta") == false) {
+        assert((fail("String array index 1")) == 0, "a check failed")
+        return
+    }
+    if (words[2].equals("gamma") == false) {
+        assert((fail("String array index 2")) == 0, "a check failed")
+        return
+    }
 
     // doubles
     let reals = [1.5, 2.5, 3.5]
-    if (reals[0] != 1.5) { return fail("Float array index 0") }
-    if (reals[2] != 3.5) { return fail("Float array index 2") }
+    if (reals[0] != 1.5) {
+        assert((fail("Float array index 0")) == 0, "a check failed")
+        return
+    }
+    if (reals[2] != 3.5) {
+        assert((fail("Float array index 2")) == 0, "a check failed")
+        return
+    }
 
     // the original i32 case still works
     let nums = [10, 20, 30]
-    if (nums[1] != 20) { return fail("Int array") }
+    if (nums[1] != 20) {
+        assert((fail("Int array")) == 0, "a check failed")
+        return
+    }
 
     // bytes
     let letters = ['A', 'B', 'C']
-    if (letters[1] as Int != 66) { return fail("Char array") }
+    if (letters[1] as Int != 66) {
+        assert((fail("Char array")) == 0, "a check failed")
+        return
+    }
 
     // indexing with a computed value, not just a constant
     let mut i = 0
@@ -46,12 +68,17 @@ fn main() -> Int {
         sum = sum + nums[i]
         i = i + 1
     }
-    if (sum != 60) { return fail("indexing with a variable") }
+    if (sum != 60) {
+        assert((fail("indexing with a variable")) == 0, "a check failed")
+        return
+    }
 
     // nested arrays still lower to an array of pointers
     let grid = [[1, 2], [3, 4]]
-    if (grid[1][0] != 3) { return fail("nested array") }
+    if (grid[1][0] != 3) {
+        assert((fail("nested array")) == 0, "a check failed")
+        return
+    }
 
     println("PASS: typed arrays")
-    return 0
 }

@@ -15,14 +15,29 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
-    if (BUILD_NAME.equals("prismio") == false) { return fail("the project name") }
-    if (BUILD_VERSION.length == 0) { return fail("the project version") }
+@test
+fn checks() {
+    if (BUILD_NAME.equals("prismio") == false) {
+        assert((fail("the project name")) == 0, "a check failed")
+        return
+    }
+    if (BUILD_VERSION.length == 0) {
+        assert((fail("the project version")) == 0, "a check failed")
+        return
+    }
     let rebuilt = BUILD_VERSION_MAJOR.toString().concat(".", BUILD_VERSION_MINOR.toString(),
                                                          ".", BUILD_VERSION_PATCH.toString())
-    if (rebuilt.equals(BUILD_VERSION) == false) { return fail("the version parts") }
-    if (BUILD_PRISMIO.length == 0) { return fail("the required Prismio version") }
-    if (buildAuthors().length == 0) { return fail("the authors") }
+    if (rebuilt.equals(BUILD_VERSION) == false) {
+        assert((fail("the version parts")) == 0, "a check failed")
+        return
+    }
+    if (BUILD_PRISMIO.length == 0) {
+        assert((fail("the required Prismio version")) == 0, "a check failed")
+        return
+    }
+    if (buildAuthors().length == 0) {
+        assert((fail("the authors")) == 0, "a check failed")
+        return
+    }
     println("PASS: import build")
-    return 0
 }

@@ -1,6 +1,6 @@
-// expect-error: typelist `Secret` is private to the file that declares it
 import typelist_visibility.lists
 
+@expect("P4001", message: "typelist `Secret` is private to the file that declares it")
 fn use<Ts: Secret>(...xs: Ts) -> Int { return xs.length }
 
 fn main() -> Int {

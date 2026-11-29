@@ -10,28 +10,64 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
-    if (1_000_000 != 1000000) { return fail("thousands") }
-    if (1_00_000 != 100000) { return fail("lakh grouping") }
-    if (1__000 != 1000) { return fail("a run of separators") }
-    if (0xFF_FF != 65535) { return fail("hex") }
-    if (0b1010_0001 != 161) { return fail("binary") }
-    if (0o7_5_5 != 493) { return fail("octal") }
-    if (-2_147_483_648 != -2147483648) { return fail("Int.MIN") }
+@test
+fn checks() {
+    if (1_000_000 != 1000000) {
+        assert((fail("thousands")) == 0, "a check failed")
+        return
+    }
+    if (1_00_000 != 100000) {
+        assert((fail("lakh grouping")) == 0, "a check failed")
+        return
+    }
+    if (1__000 != 1000) {
+        assert((fail("a run of separators")) == 0, "a check failed")
+        return
+    }
+    if (0xFF_FF != 65535) {
+        assert((fail("hex")) == 0, "a check failed")
+        return
+    }
+    if (0b1010_0001 != 161) {
+        assert((fail("binary")) == 0, "a check failed")
+        return
+    }
+    if (0o7_5_5 != 493) {
+        assert((fail("octal")) == 0, "a check failed")
+        return
+    }
+    if (-2_147_483_648 != -2147483648) {
+        assert((fail("Int.MIN")) == 0, "a check failed")
+        return
+    }
 
     let mask: U64 = 0xFFFF_FFFF_FFFF_FFFF
-    if (mask != 18446744073709551615) { return fail("U64 max") }
+    if (mask != 18446744073709551615) {
+        assert((fail("U64 max")) == 0, "a check failed")
+        return
+    }
 
-    if (3.141_592 != 3.141592) { return fail("fraction digits") }
-    if (1_000.5 != 1000.5) { return fail("integer part of a float") }
-    if (6.022e2_3 != 6.022e23) { return fail("exponent digits") }
+    if (3.141_592 != 3.141592) {
+        assert((fail("fraction digits")) == 0, "a check failed")
+        return
+    }
+    if (1_000.5 != 1000.5) {
+        assert((fail("integer part of a float")) == 0, "a check failed")
+        return
+    }
+    if (6.022e2_3 != 6.022e23) {
+        assert((fail("exponent digits")) == 0, "a check failed")
+        return
+    }
 
     let mut total = 0
     for i in 0..<1_0 {
         total = total + i
     }
-    if (total != 45) { return fail("a range bound") }
+    if (total != 45) {
+        assert((fail("a range bound")) == 0, "a check failed")
+        return
+    }
 
     println("ok")
-    return 0
 }

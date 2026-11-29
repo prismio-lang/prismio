@@ -29,17 +29,17 @@ fn firstPositive(values: Vec<Int>) -> Int {
     return -1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let total = orZero(Result<Int, String>.Ok(5)) + orZero(Result<Int, String>.Err("no")) + code(1) + code(7)
     if (total != 35) {
         println("FAIL: match as a function's last statement")
-        return 1
+        panic("check 1 failed")
     }
     let values: Vec<Int> = [0, 0, 4]
     if (firstPositive(values) != 4) {
         println("FAIL: a diverging match inside a loop")
-        return 1
+        panic("check 1 failed")
     }
     println("test_176 ok")
-    return 0
 }

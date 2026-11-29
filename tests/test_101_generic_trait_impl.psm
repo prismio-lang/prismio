@@ -111,27 +111,51 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let box = Box<Int> { value: 7 }
     let otherBox = Box<Int> { value: 9 }
     let cell = Cell<Int> { item: 3 }
     let otherCell = Cell<Int> { item: 4 }
 
-    if (readAny(box) != 10) { return fail("generic Box impl through a bound") }
-    if (cell.read() != 20) { return fail("generic Cell impl through a method") }
-    if (box.prefer(otherBox, false) != 2) { return fail("Self is Box<T>") }
-    if (cell.prefer(otherCell, true) != 3) { return fail("Self is Cell<T>") }
+    if (readAny(box) != 10) {
+        assert((fail("generic Box impl through a bound")) == 0, "a check failed")
+        return
+    }
+    if (cell.read() != 20) {
+        assert((fail("generic Cell impl through a method")) == 0, "a check failed")
+        return
+    }
+    if (box.prefer(otherBox, false) != 2) {
+        assert((fail("Self is Box<T>")) == 0, "a check failed")
+        return
+    }
+    if (cell.prefer(otherCell, true) != 3) {
+        assert((fail("Self is Cell<T>")) == 0, "a check failed")
+        return
+    }
 
     let intLabel = Label<Int> { value: 12 }
     let boolLabel = Label<Bool> { value: true }
-    if (markAny(intLabel) != 12) { return fail("Label<Int> specialization") }
-    if (markAny(boolLabel) != 1) { return fail("Label<Bool> specialization") }
+    if (markAny(intLabel) != 12) {
+        assert((fail("Label<Int> specialization")) == 0, "a check failed")
+        return
+    }
+    if (markAny(boolLabel) != 1) {
+        assert((fail("Label<Bool> specialization")) == 0, "a check failed")
+        return
+    }
 
     let same = Pair<Int, Int> { left: 1, right: 2 }
     let mixed = Pair<Int, Bool> { left: 1, right: true }
-    if (pairKindAny(same) != 1) { return fail("repeated generic parameter") }
-    if (pairKindAny(mixed) != 2) { return fail("disjoint concrete specialization") }
+    if (pairKindAny(same) != 1) {
+        assert((fail("repeated generic parameter")) == 0, "a check failed")
+        return
+    }
+    if (pairKindAny(mixed) != 2) {
+        assert((fail("disjoint concrete specialization")) == 0, "a check failed")
+        return
+    }
 
     println("test_101 ok")
-    return 0
 }

@@ -3,9 +3,9 @@
 
 import std.sys
 
+@expect("P4001", message: "must be a string literal")
 fn main() -> Int {
     let text = "nop"
     asm(text)
     return 0
 }
-// expect-error: must be a string literal

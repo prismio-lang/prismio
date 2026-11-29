@@ -42,14 +42,30 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
-    if (area(Shape.Circle(2)) != 12) { return fail("Circle payload") }
-    if (area(Shape.Rect(3, 4)) != 12) { return fail("Rect binds two values") }
-    if (area(Shape.Dot) != 0) { return fail("payload-free variant") }
+@test
+fn checks() {
+    if (area(Shape.Circle(2)) != 12) {
+        assert((fail("Circle payload")) == 0, "a check failed")
+        return
+    }
+    if (area(Shape.Rect(3, 4)) != 12) {
+        assert((fail("Rect binds two values")) == 0, "a check failed")
+        return
+    }
+    if (area(Shape.Dot) != 0) {
+        assert((fail("payload-free variant")) == 0, "a check failed")
+        return
+    }
 
     // A wildcard arm alongside variant arms.
-    if (describe(Shape.Circle(1)).equals("circle") == false) { return fail("variant arm") }
-    if (describe(Shape.Dot).equals("other") == false) { return fail("wildcard arm") }
+    if (describe(Shape.Circle(1)).equals("circle") == false) {
+        assert((fail("variant arm")) == 0, "a check failed")
+        return
+    }
+    if (describe(Shape.Dot).equals("other") == false) {
+        assert((fail("wildcard arm")) == 0, "a check failed")
+        return
+    }
 
     // The fieldless enum still compares as an integer, and match on it is the
     // path this feature must not have disturbed.
@@ -59,8 +75,10 @@ fn main() -> Int {
         Color.Red => { seen = 1 }
         Color.Green => { seen = 2 }
     }
-    if (seen != 2) { return fail("fieldless enum match") }
+    if (seen != 2) {
+        assert((fail("fieldless enum match")) == 0, "a check failed")
+        return
+    }
 
     println("PASS: payload enums")
-    return 0
 }

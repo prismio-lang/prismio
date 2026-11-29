@@ -76,11 +76,18 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // One template, three instantiations, each resolving `cmp` to a different
     // `impl`.
-    if (maxOf(3, 9) != 9) { return fail("maxOf at Int") }
-    if (maxOf("apple", "pear").equals("pear") == false) { return fail("maxOf at String") }
+    if (maxOf(3, 9) != 9) {
+        assert((fail("maxOf at Int")) == 0, "a check failed")
+        return
+    }
+    if (maxOf("apple", "pear").equals("pear") == false) {
+        assert((fail("maxOf at String")) == 0, "a check failed")
+        return
+    }
 
     // A trait on a user struct, and a trait method that calls the trait method
     // for another type. Asserted through `cmp` rather than through `maxOf`: a
@@ -91,12 +98,24 @@ fn main() -> Int {
     // makes a *future* leak here mean something.
     let older = Version { major: 1, minor: 9 }
     let newer = Version { major: 2, minor: 0 }
-    if (cmp(older, newer) >= 0) { return fail("cmp at a user struct") }
-    if (cmp(newer, older) <= 0) { return fail("cmp at a user struct, reversed") }
-    if (cmp(older, older) != 0) { return fail("cmp at a user struct, equal majors") }
+    if (cmp(older, newer) >= 0) {
+        assert((fail("cmp at a user struct")) == 0, "a check failed")
+        return
+    }
+    if (cmp(newer, older) <= 0) {
+        assert((fail("cmp at a user struct, reversed")) == 0, "a check failed")
+        return
+    }
+    if (cmp(older, older) != 0) {
+        assert((fail("cmp at a user struct, equal majors")) == 0, "a check failed")
+        return
+    }
 
     // A bounded and an unbounded parameter on one declaration.
-    if (pickLarger(4, 7, "tag") != 7) { return fail("a bound beside an unbounded parameter") }
+    if (pickLarger(4, 7, "tag") != 7) {
+        assert((fail("a bound beside an unbounded parameter")) == 0, "a check failed")
+        return
+    }
 
     // The bar from v0.1 1: `list.sort()`, written as a bounded generic free
     // function and reached with method syntax.
@@ -106,15 +125,18 @@ fn main() -> Int {
     xs.push(4)
     xs.sortInPlace()
     if (xs[0] != 1 or xs[1] != 4 or xs[2] != 5) {
-        return fail("sortInPlace at Int")
+        assert((fail("sortInPlace at Int")) == 0, "a check failed")
+        return
     }
 
     let mut names: Vec<String> = []
     names.push("pear")
     names.push("apple")
     sortInPlace(names)
-    if (names[0].equals("apple") == false) { return fail("sortInPlace at String") }
+    if (names[0].equals("apple") == false) {
+        assert((fail("sortInPlace at String")) == 0, "a check failed")
+        return
+    }
 
     println("test_87 ok")
-    return 0
 }

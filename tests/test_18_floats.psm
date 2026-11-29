@@ -15,23 +15,26 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let literal: Float = 0.0
     let result = blended(4.5)
 
     if (literal != 0.0) {
-        return fail("float literal should preserve zero")
+        assert((fail("float literal should preserve zero")) == 0, "a check failed")
+        return
     }
 
     if (result != 41.0) {
-        return fail("float arithmetic should use f64 operations")
+        assert((fail("float arithmetic should use f64 operations")) == 0, "a check failed")
+        return
     }
 
     if (comparisons(3.14) == false) {
-        return fail("float comparisons should use ordered fcmp predicates")
+        assert((fail("float comparisons should use ordered fcmp predicates")) == 0, "a check failed")
+        return
     }
 
     println(result)
     println("PASS: floats")
-    return 0
 }

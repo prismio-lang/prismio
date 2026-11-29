@@ -57,14 +57,27 @@ fn fail(what: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut b = make(7)
     b[0] = 1
-    if (b[0] + b[1] + b[2] != 78) { return fail("a returned local") }
+    if (b[0] + b[1] + b[2] != 78) {
+        assert((fail("a returned local")) == 0, "a check failed")
+        return
+    }
     let again = make(7)
-    if (again[0] != 0) { return fail("each call returns its own copy") }
-    if (make(3)[2] != 30) { return fail("indexing a call directly") }
-    if (total(make(4), 3) != 44) { return fail("passing a call to a [T] parameter") }
+    if (again[0] != 0) {
+        assert((fail("each call returns its own copy")) == 0, "a check failed")
+        return
+    }
+    if (make(3)[2] != 30) {
+        assert((fail("indexing a call directly")) == 0, "a check failed")
+        return
+    }
+    if (total(make(4), 3) != 44) {
+        assert((fail("passing a call to a [T] parameter")) == 0, "a check failed")
+        return
+    }
 
     let mut sum = 0
     let mut i = 0
@@ -73,18 +86,26 @@ fn main() -> Int {
         sum = (sum + t[1]) % 1000003
         i = i + 1
     }
-    if (sum != 935003) { return fail("100,000 returns in a loop") }
+    if (sum != 935003) {
+        assert((fail("100,000 returns in a loop")) == 0, "a check failed")
+        return
+    }
 
     let bs = bytes()
     let ps = pair(5, 6)
     let g = Grid { w: 4 }
     let k = g.corners()
-    if ((bs[3] as Int) != 250 or ps[1] != 6 or k[1] != 8) { return fail("literal, generic and method returns") }
+    if ((bs[3] as Int) != 250 or ps[1] != 6 or k[1] != 8) {
+        assert((fail("literal, generic and method returns")) == 0, "a check failed")
+        return
+    }
 
     let local: [Int] = [9, 8]
     let mut same = id(local)
     same[0] = 90
-    if (local[0] != 90) { return fail("a generic -> T still returns a view") }
+    if (local[0] != 90) {
+        assert((fail("a generic -> T still returns a view")) == 0, "a check failed")
+        return
+    }
     println("PASS: arrays returned by value")
-    return 0
 }

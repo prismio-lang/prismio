@@ -1,7 +1,7 @@
-// expect-error: unknown identifier `k`
 // A nested function captures nothing: it is a function, not a closure.
 import std.io
 
+@expect("P4001", message: "unknown identifier `k`")
 fn main() -> Int {
     let k = 3
     fn add(a: Int) -> Int { return a + k }

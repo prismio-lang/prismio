@@ -1,7 +1,7 @@
-// expect-error: Vec element: expected Int, found String
 // The value is checked against the written element type.
 import std.io
 
+@expect("P4001", message: "Vec element: expected Int, found String")
 fn main() -> Int {
     let v = Vec<Int>.filled(3, "x")
     return v.length

@@ -1,10 +1,10 @@
-// expect-error: `break` is only valid inside a loop
-// expect-error: `continue` is only valid inside a loop
-// expect-error: no enclosing loop is labelled `inner`
-// expect-error: the label `outer` is already used by a loop around this one
 // A jump has to be inside a loop, and a label has to name one that encloses it.
 // Shadowing a label is refused rather than resolved to the nearer loop, which a
 // reader would take for the outer one.
+@expect("P4001", message: "`break` is only valid inside a loop")
+@expect("P4001", message: "no enclosing loop is labelled `inner`")
+@expect("P4001", message: "the label `outer` is already used by a loop around this one")
+@expect("P4001", message: "`continue` is only valid inside a loop")
 fn main() -> Int {
     let mut n = 0
     if (n == 0) {

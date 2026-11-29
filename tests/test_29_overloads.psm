@@ -32,21 +32,26 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (choose(5) != 15) {
-        return fail("Int overload should be selected")
+        assert((fail("Int overload should be selected")) == 0, "a check failed")
+        return
     }
     if (choose("x") != 20) {
-        return fail("String overload should be selected")
+        assert((fail("String overload should be selected")) == 0, "a check failed")
+        return
     }
     if (choose(2.0) != 30) {
-        return fail("Float overload should be selected")
+        assert((fail("Float overload should be selected")) == 0, "a check failed")
+        return
     }
     if (combine(7) != 7) {
-        return fail("single-argument overload should be selected")
+        assert((fail("single-argument overload should be selected")) == 0, "a check failed")
+        return
     }
     if (combine(7, 8) != 15) {
-        return fail("two-argument overload should be selected")
+        assert((fail("two-argument overload should be selected")) == 0, "a check failed")
+        return
     }
-    return 0
 }

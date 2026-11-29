@@ -21,7 +21,8 @@ fn bump(i: Int) {
     counts[i] = counts[i] + 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
     if (table[0] != 0 or table[511] != 0) { bad = bad + fail("zero-filled") }
     for i in 0..<512 { table[i] = (i as U64) * 3 }
@@ -37,7 +38,6 @@ fn main() -> Int {
     for i in 0..<16 { bump(i % 4) }
     if (counts[0] != 4 or counts[3] != 4 or counts[4] != 0) { bad = bad + fail("counts through a function") }
 
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: global arrays")
-    return 0
 }

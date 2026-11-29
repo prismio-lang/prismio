@@ -43,14 +43,14 @@ fn few(n: Int) -> Int {
     return hit
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
     if (every(Dir.West) != 4) { bad = bad + fail("every variant named") }
     if (rest(Dir.East) != 20) { bad = bad + fail("a named variant before `_`") }
     if (rest(Dir.South) != 0) { bad = bad + fail("the empty `_` arm") }
     if (few(2) != 6) { bad = bad + fail("an integer match naming some values") }
     if (few(9) != 0) { bad = bad + fail("an integer match naming none of them") }
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: enum match exhaustive")
-    return 0
 }

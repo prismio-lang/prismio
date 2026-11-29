@@ -38,16 +38,29 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // No captures, and two distinct closure types from one generic.
-    if (applyTwice(|x: Int| x + 3, 10) != 16) { return fail("applyTwice, +3") }
-    if (applyTwice(|x: Int| x * 2, 3) != 12) { return fail("applyTwice, *2") }
+    if (applyTwice(|x: Int| x + 3, 10) != 16) {
+        assert((fail("applyTwice, +3")) == 0, "a check failed")
+        return
+    }
+    if (applyTwice(|x: Int| x * 2, 3) != 12) {
+        assert((fail("applyTwice, *2")) == 0, "a check failed")
+        return
+    }
 
     // No parameters. `||` arrives as one token from the scanner.
-    if (zero(|| 42) != 42) { return fail("zero-parameter closure") }
+    if (zero(|| 42) != 42) {
+        assert((fail("zero-parameter closure")) == 0, "a check failed")
+        return
+    }
 
     // Three spellings of one call.
-    if (viaMethod(|x: Int| x - 1, 5) != 4) { return fail("f.call(x)") }
+    if (viaMethod(|x: Int| x - 1, 5) != 4) {
+        assert((fail("f.call(x)")) == 0, "a check failed")
+        return
+    }
 
     // A capture of a copyable local.
     let threshold = 4
@@ -57,7 +70,10 @@ fn main() -> Int {
         xs.push(i)
         i = i + 1
     }
-    if (countWhere(xs, |v: Int| v > threshold) != 5) { return fail("captured Int") }
+    if (countWhere(xs, |v: Int| v > threshold) != 5) {
+        assert((fail("captured Int")) == 0, "a check failed")
+        return
+    }
 
     // A capture of an **owned** local. It is moved into the closure, which is
     // what makes the ownership question ordinary: the struct literal owns it and
@@ -68,23 +84,42 @@ fn main() -> Int {
     names.push("fig")
     let needle = "ap".concat("")
     if (countWhere(names, |s: String| s.startsWith(needle)) != 2) {
-        return fail("captured String")
+        assert((fail("captured String")) == 0, "a check failed")
+        return
     }
 
     // The standard library's higher-order half.
     xs.sort()
-    if (isSorted(xs) == false) { return fail("sort") }
+    if (isSorted(xs) == false) {
+        assert((fail("sort")) == 0, "a check failed")
+        return
+    }
 
     let big = filter(xs, |v: Int| v > 6)
-    if (big.length != 3) { return fail("filter") }
+    if (big.length != 3) {
+        assert((fail("filter")) == 0, "a check failed")
+        return
+    }
 
     let mut doubled: Vec<Int> = []
     mapInto(xs, doubled, |v: Int| v * 2)
-    if (doubled.length != 10 or doubled[9] != 18) { return fail("mapInto") }
+    if (doubled.length != 10 or doubled[9] != 18) {
+        assert((fail("mapInto")) == 0, "a check failed")
+        return
+    }
 
-    if (any(xs, |v: Int| v == 7) == false) { return fail("any") }
-    if (all(xs, |v: Int| v >= 0) == false) { return fail("all") }
-    if (any(xs, |v: Int| v > 100)) { return fail("any, absent") }
+    if (any(xs, |v: Int| v == 7) == false) {
+        assert((fail("any")) == 0, "a check failed")
+        return
+    }
+    if (all(xs, |v: Int| v >= 0) == false) {
+        assert((fail("all")) == 0, "a check failed")
+        return
+    }
+    if (any(xs, |v: Int| v > 100)) {
+        assert((fail("any, absent")) == 0, "a check failed")
+        return
+    }
 
     // `sortBy` with a comparator, on a descending order no `impl Ord` provides.
     let mut ys: Vec<Int> = []
@@ -92,13 +127,18 @@ fn main() -> Int {
     ys.push(9)
     ys.push(1)
     sortBy(ys, |a: Int, b: Int| b - a)
-    if (ys[0] != 9 or ys[2] != 1) { return fail("sortBy, descending") }
+    if (ys[0] != 9 or ys[2] != 1) {
+        assert((fail("sortBy, descending")) == 0, "a check failed")
+        return
+    }
 
     // A capture used twice in one body, and a body that reads two captures.
     let low = 2
     let high = 8
-    if (countWhere(xs, |v: Int| v >= low and v <= high) != 7) { return fail("two captures") }
+    if (countWhere(xs, |v: Int| v >= low and v <= high) != 7) {
+        assert((fail("two captures")) == 0, "a check failed")
+        return
+    }
 
     println("test_89 ok")
-    return 0
 }

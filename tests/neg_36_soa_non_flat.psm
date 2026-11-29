@@ -1,8 +1,8 @@
-// expect-error: soa requires a flat struct with no owned fields; OwnedRow contains non-flat storage
 struct OwnedRow {
     name: String
 }
 
+@expect("P4001", message: "soa requires a flat struct with no owned fields; OwnedRow contains non-flat storage")
 fn main() -> Int {
     let mut rows: Vec<OwnedRow> = []
     rows.push(OwnedRow { name: "owned" })

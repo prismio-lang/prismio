@@ -1,4 +1,4 @@
-// expect-error: a DataView cannot be stored in a struct field yet
+@expect("P4001", message: "a DataView cannot be stored in a struct field yet")
 struct BadStorage {
     rows: DataView<Int>
 }

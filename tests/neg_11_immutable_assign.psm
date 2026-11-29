@@ -1,4 +1,3 @@
-// expect-error: which is not declared `mut`
 // Assigning to a binding not declared `let mut` is an error.
 //
 // The parser has always recorded `mut`, but sema never read it, so explicit
@@ -6,6 +5,7 @@
 // completely unenforced. This program used to compile and print 6.
 
 import std.io
+@expect("P4001", message: "which is not declared `mut`")
 fn main() -> Int {
     let x = 5
     x = 6

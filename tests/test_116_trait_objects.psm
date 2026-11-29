@@ -63,22 +63,46 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let sq = Square { side: 3 }
     let re = Rect { w: 2, h: 5 }
 
-    if (measure(sq) != 9) { return fail("dispatch to the first implementation") }
-    if (measure(re) != 10) { return fail("dispatch to the second implementation") }
+    if (measure(sq) != 9) {
+        assert((fail("dispatch to the first implementation")) == 0, "a check failed")
+        return
+    }
+    if (measure(re) != 10) {
+        assert((fail("dispatch to the second implementation")) == 0, "a check failed")
+        return
+    }
 
-    if (measureScaled(sq, 2) != 18) { return fail("method with a further argument") }
-    if (measureScaled(re, 3) != 30) { return fail("second instance with arguments") }
+    if (measureScaled(sq, 2) != 18) {
+        assert((fail("method with a further argument")) == 0, "a check failed")
+        return
+    }
+    if (measureScaled(re, 3) != 30) {
+        assert((fail("second instance with arguments")) == 0, "a check failed")
+        return
+    }
 
-    if (nameOf(sq) != 1) { return fail("a second trait's table") }
-    if (nameOf(re) != 2) { return fail("second trait, second type") }
+    if (nameOf(sq) != 1) {
+        assert((fail("a second trait's table")) == 0, "a check failed")
+        return
+    }
+    if (nameOf(re) != 2) {
+        assert((fail("second trait, second type")) == 0, "a check failed")
+        return
+    }
 
-    if (forwarded(sq) != 9) { return fail("an object forwarded to another call") }
-    if (forwarded(re) != 10) { return fail("second forwarded instance") }
+    if (forwarded(sq) != 9) {
+        assert((fail("an object forwarded to another call")) == 0, "a check failed")
+        return
+    }
+    if (forwarded(re) != 10) {
+        assert((fail("second forwarded instance")) == 0, "a check failed")
+        return
+    }
 
     println("test_116 ok")
-    return 0
 }

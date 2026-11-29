@@ -1,5 +1,5 @@
-// expect-error: operator `+`: expected I64, found Int
 // Mixing two differently-sized integer variables (neither a literal) must be rejected.
+@expect("P4001", message: "operator `+`: expected I64, found Int")
 fn main() -> Int {
     let a: I64 = 10
     let b: Int = 5

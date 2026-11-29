@@ -40,11 +40,20 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut b = Buffer { n: 5 }
-    if (Read.peek(b) != 5) { return fail("borrowed receiver") }
-    if (Update.bump(b, 3) != 8) { return fail("inout receiver") }
-    if (Consume.consume(Buffer { n: 2 }) != 2) { return fail("sink receiver") }
+    if (Read.peek(b) != 5) {
+        assert((fail("borrowed receiver")) == 0, "a check failed")
+        return
+    }
+    if (Update.bump(b, 3) != 8) {
+        assert((fail("inout receiver")) == 0, "a check failed")
+        return
+    }
+    if (Consume.consume(Buffer { n: 2 }) != 2) {
+        assert((fail("sink receiver")) == 0, "a check failed")
+        return
+    }
     println("test_109 ok")
-    return 0
 }

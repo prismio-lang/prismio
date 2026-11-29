@@ -25,22 +25,49 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let r = Rect { w: 3, h: 4 }
-    if (r.area != 12) { return fail("impl property") }
-    if (r.isSquare) { return fail("public property") }
-    if (r.perimeter != 14) { return fail("top-level property") }
-    if (area(r) != 12) { return fail("a property is still a function") }
-    if (r.scaled(2).area != 48) { return fail("property of a method's result") }
+    if (r.area != 12) {
+        assert((fail("impl property")) == 0, "a check failed")
+        return
+    }
+    if (r.isSquare) {
+        assert((fail("public property")) == 0, "a check failed")
+        return
+    }
+    if (r.perimeter != 14) {
+        assert((fail("top-level property")) == 0, "a check failed")
+        return
+    }
+    if (area(r) != 12) {
+        assert((fail("a property is still a function")) == 0, "a check failed")
+        return
+    }
+    if (r.scaled(2).area != 48) {
+        assert((fail("property of a method's result")) == 0, "a check failed")
+        return
+    }
 
     let s = "prismio"
-    if (s.length != 7 or s.isEmpty or s.first != 'p') { return fail("String properties") }
-    if ('7'.isDigit == false or 6.isEven == false) { return fail("Char and Int properties") }
+    if (s.length != 7 or s.isEmpty or s.first != 'p') {
+        assert((fail("String properties")) == 0, "a check failed")
+        return
+    }
+    if ('7'.isDigit == false or 6.isEven == false) {
+        assert((fail("Char and Int properties")) == 0, "a check failed")
+        return
+    }
     let v: Vec<Int> = [1, 2, 3]
-    if (v.length != 3 or v.isEmpty or v.last != 3) { return fail("Vec properties") }
+    if (v.length != 3 or v.isEmpty or v.last != 3) {
+        assert((fail("Vec properties")) == 0, "a check failed")
+        return
+    }
 
     let prop = 5
-    if (prop + 1 != 6) { return fail("a binding named prop") }
+    if (prop + 1 != 6) {
+        assert((fail("a binding named prop")) == 0, "a check failed")
+        return
+    }
     println("ok")
-    return 0
 }

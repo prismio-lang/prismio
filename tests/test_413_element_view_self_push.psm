@@ -8,13 +8,14 @@ struct Q { x: Int, y: Int }
 struct R { x: Int, y: Int }
 struct Holder { r: R }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut doubled: Vec<Q> = []
     doubled.push(Q { x: 57, y: 1 })
     for i in 0..<64 { doubled.push(doubled[0]) }
     if (doubled.length != 65 or doubled[64].x != 57 or doubled[1].y != 1) {
         println("FAIL push own element")
-        return 1
+        panic("check 1 failed")
     }
     let mut lent: Vec<R> = []
     lent.push(R { x: 58, y: 2 })
@@ -24,8 +25,7 @@ fn main() -> Int {
     lent[0] = R { x: 0, y: 0 }
     if (holders[0].r.x != 58) {
         println("FAIL stored in a struct")
-        return 1
+        panic("check 1 failed")
     }
     println("ok")
-    return 0
 }

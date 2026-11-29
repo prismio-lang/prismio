@@ -1,5 +1,5 @@
-// expect-error: `Status` has no entry `Nope`
 codeset Status: U16 { Ok = 200 }
+@expect("P4001", message: "`Status` has no entry `Nope`")
 fn main() -> Int { let c = Status.Nope
     return 0
 }

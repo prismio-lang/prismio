@@ -76,10 +76,10 @@ fn copies() -> Int {
     return 0
 }
 
-fn main() -> Int {
-    if (zeroed() != 0) { return 1 }
-    if (lengths() != 0) { return 1 }
-    if (copies() != 0) { return 1 }
+@test
+fn checks() {
+    if (zeroed() != 0) { panic("check 1 failed") }
+    if (lengths() != 0) { panic("check 1 failed") }
+    if (copies() != 0) { panic("check 1 failed") }
     println("PASS: sized arrays")
-    return 0
 }

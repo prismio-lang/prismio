@@ -15,16 +15,29 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn mainChecks() {
     let a = "a"
-    if (a.concat("b", "c", "d", "e", "f", "g", "h") != "abcdefgh") { return fail("concat of eight") }
-    if (a.concat("b", "c", "d", "e", "f") != "abcdef") { return fail("six keep their own overload") }
+    if (a.concat("b", "c", "d", "e", "f", "g", "h") != "abcdefgh") {
+        assert((fail("concat of eight")) == 0, "a check failed")
+        return
+    }
+    if (a.concat("b", "c", "d", "e", "f") != "abcdef") {
+        assert((fail("six keep their own overload")) == 0, "a check failed")
+        return
+    }
     let long = "start ".concat("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", " end")
-    if (long != "start 12345678910 end") { return fail("concat of twelve") }
+    if (long != "start 12345678910 end") {
+        assert((fail("concat of twelve")) == 0, "a check failed")
+        return
+    }
 
     let n = 5
     let text = "n=${n} m=${n + 1} k=${n + 2} j=${n + 3} i=${n + 4}"
-    if (text != "n=5 m=6 k=7 j=8 i=9") { return fail("interpolation with ten parts") }
+    if (text != "n=5 m=6 k=7 j=8 i=9") {
+        assert((fail("interpolation with ten parts")) == 0, "a check failed")
+        return
+    }
 
     // These go to stdout; the checks above are the contract, these prove they compile and run.
     println("a", 1, true, 2.5)
@@ -35,5 +48,4 @@ fn main() -> Int {
     println()
 
     println("test_331 ok")
-    return 0
 }

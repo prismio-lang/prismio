@@ -40,10 +40,19 @@ fn rounds(n: Int) -> Int {
     }
 }
 
-fn main() -> Int {
-    if (firstAtLeast([3, 8, 1, 9], 5) != 8) { return fail("nested while break") }
-    if (firstAtLeast([3, 1, 1, 2], 5) != 0 - 1) { return fail("no element found") }
-    if (rounds(5) != 2) { return fail("labelled break to an inner loop") }
+@test
+fn checks() {
+    if (firstAtLeast([3, 8, 1, 9], 5) != 8) {
+        assert((fail("nested while break")) == 0, "a check failed")
+        return
+    }
+    if (firstAtLeast([3, 1, 1, 2], 5) != 0 - 1) {
+        assert((fail("no element found")) == 0, "a check failed")
+        return
+    }
+    if (rounds(5) != 2) {
+        assert((fail("labelled break to an inner loop")) == 0, "a check failed")
+        return
+    }
     println("test_206 ok")
-    return 0
 }

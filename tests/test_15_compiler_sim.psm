@@ -53,19 +53,22 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     if (compile(0) != 0) {
-        return fail("empty compiler simulation should produce zero nodes")
+        assert((fail("empty compiler simulation should produce zero nodes")) == 0, "a check failed")
+        return
     }
 
     if (compile(1) != 1) {
-        return fail("single token should produce one parsed node")
+        assert((fail("single token should produce one parsed node")) == 0, "a check failed")
+        return
     }
 
     if (compile(100) != 50) {
-        return fail("compiler simulation should parse every other token")
+        assert((fail("compiler simulation should parse every other token")) == 0, "a check failed")
+        return
     }
 
     println("PASS: compiler simulation")
-    return 0
 }

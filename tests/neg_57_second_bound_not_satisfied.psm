@@ -1,4 +1,3 @@
-// expect-error: Int does not implement `Enabled`
 trait Scored {
     fn score(self) -> Int
 }
@@ -16,6 +15,7 @@ fn activeScore<T: Scored + Enabled>(value: T) -> Int {
     return 0
 }
 
+@expect("P4001", message: "Int does not implement `Enabled`")
 fn main() -> Int {
     return activeScore(7)
 }

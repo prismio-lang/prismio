@@ -25,16 +25,22 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // Both selected names resolve, and two selections from one module coexist.
-    if ("  hi  ".trim().equals("hi") == false) { return fail("trim") }
+    if ("  hi  ".trim().equals("hi") == false) {
+        assert((fail("trim")) == 0, "a check failed")
+        return
+    }
 
     // selective/wholesale.psm imported the whole of `std.string`, so this file's
     // selection does not reach into it. `toUpper` also being callable
     // somewhere is what keeps neg_55 from passing vacuously: without it, that
     // test would pass just as well if the name did not exist at all.
-    if (shoutUpper("ok").equals("OK") == false) { return fail("wholesale helper") }
+    if (shoutUpper("ok").equals("OK") == false) {
+        assert((fail("wholesale helper")) == 0, "a check failed")
+        return
+    }
 
     println("test_94 ok")
-    return 0
 }

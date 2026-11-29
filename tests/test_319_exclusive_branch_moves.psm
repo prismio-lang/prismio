@@ -23,7 +23,8 @@ enum Mode {
     Skip
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut ring: Vec<Node> = Vec<Node>.withCapacity(2)
 
     // if / else: n moves in whichever arm runs, once.
@@ -31,7 +32,7 @@ fn main() -> Int {
         let n = node(i)
         if (ring.length < 2) { ring.push(n) } else { ring[i % 2] = n }
     }
-    if (ring.length != 2 or ring[0].value != 4 or ring[1].value != 5) { return 1 }
+    if (ring.length != 2 or ring[0].value != 4 or ring[1].value != 5) { panic("check 1 failed") }
 
     // else-if chain.
     for i in 0..<6 {
@@ -44,7 +45,7 @@ fn main() -> Int {
             ring[1] = n
         }
     }
-    if (ring[0].value != 1 or ring[1].value != 5) { return 2 }
+    if (ring[0].value != 1 or ring[1].value != 5) { panic("check 2 failed") }
 
     // An arm that continues does not hand its move to the code below.
     let mut kept: Vec<Node> = Vec<Node>.withCapacity(4)
@@ -56,7 +57,7 @@ fn main() -> Int {
         }
         ring[0] = n
     }
-    if (kept.length != 3 or ring[0].value != 5) { return 3 }
+    if (kept.length != 3 or ring[0].value != 5) { panic("check 3 failed") }
 
     // match arms are exclusive too.
     let modes = [Mode.Push, Mode.Replace, Mode.Skip, Mode.Replace]
@@ -69,7 +70,6 @@ fn main() -> Int {
             Mode.Skip => { total = total + n.value }
         }
     }
-    if (kept.length != 4 or ring[1].value != 13 or total != 12) { return 4 }
+    if (kept.length != 4 or ring[1].value != 13 or total != 12) { panic("check 4 failed") }
 
-    return 0
 }

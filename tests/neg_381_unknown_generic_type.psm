@@ -1,6 +1,6 @@
-// expect-error: unknown type `Frobnicate`
 import std.io
 
+@expect("P4001", message: "unknown type `Frobnicate`")
 fn main() -> Int {
     let m: Frobnicate<Int, Int> = 3
     println(1)

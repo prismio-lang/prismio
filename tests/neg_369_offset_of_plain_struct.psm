@@ -1,5 +1,3 @@
-// expect-error: `Loose` lets the compiler order its fields, so a field has no fixed offset
-
 import std.sys
 
 struct Loose {
@@ -7,6 +5,7 @@ struct Loose {
     b: U32
 }
 
+@expect("P4001", message: "`Loose` lets the compiler order its fields, so a field has no fixed offset")
 fn main() -> Int {
     return offsetOf<Loose>("b") as Int
 }

@@ -61,7 +61,8 @@ fn clampSumInline(n: Int, lo: Int, hi: Int) -> Int {
     return acc
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
 
     bad = bad + check("FAIL: max basic", max(3, 9), 9)
@@ -87,7 +88,6 @@ fn main() -> Int {
     // [-4,-3,-2,-1,0,1,2,3] clamped to [0,2] is [0,0,0,0,0,1,2,2].
     bad = bad + check("FAIL: clampSum value", clampSum(8, 0, 2), 5)
 
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: min/max/abs")
-    return 0
 }

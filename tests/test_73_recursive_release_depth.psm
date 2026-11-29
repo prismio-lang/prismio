@@ -23,8 +23,8 @@ fn buildChain(count: Int) -> Chain {
     return chain
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let chain = buildChain(500000)
     println("recursive release depth ok")
-    return 0
 }

@@ -48,27 +48,47 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // String keys.
     let names = mapNew<String, Int>()
     names.set("alpha", 1)
     names.set("beta", 2)
     names.set("gamma", 3)
-    if (names.count != 3) { return fail("three string keys") }
-    if (names.getOr("beta", 0) != 2) { return fail("string lookup") }
-    if (names.getOr("delta", 0) != 0) { return fail("absent string key") }
+    if (names.count != 3) {
+        assert((fail("three string keys")) == 0, "a check failed")
+        return
+    }
+    if (names.getOr("beta", 0) != 2) {
+        assert((fail("string lookup")) == 0, "a check failed")
+        return
+    }
+    if (names.getOr("delta", 0) != 0) {
+        assert((fail("absent string key")) == 0, "a check failed")
+        return
+    }
 
     // Equal content, different pointers. This is the case the old `==` got
     // wrong: it compared the pointers and answered "absent".
     let built = "al".concat("pha")
-    if (names.getOr(built, 0) != 1) { return fail("a string key built at run time") }
+    if (names.getOr(built, 0) != 1) {
+        assert((fail("a string key built at run time")) == 0, "a check failed")
+        return
+    }
 
     // Overwrite through a distinct pointer with the same content.
     if (names.set("bet".concat("a"), 22) == none) {
-        return fail("overwrite through an equal-content key not reported")
+        assert((fail("overwrite through an equal-content key not reported")) == 0, "a check failed")
+        return
     }
-    if (names.count != 3) { return fail("overwrite grew the map") }
-    if (names.getOr("beta", 0) != 22) { return fail("overwrite did not take") }
+    if (names.count != 3) {
+        assert((fail("overwrite grew the map")) == 0, "a check failed")
+        return
+    }
+    if (names.getOr("beta", 0) != 22) {
+        assert((fail("overwrite did not take")) == 0, "a check failed")
+        return
+    }
 
     // Growth. 8 buckets rehashes at 7, so 200 entries is several rehashes deep
     // and every key has to survive every one of them.
@@ -78,19 +98,37 @@ fn main() -> Int {
         counts.set(i * 7, i)
         i = i + 1
     }
-    if (counts.count != 200) { return fail("200 inserts") }
+    if (counts.count != 200) {
+        assert((fail("200 inserts")) == 0, "a check failed")
+        return
+    }
     let mut j = 0
     while (j < 200) {
-        if (counts.getOr(j * 7, -1) != j) { return fail("a key did not survive rehashing") }
+        if (counts.getOr(j * 7, -1) != j) {
+            assert((fail("a key did not survive rehashing")) == 0, "a check failed")
+            return
+        }
         j = j + 1
     }
-    if (counts.getOr(3, -1) != -1) { return fail("an absent key after rehashing") }
+    if (counts.getOr(3, -1) != -1) {
+        assert((fail("an absent key after rehashing")) == 0, "a check failed")
+        return
+    }
 
     // Insertion order survives rehashing: mapKeyAt's contract is the order the
     // keys went in, and rehashing moves slots, not entries.
-    if (counts.keyAt(0) != 0) { return fail("first key after rehashing") }
-    if (counts.keyAt(199) != 199 * 7) { return fail("last key after rehashing") }
-    if (counts.valueAt(5) != 5) { return fail("value at position after rehashing") }
+    if (counts.keyAt(0) != 0) {
+        assert((fail("first key after rehashing")) == 0, "a check failed")
+        return
+    }
+    if (counts.keyAt(199) != 199 * 7) {
+        assert((fail("last key after rehashing")) == 0, "a check failed")
+        return
+    }
+    if (counts.valueAt(5) != 5) {
+        assert((fail("value at position after rehashing")) == 0, "a check failed")
+        return
+    }
 
     // A user struct as a key.
     // The value stays scalar: `V` has no bound, so an owned value is a compile
@@ -99,15 +137,29 @@ fn main() -> Int {
     let places = mapNew<Point, Int>()
     places.set(Point { x: 1, y: 2 }, 12)
     places.set(Point { x: 3, y: 4 }, 34)
-    if (places.getOr(Point { x: 1, y: 2 }, 0) != 12) { return fail("struct key lookup") }
-    if (places.getOr(Point { x: 3, y: 4 }, 0) != 34) { return fail("second struct key") }
-    if (places.getOr(Point { x: 9, y: 9 }, 0) != 0) { return fail("absent struct key") }
+    if (places.getOr(Point { x: 1, y: 2 }, 0) != 12) {
+        assert((fail("struct key lookup")) == 0, "a check failed")
+        return
+    }
+    if (places.getOr(Point { x: 3, y: 4 }, 0) != 34) {
+        assert((fail("second struct key")) == 0, "a check failed")
+        return
+    }
+    if (places.getOr(Point { x: 9, y: 9 }, 0) != 0) {
+        assert((fail("absent struct key")) == 0, "a check failed")
+        return
+    }
 
     // mapGet still tells absent from present-and-equal-to-the-fallback.
     counts.set(999999, 0)
-    if ((counts.get(999999) == none)) { return fail("a stored zero read as absent") }
-    if ((counts.get(999998) != none)) { return fail("a missing key read as present") }
+    if ((counts.get(999999) == none)) {
+        assert((fail("a stored zero read as absent")) == 0, "a check failed")
+        return
+    }
+    if ((counts.get(999998) != none)) {
+        assert((fail("a missing key read as present")) == 0, "a check failed")
+        return
+    }
 
     println("test_88 ok")
-    return 0
 }

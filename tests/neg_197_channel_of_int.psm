@@ -1,8 +1,8 @@
-// expect-error: a channel carries references
 // A receive answers `T?`, and `T?` is defined only for a reference, so the
 // element must be one. `Channel<Int>` used to be accepted and sent an `i32`
 // where the runtime reads a pointer. A struct of one Int is the way to send a
 // number, and it costs nothing: a message of scalars is copied through the ring.
+@expect("P4001", message: "a channel carries references")
 fn main() -> Int {
     let c = Channel<Int>(4)
     c.free()

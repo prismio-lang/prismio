@@ -29,53 +29,99 @@ fn trail(from: Int, to: Int, by: Int, inclusive: Bool) -> String {
     return out
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // Literal ends, so the direction is known where the loop is compiled.
     let mut down = ""
     for i in 10..0 step 2 { down = down.concat(i.toString(), " ") }
-    if (down.equals("10 8 6 4 2 0 ") == false) { return fail("10..0 step 2") }
+    if (down.equals("10 8 6 4 2 0 ") == false) {
+        assert((fail("10..0 step 2")) == 0, "a check failed")
+        return
+    }
     let mut downOpen = ""
     for i in 10..<0 step 3 { downOpen = downOpen.concat(i.toString(), " ") }
-    if (downOpen.equals("10 7 4 1 ") == false) { return fail("10..<0 step 3") }
+    if (downOpen.equals("10 7 4 1 ") == false) {
+        assert((fail("10..<0 step 3")) == 0, "a check failed")
+        return
+    }
     let mut negative = 0
     for i in 3..-2 { negative += i }
-    if (negative != 3) { return fail("3..-2 sums 3 + 2 + 1 + 0 - 1 - 2") }
+    if (negative != 3) {
+        assert((fail("3..-2 sums 3 + 2 + 1 + 0 - 1 - 2")) == 0, "a check failed")
+        return
+    }
     let mut once = 0
     for i in 5..5 { once += 1 }
-    if (once != 1) { return fail("5..5 runs once") }
+    if (once != 1) {
+        assert((fail("5..5 runs once")) == 0, "a check failed")
+        return
+    }
     let mut empty = 0
     for i in 5..<5 { empty += 1 }
-    if (empty != 0) { return fail("5..<5 is empty") }
+    if (empty != 0) {
+        assert((fail("5..<5 is empty")) == 0, "a check failed")
+        return
+    }
 
     // Computed ends: the direction is the values'.
-    if (trail(1, 4, 1, true).equals("1 2 3 4 ") == false) { return fail("1..4") }
-    if (trail(4, 1, 1, true).equals("4 3 2 1 ") == false) { return fail("4..1") }
-    if (trail(4, 1, 1, false).equals("4 3 2 ") == false) { return fail("4..<1") }
-    if (trail(9, 0, 4, true).equals("9 5 1 ") == false) { return fail("9..0 step 4") }
-    if (trail(0, 0, 1, true).equals("0 ") == false) { return fail("0..0") }
-    if (trail(0, 0, 1, false).equals("") == false) { return fail("0..<0") }
+    if (trail(1, 4, 1, true).equals("1 2 3 4 ") == false) {
+        assert((fail("1..4")) == 0, "a check failed")
+        return
+    }
+    if (trail(4, 1, 1, true).equals("4 3 2 1 ") == false) {
+        assert((fail("4..1")) == 0, "a check failed")
+        return
+    }
+    if (trail(4, 1, 1, false).equals("4 3 2 ") == false) {
+        assert((fail("4..<1")) == 0, "a check failed")
+        return
+    }
+    if (trail(9, 0, 4, true).equals("9 5 1 ") == false) {
+        assert((fail("9..0 step 4")) == 0, "a check failed")
+        return
+    }
+    if (trail(0, 0, 1, true).equals("0 ") == false) {
+        assert((fail("0..0")) == 0, "a check failed")
+        return
+    }
+    if (trail(0, 0, 1, false).equals("") == false) {
+        assert((fail("0..<0")) == 0, "a check failed")
+        return
+    }
 
     // The smallest Int ends the loop instead of wrapping past it.
     let floor = 0 - 2147483647 - 1
     let mut edge = 0
     for i in floor + 2..floor { edge += 1 }
-    if (edge != 3) { return fail("an end of Int.min") }
+    if (edge != 3) {
+        assert((fail("an end of Int.min")) == 0, "a check failed")
+        return
+    }
     let mut edgeStep = 0
     for i in floor + 7..floor step 5 { edgeStep += 1 }
-    if (edgeStep != 2) { return fail("a step past Int.min") }
+    if (edgeStep != 2) {
+        assert((fail("a step past Int.min")) == 0, "a check failed")
+        return
+    }
 
     // A count never counts down.
     let minus = 0 - 3
     let mut counted = 0
     repeat(minus) { counted += 1 }
     repeat(0) { counted += 1 }
-    if (counted != 0) { return fail("repeat of zero or less") }
+    if (counted != 0) {
+        assert((fail("repeat of zero or less")) == 0, "a check failed")
+        return
+    }
 
     // Indexing from the end.
     let xs: Vec<Int> = [10, 20, 30]
     let mut reversed = ""
     for i in xs.length - 1..0 { reversed = reversed.concat(xs[i].toString(), " ") }
-    if (reversed.equals("30 20 10 ") == false) { return fail("from the last index") }
+    if (reversed.equals("30 20 10 ") == false) {
+        assert((fail("from the last index")) == 0, "a check failed")
+        return
+    }
 
     // Jumps out of and within a descending loop.
     let mut visits = 0
@@ -85,14 +131,19 @@ fn main() -> Int {
             visits += 1
         }
     }
-    if (visits != 4) { return fail("continue@outer from a descending loop") }
+    if (visits != 4) {
+        assert((fail("continue@outer from a descending loop")) == 0, "a check failed")
+        return
+    }
     let mut stopped = 0
     for i in 10..0 {
         if (i == 7) { break }
         stopped += 1
     }
-    if (stopped != 3) { return fail("break from a descending loop") }
+    if (stopped != 3) {
+        assert((fail("break from a descending loop")) == 0, "a check failed")
+        return
+    }
 
     println("PASS: descending ranges")
-    return 0
 }

@@ -1,8 +1,3 @@
-// expect-error: `length` is a property, not a method
-// expect-error: `trim` is a method, not a property
-// expect-error: `isEmpty` is a property, not a method
-// expect-error: `sqrt` is a method, not a property
-// expect-error: `area` is a property, not a method
 // A property is read without parentheses and a method is called with them;
 // each spelling of the other is an error that names the fix.
 import std.io
@@ -16,6 +11,11 @@ impl Square {
     prop area(self) -> Int { return self.side * self.side }
 }
 
+@expect("P4001", message: "`length` is a property, not a method")
+@expect("P4001", message: "`trim` is a method, not a property")
+@expect("P4001", message: "`isEmpty` is a property, not a method")
+@expect("P4001", message: "`sqrt` is a method, not a property")
+@expect("P4001", message: "`area` is a property, not a method")
 fn main() -> Int {
     let s = "text"
     let v: Vec<Int> = [1, 2]

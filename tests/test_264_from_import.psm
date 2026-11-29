@@ -14,14 +14,29 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut words: Vec<String> = ["  a ", "b"]
     words.push("c")
-    if (words[0].trim().equals("a") == false) { return fail("a std group") }
-    if (visibilityPublic(3) != 6) { return fail("from a directory, everything") }
-    if (visibility.alpha.visibilityPublic(4) != 8) { return fail("the module keeps its own path") }
-    if (g.visibilityThroughMiddle(1) != visibilityThroughMiddle(1)) { return fail("an alias inside a group") }
-    if (visibilityFromSibling(1) != 101) { return fail("from a directory import *") }
+    if (words[0].trim().equals("a") == false) {
+        assert((fail("a std group")) == 0, "a check failed")
+        return
+    }
+    if (visibilityPublic(3) != 6) {
+        assert((fail("from a directory, everything")) == 0, "a check failed")
+        return
+    }
+    if (visibility.alpha.visibilityPublic(4) != 8) {
+        assert((fail("the module keeps its own path")) == 0, "a check failed")
+        return
+    }
+    if (g.visibilityThroughMiddle(1) != visibilityThroughMiddle(1)) {
+        assert((fail("an alias inside a group")) == 0, "a check failed")
+        return
+    }
+    if (visibilityFromSibling(1) != 101) {
+        assert((fail("from a directory import *")) == 0, "a check failed")
+        return
+    }
     println("test_264 ok")
-    return 0
 }

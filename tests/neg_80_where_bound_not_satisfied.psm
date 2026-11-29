@@ -1,4 +1,3 @@
-// expect-error: does not implement `Show`
 // A bound in a `where` clause is checked at instantiation exactly as one written
 // in the parameter list.
 import std.string
@@ -13,6 +12,7 @@ fn render<T>(value: T) -> Int where T: Show {
     return show(value)
 }
 
+@expect("P4001", message: "does not implement `Show`")
 fn main() -> Int {
     return render(true)
 }

@@ -5,9 +5,9 @@
 import sealed.pkg
 import sealed.both
 
-fn main() -> Int {
-    if (reveal() != 42) { return 1 }
-    if (extraValue() != 100) { return 2 }
-    if (bothFile() != 1) { return 3 }
-    return 0
+@test
+fn checks() {
+    if (reveal() != 42) { panic("check 1 failed") }
+    if (extraValue() != 100) { panic("check 2 failed") }
+    if (bothFile() != 1) { panic("check 3 failed") }
 }

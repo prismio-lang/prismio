@@ -1,10 +1,9 @@
-// expect-error: a DataView element may only be saved from a borrowed DataView
-
 struct Cell {
     x: Int,
     y: Float
 }
 
+@expect("P4001", message: "a DataView element may only be saved from a borrowed DataView")
 fn main() -> Int {
     let mut rows: Vec<Cell> = []
     rows.push(Cell { x: 1, y: 2.0 })

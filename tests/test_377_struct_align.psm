@@ -31,14 +31,14 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
     if (sizeOf<Line>() != 8) { bad = bad + fail("Line is 8: ".concat(sizeOf<Line>().toString())) }
     if (sizeOf<Cache>() != 64) { bad = bad + fail("Cache is a cache line: ".concat(sizeOf<Cache>().toString())) }
     if (sizeOf<Wide>() != 32) { bad = bad + fail("Wide rounds 25 up to 32: ".concat(sizeOf<Wide>().toString())) }
     if (offsetOf<Cache>("tag") != 0 or offsetOf<Cache>("count") != 4) { bad = bad + fail("Cache fields keep C's offsets") }
     if (offsetOf<Wide>("high") != 8 or offsetOf<Wide>("flag") != 16) { bad = bad + fail("Wide fields keep C's offsets") }
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: struct align")
-    return 0
 }

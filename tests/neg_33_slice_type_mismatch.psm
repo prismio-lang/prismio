@@ -1,4 +1,5 @@
-// expect-error: slice_set value: expected Int, found String
+@expect("P4001", message: "cannot change `view`, which is not declared `mut`")
+@expect("P4001", message: "slice_set value: expected Int, found String")
 fn main() -> Int {
     let mut values: Vec<Int> = []
     values.push(1)

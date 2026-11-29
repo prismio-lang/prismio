@@ -1,10 +1,10 @@
-// expect-error: `push` takes 1 argument, found 0
-// expect-error: `insert` takes 2 arguments, found 1
-// expect-error: `clear` takes 0 arguments, found 1
 // Vec's lowered methods check their own arity, so the message names the method
 // that was written rather than the runtime entry point it would have become.
 import std.collections.vec
 
+@expect("P4001", message: "`push` takes 1 argument, found 0")
+@expect("P4001", message: "`insert` takes 2 arguments, found 1")
+@expect("P4001", message: "`clear` takes 0 arguments, found 1")
 fn main() -> Int {
     let v: Vec<Int> = [1, 2]
     v.push()

@@ -30,20 +30,24 @@ fn reads_global() -> Int {
     return counter
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // A local shadows the global for the rest of this scope...
     let counter = 7
     if (counter != 7) {
-        return fail("local should shadow the global")
+        assert((fail("local should shadow the global")) == 0, "a check failed")
+        return
     }
     // ...but only here: another function still sees the global.
     if (reads_global() != 100) {
-        return fail("the global should be unchanged elsewhere")
+        assert((fail("the global should be unchanged elsewhere")) == 0, "a check failed")
+        return
     }
 
     let label = "local"
     if (label.equals("local") == false) {
-        return fail("string local should shadow the global")
+        assert((fail("string local should shadow the global")) == 0, "a check failed")
+        return
     }
 
     // Sibling blocks may reuse a name at different types. These are separate
@@ -51,12 +55,14 @@ fn main() -> Int {
     if (true) {
         let v: I8 = 1
         if (v as Int != 1) {
-            return fail("I8 binding in the then-branch")
+            assert((fail("I8 binding in the then-branch")) == 0, "a check failed")
+            return
         }
     } else {
         let v: String = "unused"
         if (v.equals("unused") == false) {
-            return fail("String binding in the else-branch")
+            assert((fail("String binding in the else-branch")) == 0, "a check failed")
+            return
         }
     }
 
@@ -65,20 +71,24 @@ fn main() -> Int {
     if (true) {
         let x = 2
         if (x != 2) {
-            return fail("inner block should see its own x")
+            assert((fail("inner block should see its own x")) == 0, "a check failed")
+            return
         }
         if (true) {
             let x = 3
             if (x != 3) {
-                return fail("doubly nested x")
+                assert((fail("doubly nested x")) == 0, "a check failed")
+                return
             }
         }
         if (x != 2) {
-            return fail("x should be restored after the inner block")
+            assert((fail("x should be restored after the inner block")) == 0, "a check failed")
+            return
         }
     }
     if (x != 1) {
-        return fail("outer x should be restored after the block")
+        assert((fail("outer x should be restored after the block")) == 0, "a check failed")
+        return
     }
 
     // An initializer sees the outer binding, not the one being declared.
@@ -86,11 +96,13 @@ fn main() -> Int {
     if (true) {
         let y = y + 5
         if (y != 15) {
-            return fail("initializer should read the outer binding")
+            assert((fail("initializer should read the outer binding")) == 0, "a check failed")
+            return
         }
     }
     if (y != 10) {
-        return fail("outer y unchanged")
+        assert((fail("outer y unchanged")) == 0, "a check failed")
+        return
     }
 
     // A loop body is a scope, and re-entering it rebinds rather than leaks.
@@ -102,7 +114,8 @@ fn main() -> Int {
         i = i + 1
     }
     if (total != 6) {
-        return fail("loop body bindings")
+        assert((fail("loop body bindings")) == 0, "a check failed")
+        return
     }
 
     // The for-loop variable is scoped to the loop, and may shadow an outer name.
@@ -112,19 +125,21 @@ fn main() -> Int {
         sum = sum + n
     }
     if (sum != 6) {
-        return fail("for loop variable")
+        assert((fail("for loop variable")) == 0, "a check failed")
+        return
     }
     if (n != 99) {
-        return fail("for loop variable should not leak over the outer binding")
+        assert((fail("for loop variable should not leak over the outer binding")) == 0, "a check failed")
+        return
     }
 
     // A parameter can be shadowed by a body local.
     if (shadows_param(5) != 20) {
-        return fail("body local should shadow a parameter")
+        assert((fail("body local should shadow a parameter")) == 0, "a check failed")
+        return
     }
 
     println("PASS: scoping")
-    return 0
 }
 
 fn shadows_param(value: Int) -> Int {

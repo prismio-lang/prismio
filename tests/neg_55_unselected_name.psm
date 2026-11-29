@@ -1,4 +1,3 @@
-// expect-error: unknown function `toUpper`
 // v0.1 3.5 -- a name the file did not select is not in scope in that file.
 //
 // The merge puts every imported declaration into one flat module, so nothing
@@ -18,6 +17,7 @@
 import std.io
 import std.string.trim
 
+@expect("P4001", message: "unknown function `toUpper`")
 fn main() -> Int {
     println("  ok  ".trim())
     println("shout".toUpper())

@@ -1,10 +1,10 @@
-// expect-error: use of moved value
 // Using a value after drop() must be rejected (drop consumes ownership).
 struct Point {
     x: Int,
     y: Int
 }
 
+@expect("P4001", message: "use of moved value")
 fn main() -> Int {
     let p = Point { x: 1, y: 2 }
     drop(p)

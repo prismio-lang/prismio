@@ -1,5 +1,3 @@
-// expect-error: `Header` has no field `size`
-
 import std.sys
 
 repr(C) struct Header {
@@ -7,6 +5,7 @@ repr(C) struct Header {
     length: U32
 }
 
+@expect("P4001", message: "`Header` has no field `size`")
 fn main() -> Int {
     return offsetOf<Header>("size") as Int
 }

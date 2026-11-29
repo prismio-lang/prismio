@@ -71,25 +71,49 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let seven = Box<Int> { value: 7 }
     let nine = Box<Int> { value: 9 }
     let yes = Box<Bool> { value: true }
     let cell = Cell<Int> { item: 23 }
 
-    if (seven.get() != 7) { return fail("method inference at Int") }
-    if (get(yes) == false) { return fail("free-call inference at Bool") }
-    if (cell.get() != 23) { return fail("same method name on another generic receiver") }
-    if (seven.choose(nine, false) != 9) { return fail("structural Self") }
-    if (seven.plusOne() != 8) { return fail("concrete generic specialization") }
-    if (seven.scoreOf() != 7) { return fail("impl-level bound") }
+    if (seven.get() != 7) {
+        assert((fail("method inference at Int")) == 0, "a check failed")
+        return
+    }
+    if (get(yes) == false) {
+        assert((fail("free-call inference at Bool")) == 0, "a check failed")
+        return
+    }
+    if (cell.get() != 23) {
+        assert((fail("same method name on another generic receiver")) == 0, "a check failed")
+        return
+    }
+    if (seven.choose(nine, false) != 9) {
+        assert((fail("structural Self")) == 0, "a check failed")
+        return
+    }
+    if (seven.plusOne() != 8) {
+        assert((fail("concrete generic specialization")) == 0, "a check failed")
+        return
+    }
+    if (seven.scoreOf() != 7) {
+        assert((fail("impl-level bound")) == 0, "a check failed")
+        return
+    }
 
     let left = seven.pairWith(true)
-    if (left.first != 7 or left.second == false) { return fail("method parameter U") }
+    if (left.first != 7 or left.second == false) {
+        assert((fail("method parameter U")) == 0, "a check failed")
+        return
+    }
 
     let right = yes.pairWith(11)
-    if (right.first == false or right.second != 11) { return fail("second method instantiation") }
+    if (right.first == false or right.second != 11) {
+        assert((fail("second method instantiation")) == 0, "a check failed")
+        return
+    }
 
     println("test_100 ok")
-    return 0
 }

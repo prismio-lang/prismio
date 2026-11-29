@@ -15,67 +15,141 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // ASCII is what it always was.
-    if ("Hello, World 42".toUpper().equals("HELLO, WORLD 42") == false) { return fail("ASCII upper") }
-    if ("Hello, World 42".toLower().equals("hello, world 42") == false) { return fail("ASCII lower") }
+    if ("Hello, World 42".toUpper().equals("HELLO, WORLD 42") == false) {
+        assert((fail("ASCII upper")) == 0, "a check failed")
+        return
+    }
+    if ("Hello, World 42".toLower().equals("hello, world 42") == false) {
+        assert((fail("ASCII lower")) == 0, "a check failed")
+        return
+    }
 
     // Beyond ASCII, one to one.
-    if ("straße café".toUpper().equals("STRASSE CAFÉ") == false) { return fail("ß uppercases to SS") }
-    if ("ĞÜŞİÖÇ".toLower().equals("ğüşi̇öç") == false) { return fail("İ lowercases to i and a dot") }
-    if ("привет мир".toUpper().equals("ПРИВЕТ МИР") == false) { return fail("Cyrillic upper") }
-    if ("ﬁne".toUpper().equals("FINE") == false) { return fail("a ligature expands") }
-    if ("ΐ".toUpper().scalarCount != 3) { return fail("ΐ uppercases to three scalars") }
+    if ("straße café".toUpper().equals("STRASSE CAFÉ") == false) {
+        assert((fail("ß uppercases to SS")) == 0, "a check failed")
+        return
+    }
+    if ("ĞÜŞİÖÇ".toLower().equals("ğüşi̇öç") == false) {
+        assert((fail("İ lowercases to i and a dot")) == 0, "a check failed")
+        return
+    }
+    if ("привет мир".toUpper().equals("ПРИВЕТ МИР") == false) {
+        assert((fail("Cyrillic upper")) == 0, "a check failed")
+        return
+    }
+    if ("ﬁne".toUpper().equals("FINE") == false) {
+        assert((fail("a ligature expands")) == 0, "a check failed")
+        return
+    }
+    if ("ΐ".toUpper().scalarCount != 3) {
+        assert((fail("ΐ uppercases to three scalars")) == 0, "a check failed")
+        return
+    }
 
     // Final_Sigma: word-final σ is ς, anywhere else σ.
-    if ("ΟΔΥΣΣΕΥΣ".toLower().equals("οδυσσευς") == false) { return fail("final sigma") }
-    if ("Σ".toLower().equals("σ") == false) { return fail("a lone sigma is not final") }
-    if ("ΑΣ.".toLower().equals("ας.") == false) { return fail("sigma before punctuation is final") }
+    if ("ΟΔΥΣΣΕΥΣ".toLower().equals("οδυσσευς") == false) {
+        assert((fail("final sigma")) == 0, "a check failed")
+        return
+    }
+    if ("Σ".toLower().equals("σ") == false) {
+        assert((fail("a lone sigma is not final")) == 0, "a check failed")
+        return
+    }
+    if ("ΑΣ.".toLower().equals("ας.") == false) {
+        assert((fail("sigma before punctuation is final")) == 0, "a check failed")
+        return
+    }
 
     // Titlecase, not uppercase: the digraph ǆ capitalizes to ǅ.
-    if ("ǆemal".capitalize().equals("ǅemal") == false) { return fail("capitalize titlecases") }
-    if ("ﬂow".capitalize().equals("Flow") == false) { return fail("capitalize a ligature") }
-    if ("éclair".capitalize().equals("Éclair") == false) { return fail("capitalize é") }
-    if ("mcDonald".capitalize().equals("McDonald") == false) { return fail("the rest is untouched") }
+    if ("ǆemal".capitalize().equals("ǅemal") == false) {
+        assert((fail("capitalize titlecases")) == 0, "a check failed")
+        return
+    }
+    if ("ﬂow".capitalize().equals("Flow") == false) {
+        assert((fail("capitalize a ligature")) == 0, "a check failed")
+        return
+    }
+    if ("éclair".capitalize().equals("Éclair") == false) {
+        assert((fail("capitalize é")) == 0, "a check failed")
+        return
+    }
+    if ("mcDonald".capitalize().equals("McDonald") == false) {
+        assert((fail("the rest is untouched")) == 0, "a check failed")
+        return
+    }
 
     // Default caseless matching folds fully.
-    if ("Straße".equalsIgnoreCase("STRASSE") == false) { return fail("ß folds to ss") }
-    if ("ΣΊΣΥΦΟΣ".equalsIgnoreCase("σίσυφος") == false) { return fail("sigma folds alike") }
-    if ("Ǆ".equalsIgnoreCase("ǆ") == false) { return fail("digraph folds") }
-    if ("café".equalsIgnoreCase("cafe") == true) { return fail("é is not e") }
-    if ("ABC".equalsIgnoreCase("abc") == false) { return fail("ASCII still folds") }
-    if ("ſ".equalsIgnoreCase("S") == false) { return fail("long s folds to s, across lengths") }
-    if ("\u{212A}".equalsIgnoreCase("k") == false) { return fail("Kelvin sign folds to k") }
+    if ("Straße".equalsIgnoreCase("STRASSE") == false) {
+        assert((fail("ß folds to ss")) == 0, "a check failed")
+        return
+    }
+    if ("ΣΊΣΥΦΟΣ".equalsIgnoreCase("σίσυφος") == false) {
+        assert((fail("sigma folds alike")) == 0, "a check failed")
+        return
+    }
+    if ("Ǆ".equalsIgnoreCase("ǆ") == false) {
+        assert((fail("digraph folds")) == 0, "a check failed")
+        return
+    }
+    if ("café".equalsIgnoreCase("cafe") == true) {
+        assert((fail("é is not e")) == 0, "a check failed")
+        return
+    }
+    if ("ABC".equalsIgnoreCase("abc") == false) {
+        assert((fail("ASCII still folds")) == 0, "a check failed")
+        return
+    }
+    if ("ſ".equalsIgnoreCase("S") == false) {
+        assert((fail("long s folds to s, across lengths")) == 0, "a check failed")
+        return
+    }
+    if ("\u{212A}".equalsIgnoreCase("k") == false) {
+        assert((fail("Kelvin sign folds to k")) == 0, "a check failed")
+        return
+    }
 
     // ASCII runs through a one-pass fast path that meets non-ASCII late: the
     // pass is thrown away and the whole string mapped again.
     if ("a".repeat(100).concat("é").toUpper().equals("A".repeat(100).concat("É")) == false) {
-        return fail("non-ASCII after a long ASCII run, upper")
+        assert((fail("non-ASCII after a long ASCII run, upper")) == 0, "a check failed")
+        return
     }
     if ("É".concat("B".repeat(100)).toLower().equals("é".concat("b".repeat(100))) == false) {
-        return fail("non-ASCII first, lower")
+        assert((fail("non-ASCII first, lower")) == 0, "a check failed")
+        return
     }
 
     // equalsIgnoreCase compares ASCII in 64-byte blocks: each side of a block
     // boundary, and non-ASCII meeting a block that already differs.
     for n in [0, 1, 63, 64, 65, 129] {
-        if ("q".repeat(n).equalsIgnoreCase("Q".repeat(n)) == false) { return fail("ASCII runs fold") }
+        if ("q".repeat(n).equalsIgnoreCase("Q".repeat(n)) == false) {
+            assert((fail("ASCII runs fold")) == 0, "a check failed")
+            return
+        }
     }
     for at in [0, 63, 64, 65, 128] {
         let left = "a".repeat(at).concat("x", "a".repeat(128 - at))
         let right = "A".repeat(at).concat("y", "A".repeat(128 - at))
-        if (left.equalsIgnoreCase(right)) { return fail("a mismatch at a block edge") }
+        if (left.equalsIgnoreCase(right)) {
+            assert((fail("a mismatch at a block edge")) == 0, "a check failed")
+            return
+        }
     }
     if ("a".repeat(64).concat("ß").equalsIgnoreCase("A".repeat(64).concat("SS")) == false) {
-        return fail("an equal block, then ß against SS")
+        assert((fail("an equal block, then ß against SS")) == 0, "a check failed")
+        return
     }
     if ("x".concat("a".repeat(70), "ß").equalsIgnoreCase("y".concat("a".repeat(70), "ss"))) {
-        return fail("an unequal ASCII block before ß")
+        assert((fail("an unequal ASCII block before ß")) == 0, "a check failed")
+        return
     }
     if ("ß".concat("a".repeat(70), "x").equalsIgnoreCase("ss".concat("a".repeat(70), "y"))) {
-        return fail("ß before an unequal ASCII byte")
+        assert((fail("ß before an unequal ASCII byte")) == 0, "a check failed")
+        return
     }
 
     println("test_204 ok")
-    return 0
 }

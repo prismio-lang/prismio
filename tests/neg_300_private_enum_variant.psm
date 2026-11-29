@@ -1,8 +1,8 @@
-// expect-error: enum `FileMode` is private to the file that declares it
 // A variant takes its enum's level: naming one is naming the enum.
 import std.io
 import enum_visibility.enums
 
+@expect("P4001", message: "enum `FileMode` is private to the file that declares it")
 fn main() -> Int {
     let mode = FileMode.Only
     return 0

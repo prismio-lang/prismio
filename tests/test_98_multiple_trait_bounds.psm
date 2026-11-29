@@ -34,12 +34,12 @@ fn checkedScore<T: Enabled + Scored>(value: T) -> Int {
     return 0
 }
 
-fn main() -> Int {
-    if (activeScore(7) != 14) { return 1 }
-    if (activeScore(0) != 0) { return 2 }
-    if (checkedScore(7) != 15) { return 3 }
+@test
+fn mainChecks() {
+    if (activeScore(7) != 14) { panic("check 1 failed") }
+    if (activeScore(0) != 0) { panic("check 2 failed") }
+    if (checkedScore(7) != 15) { panic("check 3 failed") }
     let gate = Gate<Int> { value: 9 }
-    if (activeScore(gate.value) != 18) { return 4 }
+    if (activeScore(gate.value) != 18) { panic("check 4 failed") }
     println("test_98 ok")
-    return 0
 }

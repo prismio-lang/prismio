@@ -1,4 +1,3 @@
-// expect-error: member access requires a struct value
 // REQUIREMENTS 4. `T?` cannot be used as a `T` -- that refusal is the entire
 // point of the type, and without it an optional would be a nullable pointer with
 // nicer syntax and the same null dereference at the end of it.
@@ -10,6 +9,7 @@ struct Node {
     parent: Node?
 }
 
+@expect("P4001", message: "member access requires a struct value")
 fn main() -> Int {
     let root = Node { id: 1, parent: none }
     let child = Node { id: 2, parent: root }

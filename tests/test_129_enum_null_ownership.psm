@@ -25,14 +25,14 @@ fn isEmpty(t: SharedEmpty) -> Bool {
     }
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let tree = build(10)
-    if (total(tree) != 1023) { return 1 }
+    if (total(tree) != 1023) { panic("check 1 failed") }
     let mut a: Vec<SharedEmpty> = []
     let mut b: Vec<SharedEmpty> = []
     a.push(SharedEmpty.Empty)
     b.push(a[0])
-    if (isEmpty(a[0]) == false or isEmpty(b[0]) == false) { return 2 }
+    if (isEmpty(a[0]) == false or isEmpty(b[0]) == false) { panic("check 2 failed") }
     println("PASS: null enum ownership")
-    return 0
 }

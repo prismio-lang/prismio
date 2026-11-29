@@ -15,106 +15,128 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // narrowing truncates
     let big: I64 = 5000000000
     if (big as Int != 705032704) {
-        return fail("I64 -> Int should truncate")
+        assert((fail("I64 -> Int should truncate")) == 0, "a check failed")
+        return
     }
     if (300 as U8 as Int != 44) {
-        return fail("Int -> U8 should keep the low 8 bits")
+        assert((fail("Int -> U8 should keep the low 8 bits")) == 0, "a check failed")
+        return
     }
 
     // unsigned widening zero-extends
     let u: U8 = 200
     if (u as Int != 200) {
-        return fail("U8 -> Int should zero-extend")
+        assert((fail("U8 -> Int should zero-extend")) == 0, "a check failed")
+        return
     }
 
     // signed widening sign-extends and round-trips
     let neg = -5
     if (neg as I64 as Int != -5) {
-        return fail("Int -> I64 -> Int should round-trip a negative")
+        assert((fail("Int -> I64 -> Int should round-trip a negative")) == 0, "a check failed")
+        return
     }
 
     // Char is a byte value, so it zero-extends
     if ('A' as Int != 65) {
-        return fail("'A' as Int should be 65")
+        assert((fail("'A' as Int should be 65")) == 0, "a check failed")
+        return
     }
     if ('0' as Int != 48) {
-        return fail("'0' as Int should be 48")
+        assert((fail("'0' as Int should be 48")) == 0, "a check failed")
+        return
     }
     // and back again
     if (66 as Char != 'B') {
-        return fail("66 as Char should be 'B'")
+        assert((fail("66 as Char should be 'B'")) == 0, "a check failed")
+        return
     }
 
     // Bool widens to 0/1
     if (true as Int != 1) {
-        return fail("true as Int should be 1")
+        assert((fail("true as Int should be 1")) == 0, "a check failed")
+        return
     }
     if (false as Int != 0) {
-        return fail("false as Int should be 0")
+        assert((fail("false as Int should be 0")) == 0, "a check failed")
+        return
     }
 
     // integer to float, and the mixed arithmetic it unlocks
     let n = 7
     if (n as Float != 7.0) {
-        return fail("Int -> Float")
+        assert((fail("Int -> Float")) == 0, "a check failed")
+        return
     }
     if (n as Float / 2.0 != 3.5) {
-        return fail("Int -> Float should allow mixed arithmetic")
+        assert((fail("Int -> Float should allow mixed arithmetic")) == 0, "a check failed")
+        return
     }
 
     // float to integer truncates toward zero
     if (3.75 as Int != 3) {
-        return fail("Float -> Int should truncate")
+        assert((fail("Float -> Int should truncate")) == 0, "a check failed")
+        return
     }
     if (-3.75 as Int != -3) {
-        return fail("Float -> Int should truncate toward zero")
+        assert((fail("Float -> Int should truncate toward zero")) == 0, "a check failed")
+        return
     }
 
     // unsigned arithmetic after a cast stays unsigned
     let ux = 250 as U8
     if (ux as Int != 250) {
-        return fail("U8 round-trip")
+        assert((fail("U8 round-trip")) == 0, "a check failed")
+        return
     }
 
     // chained casts apply left to right
     if (65 as Char as Int != 65) {
-        return fail("chained casts should round-trip")
+        assert((fail("chained casts should round-trip")) == 0, "a check failed")
+        return
     }
 
     // Bool and Char convert to Float unsigned, as they widen: `sitofp` made
     // `true` -1.0 and Char 200 -56.0
     let yes = true
     if (yes as Float != 1.0) {
-        return fail("true as Float should be 1.0")
+        assert((fail("true as Float should be 1.0")) == 0, "a check failed")
+        return
     }
     let high = 200 as Char
     if (high as Float != 200.0) {
-        return fail("Char 200 as Float should be 200.0")
+        assert((fail("Char 200 as Float should be 200.0")) == 0, "a check failed")
+        return
     }
 
     // a prefix operator binds inside the cast: `-1 as U8` is `(-1) as U8`
     if (-1 as U8 as Int != 255) {
-        return fail("-1 as U8 should be 255")
+        assert((fail("-1 as U8 should be 255")) == 0, "a check failed")
+        return
     }
     let small: I8 = 5
     if (-small as I64 != -5 as I64) {
-        return fail("-x as I64 should negate first")
+        assert((fail("-x as I64 should negate first")) == 0, "a check failed")
+        return
     }
     let huge = 1e30
     if (-huge as I64 != -9223372036854775807 as I64 - 1 as I64) {
-        return fail("-1e30 as I64 should saturate to I64.MIN")
+        assert((fail("-1e30 as I64 should saturate to I64.MIN")) == 0, "a check failed")
+        return
     }
     if (-128 as I8 as Int != -128) {
-        return fail("-128 as I8 should name I8's minimum")
+        assert((fail("-128 as I8 should name I8's minimum")) == 0, "a check failed")
+        return
     }
     if (!yes as Int != 0) {
-        return fail("!true as Int should be 0")
+        assert((fail("!true as Int should be 0")) == 0, "a check failed")
+        return
     }
 
     println("PASS: casts")
-    return 0
 }

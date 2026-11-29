@@ -14,26 +14,45 @@ repr(C) struct Header {
 
 fn fail(code: Int) -> Int { return code }
 
-fn main() -> Int {
+@test
+fn checks() {
     // Four 12-byte Headers: the elements are 12 bytes apart and the block holds all four.
     let headers = allocZeroedOf<Header>(4)
-    if headers.offset(1).addr - headers.addr != 12 { return fail(1) }
+    if headers.offset(1).addr - headers.addr != 12 {
+        assert((fail(1)) == 0, "a check failed")
+        return
+    }
     headers.offset(3).magic = 0x5052534D
     headers.offset(3).flags = 7
-    if headers.offset(3).magic != 0x5052534D { return fail(2) }
-    if loadU32(headers.addr + 36) != 0x5052534D { return fail(3) }
-    if headers.offset(2).magic != 0 { return fail(4) }
+    if headers.offset(3).magic != 0x5052534D {
+        assert((fail(2)) == 0, "a check failed")
+        return
+    }
+    if loadU32(headers.addr + 36) != 0x5052534D {
+        assert((fail(3)) == 0, "a check failed")
+        return
+    }
+    if headers.offset(2).magic != 0 {
+        assert((fail(4)) == 0, "a check failed")
+        return
+    }
 
     // Grown, the old elements are still there.
     let more = reallocOf(headers, 8)
-    if more.offset(3).flags != 7 { return fail(5) }
+    if more.offset(3).flags != 7 {
+        assert((fail(5)) == 0, "a check failed")
+        return
+    }
     free(more)
 
     // A scalar block, and a count of zero is still a block that can be freed.
     let numbers = allocOf<Int>(3)
     numbers.store(10)
     numbers.offset(2).store(30)
-    if numbers.offset(2).load() != 30 { return fail(6) }
+    if numbers.offset(2).load() != 30 {
+        assert((fail(6)) == 0, "a check failed")
+        return
+    }
     free(numbers)
     free(allocOf<Int>(0))
 
@@ -42,11 +61,25 @@ fn main() -> Int {
     buffer.writeU8(0, 65)
     buffer.writeU8(1, 66)
     let bytes = buffer.pointer
-    if bytes == none { return fail(7) }
-    if expect(bytes).load() != 65 { return fail(8) }
-    if expect(bytes).offset(1).load() != 66 { return fail(9) }
-    if expect(bytes).addr != buffer.address { return fail(10) }
-    if Buffer.new(0).pointer != none { return fail(11) }
+    if bytes == none {
+        assert((fail(7)) == 0, "a check failed")
+        return
+    }
+    if expect(bytes).load() != 65 {
+        assert((fail(8)) == 0, "a check failed")
+        return
+    }
+    if expect(bytes).offset(1).load() != 66 {
+        assert((fail(9)) == 0, "a check failed")
+        return
+    }
+    if expect(bytes).addr != buffer.address {
+        assert((fail(10)) == 0, "a check failed")
+        return
+    }
+    if Buffer.new(0).pointer != none {
+        assert((fail(11)) == 0, "a check failed")
+        return
+    }
 
-    return 0
 }

@@ -8,45 +8,54 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let text = "Hello, World!"
 
     if (text.length != 13) {
-        return fail("string length builtin should read the native length")
+        assert((fail("string length builtin should read the native length")) == 0, "a check failed")
+        return
     }
 
     if (text.substring(0, 5).equals("Hello") == false) {
-        return fail("str_substring should extract the requested slice")
+        assert((fail("str_substring should extract the requested slice")) == 0, "a check failed")
+        return
     }
 
     if (text.charAt(7) != 'W') {
-        return fail("str_char_at should read the requested character")
+        assert((fail("str_char_at should read the requested character")) == 0, "a check failed")
+        return
     }
 
     if (text.contains("World") == false) {
-        return fail("str_contains should find an included substring")
+        assert((fail("str_contains should find an included substring")) == 0, "a check failed")
+        return
     }
 
     if (text.startsWith("Hello") == false) {
-        return fail("str_starts_with should match prefixes")
+        assert((fail("str_starts_with should match prefixes")) == 0, "a check failed")
+        return
     }
 
     if (text.indexOf("World") != 7) {
-        return fail("str_index_of should return the substring offset")
+        assert((fail("str_index_of should return the substring offset")) == 0, "a check failed")
+        return
     }
 
     if ("Hello, ".concat("World").equals("Hello, World") == false) {
-        return fail("str_concat should join strings")
+        assert((fail("str_concat should join strings")) == 0, "a check failed")
+        return
     }
 
     if ((42).toString().equals("42") == false) {
-        return fail("int_to_str should format integers")
+        assert((fail("int_to_str should format integers")) == 0, "a check failed")
+        return
     }
 
     if ("123".parseInt().unwrapOr(0) != 123) {
-        return fail("str_to_int should parse decimal integers")
+        assert((fail("str_to_int should parse decimal integers")) == 0, "a check failed")
+        return
     }
 
     println("PASS: string runtime")
-    return 0
 }

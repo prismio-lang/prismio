@@ -17,15 +17,17 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let x = Res { v: 21 }
     let total = read1(x)
     if (total != 42) {
-        return fail("re-borrow should read the value twice")
+        assert((fail("re-borrow should read the value twice")) == 0, "a check failed")
+        return
     }
     if (x.v != 21) {
-        return fail("owner should retain a borrowed value")
+        assert((fail("owner should retain a borrowed value")) == 0, "a check failed")
+        return
     }
     println("PASS: borrow reuse")
-    return 0
 }

@@ -41,19 +41,37 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let d = Dog { n: 0 }
 
-    if (Loud.speak(d) != 1) { return fail("qualified call to the first trait") }
-    if (Soft.speak(d) != 2) { return fail("qualified call to the second trait") }
+    if (Loud.speak(d) != 1) {
+        assert((fail("qualified call to the first trait")) == 0, "a check failed")
+        return
+    }
+    if (Soft.speak(d) != 2) {
+        assert((fail("qualified call to the second trait")) == 0, "a check failed")
+        return
+    }
 
     // Unambiguous without a qualifier: only one trait declares it for Robot.
-    if (speak(Robot { n: 0 }) != 3) { return fail("unqualified call with one candidate") }
-    if (Loud.speak(Robot { n: 0 }) != 3) { return fail("qualified call with one candidate") }
+    if (speak(Robot { n: 0 }) != 3) {
+        assert((fail("unqualified call with one candidate")) == 0, "a check failed")
+        return
+    }
+    if (Loud.speak(Robot { n: 0 }) != 3) {
+        assert((fail("qualified call with one candidate")) == 0, "a check failed")
+        return
+    }
 
-    if (loudly(d) != 1) { return fail("qualified call through a bound") }
-    if (loudly(Robot { n: 0 }) != 3) { return fail("second instance through a bound") }
+    if (loudly(d) != 1) {
+        assert((fail("qualified call through a bound")) == 0, "a check failed")
+        return
+    }
+    if (loudly(Robot { n: 0 }) != 3) {
+        assert((fail("second instance through a bound")) == 0, "a check failed")
+        return
+    }
 
     println("test_108 ok")
-    return 0
 }

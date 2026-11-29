@@ -1,4 +1,4 @@
-// expect-error: which is `std.sys`'s
+@expect("P4001", message: "which is `std.sys`'s")
 fn main() -> Int {
     let x = 1
     let p = &x

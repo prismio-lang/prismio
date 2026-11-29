@@ -23,12 +23,13 @@ fn cstring(text: String) -> Usize {
     return block
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // Windows has no syscall instruction to reach: the linux and macos blocks below are dropped
     // there, which is all this file can say of it.
     windows {
         println("ok")
-        return 0
+        return
     }
 
     // EBADF and ENOENT are 9 and 2 on both kernels; EINVAL is 22.
@@ -43,22 +44,49 @@ fn main() -> Int {
         pid = linux.syscall.getpid()
         // The raw form with the target's own number: getpid is 39 on x86_64, 172 on arm64.
         if (platform.architecture == Architecture.X86_64) { raw = syscall(39) } else { raw = syscall(172) }
-        if (linux.syscall.close(-1) != -9) { return fail("close(-1) is -EBADF") }
-        if (linux.syscall.open(missing, LINUX_O_RDONLY, 0) != -2) { return fail("open of a missing path is -ENOENT") }
+        if (linux.syscall.close(-1) != -9) {
+            assert((fail("close(-1) is -EBADF")) == 0, "a check failed")
+            return
+        }
+        if (linux.syscall.open(missing, LINUX_O_RDONLY, 0) != -2) {
+            assert((fail("open of a missing path is -ENOENT")) == 0, "a check failed")
+            return
+        }
     }
     macos {
         onMacos = true
         pid = macos.syscall.getpid()
         raw = syscall(20)
-        if (macos.syscall.close(-1) != -9) { return fail("close(-1) is -EBADF") }
-        if (macos.syscall.open(missing, MACOS_O_RDONLY, 0) != -2) { return fail("open of a missing path is -ENOENT") }
+        if (macos.syscall.close(-1) != -9) {
+            assert((fail("close(-1) is -EBADF")) == 0, "a check failed")
+            return
+        }
+        if (macos.syscall.open(missing, MACOS_O_RDONLY, 0) != -2) {
+            assert((fail("open of a missing path is -ENOENT")) == 0, "a check failed")
+            return
+        }
     }
     // One of the two ran, and the other was never compiled.
-    if (onLinux == onMacos) { return fail("exactly one platform block runs") }
-    if (pid <= 0) { return fail("getpid answers a positive pid") }
-    if (raw != pid) { return fail("the raw call and the named one agree") }
-    if (syscallFailed(-9) == false or syscallErrno(-9) != 9) { return fail("syscallErrno") }
-    if (syscallFailed(5) or syscallErrno(5) != 0) { return fail("a success is not an error") }
+    if (onLinux == onMacos) {
+        assert((fail("exactly one platform block runs")) == 0, "a check failed")
+        return
+    }
+    if (pid <= 0) {
+        assert((fail("getpid answers a positive pid")) == 0, "a check failed")
+        return
+    }
+    if (raw != pid) {
+        assert((fail("the raw call and the named one agree")) == 0, "a check failed")
+        return
+    }
+    if (syscallFailed(-9) == false or syscallErrno(-9) != 9) {
+        assert((fail("syscallErrno")) == 0, "a check failed")
+        return
+    }
+    if (syscallFailed(5) or syscallErrno(5) != 0) {
+        assert((fail("a success is not an error")) == 0, "a check failed")
+        return
+    }
 
     // A mapping: 4096 bytes of anonymous memory, written, read back and released.
     let mut address: I64 = 0
@@ -70,15 +98,24 @@ fn main() -> Int {
         address = macos.syscall.mmap(0, 4096, MACOS_PROT_READ | MACOS_PROT_WRITE,
                                      MACOS_MAP_PRIVATE | MACOS_MAP_ANONYMOUS, -1, 0)
     }
-    if (syscallFailed(address)) { return fail("mmap") }
+    if (syscallFailed(address)) {
+        assert((fail("mmap")) == 0, "a check failed")
+        return
+    }
     let page = address as Usize
     page.storeU64(0x1122334455667788)
     (page + 4088).storeU64(42)
-    if (page.loadU64() != 0x1122334455667788 or (page + 4088).loadU64() != 42) { return fail("the mapping is memory") }
+    if (page.loadU64() != 0x1122334455667788 or (page + 4088).loadU64() != 42) {
+        assert((fail("the mapping is memory")) == 0, "a check failed")
+        return
+    }
     let mut unmapped: I64 = -1
     linux { unmapped = linux.syscall.munmap(page, 4096) }
     macos { unmapped = macos.syscall.munmap(page, 4096) }
-    if (unmapped != 0) { return fail("munmap") }
+    if (unmapped != 0) {
+        assert((fail("munmap")) == 0, "a check failed")
+        return
+    }
 
     // A write to a descriptor: /dev/null takes every byte and answers the count.
     let devnull = cstring("/dev/null")
@@ -96,15 +133,27 @@ fn main() -> Int {
         written = macos.syscall.write(fd as Int, text, 6)
         closed = macos.syscall.close(fd as Int)
     }
-    if (fd < 0) { return fail("open /dev/null") }
-    if (written != 6) { return fail("write answers the count") }
-    if (closed != 0) { return fail("close") }
+    if (fd < 0) {
+        assert((fail("open /dev/null")) == 0, "a check failed")
+        return
+    }
+    if (written != 6) {
+        assert((fail("write answers the count")) == 0, "a check failed")
+        return
+    }
+    if (closed != 0) {
+        assert((fail("close")) == 0, "a check failed")
+        return
+    }
 
     // The bytes reach standard output, ahead of the final line.
     let mut toStdout: I64 = 0
     linux { toStdout = linux.syscall.write(1, text, 6) }
     macos { toStdout = macos.syscall.write(1, text, 6) }
-    if (toStdout != 6) { return fail("write to standard output") }
+    if (toStdout != 6) {
+        assert((fail("write to standard output")) == 0, "a check failed")
+        return
+    }
 
     // A block for another operating system is read and dropped, so it may name what only
     // that system has. Each of these would not type-check here, and each host keeps exactly
@@ -117,5 +166,4 @@ fn main() -> Int {
     free(devnull)
     free(text)
     println("ok")
-    return 0
 }

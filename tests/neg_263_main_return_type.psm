@@ -1,4 +1,5 @@
-// expect-error: `main` returns an `Int`, the exit status, or nothing
+@expect("P4001", message: "`main` returns an `Int`, the exit status, or nothing")
+@expect("P4001", message: "return: expected Int, found String")
 fn main() -> String {
     return "done"
 }

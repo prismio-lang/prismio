@@ -18,37 +18,44 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // unsigned modulo must lower to urem
     let a: U64 = 100
     if (a % 7 != 2) {
-        return fail("U64 modulo gave the wrong result")
+        assert((fail("U64 modulo gave the wrong result")) == 0, "a check failed")
+        return
     }
 
     let b: U8 = 200
     if (b % 3 != 2) {
-        return fail("U8 modulo gave the wrong result")
+        assert((fail("U8 modulo gave the wrong result")) == 0, "a check failed")
+        return
     }
 
     // signed modulo must lower to srem
     let c: I8 = 100
     if (c % 9 != 1) {
-        return fail("I8 modulo gave the wrong result")
+        assert((fail("I8 modulo gave the wrong result")) == 0, "a check failed")
+        return
     }
 
     let d: I64 = 1000000
     if (d % 7 != 1) {
-        return fail("I64 modulo gave the wrong result")
+        assert((fail("I64 modulo gave the wrong result")) == 0, "a check failed")
+        return
     }
 
     // plain Int still works
     if (10 % 3 != 1) {
-        return fail("Int modulo gave the wrong result")
+        assert((fail("Int modulo gave the wrong result")) == 0, "a check failed")
+        return
     }
 
     // a global initialized from a string literal
     if (greeting.equals("hello from a global") == false) {
-        return fail("global string initializer was corrupted")
+        assert((fail("global string initializer was corrupted")) == 0, "a check failed")
+        return
     }
 
     // Bool printing goes through a zext to match the C runtime's int parameter
@@ -57,5 +64,4 @@ fn main() -> Int {
     println("")
 
     println("PASS: sized int modulo and global strings")
-    return 0
 }

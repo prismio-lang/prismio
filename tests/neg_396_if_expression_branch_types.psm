@@ -1,5 +1,5 @@
-// expect-error: expected Int, found String
 // The first branch gives the value its type and the others are assignments to it.
+@expect("P4001", message: "expected Int, found String")
 fn main() -> Int {
     let x = if 1 > 0 { 1 } else { "one" }
     return 0

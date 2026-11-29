@@ -1,6 +1,6 @@
-// expect-error: argument 1 has type `Int`, which is not in `OnlyMaybe`
 typelist OnlyMaybe { Int?, String }
 fn say<Ts: OnlyMaybe>(...args: Ts) { }
+@expect("P4001", message: "argument 1 has type `Int`, which is not in `OnlyMaybe`")
 fn main() -> Int {
     say(1)
     return 0

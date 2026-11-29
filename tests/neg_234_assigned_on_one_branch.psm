@@ -1,7 +1,7 @@
-// expect-error: `a` may be used before it is assigned
 // The `if` has no `else`, so the read can be reached without the assignment.
 import std.io
 
+@expect("P4001", message: "`a` may be used before it is assigned")
 fn main() -> Int {
     let a: Int
     let flag = true

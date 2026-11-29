@@ -87,7 +87,8 @@ fn states(e: Wrap) -> Vec<State> {
     return a
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let pushed = ownedPush()
     let returned = ownedReturn()
     keep()
@@ -97,16 +98,45 @@ fn main() -> Int {
     let twice = marks(Held.Some(Mark { at: 47 }))
     let cloned = stateOf(Box { s: State { world: 48 } })
     let both = states(Wrap.One(State { world: 49 }))
-    if (noise() != 17) { return fail("noise") }
-    if (pushed.length != 2 or pushed[0].world != 41 or pushed[1].world != 41) { return fail("owned push") }
-    if (returned.world != 42) { return fail("owned return") }
-    if (kept.world != 43) { return fail("global") }
-    if (temp[0].world != 44) { return fail("temporary") }
-    if (back[0].world != 45) { return fail("handed back") }
-    if (mark.at != 46) { return fail("Copy return") }
-    if (twice.length != 2 or twice[0].at != 47 or twice[1].at != 47) { return fail("Copy payload") }
-    if (cloned.world != 48) { return fail("clone") }
-    if (both.length != 2 or both[0].world != 49 or both[1].world != 50) { return fail("payload clone") }
+    if (noise() != 17) {
+        assert((fail("noise")) == 0, "a check failed")
+        return
+    }
+    if (pushed.length != 2 or pushed[0].world != 41 or pushed[1].world != 41) {
+        assert((fail("owned push")) == 0, "a check failed")
+        return
+    }
+    if (returned.world != 42) {
+        assert((fail("owned return")) == 0, "a check failed")
+        return
+    }
+    if (kept.world != 43) {
+        assert((fail("global")) == 0, "a check failed")
+        return
+    }
+    if (temp[0].world != 44) {
+        assert((fail("temporary")) == 0, "a check failed")
+        return
+    }
+    if (back[0].world != 45) {
+        assert((fail("handed back")) == 0, "a check failed")
+        return
+    }
+    if (mark.at != 46) {
+        assert((fail("Copy return")) == 0, "a check failed")
+        return
+    }
+    if (twice.length != 2 or twice[0].at != 47 or twice[1].at != 47) {
+        assert((fail("Copy payload")) == 0, "a check failed")
+        return
+    }
+    if (cloned.world != 48) {
+        assert((fail("clone")) == 0, "a check failed")
+        return
+    }
+    if (both.length != 2 or both[0].world != 49 or both[1].world != 50) {
+        assert((fail("payload clone")) == 0, "a check failed")
+        return
+    }
     println("ok")
-    return 0
 }

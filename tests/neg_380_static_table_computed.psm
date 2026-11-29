@@ -1,5 +1,3 @@
-// expect-error: field `b` of global `table` needs to be a number, a character, `functionAddress("name")` or another such struct
-
 repr(C) struct Pair {
     a: U32,
     b: U32
@@ -7,6 +5,7 @@ repr(C) struct Pair {
 
 fn compute() -> U32 { return 4 }
 
+@expect("P4001", message: "field `b` of global `table` needs to be a number, a character, `functionAddress(\"name\")` or another such struct")
 let table = Pair { a: 1, b: compute() }
 
 fn main() -> Int { return 0 }

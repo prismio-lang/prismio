@@ -23,18 +23,21 @@ fn label_for(n: Int) -> String {
     }
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // literal in a for body
     let mut seen = 0
     for i in 0..<3 {
         let tag = "in-for"
         if (tag.equals("in-for") == false) {
-            return fail("string literal in for body was corrupted")
+            assert((fail("string literal in for body was corrupted")) == 0, "a check failed")
+            return
         }
         seen = seen + 1
     }
     if (seen != 3) {
-        return fail("for body should run 3 times")
+        assert((fail("for body should run 3 times")) == 0, "a check failed")
+        return
     }
 
     // literal in a loop body, reached via break
@@ -42,7 +45,8 @@ fn main() -> Int {
     loop {
         let tag = "in-loop"
         if (tag.equals("in-loop") == false) {
-            return fail("string literal in loop body was corrupted")
+            assert((fail("string literal in loop body was corrupted")) == 0, "a check failed")
+            return
         }
         spins = spins + 1
         if (spins == 2) {
@@ -50,18 +54,22 @@ fn main() -> Int {
         }
     }
     if (spins != 2) {
-        return fail("loop body should run 2 times")
+        assert((fail("loop body should run 2 times")) == 0, "a check failed")
+        return
     }
 
     // literals in match arms, including the wildcard
     if (label_for(0).equals("zero") == false) {
-        return fail("match arm 0 returned the wrong string")
+        assert((fail("match arm 0 returned the wrong string")) == 0, "a check failed")
+        return
     }
     if (label_for(1).equals("one") == false) {
-        return fail("match arm 1 returned the wrong string")
+        assert((fail("match arm 1 returned the wrong string")) == 0, "a check failed")
+        return
     }
     if (label_for(7).equals("many") == false) {
-        return fail("match wildcard arm returned the wrong string")
+        assert((fail("match wildcard arm returned the wrong string")) == 0, "a check failed")
+        return
     }
 
     // literal in a match nested inside a for body
@@ -69,17 +77,18 @@ fn main() -> Int {
         match (j) {
             0 => {
                 if ("nested-zero".equals("nested-zero") == false) {
-                    return fail("nested match arm string was corrupted")
+                    assert((fail("nested match arm string was corrupted")) == 0, "a check failed")
+                    return
                 }
             }
             _ => {
                 if ("nested-other".equals("nested-other") == false) {
-                    return fail("nested wildcard string was corrupted")
+                    assert((fail("nested wildcard string was corrupted")) == 0, "a check failed")
+                    return
                 }
             }
         }
     }
 
     println("PASS: strings in control flow")
-    return 0
 }

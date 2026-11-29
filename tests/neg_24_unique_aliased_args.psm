@@ -1,4 +1,3 @@
-// expect-error: is passed to two `unique` parameters
 // SPEC 5.1. `unique` on a parameter lowers to LLVM `noalias`, which makes it the
 // one annotation whose falsehood is undefined behaviour rather than a missed
 // optimisation -- so the reachable way of making it false has to be an error.
@@ -25,6 +24,7 @@ fn bump(unique x: Buf, unique y: Buf) -> Int {
     return x.a + y.a
 }
 
+@expect("P4001", message: "is passed to two `unique` parameters")
 fn main() -> Int {
     let p = Buf { a: 1, b: 2 }
     println(bump(p, p))

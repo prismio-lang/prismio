@@ -15,28 +15,31 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // pass a struct by value (moves it); not used afterward -> OK
     let a = Point { x: 3, y: 4 }
     let total = sum(a)
     if (total != 7) {
-        return fail("struct passed by value should sum fields")
+        assert((fail("struct passed by value should sum fields")) == 0, "a check failed")
+        return
     }
 
     // rebinding moves ownership; using the new binding is fine
     let b = Point { x: 10, y: 20 }
     let c = b
     if (c.x + c.y != 30) {
-        return fail("moved struct usable via new binding")
+        assert((fail("moved struct usable via new binding")) == 0, "a check failed")
+        return
     }
 
     // scalars are Copyable: used freely after binding to another name
     let n = 5
     let m = n
     if (n + m != 10) {
-        return fail("scalars copy, not move")
+        assert((fail("scalars copy, not move")) == 0, "a check failed")
+        return
     }
 
     println("PASS: move semantics")
-    return 0
 }

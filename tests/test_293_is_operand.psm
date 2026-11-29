@@ -3,14 +3,32 @@
 
 fn fail(code: Int) -> Int { return code }
 
-fn main() -> Int {
+@test
+fn checks() {
     let x = 3
     let y = 1
-    if (x is 3) == false { return fail(1) }
-    if x is not 4 { } else { return fail(2) }
-    if x is (y + 2) { } else { return fail(3) }
-    if x is not (y + 3) { } else { return fail(4) }
-    if x is y { return fail(5) }
-    if x is not x { return fail(6) }
-    return 0
+    if (x is 3) == false {
+        assert((fail(1)) == 0, "a check failed")
+        return
+    }
+    if x is not 4 { } else {
+        assert((fail(2)) == 0, "a check failed")
+        return
+    }
+    if x is (y + 2) { } else {
+        assert((fail(3)) == 0, "a check failed")
+        return
+    }
+    if x is not (y + 3) { } else {
+        assert((fail(4)) == 0, "a check failed")
+        return
+    }
+    if x is y {
+        assert((fail(5)) == 0, "a check failed")
+        return
+    }
+    if x is not x {
+        assert((fail(6)) == 0, "a check failed")
+        return
+    }
 }

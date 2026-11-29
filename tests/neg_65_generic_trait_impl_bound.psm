@@ -1,4 +1,3 @@
-// expect-error: does not implement `Readable`
 trait Positive {
     fn positive(self) -> Bool
 }
@@ -23,6 +22,7 @@ fn readAny<T: Readable>(value: T) -> Int {
     return read(value)
 }
 
+@expect("P4001", message: "does not implement `Readable`")
 fn main() -> Int {
     let boxed = Box<Bool> { value: true }
     return readAny(boxed)

@@ -24,58 +24,136 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let name = "world"
     let count = 42
 
-    if (("hello, ${name}!" == "hello, world!") == false) { return fail("a value between text") }
-    if (("${name}" == "world") == false) { return fail("a value alone") }
-    if (("${name}${name}" == "worldworld") == false) { return fail("two values, no text between") }
-    if (("no values here" == "no values here") == false) { return fail("a plain literal still lexes") }
-    if (("" == "") == false) { return fail("the empty literal") }
+    if (("hello, ${name}!" == "hello, world!") == false) {
+        assert((fail("a value between text")) == 0, "a check failed")
+        return
+    }
+    if (("${name}" == "world") == false) {
+        assert((fail("a value alone")) == 0, "a check failed")
+        return
+    }
+    if (("${name}${name}" == "worldworld") == false) {
+        assert((fail("two values, no text between")) == 0, "a check failed")
+        return
+    }
+    if (("no values here" == "no values here") == false) {
+        assert((fail("a plain literal still lexes")) == 0, "a check failed")
+        return
+    }
+    if (("" == "") == false) {
+        assert((fail("the empty literal")) == 0, "a check failed")
+        return
+    }
 
     // Any expression, not just a name.
-    if (("${count + 1}" == "43") == false) { return fail("an expression") }
-    if (("${count.toString()}" == "42") == false) { return fail("a call") }
+    if (("${count + 1}" == "43") == false) {
+        assert((fail("an expression")) == 0, "a check failed")
+        return
+    }
+    if (("${count.toString()}" == "42") == false) {
+        assert((fail("a call")) == 0, "a check failed")
+        return
+    }
 
     // Every builtin `Display` covers, and a user type through the same trait.
-    if (("${count}" == "42") == false) { return fail("Int") }
-    if (("${count > 40}" == "true") == false) { return fail("Bool") }
-    if (("${'x'}" == "x") == false) { return fail("Char") }
-    if (("${1.0 / 3.0}" == "0.333333333333333") == false) { return fail("Float") }
-    if (("${Point { x: 1, y: 2 }}" == "(1, 2)") == false) { return fail("a user type via Display") }
+    if (("${count}" == "42") == false) {
+        assert((fail("Int")) == 0, "a check failed")
+        return
+    }
+    if (("${count > 40}" == "true") == false) {
+        assert((fail("Bool")) == 0, "a check failed")
+        return
+    }
+    if (("${'x'}" == "x") == false) {
+        assert((fail("Char")) == 0, "a check failed")
+        return
+    }
+    if (("${1.0 / 3.0}" == "0.333333333333333") == false) {
+        assert((fail("Float")) == 0, "a check failed")
+        return
+    }
+    if (("${Point { x: 1, y: 2 }}" == "(1, 2)") == false) {
+        assert((fail("a user type via Display")) == 0, "a check failed")
+        return
+    }
 
     // A struct literal's braces are counted, so the `}` that ends the
     // interpolation is the one at depth zero.
     let p = Point { x: 3, y: 4 }
-    if (("at ${p} now" == "at (3, 4) now") == false) { return fail("braces inside the value") }
+    if (("at ${p} now" == "at (3, 4) now") == false) {
+        assert((fail("braces inside the value")) == 0, "a check failed")
+        return
+    }
 
     // `\$` is how a literal `${` is written now that `${` means something. The
     // right side is built rather than written, because writing it would be the
     // very interpolation this is checking does not happen.
     let literalForm = "$".concat("{x}")
-    if (("\${x}" == literalForm) == false) { return fail("an escaped interpolation") }
+    if (("\${x}" == literalForm) == false) {
+        assert((fail("an escaped interpolation")) == 0, "a check failed")
+        return
+    }
 
     // Past the largest `concat` overload, so the parts are joined in groups.
     let many = "a${1}b${2}c${3}d${4}e${5}f${6}g${7}h${8}i"
-    if ((many == "a1b2c3d4e5f6g7h8i") == false) { return fail("more parts than concat takes") }
+    if ((many == "a1b2c3d4e5f6g7h8i") == false) {
+        assert((fail("more parts than concat takes")) == 0, "a check failed")
+        return
+    }
 
     // -- Literal forms -------------------------------------------------------
-    if (0xFF != 255) { return fail("hex") }
-    if (0xff != 255) { return fail("hex is case-insensitive") }
-    if (0XDEADBEEF as I64 != 3735928559 as I64) { return fail("a wide hex literal") }
-    if (0o755 != 493) { return fail("octal") }
-    if (0b1010 != 10) { return fail("binary") }
+    if (0xFF != 255) {
+        assert((fail("hex")) == 0, "a check failed")
+        return
+    }
+    if (0xff != 255) {
+        assert((fail("hex is case-insensitive")) == 0, "a check failed")
+        return
+    }
+    if (0XDEADBEEF as I64 != 3735928559 as I64) {
+        assert((fail("a wide hex literal")) == 0, "a check failed")
+        return
+    }
+    if (0o755 != 493) {
+        assert((fail("octal")) == 0, "a check failed")
+        return
+    }
+    if (0b1010 != 10) {
+        assert((fail("binary")) == 0, "a check failed")
+        return
+    }
     // C's rule -- a leading zero means octal -- is deliberately not repeated.
-    if (010 != 10) { return fail("a leading zero is not octal") }
-    if (-0xFF != 0 - 255) { return fail("a negative radix literal") }
+    if (010 != 10) {
+        assert((fail("a leading zero is not octal")) == 0, "a check failed")
+        return
+    }
+    if (-0xFF != 0 - 255) {
+        assert((fail("a negative radix literal")) == 0, "a check failed")
+        return
+    }
     let mask: U64 = 0xFFFFFFFFFFFFFFFF
-    if (mask != 18446744073709551615) { return fail("a 64-bit mask") }
+    if (mask != 18446744073709551615) {
+        assert((fail("a 64-bit mask")) == 0, "a check failed")
+        return
+    }
 
-    if (1e9 != 1000000000.0) { return fail("an exponent with no dot") }
-    if (1.5e-3 != 0.0015) { return fail("a negative exponent") }
-    if (6.022e23.toString().equals("6.022e+23") == false) { return fail("a large exponent") }
+    if (1e9 != 1000000000.0) {
+        assert((fail("an exponent with no dot")) == 0, "a check failed")
+        return
+    }
+    if (1.5e-3 != 0.0015) {
+        assert((fail("a negative exponent")) == 0, "a check failed")
+        return
+    }
+    if (6.022e23.toString().equals("6.022e+23") == false) {
+        assert((fail("a large exponent")) == 0, "a check failed")
+        return
+    }
 
     println("test_136 ok")
-    return 0
 }

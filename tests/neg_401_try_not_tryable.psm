@@ -1,6 +1,6 @@
-// expect-error: `?` needs a `Result` or an optional, found Int
 import std.core.option
 import std.string
+@expect("P4001", message: "`?` needs a `Result` or an optional, found Int")
 fn run() -> Result<Int, String> {
     let n = 5?
     return Result.Ok(n)

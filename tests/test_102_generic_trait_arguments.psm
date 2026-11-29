@@ -79,14 +79,32 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let made = make<Label>(7)
-    if (made.text.equals("made") == false) { return fail("generic impl solved from trait argument") }
-    if (scaleWithInt<Label>(Label { text: "abcd" }) != 7) { return fail("ScaleBy<Int>") }
-    if (scaleWithBool<Label>(Label { text: "abcd" }) != 104) { return fail("ScaleBy<Bool>") }
-    if (acceptsWrapped<Label>(Label { text: "x" }) == false) { return fail("nested trait argument") }
-    if (sameTag(Carrier<Bool> { value: true }) != 1) { return fail("same variable across target and trait") }
-    if (crossTag(Carrier<Bool> { value: true }) != 15) { return fail("disjoint cross constraint") }
+    if (made.text.equals("made") == false) {
+        assert((fail("generic impl solved from trait argument")) == 0, "a check failed")
+        return
+    }
+    if (scaleWithInt<Label>(Label { text: "abcd" }) != 7) {
+        assert((fail("ScaleBy<Int>")) == 0, "a check failed")
+        return
+    }
+    if (scaleWithBool<Label>(Label { text: "abcd" }) != 104) {
+        assert((fail("ScaleBy<Bool>")) == 0, "a check failed")
+        return
+    }
+    if (acceptsWrapped<Label>(Label { text: "x" }) == false) {
+        assert((fail("nested trait argument")) == 0, "a check failed")
+        return
+    }
+    if (sameTag(Carrier<Bool> { value: true }) != 1) {
+        assert((fail("same variable across target and trait")) == 0, "a check failed")
+        return
+    }
+    if (crossTag(Carrier<Bool> { value: true }) != 15) {
+        assert((fail("disjoint cross constraint")) == 0, "a check failed")
+        return
+    }
     println("test_102 ok")
-    return 0
 }

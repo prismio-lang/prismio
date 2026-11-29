@@ -42,7 +42,8 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
     if (sizeOf<U8>() != 1 or sizeOf<U16>() != 2 or sizeOf<U32>() != 4 or sizeOf<U64>() != 8) {
         bad = bad + fail("scalar sizes")
@@ -68,7 +69,6 @@ fn main() -> Int {
     let end = offsetOf<Wide>("next") + sizeOf<U64>()
     if (end != sizeOf<Wide>()) { bad = bad + fail("the last field ends the struct") }
 
-    if (bad != 0) { return 1 }
+    if (bad != 0) { panic("check 1 failed") }
     println("PASS: sizeOf and offsetOf")
-    return 0
 }

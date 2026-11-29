@@ -124,51 +124,51 @@ fn runtimeCells() -> Int { return area(SIDE, SIDE) }
 
 fn const(const: Int) -> Int { return const + 1 }
 
-fn main() -> Int {
+@test
+fn checks() {
     const local = area(3, 4)
     const prime91 = isPrime(91)
     const fibs = fib(20)
     let const = 4
-    if (local != 12 or area(3, 4) != local) { return 1 }
-    if (CELLS != 64 or CELLS != runtimeCells()) { return 2 }
-    if (BIGGER != 248) { return 3 }
-    if (LOW != 232) { return 4 }
-    if (PRIME != true or prime91 != false or isPrime(91) != prime91) { return 5 }
-    if (fibs != 6765 or fibs != fib(20)) { return 6 }
+    if (local != 12 or area(3, 4) != local) { panic("check 1 failed") }
+    if (CELLS != 64 or CELLS != runtimeCells()) { panic("check 2 failed") }
+    if (BIGGER != 248) { panic("check 3 failed") }
+    if (LOW != 232) { panic("check 4 failed") }
+    if (PRIME != true or prime91 != false or isPrime(91) != prime91) { panic("check 5 failed") }
+    if (fibs != 6765 or fibs != fib(20)) { panic("check 6 failed") }
     const fact12 = factorial(12)
-    if (fact12 != 479001600 or fact12 != factorial(12)) { return 7 }
+    if (fact12 != 479001600 or fact12 != factorial(12)) { panic("check 7 failed") }
     const g = gcd(1071, 462)
-    if (g != 21 or g != gcd(1071, 462)) { return 8 }
+    if (g != 21 or g != gcd(1071, 462)) { panic("check 8 failed") }
     const primes = countPrimes(100)
-    if (primes != 25 or primes != countPrimes(100)) { return 9 }
+    if (primes != 25 or primes != countPrimes(100)) { panic("check 9 failed") }
     const steps = collatzSteps(27)
-    if (steps != 111 or steps != collatzSteps(27)) { return 10 }
+    if (steps != 111 or steps != collatzSteps(27)) { panic("check 10 failed") }
     const c1 = clampTo(5, 10, 20)
     const c2 = clampTo(50, 10, 20)
     const c3 = clampTo(15, 10, 20)
-    if (c1 != 10 or c2 != 20 or c3 != 15) { return 11 }
-    if (c1 != clampTo(5, 10, 20) or c2 != clampTo(50, 10, 20)) { return 12 }
+    if (c1 != 10 or c2 != 20 or c3 != 15) { panic("check 11 failed") }
+    if (c1 != clampTo(5, 10, 20) or c2 != clampTo(50, 10, 20)) { panic("check 12 failed") }
     const p = pairs(6)
-    if (p != pairs(6)) { return 13 }
+    if (p != pairs(6)) { panic("check 13 failed") }
     const s = stepped(10)
-    if (s != stepped(10)) { return 14 }
+    if (s != stepped(10)) { panic("check 14 failed") }
     const pick1 = choose(1)
     const pick2 = choose(2)
     const pick3 = choose(3)
-    if (pick1 != 10 or pick2 != 20 or pick3 != 0) { return 15 }
+    if (pick1 != 10 or pick2 != 20 or pick3 != 0) { panic("check 15 failed") }
     const w = wrapped(100)
-    if (w != wrapped(100) or w != 44) { return 16 }
+    if (w != wrapped(100) or w != 44) { panic("check 16 failed") }
     const n = negated(5)
-    if (n != negated(5) or n != -11) { return 17 }
+    if (n != negated(5) or n != -11) { panic("check 17 failed") }
     const b1 = both(true, false)
     const b2 = both(true, true)
-    if (b1 != true or b2 != false or b1 != both(true, false)) { return 18 }
+    if (b1 != true or b2 != false or b1 != both(true, false)) { panic("check 18 failed") }
     const short = guarded(0)
-    if (short != true) { return 19 }
-    if (hot != 3 or const != 4 or const(const) != 5) { return 20 }
+    if (short != true) { panic("check 19 failed") }
+    if (hot != 3 or const != 4 or const(const) != 5) { panic("check 20 failed") }
     // A constant call is also an array's length.
     let mut cells: Array<Int, area(2, 3)> = [1, 2, 3, 4, 5, 6]
-    if (cells.length != 6) { return 21 }
+    if (cells.length != 6) { panic("check 21 failed") }
     println("ok")
-    return 0
 }

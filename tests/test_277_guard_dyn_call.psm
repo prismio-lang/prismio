@@ -34,7 +34,8 @@ fn walk(inout v: Vec<Int>, g: dyn Grower) -> Int {
     return sum
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut v: Vec<Int> = []
     for i in 0..<8 { v.push(i) }
     let p = Pusher { n: 64 }
@@ -44,8 +45,7 @@ fn main() -> Int {
         print(sum)
         print(", length ")
         println(v.length)
-        return 1
+        panic("check 1 failed")
     }
     println("PASS: guard dyn call")
-    return 0
 }

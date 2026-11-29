@@ -30,7 +30,8 @@ fn refused(text: String, wantAt: Int, label: String) -> Int {
     return 0
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut bad = 0
 
     // --- reading -----------------------------------------------------------
@@ -38,7 +39,10 @@ fn main() -> Int {
         .concat("{\"uri\": \"file:///a/b.psm\", \"version\": -3, \"text\": \"let x = \\\"q\\\"\\nlet y = 1\\u00e9\"},",
                 " \"flags\": [true, false, null, 1.5e2, \"s\"]}, \"empty\": {}, \"none\": []} ")
     let doc = parseJson(source)
-    if (doc.ok == false) { return fail("did not parse: ".concat(doc.error)) }
+    if (doc.ok == false) {
+        assert((fail("did not parse: ".concat(doc.error))) == 0, "a check failed")
+        return
+    }
     let root = doc.root
     if (doc.isObject(root) == false) { bad = bad + fail("root should be an object") }
     if (doc.text(doc.member(root, "method").unwrapOr(0 - 1)) != "textDocument/didOpen") {
@@ -76,7 +80,10 @@ fn main() -> Int {
     if (ids.raw(ids.element(ids.root, 2).unwrapOr(0 - 1)) != "3.50") { bad = bad + fail("raw number keeps its spelling") }
 
     let astral = parseJson("\"\\ud83d\\ude00 \\u00e9 \\/ \\b\\f\"")
-    if (astral.ok == false) { return fail("escapes document: ".concat(astral.error)) }
+    if (astral.ok == false) {
+        assert((fail("escapes document: ".concat(astral.error))) == 0, "a check failed")
+        return
+    }
     let decoded = astral.text(astral.root)
     if (decoded.length != 4 + 1 + 2 + 1 + 1 + 1 + 1 + 1) { bad = bad + fail("surrogate pair is four bytes: ".concat(decoded.length.toString())) }
     if (decoded.startsWith("\u{1F600}") == false) { bad = bad + fail("surrogate pair decodes") }
@@ -137,13 +144,15 @@ fn main() -> Int {
     if (written != want) { bad = bad + fail("writer output: ".concat(written)) }
 
     let back = parseJson(written)
-    if (back.ok == false) { return fail("the writer's output did not parse: ".concat(back.error)) }
+    if (back.ok == false) {
+        assert((fail("the writer's output did not parse: ".concat(back.error))) == 0, "a check failed")
+        return
+    }
     if (back.text(back.path(back.root, "result.text").unwrapOr(0 - 1)) != "a\"b\\c\n\t\u{1}\u{e9}") {
         bad = bad + fail("the text did not survive a round trip")
     }
     if (back.raw(back.member(back.root, "id").unwrapOr(0 - 1)) != "\"x-1\"") { bad = bad + fail("id round trip") }
 
-    if (bad > 0) { return 1 }
+    if (bad > 0) { panic("check 1 failed") }
     println("PASS: std.json reads, refuses and writes")
-    return 0
 }

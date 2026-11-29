@@ -1,5 +1,3 @@
-// expect-error: this closure is `Fn(String) -> String`, and `map` needs `Fn(Int) -> String`
-// expect-error: Int is not a closure, so it is not `F: Fn(Int) -> Int`
 // A closure bound is checked like any other: the closure's parameter types and
 // result must be the bound's, and an argument that is not a closure is refused
 // with the bound named.
@@ -22,6 +20,8 @@ impl<T> Maybe<T> {
 
 fn apply<F: Fn(Int) -> Int>(f: F, x: Int) -> Int { return f(x) }
 
+@expect("P4001", message: "this closure is `Fn(String) -> String`, and `map` needs `Fn(Int) -> String`")
+@expect("P4001", message: "Int is not a closure, so it is not `F: Fn(Int) -> Int`")
 fn main() -> Int {
     let a = Maybe<Int>.Just(5)
     let b = a.map(|s: String| s.concat("!"))

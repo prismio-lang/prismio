@@ -1,4 +1,3 @@
-// expect-error: `Bag` is not a trait, so `T: Bag` cannot be a bound
 struct Bag {
     n: Int
 }
@@ -7,6 +6,7 @@ fn passthrough<T: Bag>(value: T) -> T {
     return value
 }
 
+@expect("P4001", message: "`Bag` is not a trait, so `T: Bag` cannot be a bound")
 fn main() -> Int {
     let b = Bag { n: 1 }
     return passthrough(b).n

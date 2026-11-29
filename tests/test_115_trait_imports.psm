@@ -23,21 +23,42 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let h = Host { n: 7 }
 
-    if (greeting(h).equals("hello") == false) { return fail("imported method") }
+    if (greeting(h).equals("hello") == false) {
+        assert((fail("imported method")) == 0, "a check failed")
+        return
+    }
     // The default was expanded in the declaring module, so the private helper it
     // calls is in scope there even though it is not in scope here.
-    if (loudly(h).equals("hello!") == false) { return fail("imported default") }
+    if (loudly(h).equals("hello!") == false) {
+        assert((fail("imported default")) == 0, "a check failed")
+        return
+    }
 
-    if (Host.LIMIT != 42) { return fail("imported associated constant") }
-    if (size(h) != 7) { return fail("imported associated type impl") }
+    if (Host.LIMIT != 42) {
+        assert((fail("imported associated constant")) == 0, "a check failed")
+        return
+    }
+    if (size(h) != 7) {
+        assert((fail("imported associated type impl")) == 0, "a check failed")
+        return
+    }
 
-    if (greetAny(h).equals("hello") == false) { return fail("imported trait as a bound") }
-    if (greetAny(Local { n: 1 }).equals("local") == false) { return fail("local impl of an imported trait") }
-    if (loudly(Local { n: 1 }).equals("local!") == false) { return fail("default inherited by a local impl") }
+    if (greetAny(h).equals("hello") == false) {
+        assert((fail("imported trait as a bound")) == 0, "a check failed")
+        return
+    }
+    if (greetAny(Local { n: 1 }).equals("local") == false) {
+        assert((fail("local impl of an imported trait")) == 0, "a check failed")
+        return
+    }
+    if (loudly(Local { n: 1 }).equals("local!") == false) {
+        assert((fail("default inherited by a local impl")) == 0, "a check failed")
+        return
+    }
 
     println("test_115 ok")
-    return 0
 }

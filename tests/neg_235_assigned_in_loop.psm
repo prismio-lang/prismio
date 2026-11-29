@@ -1,7 +1,7 @@
-// expect-error: `r` may be used before it is assigned
 // A loop that may run no times assigns nothing as far as the code after it can tell.
 import std.io
 
+@expect("P4001", message: "`r` may be used before it is assigned")
 fn main() -> Int {
     let mut r: Int
     let mut i = 0

@@ -1,8 +1,8 @@
-// expect-error: use of moved value
 struct Row {
     value: Int
 }
 
+@expect("P4001", message: "use of moved value")
 fn main() -> Int {
     let mut rows: Vec<Row> = []
     rows.push(Row { value: 1 })

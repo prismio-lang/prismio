@@ -14,33 +14,68 @@ fn fail(message: String) -> Int {
     return 1
 }
 
-fn main() -> Int {
+@test
+fn checks() {
     // Up to 64 bits: no import needed, and `as String` and `toString` agree.
     let a: Int<24> = -9
     let b: UInt<12> = 4000
     let c: Int<40> = -123456789012
-    if (a.toString() != "-9") { return fail("Int<24>") }
-    if (b.toString() != "4000") { return fail("UInt<12>") }
-    if (c.toString() != "-123456789012") { return fail("Int<40>") }
-    if ((a as String) != "-9") { return fail("as String") }
+    if (a.toString() != "-9") {
+        assert((fail("Int<24>")) == 0, "a check failed")
+        return
+    }
+    if (b.toString() != "4000") {
+        assert((fail("UInt<12>")) == 0, "a check failed")
+        return
+    }
+    if (c.toString() != "-123456789012") {
+        assert((fail("Int<40>")) == 0, "a check failed")
+        return
+    }
+    if ((a as String) != "-9") {
+        assert((fail("as String")) == 0, "a check failed")
+        return
+    }
     // Interpolation is `show`, which an unnamed width gets the same way.
-    if ("v=${a}" != "v=-9") { return fail("interpolation of Int<24>") }
+    if ("v=${a}" != "v=-9") {
+        assert((fail("interpolation of Int<24>")) == 0, "a check failed")
+        return
+    }
 
     // Past 64 bits, both signs, and the extremes.
     let max: Int<128> = 170141183460469231731687303715884105727
     let min: Int<128> = -170141183460469231731687303715884105728
     let top: UInt<128> = 340282366920938463463374607431768211455
     let zero: UInt<200> = 0
-    if ("${top}" != "340282366920938463463374607431768211455") { return fail("interpolation of UInt<128>") }
+    if ("${top}" != "340282366920938463463374607431768211455") {
+        assert((fail("interpolation of UInt<128>")) == 0, "a check failed")
+        return
+    }
     let minus: Int<65> = -1
-    if (max.toString() != "170141183460469231731687303715884105727") { return fail("Int<128> max") }
-    if (min.toString() != "-170141183460469231731687303715884105728") { return fail("Int<128> min") }
-    if (top.toString() != "340282366920938463463374607431768211455") { return fail("UInt<128> max") }
-    if (zero.toString() != "0") { return fail("UInt<200> zero") }
-    if (minus.toString() != "-1") { return fail("Int<65> -1") }
+    if (max.toString() != "170141183460469231731687303715884105727") {
+        assert((fail("Int<128> max")) == 0, "a check failed")
+        return
+    }
+    if (min.toString() != "-170141183460469231731687303715884105728") {
+        assert((fail("Int<128> min")) == 0, "a check failed")
+        return
+    }
+    if (top.toString() != "340282366920938463463374607431768211455") {
+        assert((fail("UInt<128> max")) == 0, "a check failed")
+        return
+    }
+    if (zero.toString() != "0") {
+        assert((fail("UInt<200> zero")) == 0, "a check failed")
+        return
+    }
+    if (minus.toString() != "-1") {
+        assert((fail("Int<65> -1")) == 0, "a check failed")
+        return
+    }
     let power: UInt<256> = 1
     if ((power << 255).toString() != "57896044618658097711785492504343953926634992332820282019728792003956564819968") {
-        return fail("2^255")
+        assert((fail("2^255")) == 0, "a check failed")
+        return
     }
 
     // Floats print the digits that read back in their own type.
@@ -49,17 +84,43 @@ fn main() -> Int {
     let h: F16 = 0.1
     let bf: BF16 = 3.14159
     let q: F128 = 0.1
-    if (f.toString() != "0.1") { return fail("F32 0.1") }
-    if ((third / 3.0).toString() != "0.33333334") { return fail("F32 one third") }
-    if (h.toString() != "0.1") { return fail("F16 0.1") }
-    if (bf.toString() != "3.14") { return fail("BF16 3.14159") }
-    if (q.toString() != "0.1") { return fail("F128 0.1") }
+    if (f.toString() != "0.1") {
+        assert((fail("F32 0.1")) == 0, "a check failed")
+        return
+    }
+    if ((third / 3.0).toString() != "0.33333334") {
+        assert((fail("F32 one third")) == 0, "a check failed")
+        return
+    }
+    if (h.toString() != "0.1") {
+        assert((fail("F16 0.1")) == 0, "a check failed")
+        return
+    }
+    if (bf.toString() != "3.14") {
+        assert((fail("BF16 3.14159")) == 0, "a check failed")
+        return
+    }
+    if (q.toString() != "0.1") {
+        assert((fail("F128 0.1")) == 0, "a check failed")
+        return
+    }
     let big: F32 = 16777216.0
-    if (big.toString() != "16777216") { return fail("F32 2^24") }
-    if (f.toString(3) != "0.100") { return fail("F32 fixed decimals") }
+    if (big.toString() != "16777216") {
+        assert((fail("F32 2^24")) == 0, "a check failed")
+        return
+    }
+    if (f.toString(3) != "0.100") {
+        assert((fail("F32 fixed decimals")) == 0, "a check failed")
+        return
+    }
     let zeroF: F32 = 0.0
-    if ((zeroF / zeroF).toString() != "nan") { return fail("F32 nan") }
+    if ((zeroF / zeroF).toString() != "nan") {
+        assert((fail("F32 nan")) == 0, "a check failed")
+        return
+    }
     let overflow: F16 = 60000.0
-    if ((overflow * 2.0).toString() != "inf") { return fail("F16 inf") }
-    return 0
+    if ((overflow * 2.0).toString() != "inf") {
+        assert((fail("F16 inf")) == 0, "a check failed")
+        return
+    }
 }

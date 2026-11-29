@@ -1,7 +1,6 @@
-// expect-error: no function called `missing`
-
 import std.sys
 
+@expect("P4001", message: "no function called `missing`")
 fn main() -> Int {
     return functionAddress("missing") as Int
 }

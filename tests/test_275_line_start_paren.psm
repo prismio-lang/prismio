@@ -20,7 +20,8 @@ impl Counter {
 
 fn step(n: Int) -> Int { return n + 1 }
 
-fn main() -> Int {
+@test
+fn checks() {
     let mut c = Counter { total: 0 }
     step(1)
     // add(3) goes to the copy add(2) returns, so `c` sees 2, 4 and 5.
@@ -36,8 +37,7 @@ fn main() -> Int {
 
     if (c.total != 11 or chained != "A,B" or wrapped != 3) {
         println("FAIL ".concat(c.total.toString(), " ", chained))
-        return 1
+        panic("check 1 failed")
     }
     println("PASS")
-    return 0
 }

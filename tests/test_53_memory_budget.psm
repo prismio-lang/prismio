@@ -32,7 +32,8 @@ fn use_it(w: Wide) -> Int { return w.f01.length }
 
 // Generous enough that the converged estimate fits. The refuted direction is
 // neg_24, because a build that fails cannot also assert a value.
-fn main() -> Int {
+@test
+fn checks() {
     let mut total = 0
     region work pin(65536) {
         let mut i = 0
@@ -52,8 +53,8 @@ fn main() -> Int {
 
     if (total == 0) {
         println("PASS")
-        return 0
+        return
     }
     println("FAIL: expected empty strings")
-    return 1
+    panic("check 1 failed")
 }
