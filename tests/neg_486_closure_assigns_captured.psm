@@ -1,0 +1,16 @@
+// A closure captures by value: assigning a captured variable changes the closure's own copy.
+// Reading that variable afterwards in the enclosing function would see the old value, so it is
+// refused. A counter whose state nobody else reads stays legal (test_484).
+
+import std.io
+extern fn println(s: String)
+
+@expect("P4001", message: "after a closure took its own copy and assigned it")
+fn main() -> Int {
+    let mut count = 0
+    let bump = || { count += 1
+        return count }
+    bump()
+    println(count.toString())
+    return 0
+}

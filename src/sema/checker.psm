@@ -1062,6 +1062,10 @@ private fn semaIdentifierExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     if (ir_is_moved(expr.s1) == 1) {
         semaErrorAt(expr, "use of moved value ".concat(diagQuote(expr.s1)))
     }
+    if (semaReadsAfterAssigningClosure(expr)) {
+        semaErrorAt(expr, "this reads ".concat(diagQuote(expr.s1), " after a closure took its own copy and assigned it"))
+        diag_note("a closure captures by value, so the closure's assignments never reach this variable; read the value through the closure, or give the closure a variable of its own")
+    }
     if (ir_var_is_global(expr.s1) == 1) {
         tagsUseGlobal(expr.s1, expr, semaGlobalDeclaredIn(expr.s1, expr.file))
         semaCheckExternGlobalAccess(expr)
@@ -4210,6 +4214,8 @@ private fn semaFunction(module: ASTNode, fnNode: ASTNode) {
     ir_clear_borrowed()
     semaViewsReset()
     closureEnclosingGenerics = fnNode.genericInfo
+    closureAssignedCaptures = []
+    closureAssignedEnd = []
     semaAsyncContext = 0
     if (nodeIsAsync(fnNode)) { semaAsyncContext = 1 }
     semaScopeDepth = 0
@@ -5846,6 +5852,70 @@ let mut closureSerial = 0
 // exit; `semaLowerClosure` is the only reader.
 let mut closureEnclosingGenerics: Ptr
 
+// Captured variables a closure of the function being checked assigns. The closure works on
+// its own copy, so a later read in the enclosing function would see a value the closure never
+// changed; it is refused (CLOSURES_PLAN rule 3). A closure whose state nobody else reads is
+// not affected. Reset by `semaFunction`.
+let mut closureAssignedCaptures: Vec<String>
+// Where the closure that assigned it ends, so that a read inside the closure (or a later copy
+// of it) is not mistaken for one after it.
+let mut closureAssignedEnd: Vec<Int>
+
+private fn semaClosureEnd(node: ASTNode, end: Int) -> Int {
+    let mut latest = end
+    let here = node.line * 100000 + node.col
+    if (here > latest) { latest = here }
+    latest = semaClosureEndChain(node.child1, latest)
+    latest = semaClosureEndChain(node.child2, latest)
+    latest = semaClosureEndChain(node.child3, latest)
+    return latest
+}
+
+private fn semaClosureEndChain(ptr: Ptr, end: Int) -> Int {
+    let mut latest = end
+    let mut p = ptr
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        latest = semaClosureEnd(node, latest)
+        p = node.next
+    }
+    return latest
+}
+
+private fn semaReadsAfterAssigningClosure(expr: ASTNode) -> Bool {
+    let here = expr.line * 100000 + expr.col
+    let mut i = 0
+    while (i < closureAssignedCaptures.length) {
+        if (closureAssignedCaptures[i].equals(expr.s1) and here > closureAssignedEnd[i]) { return true }
+        i = i + 1
+    }
+    return false
+}
+
+// Records each capture the closure body assigns, `x = ..` and `x += ..`.
+private fn semaNoteAssignedCaptures(node: ASTNode, captures: NodeList, root: ASTNode) {
+    if (node.kind == NodeKind.ASSIGNMENT_STATEMENT) {
+        let target = ptr_to_node(node.child1)
+        if (target.kind == NodeKind.IDENTIFIER_EXPR and semaClosureHasCapture(captures, target.s1)
+            and closureAssignedCaptures.contains(target.s1) == false) {
+            closureAssignedCaptures.push(target.s1.clone())
+            closureAssignedEnd.push(semaClosureEnd(root, 0))
+        }
+    }
+    semaNoteAssignedChain(node.child1, captures, root)
+    semaNoteAssignedChain(node.child2, captures, root)
+    semaNoteAssignedChain(node.child3, captures, root)
+}
+
+private fn semaNoteAssignedChain(ptr: Ptr, captures: NodeList, root: ASTNode) {
+    let mut p = ptr
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        semaNoteAssignedCaptures(node, captures, root)
+        p = node.next
+    }
+}
+
 // The prefix every closure type's name carries. `$` is not a legal identifier
 // character, so no user declaration can collide with one -- which is what lets
 // the call rewrite key on the *type* rather than on the absence of a function of
@@ -6067,6 +6137,7 @@ private fn semaLowerClosure(module: ASTNode, expr: ASTNode, check: Bool) -> Type
     }
 
     let name = semaClosureName(expr)
+    semaNoteAssignedCaptures(ptr_to_node(expr.child2), captures, ptr_to_node(expr.child2))
     let mut borrowedPtr = captures.head
     while (nodeExists(borrowedPtr)) {
         let capture = ptr_to_node(borrowedPtr)
@@ -6548,6 +6619,8 @@ public fn analyzeModule(module: ASTNode) {
     semaRegisterNamedTypes(module)
     fnTypesReset()
     borrowingClosures = []
+    closureAssignedCaptures = []
+    closureAssignedEnd = []
     fnLiterals = []
     semaSetFunctionsRegistered(false)
     semaSynthesiseFnTypes(module, module.child1)

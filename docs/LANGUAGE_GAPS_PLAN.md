@@ -47,7 +47,7 @@ F1, F2 and F6 are [built](#built): `==` between two optionals is refused and `a.
 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
-| C2 | Inferred closure parameter types; the rest of [function types](CLOSURES_PLAN.md): the capture-assignment diagnostic, optional function types, spawn | `closures.md` "Not in 0.3" | P1 |
+| C2 | Inferred closure parameter types; the rest of [function types](CLOSURES_PLAN.md): optional function types, spawn (the capture-assignment diagnostic is built) | `closures.md` "Not in 0.3" | P1 |
 | C1 | Operator overloading for `+ - * /` and unary `-` (`Add`, `Sub`, `Neg`). `==` already goes through `Eq`, and indexing through `at` | `operator + requires numeric operands` | P1 |
 | C4 | `@derive(Eq, Display, …)`. Tags exist (`src/sema/tags.psm`), but every tag so far is a marker or a hint. A derive generates an `impl`, so it needs its own lowering | `SIMPLIFICATION_AUDIT.md` row 18 | P1 |
 | C3 | Named and default arguments ([design](#named-and-default-arguments-c3)); expression-bodied functions | `functions.md` "Not implemented"; P0 in `XEFY_PLAN.md` X3 | P1 |

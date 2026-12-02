@@ -60,9 +60,10 @@ handed to C as a callback; if separate compilation ever arrives, the set stops b
 
 0. Done: the recursive-enum double free, and a one-variant payload `match` failing PIR verification.
 1. Done: the `fn(...)` type, closures and named functions converting to it, calls, safety rules 1, 2 and 4.
-2. Next: rule 3's diagnostic (a captured variable assigned in a closure and read afterwards by the outer function).
-   A function value that keeps state of its own already works (`test_484`).
-3. Left from step 1: an optional function type (`fn()?` parses as an optional result); `if`/`match` as values with
+2. Done 2026-12-02: rule 3's diagnostic (`closureAssignedCaptures` in `checker.psm`; `neg_486`). A function value that
+   keeps state of its own works (`test_484`). A read is refused when it comes textually after the closure, so a loop
+   body that reads the variable earlier in the text is not caught.
+3. Next, left from step 1: an optional function type (`fn()?` parses as an optional result); `if`/`match` as values with
    closure branches (the temporary takes the first branch's closure type); the variants are laid out side by side, so
    a value grows with the number of closures of one signature (see `sema/enums.psm`, overlapping payloads).
 4. Later: inferred closure parameter types, C callbacks, spawning with a function value.
