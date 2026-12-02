@@ -48,10 +48,10 @@ build/
 # when it fails to build, which is kept precisely so someone can read it.
 .prismio-*
 
-# The bootstrap seed is tracked despite `*.ll` above, but a refreshed one is never
-# staged or committed until the maintainer says so (a commit per refresh would bloat
-# the history): .githooks/pre-commit refuses it. tools/refresh_seed.py writes it here.
-!bootstrap/seed.ll
+# The bootstrap seed is never in git: bootstrap/zstage.json pins it by hash and the bytes
+# live on mirrors (docs/STAGE0_PLAN.md). `*.ll` above covers the IR; this the packed form.
+bootstrap/*.ll.xz
+bootstrap/*.tmp
 
 # LLVM toolchain fetched by tools/setup_llvm.py. Multi-GB, and llvm-paths.json
 # holds absolute paths that are only valid on the machine that generated it.

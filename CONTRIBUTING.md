@@ -26,7 +26,7 @@ Prismio is a self-hosted systems programming language. The compiler — the lexe
 
 The LLVM backend and the runtime are C, under `runtime/` (see [C_CODE_STYLE.md](C_CODE_STYLE.md)); you only need to touch them for a backend or runtime change. The compiler produces LLVM IR, optimises and generates machine code in process with the LLVM it links (AArch64, X86 and WebAssembly), and hands the object to the system's linker.
 
-A seed, `bootstrap/seed.ll`, builds the first compiler on a machine that has none.
+A seed, LLVM IR pinned by hash in `bootstrap/zstage.json`, builds the first compiler on a machine that has none.
 
 ---
 
@@ -75,10 +75,8 @@ python3 tools/bootstrap.py --seed --out build/gen0
 ```
 
 The seed is LLVM IR for a compiler built from an earlier tree. It is the only way out
-of the cycle on a host that has none. It is `bootstrap/seed.ll`, committed with the tree,
-and `--seed` reads it. A refreshed seed is never staged or committed until the maintainer
-says so (`.githooks/pre-commit` refuses it; enable the hooks with
-`git config core.hooksPath .githooks`).
+of the cycle on a host that has none. It is not in git: `bootstrap/zstage.json` pins it by
+SHA-256, and `--seed` downloads it, checks it and caches it.
 
 After that, one generation per command — about **4 seconds**, because the C
 runtime objects are cached and only the changed Prismio is recompiled:
@@ -170,15 +168,14 @@ bitcode, so a bare bootstrap generation cannot be gated by hand.
 
 ### If you changed the syntax
 
-New syntax lands in **two commits**, and the order is not negotiable: the committed
-seed has to be able to parse `src/`, so teach the frontend first without using the
-syntax in `src/`, then run `prismio bootstrap` and cut a seed with `prismio seed`,
-have the maintainer commit it, and only then use
-the syntax. Skipping this leaves a fresh clone unable to build. See
-[CODE_STYLE.md](CODE_STYLE.md).
+New syntax lands in **two steps**, and the order is not negotiable: the pinned seed has
+to be able to build `src/`, so teach the frontend first without using the syntax in
+`src/`. A maintainer then cuts and publishes a seed (`prismio bootstrap`, `prismio seed`,
+`prismio seed publish`) and commits the new pin, and only then may `src/` use the syntax.
+Skipping this leaves a fresh clone unable to build. See [CODE_STYLE.md](CODE_STYLE.md).
 
-CI only checks that the committed seed can build the tree, not that it is recent, so a
-seed that still parses `src/` stays until something needs a newer one.
+CI only checks that the pinned seed can build the tree, not that it is recent, so a
+seed that still builds `src/` stays until something needs a newer one.
 
 ---
 

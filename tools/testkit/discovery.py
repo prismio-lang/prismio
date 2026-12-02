@@ -8,7 +8,7 @@ from testkit.model import Test
 from testkit.paths import TESTS
 
 HARNESS_SUITES = ("diagnostics", "codegen", "aif", "pir", "std", "tooling", "ums", "targets",
-                  "perf", "bootstrap", "engine")
+                  "perf", "bootstrap", "seed", "engine")
 
 # What makes a program's behaviour a function of more than its source and its compiler: threads,
 # the clock, the file system, system calls, the environment, standard input.

@@ -1,40 +1,41 @@
 # Stage0: the seed out of git
 
-Status: designed 2026-12-02, not built. Maintainer setup: below, "What the maintainer sets up". Next session: "Continuation prompt" at the end.
+Status: the tools, commands, gate check, CI cache and docs are built, and `bootstrap/seed.ll`
+is no longer tracked (2026-12-03). **Not done:** nothing is published, and CI has not run.
+What is left is under "What the maintainer sets up" and "Migration".
 
 ## Why
 
-`bootstrap/seed.ll` is 39 MB of IR committed in git. 72 versions of it are 62.7 MB of the
-repository's 94.8 MB pack: two thirds of every clone is old seeds, and each refresh adds
-another 4–5 MB that never goes away. Keeping it out of the history is why the pre-commit
-hook, `PRISMIO_ALLOW_SEED_COMMIT` and the "maintainer commits the seed" rule exist.
+`bootstrap/seed.ll` is about 40 MB of IR that was committed in git. 72 versions of it are
+62.7 MB of the repository's 94.8 MB pack: two thirds of every clone is old seeds, and each
+refresh added another 4–5 MB that never goes away. **The seed is never pushed to git again**
+(the maintainer, 2026-12-02).
 
 The build already depends on a download: `tools/setup_llvm.py` fetches 0.9–1.9 GB of pinned
-LLVM by URL and SHA-256 before anything compiles. A 3 MB seed fetched the same way loses
+LLVM by URL and SHA-256 before anything compiles. A few MB of seed fetched the same way loses
 nothing a clone can do today.
 
 ## What does not change
 
-- **The seed itself.** It is the same target-neutral IR `tools/refresh_seed.py` writes now,
-  cut from a fixpoint compiler, with no `target` lines and the `rt_seed_*` indirections.
+- **The seed itself.** Target-neutral IR for `src/main.psm`, cut with the `rt_seed_*`
+  indirections and no `target` lines.
 - **The bootstrap.** gen0 from the seed, gen1 and gen2 from `src/`, fixpoint.
-- **The rule.** "The committed seed must parse `src/`" becomes "the pinned stage0 must build
-  `src/`". New syntax still lands as *teach, cut a stage0, then use it in `src/`*.
+- **The rule.** "The committed seed must parse `src/`" is now "the pinned seed must build
+  `src/`". New syntax still lands as *teach, cut, then use it in `src/`*.
 - **The runtime contract.** gen0 links this tree's `runtime/*.c`, so a runtime function the
-  pinned seed calls keeps its name and arity until the pin moves past it (the comments in
-  `llvm-api-backend.c` that say "the pinned seed calls it" stay true).
+  pinned seed calls keeps its name and arity until the pin moves past it.
 
-## What changes
+## The pin
 
-The bytes move to a content-addressed store. Git keeps only their hash, in
-`bootstrap/stage0.json`:
+Git holds `bootstrap/zstage.json`; the bytes live in a content-addressed store.
 
 ```json
 {
-  "seed": "sha256:9f3c8a…e41a",
-  "size": 2879700,
-  "built_from": "d6fe183",
-  "cut": "2026-12-02",
+  "seed": "sha256:<hex of the IR>",
+  "size": 40575785,
+  "built_from": "<40-hex commit>",
+  "cut": "2026-12-03",
+  "host": "darwin-arm64",
   "mirrors": [
     "https://bootstrap.prismio.org/seed/",
     "https://github.com/prismio-lang/prismio-bootstrap/releases/download/seeds/"
@@ -42,140 +43,135 @@ The bytes move to a content-addressed store. Git keeps only their hash, in
 }
 ```
 
-- **The file name is the hash.** The file is fetched as `<mirror><hex>.ll.xz`, and the
-  download is accepted only if its SHA-256 is that hex. Any mirror is as trustworthy as any
-  other, and a dead one costs only a retry.
-- **xz, not zstd.** Python's `lzma` is in the standard library of the 3.9 the tools run on;
-  `zstd` is not before 3.14. xz is also smaller here: 2.88 MB against 3.05 MB for zstd -19.
-- **`built_from`** is the commit the seed was cut from, a clean tree. Anyone can check it
-  out, cut again and compare hashes (`prismio seed verify`).
-- **The cache is per user:** `~/.cache/prismio/stage0/<hex>.ll` (`PRISMIO_CACHE_DIR`
-  overrides; `%LOCALAPPDATA%\prismio\stage0` on Windows). Every checkout and worktree shares
-  it, and it is only ever written after a hash check.
+- **The hash and size are of the uncompressed IR.** A mirror serves `<mirror><hex>.ll.xz`; a
+  download is accepted only if it decompresses to exactly `size` bytes with that SHA-256.
+  Decompression stops at `size`, so a hostile file cannot fill a disk. Any mirror is as
+  trustworthy as any other, a dead one costs only a retry, and neither `verify` nor a
+  re-upload depends on two xz libraries compressing identically.
+- **xz, not zstd.** Python's `lzma` is in the standard library of the 3.9 the tools run on.
+- **`built_from`** is the commit the seed was cut from, a clean tree. `prismio seed verify`
+  clones it, cuts there and compares.
+- **The cache is per user:** `~/.cache/prismio/stage0/<hex>.ll`
+  (`%LOCALAPPDATA%\prismio\stage0` on Windows; `$PRISMIO_CACHE_DIR/stage0` when set). A file
+  gets that name only after the check, and is re-hashed each time it is used.
 
 ### The store
 
-1. **Primary: a public Cloudflare R2 bucket** behind `bootstrap.prismio.org`. Downloads
-   from R2 are free, the domain is ours, so the store can move without breaking an old tag,
-   and an R2 bucket-lock rule makes `seed/` objects undeletable. Nothing is ever overwritten,
-   because a new snapshot has a new name.
+1. **Primary: a public Cloudflare R2 bucket** behind `bootstrap.prismio.org`. Downloads from
+   R2 are free, the domain is ours, and a bucket-lock rule makes `seed/` objects undeletable.
 2. **Mirror: one release, `seeds`, in a separate `prismio-bootstrap` repository.** Every
-   snapshot is an asset of that one release, so the main repository's Releases page shows
-   only real versions. `gh`, already authenticated on the maintainer's machine, uploads it.
+   snapshot is an asset of that one release.
 
-A snapshot is the seed only, with no binaries. Release binaries stay where they are.
+Nothing is ever overwritten: a new snapshot has a new name, and `publish` refuses a mirror
+that already serves something else under it.
 
 ## The commands
 
-Everything is a `build.ums` command, and `prismio seed` takes a subcommand as its first
-argument, the way `prismio suite` takes a profile.
-
 | Command | What it does |
 |---|---|
-| `prismio bootstrap` | Fetches the pinned seed (or uses the cache), then gen0 → gen1 → gen2. `--promote`, `--keep` as now. |
-| `prismio seed` | Cuts a seed from `build/gen2`, checks that it bootstraps, compresses it, writes `stage0.json`. Publishes nothing. |
-| `prismio seed publish` | Uploads the pinned seed to every mirror, then reads it back from each and checks the hash. |
-| `prismio seed status` | Shows the pin, whether it is cached, and whether each mirror serves it. |
-| `prismio seed verify` | Checks out `built_from` in a temporary worktree, cuts there, and compares with the pin. |
-| `prismio seed fetch` | Downloads the pin into the cache only (for CI caches, or going offline). |
+| `prismio bootstrap` | gen0 → gen1 → gen2 from the first start that works (below). `--seed` for the pin only; `--promote`, `--keep`. |
+| `prismio seed` | Cuts a seed from `build/gen2`, checks it, stores it in the cache, repins `zstage.json`. Publishes nothing. |
+| `prismio seed publish` | Uploads the pinned seed to every mirror and reads each copy back. |
+| `prismio seed status` | The pin, whether it is cached, whether each mirror serves it. |
+| `prismio seed verify` | Clones `built_from` into a temporary directory, bootstraps it from the pin, cuts there and compares. |
+| `prismio seed fetch` | Into the cache only; prints the path (CI, or going offline). |
 
-```
-commands {
-    // gen0 from the pinned stage0 (bootstrap/stage0.json, fetched and hash-checked, cached per
-    // user), then gen1 and gen2 from src/. `--seed <file.ll>` starts from a local seed instead.
-    command("bootstrap") {
-        description = "Build the compiler from the pinned stage0: gen0 from the seed, then gen1 and gen2"
-        run("tools/bootstrap.py", "--seed", "--out", "build/gen0")
-        run("tools/bootstrap.py", "--compiler", "build/gen0", "--out", "build/gen1")
-        run("tools/bootstrap.py", "--compiler", "build/gen1", "--out", "build/gen2", args)
-    }
+### Starting without a download
 
-    // A stage0 is a seed: cut, publish, inspect. `prismio seed` alone cuts from build/gen2
-    // and repins bootstrap/stage0.json; `publish` uploads the pin; `status`, `verify`, `fetch`.
-    command("seed") {
-        description = "Cut, publish or inspect the pinned stage0: prismio seed [cut|publish|status|verify|fetch]"
-        run("tools/stage0.py", "--compiler", "build/gen2", args)
-    }
-}
-```
+A seed is needed only when no compiler at hand can build the tree. `prismio bootstrap`
+(`tools/bootstrap_chain.py`) tries, in order: the cached pin; the promoted project host;
+`build/gen2` of an earlier run; an installed `prismio`; the downloaded pin.
 
-### Rules the tools enforce
+- **The attempt is the test.** Neither the pin nor the compiler declares what it can build: a
+  version or a "needs" field would be wrong exactly when someone edits `src/`.
+- **A local result must reach a fixed point** (gen1 and gen2 emit the same IR), or the next
+  start is tried. The final compiler does not depend on where the chain began.
+- **A failure is remembered** per start (the cached pin included) and content of
+  `src/ std/ runtime/ build.ums`, only once another start has built that content, so a broken
+  tree or machine blames nobody. Such a start is tried last. `rm -r` the cache's
+  `stage0/rejected/` forgets. A local compiler that does not come back is stopped.
+- **It needs no `prismio`:** `python3 tools/bootstrap_chain.py` is the way in, also where the
+  installed compiler (0.2.0) cannot read this `build.ums`.
+- **Nothing inside the checkout is run without this machine's stamp**, the launcher's rule.
+- **`tools/bootstrap.py --seed` still means the pin only.** The gate, CI, `cut` and `verify`
+  use it, so a newer local compiler cannot hide a stale pin.
 
-- **`prismio seed` (cut) refuses a dirty tree** under `src/`, `std/`, `runtime/` or
-  `build.ums`, the inputs the seed is built from, so `built_from` names exactly what was
-  cut. It also refuses a `build/gen2` that is older than `HEAD`, and says to run
-  `prismio bootstrap` first.
-- **The pin and the bytes are never apart for long.** Cutting writes the `.ll.xz` to the cache
-  and `stage0.json` together, and its last line is the next step:
-  `publish with: prismio seed publish`.
-- **The gate refuses an unpublished pin.** A new gate check, `stage0_published`, asks every
-  mirror for the pinned hash, so a `stage0.json` that only exists on one laptop cannot be
-  pushed. The existing `seed` check then bootstraps from the pin, as it does from the
-  committed file today.
-- **Publishing needs credentials only for R2:** `PRISMIO_STAGE0_R2_ACCESS_KEY` /
-  `_SECRET` / `_ACCOUNT`, signed with SigV4 in standard-library Python (no boto3). The
-  GitHub mirror uses `gh release upload`. A mirror whose credentials are missing is skipped
-  and named, and `publish` fails if no mirror ends up serving the file.
+### What a cut guarantees
+
+- **A clean tree** under `src/`, `std/`, `runtime/` and `build.ums`, untracked files included,
+  and the same `HEAD` at the end as at the start.
+- **A deterministic compiler:** two builds of `src/main.psm` are byte-identical.
+- **Location independence.** The compiler records the std library's absolute paths for
+  run-time failure messages, so the old seed named the cutting machine's directories (6
+  strings, the home directory among them) and could not be reproduced anywhere else. The cut
+  renames them to `std/...`, renumbering the constants whose names hashed the old path.
+  Two cuts from different directories are byte-identical.
+- **It bootstraps, and the compiler given was current.** A compiler is built from the cut
+  alone and must emit the cut again. A stale `build/gen2` fails this, which replaces the
+  planned "older than `HEAD`" check: it compares content, not timestamps.
+
+### Publishing
+
+R2 needs `PRISMIO_STAGE0_R2_ACCOUNT`, `_ACCESS_KEY` and `_SECRET`, signed with SigV4 in
+standard-library Python (checked against AWS's published examples; **not yet against R2**).
+The GitHub mirror uses `gh release upload`, without `--clobber`. A mirror whose credentials
+are missing is skipped and named; `publish` fails if any upload fails or none serves the file.
 
 ## The workflow
 
-When `src/` wants something the pinned stage0 does not understand:
+When `src/` wants something the pinned seed does not understand:
 
 ```
 1. teach the frontend                    commit A  (src/ does not use it yet)
 2. prismio bootstrap                     build/gen2 from A
-3. prismio seed                          cut, check, repin stage0.json
+3. prismio seed                          cut, check, repin zstage.json
 4. prismio seed publish                  R2 + GitHub mirror, read back
-5. git commit bootstrap/stage0.json      commit B  (a 4-line diff)
+5. git commit bootstrap/zstage.json      commit B  (a few-line diff)
 6. use the feature in src/               commit C, any time later
 ```
 
-- **Teaching needs no snapshot.** Several features can be taught and covered by one cut.
-- **Removing syntax needs no snapshot.** For a breaking change: teach the new form beside
-  the old and cut; migrate `src/`; then delete the old form. The pinned stage0 accepts both,
-  and `src/` uses neither of the removed things.
-- **A release needs no snapshot of its own.** A tag builds from whatever its `stage0.json`
-  pins. `RELEASE.md` step 5 ("cut the release's seed after the tag") becomes optional:
-  cut one only if the next cycle will use the tag's features.
+- **Teaching needs no cut.** Several features can be taught and covered by one.
+- **Removing syntax needs no cut.** For a breaking change: teach the new form beside the old
+  and cut; migrate `src/`; then delete the old form.
+- **A release needs no cut of its own.** A tag builds from whatever its `zstage.json` pins.
 
 ## The code
 
-| File | Change |
+| File | What it holds |
 |---|---|
-| `tools/stage0.py` | New: `cut`, `publish`, `status`, `verify`, `fetch`. `cut` reuses `refresh_seed.py`'s body (moved here). |
-| `tools/stage0_store.py` | New: resolve → download → hash → cache, mirror fallback, R2 SigV4 PUT, `gh` upload. Shares `download()` with `setup_llvm.py` (moved to a small module both import). |
-| `tools/bootstrap.py` | Bare `--seed` resolves through `stage0_store`; `--seed <path>` takes `.ll` or `.ll.xz`. |
-| `tools/refresh_seed.py` | Deleted once `stage0.py cut` replaces it. |
-| `tools/testkit/checks.py` | `seed` reads the pin, plus the new `stage0_published` check (`network` resource, `cache=never`). |
-| `.github/workflows/ci.yml` | `actions/cache` on the stage0 cache keyed by `hashFiles('bootstrap/stage0.json')`; the neutrality grep runs on the fetched seed. |
-| `.githooks/pre-commit` | The seed clause and `PRISMIO_ALLOW_SEED_COMMIT` go. It refuses `bootstrap/*.ll` instead, so a cut is never committed as a file by accident. |
-| `build.ums` | The two commands above. |
-| `tools/setup.py` | `next_steps()` says `prismio bootstrap`; `--check` reports whether the pin is cached. |
+| `tools/stage0.py` | `cut`, `publish`, `status`, `verify`, `fetch`. |
+| `tools/stage0_store.py` | The pin, the cache, download and hash check, mirror fallback, R2 and `gh` upload. |
+| `tools/download.py` | The resuming download `setup_llvm.py` and the store share. |
+| `tools/bootstrap.py` | One generation. Bare `--seed` resolves the pin; `--seed <path>` takes `.ll` or `.ll.xz`. |
+| `tools/bootstrap_chain.py` | `prismio bootstrap`: chooses the start, builds gen0 to gen2, checks the fixed point. |
+| `tools/refresh_seed.py` | Deleted: `stage0.py cut` replaces it. |
+| `tools/testkit/checks.py` | `seed` builds from the pin; `stage0_published` (gate) downloads it from every mirror. |
+| `tests/harness/seed.py` | The `seed` suite: the whole life of a pin in a small repository with a stub compiler. |
+| `.github/workflows/ci.yml` | Caches the seed by `hashFiles('bootstrap/zstage.json')`; the neutrality grep runs on the fetched seed. |
+| `.githooks/pre-commit` | Deleted, with `PRISMIO_ALLOW_SEED_COMMIT`: no seed is tracked, and `.gitignore`'s `*.ll` keeps one out. |
+| `tools/setup.py` | `--check` reports whether the pin is cached. Its next step is `python3 tools/bootstrap_chain.py`: a fresh machine has no `prismio` to run. |
 
 ## Migration
 
-1. **Pin the seed already in the tree first,** so nothing changes underneath anyone:
-   compress `bootstrap/seed.ll` as it is, publish it, and write `stage0.json` with
-   `built_from: d6fe183`. Then `prismio bootstrap` from the pin and from the file must give
-   the same gen2 IR.
-2. Land the tools, the gate check, the CI cache and the commands, while `seed.ll` is still
-   present.
-3. **Delete `bootstrap/seed.ll`** in its own commit. After that, the repository stops growing
-   by a seed per refresh.
-4. **Update the documentation in the same change:** CLAUDE.md (the seed section and the
-   two load-bearing rules), `RELEASE.md` §1 and §5, `README.md`, and the developer docs in
-   `../website/apps/developers/content`: `compiler/bootstrap.md`,
-   `start/development-setup.md`, `start/repository-tour.md`,
-   `cookbook/add-a-language-feature.md`, `testing/fixed-point-verification.md`,
-   `glossary.md`, `faq.md`.
-5. **Optional, and the maintainer's call:** remove the 62.7 MB already in history with
+1. **The first pin is a new cut of `e6cff46`,** not the committed `seed.ll`: the seed committed
+   at `d6fe183` cannot build `HEAD`, which uses 0.3.0 manifest forms. It was cut in a clean
+   clone, and gen2 built from the pin emits the same IR as gen2 built from the working tree's
+   uncommitted `seed.ll`.
+2. The tools, gate check, CI cache and commands land, and `seed.ll` leaves the index. **Do not
+   push this before step 3**: a pin that no mirror serves cannot be bootstrapped anywhere but
+   on the machine that cut it.
+3. **Publish:** `prismio seed publish`, then `prismio seed status`.
+4. **Run CI** on all three platforms: the first bootstrap from the pin on Linux and Windows.
+   The seed that was tracked could not build `HEAD`, so deleting it did not wait for this.
+5. **Optional, and the maintainer's call:** remove the old seeds from history with
    `git filter-repo --path bootstrap/seed.ll --path bootstrap/prismio-seed.ll --invert-paths`.
-   This rewrites every commit and both release tags, and needs a force push.
+   This rewrites every commit and both release tags, needs a force push, and changes the
+   commit ids `built_from` names, so cut and pin again afterwards.
 
 ## Decided against
 
-- **Compressed seed still in git** (Zig's `zig1.wasm`): growth drops about 10×, but the hook
-  and the commit ceremony stay.
+- **Compressed seed still in git** (Zig's `zig1.wasm`): growth drops about 10×, but the
+  history still grows with every cut.
 - **One GitHub release per snapshot in this repository:** clutters Releases with
   non-versions.
 - **An orphan `seeds` branch:** `git clone` fetches every branch, so the bloat returns.
@@ -183,45 +179,42 @@ When `src/` wants something the pinned stage0 does not understand:
 - **GHCR / OCI artifacts:** works, but needs `oras` or the registry's token handshake for a
   plain download.
 - **Prebuilt binaries as the snapshot:** about 30 MB × 5 platforms per cut, and a new
-  platform still needs the IR. Binaries stay a release thing.
-- **`cfg(bootstrap)`-style dual code in `src/`** (Rust's way of pinning only releases): needs
-  conditional compilation and two copies of every such spot. Snapshots are cheaper.
+  platform still needs the IR.
+- **`cfg(bootstrap)`-style dual code in `src/`:** needs conditional compilation and two copies
+  of every such spot. Snapshots are cheaper.
 
 ## Open
 
-- Is the cut byte-identical across hosts? `refresh_seed.py` strips CRs and the target
-  lines, but nothing has yet compared a seed cut on Linux with one cut on macOS from the same
-  commit. `prismio seed verify` in CI on Linux answers this. Until it does, `verify` compares
-  with a cut on the same OS that made the pin, and says so.
-- The store is set up by hand in the maintainer's accounts: see the next section.
+- **Is a cut byte-identical across hosts?** It is across directories on one machine. Nothing
+  has compared a Linux cut with a macOS cut of the same commit. `prismio seed verify` on Linux
+  answers it; it says so when the pin's `host` differs. CI does not run it yet (it needs a
+  full clone, `fetch-depth: 0`).
+- **The compiler should not record absolute library paths at all.** The cut rewrites them;
+  a program built by an installed toolchain still carries the toolchain's path.
+- **Comments in `runtime/*.c`** still name `bootstrap/seed.ll` and `tools/refresh_seed.py`.
 
 ## What the maintainer sets up
 
-None of this blocks the code: the tools can be built and tested against a local mirror
-(`file://` or a localhost server). Only migration step 1, publishing the first real pin,
-waits for 1 and 2.
+As of 2026-12-02 neither store exists: `bootstrap.prismio.org` does not resolve, and
+`prismio-lang/prismio-bootstrap` is not a repository.
 
 ### 1. Cloudflare R2 (primary store)
 
 1. **Dashboard → R2 → Create bucket:** `prismio-bootstrap`, with automatic location.
 2. **Bucket → Settings → Public access → Custom domains → Connect domain:**
-   `bootstrap.prismio.org`. The `prismio.org` zone must be on Cloudflare DNS. If it is not,
-   say so: the plan then uses another domain, because the `r2.dev` URL is rate-limited and not
-   meant for this.
+   `bootstrap.prismio.org`. The `prismio.org` zone must be on Cloudflare DNS.
 3. **Bucket → Settings → Bucket lock rules → Add rule:** prefix `seed/`, retention
-   *indefinite*. Then nothing, including a leaked token, can delete or overwrite a published
-   seed, and every old tag keeps bootstrapping.
+   *indefinite*.
 4. **R2 → Manage API tokens → Create API token:** permission *Object Read & Write*, scoped
-   to `prismio-bootstrap` only, with no expiry or a long one. Keep the *Access Key ID*, the
-   *Secret Access Key* and the *Account ID*.
-5. **On the machine you publish from**, outside the repository (for example in
-   `~/.zshenv`, or loaded from your password manager):
+   to `prismio-bootstrap` only. Keep the *Access Key ID*, the *Secret Access Key* and the
+   *Account ID*.
+5. **On the machine you publish from**, outside the repository:
    ```bash
    export PRISMIO_STAGE0_R2_ACCOUNT=<account id>
    export PRISMIO_STAGE0_R2_ACCESS_KEY=<access key id>
    export PRISMIO_STAGE0_R2_SECRET=<secret access key>
    ```
-   These are needed only for `prismio seed publish`. Bootstrapping never needs credentials.
+   Needed only for `prismio seed publish`. Bootstrapping never needs credentials.
 
 ### 2. GitHub mirror
 
@@ -230,57 +223,14 @@ gh repo create prismio-lang/prismio-bootstrap --public --add-readme --descriptio
 ```
 
 ```bash
-gh release create seeds --repo prismio-lang/prismio-bootstrap --title "Bootstrap seeds" --notes "Each asset is <sha256>.ll.xz, pinned by bootstrap/stage0.json in prismio-lang/prismio. Never delete an asset: old tags bootstrap from it."
+gh release create seeds --repo prismio-lang/prismio-bootstrap --title "Bootstrap seeds" --notes "Each asset is <sha256>.ll.xz, pinned by bootstrap/zstage.json in prismio-lang/prismio. Never delete an asset: old tags bootstrap from it."
 ```
 
-`gh` already being signed in as an account that can write to `prismio-lang` is all
-`publish` needs for this mirror.
+To start with the GitHub mirror alone, remove the R2 URL from the pin's `mirrors`: the gate
+wants every listed mirror to serve the seed.
 
 ### 3. Decisions only the maintainer makes
 
 - **Names:** `bootstrap.prismio.org` and `prismio-lang/prismio-bootstrap`, or something else.
-- **Commits:** each step of the migration is committed on your word, as usual.
-- **Migration step 3** (deleting `bootstrap/seed.ll`) happens once `prismio bootstrap` from
-  the pin is green on all three CI platforms. Starting the CI run is yours:
-  `gh workflow run ci.yml --ref main`.
-- **Migration step 5** (rewriting history to drop the old seeds) happens only if you ask. It
-  rewrites `v0.1.0` and `v0.2.0` and needs a force push.
-
-## Continuation prompt
-
-Paste this to start the next session:
-
-> Build the stage0 plan in `docs/STAGE0_PLAN.md`: the bootstrap seed moves out of git into
-> a content-addressed store pinned by `bootstrap/stage0.json`. Read the whole plan and the
-> "Stage0" section of CLAUDE.md first; the plan is the spec, so if the code disagrees with
-> it, say so before changing course.
->
-> Order:
-> 1. `tools/stage0_store.py`: resolve → download → SHA-256 → per-user cache, mirror fallback,
->    `.ll.xz` via `lzma`. Move `download()` out of `tools/setup_llvm.py` into a shared module
->    rather than copying it. Python 3.9: no `zstd`, no 3.10+ syntax.
-> 2. `tools/stage0.py` with `cut` (take over `refresh_seed.py`'s body, add the dirty-tree and
->    stale-gen2 refusals), `publish` (R2 PUT with stdlib SigV4 plus `gh release upload`,
->    then download each back and check), `status`, `verify` and `fetch`.
-> 3. `tools/bootstrap.py`: bare `--seed` resolves the pin; `--seed <path>` takes `.ll` or
->    `.ll.xz`.
-> 4. `build.ums`: the `bootstrap` and `seed` commands exactly as the plan shows them.
-> 5. Testkit: the `seed` check reads the pin; add `stage0_published`. Add a harness test in
->    `tests/harness/` that runs fetch/cut/verify against a local mirror under `scratch()`
->    (declare `reads`, pass `prismio suite full --audit`).
-> 6. CI cache, the pre-commit hook change, and `tools/setup.py`'s next steps.
-> 7. Migration step 1: if the R2 bucket and the GitHub mirror exist (`prismio seed status`
->    tells you), compress and publish the current `bootstrap/seed.ll` unchanged as the first
->    pin, with `built_from: d6fe183`, and prove that gen2 IR from the pin equals gen2 IR
->    from the file. If they don't exist yet, stop and list what is missing from the plan's
->    "What the maintainer sets up".
-> 8. Docs: CLAUDE.md, `RELEASE.md`, `README.md` and the developer pages the plan lists in
->    `../website/apps/developers/content`.
->
-> Do not delete `bootstrap/seed.ll` and do not rewrite history; both wait for my word. Work on
-> `main` with no worktree. Leave alone the uncommitted work already in the tree (closure
-> parameter inference in `src/parse`, `src/sema` and `tests/`, plus `sandbox/`, `benchmarks/results/`
-> and the other `docs/*_PLAN.md` files). Never run `prismio build` or edit `src/`, `std/` or
-> `runtime/` while a suite runs. Run `prismio suite smoke` after each step and
-> `prismio suite full` before proposing a commit, and say which ran. Commit only when I say
-> so, naming paths.
+- **Publishing, pushing, starting CI** (`gh workflow run ci.yml --ref main`).
+- **Migration step 5.**

@@ -49,6 +49,7 @@ REPO_ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 
 import setup_llvm  # noqa: E402  (after the path edit)
+import stage0_store  # noqa: E402
 
 MIN_PYTHON = (3, 9)
 
@@ -490,8 +491,21 @@ def install_missing(checks, assume_yes):
     return True
 
 
+def check_seed():
+    """Whether the pinned bootstrap seed is already here; the bootstrap fetches it if not."""
+    try:
+        pin = stage0_store.load_pin(REPO_ROOT)
+    except stage0_store.StoreError as err:
+        return Check("Seed", WARN, str(err))
+    if stage0_store.cached(pin):
+        return Check("Seed", OK, f"{pin.digest[:16]} is cached")
+    return Check("Seed", WARN, f"{pin.digest[:16]} is not cached yet (the bootstrap downloads it)",
+                 ["to fetch it now, or before going offline: python3 tools/stage0.py fetch"])
+
+
 def gather(skip_llvm):
-    checks = [check_python(), check_platform(), check_disk(), check_toolchain(), check_git()]
+    checks = [check_python(), check_platform(), check_disk(), check_toolchain(), check_git(),
+              check_seed()]
     if not skip_llvm:
         network = check_network()
         if network is not None:
@@ -505,9 +519,8 @@ def blocked(checks):
 
 
 def next_steps():
-    out = "build/gen0.exe" if sys.platform == "win32" else "build/gen0"
-    return (f"  python3 tools/bootstrap.py --seed --out {out}\n"
-            "  (the README has the rest of the bootstrap)")
+    return ("  python3 tools/bootstrap_chain.py\n"
+            "  (builds build/gen0 to gen2; the README has the rest)")
 
 
 def main():

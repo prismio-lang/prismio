@@ -214,16 +214,17 @@ is used.
 git clone https://github.com/prismio-lang/prismio.git
 cd prismio
 python3 tools/setup.py                                   # check this machine, then LLVM 23.1.5 into third_party/llvm
-python3 tools/bootstrap.py --seed --out build/gen0               # first compiler, from the release seed (fetched)
-python3 tools/bootstrap.py --compiler build/gen0 --out build/gen1
+python3 tools/bootstrap_chain.py                         # build/gen0 to gen2
 python3 tools/package.py --compiler build/gen1 --out build/dist
 export PATH="$PWD/build/dist/bin:$PATH"
 ```
 
 The seed is LLVM IR for an earlier compiler, and it is how a machine with no Prismio
-builds its first one. It is `bootstrap/seed.ll`, committed with the tree, and `--seed`
-reads it. On Windows the script is `python3 tools/bootstrap.py -Out build/gen0`, then
-`-Compiler build/gen0 -Out build/gen1`.
+builds its first one. It is not in git: [`bootstrap/zstage.json`](bootstrap/zstage.json)
+pins it by SHA-256, and a bootstrap downloads it once (a few MB), checks the hash and caches
+it per user. It downloads nothing when a `prismio` already on the machine can build the
+tree. The same commands work on Windows. Where the installed `prismio` is new enough to read
+this `build.ums`, `prismio bootstrap` runs the same script.
 
 Once a compiler exists, the checkout is itself a Prismio project: `prismio build --release`
 builds the project's own compiler (run it first, and again after pulling changes to `src/`), `prismio build` the one under test, `prismio suite` and `prismio verify` test it, and `prismio gate` is the
@@ -263,7 +264,7 @@ WebAssembly triples; WebAssembly IR can be emitted but has no runtime yet. See
 | [`docs/aif/`](docs/aif/README.md) | The memory model's specification and design record |
 | [`tests/`](tests/) | The compiler suite: `.psm` fixtures and `harness/`, run by `prismio suite` |
 | [`benchmarks/`](benchmarks/README.md) | Prismio, C++ and Rust versions of each workload |
-| [`bootstrap/`](bootstrap/) | The seed (`seed.ll`) a machine with no Prismio builds its first compiler from |
+| [`bootstrap/`](bootstrap/) | The pin (`zstage.json`) of the seed a machine with no Prismio builds its first compiler from |
 | [`tools/`](tools/) | Bootstrap, packaging, release gate, lint, LLVM setup, and the AIF oracle (`aif_oracle/`) |
 | [`docs/`](docs/) | Plans and design notes for contributors |
 

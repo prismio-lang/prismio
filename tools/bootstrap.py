@@ -12,10 +12,11 @@ a compiler backend, so bootstrap remains the explicit source-based path. It is P
 rather than a Prismio command because it is the step that must not go through any
 existing binary's idea of the toolchain.
 
---seed starts from the seed: LLVM IR for the compiler, committed as bootstrap/seed.ll. A
-host with no prismio binary cannot compile src/main.psm to get one, and that is the only
-way out of the cycle. Bare --seed uses bootstrap/seed.ll; pass a path to use a different
-one. The seed carries no target triple, so clang targets whatever host it runs on.
+--seed starts from the seed: LLVM IR for an earlier compiler. A host with no prismio
+binary cannot compile src/main.psm to get one, and that is the only way out of the cycle.
+Bare --seed uses the one bootstrap/zstage.json pins, downloaded once, hash-checked and
+cached per user (tools/stage0_store.py); pass a `.ll` or `.ll.xz` path to use another.
+The seed carries no target triple, so clang targets whatever host it runs on.
 
 Requires the LLVM that `python3 tools/setup_llvm.py` provisions into third_party/llvm: its
 clang is the one new enough to read the seed's LLVM IR, and its static archives are what
@@ -26,6 +27,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import lzma
 import os
 import re
 import shutil
@@ -35,6 +37,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
+import stage0_store
 from executable import resolve_executable
 from source_toolchain import copy_library_source, source_toolchain
 
@@ -77,8 +80,14 @@ def die(message: str, detail: str = "") -> "None":
 def run(label: str, command: list) -> None:
     """Runs one tool; its exit code decides, and its output is shown only on failure
     (clang writes warnings on purpose: the module's target triple is overridden)."""
-    result = subprocess.run([str(c) for c in command], capture_output=True, text=True,
-                            encoding="utf-8", errors="replace")
+    # Set by bootstrap_chain.py around a compiler nothing vouches for.
+    limit = os.environ.get("PRISMIO_BOOTSTRAP_TIMEOUT")
+    try:
+        result = subprocess.run([str(c) for c in command], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace",
+                                timeout=float(limit) if limit else None)
+    except subprocess.TimeoutExpired:
+        die(label, f"error: no result after {limit} s")
     if result.returncode != 0:
         die(label, (result.stdout or "") + (result.stderr or ""))
 
@@ -242,7 +251,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Build a prismio compiler generation.")
     parser.add_argument("--compiler", help="a working prismio to emit the compiler's IR with")
     parser.add_argument("--seed", nargs="?", const="", default=None, metavar="IR",
-                        help="start from the seed (default bootstrap/seed.ll) instead")
+                        help="start from a seed instead: the one bootstrap/zstage.json pins, "
+                             "or a .ll/.ll.xz file")
     parser.add_argument("--out", help="where to write the compiler")
     parser.add_argument("--repo", default=str(REPO))
     parser.add_argument("--keep", action="store_true", help="keep the intermediate files")
@@ -309,6 +319,27 @@ def promote(repo: Path, generation: Path) -> None:
     print(f"{GREEN}Promoted {generation.name} to {host}{RESET}")
 
 
+def write_seed(repo: Path, given: str, ll: Path) -> None:
+    """The seed's IR at `ll`: from the file `given`, or else from the pin."""
+    if not given:
+        try:
+            shutil.copyfile(stage0_store.fetch(stage0_store.load_pin(repo)), ll)
+        except stage0_store.StoreError as err:
+            die("the pinned seed is not available", str(err))
+        return
+    seed = Path(given)
+    if not seed.is_file():
+        die(f"seed not found: {seed}")
+    if seed.suffix == ".xz":
+        try:
+            with lzma.open(seed, "rb") as packed, open(ll, "wb") as out:
+                shutil.copyfileobj(packed, out)
+        except (lzma.LZMAError, EOFError) as err:
+            die(f"{seed} is not a complete xz file", str(err))
+    else:
+        shutil.copyfile(seed, ll)
+
+
 def build(repo: Path, args, out: Path, work: Path) -> None:
     ll = work / "compiler.ll"
     # A bare generation resolves `std.*` from the `stdlib/` beside it and has no compiled modules.
@@ -323,10 +354,7 @@ def build(repo: Path, args, out: Path, work: Path) -> None:
             die("no IR produced")
     else:
         step("seed -> ll")
-        seed = Path(args.seed) if args.seed else repo / "bootstrap" / "seed.ll"
-        if not seed.is_file():
-            die(f"seed not found: {seed}")
-        shutil.copyfile(seed, ll)
+        write_seed(repo, args.seed, ll)
     print(f"{GREEN}IR: {symbols_unique(ll)} symbols, all unique{RESET}")
 
     # 2. Backend: IR -> object. No target triple in the seed means the host default.

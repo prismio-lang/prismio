@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import stage0_store
 from source_toolchain import source_toolchain
 from testkit import process
 from testkit.api import EXCLUSIVE
@@ -304,14 +305,33 @@ def reproduces(check):
 
 
 def seed(check):
-    """bootstrap/seed.ll still builds a compiler from this tree -- the path a machine with no
-    Prismio takes -- and that compiler builds the tree: one that only links is no use on a new
-    machine."""
+    """The seed bootstrap/zstage.json pins still builds a compiler from this tree -- the path a
+    machine with no Prismio takes -- and that compiler builds the tree: one that only links is
+    no use on a new machine."""
     seeded = check.work / f"seedchk{EXE}"
     found = check.python("bootstrap.py", "--seed", "--out", seeded)
     if found.returncode == 0:
         found = _bootstrap(check, seeded, check.work / "seedgen" / f"g1{EXE}")
-    return from_exit(found, "the committed seed builds the compiler, which builds this tree")
+    return from_exit(found, "the pinned seed builds the compiler, which builds this tree")
+
+
+def stage0_published(check):
+    """Every mirror in the pin serves it, so a pin whose bytes exist only on one laptop cannot
+    be pushed. Downloads each copy and checks its hash; the user's cache is not consulted."""
+    try:
+        pin = stage0_store.load_pin(REPO)
+    except stage0_store.StoreError as err:
+        return False, str(err)
+    missing = []
+    for mirror in pin.mirrors:
+        ok, reason = stage0_store.serves(pin, mirror)
+        if not ok:
+            missing.append(mirror)
+            check.log.append(f"{mirror}: {reason}")
+    if missing:
+        return False, (f"{len(missing)} of {len(pin.mirrors)} mirrors do not serve seed "
+                       f"{pin.digest[:16]}: `prismio seed publish`")
+    return True, f"all {len(pin.mirrors)} mirrors serve seed {pin.digest[:16]}"
 
 
 def mnemonic_diff(check):
@@ -385,6 +405,8 @@ def catalogue() -> dict:
         _check("candidate_reproduces", reproduces, suite="bootstrap", after=["fixpoint"],
                mem=2000),
         _check("seed", seed, suite="bootstrap", cpu="all", mem=6000, timeout=1800),
+        _check("stage0_published", stage0_published, suite="bootstrap", cpu=1, mem=200,
+               locks=["network"]),
         _check("gate_workloads", workloads, suite="perf"),
         _check("verify_sweep", verify_sweep, suite="safety", mem=2000),
         _check("curated_runtime_off", curated_runtime_off, suite="safety"),

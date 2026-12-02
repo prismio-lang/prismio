@@ -43,7 +43,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -52,11 +51,13 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
-import urllib.error
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# powershell_download and trust_failure are also read from here by setup.py.
+from download import DownloadError, download, powershell_download, trust_failure  # noqa: E402,F401
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 THIRD_PARTY = REPO_ROOT / "third_party"
@@ -150,97 +151,12 @@ def exe(name: str) -> str:
 # Download
 # ---------------------------------------------------------------------------
 
-def sha256_of(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def trust_failure(err: BaseException) -> bool:
-    return "CERTIFICATE_VERIFY_FAILED" in str(err)
-
-
-def powershell_download(url: str, dest: Path) -> bool:
-    """Fetch `url` with Windows' own TLS stack; True when the file arrived.
-
-    A fresh Windows machine has not met every root CA yet -- it installs them on
-    demand, inside its own stack -- so Python's reading of the certificate store
-    fails (`CERTIFICATE_VERIFY_FAILED`) for a host PowerShell reaches without a
-    word. Only used after that failure, and only for downloads whose content is
-    checked afterwards (the pinned SHA-256, or the installer's signature).
-    """
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    script = ("$ProgressPreference='SilentlyContinue'; "
-              "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
-              f"Invoke-WebRequest -Uri '{url}' -OutFile '{dest}' -UseBasicParsing")
-    result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script])
-    return result.returncode == 0 and dest.is_file()
-
-
-def download(url: str, dest: Path, sha256: str) -> None:
-    """Fetch `url` to `dest`, resuming a partial file, and verify it.
-
-    **A stall is a failure, not a wait.** The first attempt at this on a laptop
-    stopped 60 MiB short of 1.5 GiB and sat there with the connection open;
-    without a read timeout nothing ever returns. Each read waits at most 60 s,
-    and a timed-out or dropped transfer resumes from the bytes already on disk.
-    """
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.is_file() and sha256_of(dest) == sha256:
-        log(f"Using the verified {dest.name} already downloaded")
-        return
-
-    log(f"Downloading {url}")
-    for attempt in range(1, 9):
-        have = dest.stat().st_size if dest.is_file() else 0
-        headers = {"User-Agent": "prismio-setup"}
-        if have:
-            headers["Range"] = f"bytes={have}-"
-        try:
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                if have and resp.status != 206:
-                    have = 0  # the server ignored the range: start over
-                total = have + int(resp.headers.get("Content-Length") or 0)
-                with open(dest, "ab" if have else "wb") as out:
-                    read = have
-                    while True:
-                        chunk = resp.read(1 << 20)
-                        if not chunk:
-                            break
-                        out.write(chunk)
-                        read += len(chunk)
-                        if total:
-                            print(f"\r  {read * 100 // total:3d}%  {read >> 20} / {total >> 20} MiB",
-                                  end="", flush=True)
-                print()
-            break
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
-            print()
-            if sys.platform == "win32" and trust_failure(e):
-                log("  Python does not trust this machine's certificate for the host; "
-                    "downloading with Windows' own stack (the SHA-256 still decides)")
-                dest.unlink(missing_ok=True)
-                if powershell_download(url, dest):
-                    break
-                raise SystemExit(f"Could not download {url} with PowerShell either")
-            if isinstance(e, urllib.error.HTTPError) and e.code == 416:
-                break  # nothing left to fetch; the digest decides
-            if isinstance(e, urllib.error.HTTPError) and e.code < 500:
-                raise SystemExit(f"{url} returned {e.code}")
-            log(f"  interrupted ({e}); resuming, attempt {attempt + 1}")
-            time.sleep(min(2 * attempt, 10))
-    else:
-        raise SystemExit(f"Could not download {url}")
-
-    actual = sha256_of(dest)
-    if actual != sha256:
-        dest.unlink()
-        raise SystemExit(f"{dest.name}: SHA-256 {actual}, expected {sha256}. "
-                         f"The file was deleted; run setup again.")
-    log(f"Verified {dest.name} (sha256 {sha256[:16]}...)")
+def fetch_pinned(url: str, dest: Path, sha256: str) -> None:
+    """Fetch one pinned archive (tools/download.py), or stop with the reason."""
+    try:
+        download(url, dest, sha256)
+    except DownloadError as err:
+        raise SystemExit(str(err))
 
 
 def extract(archive: Path, into: Path) -> Path:
@@ -396,7 +312,7 @@ def lower_archives(root: Path, out: Path, archives: list[Path],
 
 def build_zstd(root: Path, out: Path, target_flags: list[str]) -> Path:
     archive = DOWNLOADS / f"zstd-{ZSTD_VERSION}.tar.gz"
-    download(ZSTD_URL.format(v=ZSTD_VERSION), archive, ZSTD_SHA256)
+    fetch_pinned(ZSTD_URL.format(v=ZSTD_VERSION), archive, ZSTD_SHA256)
     src = extract(archive, out / "zstd-src")
     clang = str(root / "bin" / exe("clang"))
     objs = []
@@ -731,7 +647,7 @@ def main() -> int:
             write_clang_config(LLVM_DIR)
     else:
         archive = DOWNLOADS / name
-        download(RELEASE_URL.format(version=LLVM_VERSION, name=name), archive, sha256)
+        fetch_pinned(RELEASE_URL.format(version=LLVM_VERSION, name=name), archive, sha256)
         staging = THIRD_PARTY / ".llvm-staging"
         root = extract(archive, staging)
         if not (root / "include" / "llvm-c" / "Core.h").is_file():

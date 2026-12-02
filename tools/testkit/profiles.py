@@ -37,7 +37,8 @@ SMOKE = (
 
 _VERIFY = ("source_lists", "externs", "aif_differential", "pir_differential", "corpus")
 _GATE = _VERIFY + (
-    "generations", "fixpoint", "candidate_reproduces", "seed", "gate_workloads", "verify_sweep",
+    "generations", "fixpoint", "candidate_reproduces", "seed", "stage0_published",
+    "gate_workloads", "verify_sweep",
     "curated_runtime_off", "object_cache_off", "jit_run", "cross_target", "packaged_toolchain",
 )
 _RELEASE = _GATE + ("sanitizer_smoke", "benchmark_smoke", "docs_examples",

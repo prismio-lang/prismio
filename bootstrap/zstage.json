@@ -1,0 +1,11 @@
+{
+  "seed": "sha256:17d547c7989e04820a96b067ded331b9c4bdf27232909d716e969d945ff7274b",
+  "size": 40575785,
+  "built_from": "e6cff46b54b8d8d8e97c135ed9b87220e3bc1b9d",
+  "cut": "2026-12-02",
+  "host": "darwin-arm64",
+  "mirrors": [
+    "https://bootstrap.prismio.org/seed/",
+    "https://github.com/prismio-lang/prismio-bootstrap/releases/download/seeds/"
+  ]
+}

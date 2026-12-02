@@ -5,9 +5,10 @@ on a new platform has a chicken-and-egg problem — you need a `prismio` binary 
 compile `src/main.psm`, and macOS has none.
 
 The way out is the seed: LLVM IR for the compiler, generated on a machine that
-already had one. `llc` turns it into a native object for whatever host it runs on,
-and from there the compiler builds itself. The seed is `bootstrap/seed.ll`, committed
-with the tree; `python3 tools/bootstrap.py --seed` reads it.
+already had one. `clang` turns it into a native object for whatever host it runs on,
+and from there the compiler builds itself. The seed is not in git:
+`bootstrap/zstage.json` pins it by SHA-256, and `python3 tools/bootstrap.py --seed`
+downloads it, checks it and caches it ([docs/STAGE0_PLAN.md](docs/STAGE0_PLAN.md)).
 
 ## What you need
 
@@ -27,7 +28,7 @@ installed yourself is ignored unless you name it with `PRISMIO_LLVM_DIR`.
 git clone <repo> && cd prismio
 python3 tools/setup_llvm.py
 
-# gen0: from the committed seed IR — the only step that needs it.
+# gen0: from the pinned seed IR — the only step that needs it.
 python3 tools/bootstrap.py --seed --out build/gen0
 
 # gen1 and gen2: each compiler builds the next from src/main.psm.
@@ -94,27 +95,27 @@ in `runtime/llvm-api-backend.c` emits a triple only when the backend was itself 
 on Windows, so a macOS-built compiler also emits triple-less IR and `llc` keeps
 resolving to the host.
 
-## Refreshing the seed
+## Cutting a new seed
 
 The seed only needs cutting again when a language or codegen change would stop the
 pinned one from compiling the current sources. A stale seed is harmless as long
 as the compiler it produces can still build the tree.
 
 ```sh
-python3 tools/refresh_seed.py --compiler build/gen2
+python3 tools/stage0.py --compiler build/gen2     # or: prismio seed
+python3 tools/stage0.py publish                   # or: prismio seed publish
 ```
 
-It refuses a compiler that is not deterministic, so a mid-migration state cannot
-be frozen into the seed. It writes `bootstrap/seed.ll`, which is **not committed
-until the maintainer says so** (a commit per refresh would bloat the history;
-`.githooks/pre-commit` refuses it). It is the same script on every platform, so any
-of them can cut the seed.
+The cut refuses uncommitted changes to what the seed is built from, a compiler that
+is not deterministic, and a compiler that a seed-built one disagrees with. It writes
+the IR to your cache and repins `bootstrap/zstage.json`, which is the only part that
+is committed. It is the same script on every platform.
 
 ## Cross-compiling from Windows
 
 You cannot produce a macOS binary from Windows with this toolchain — linking Mach-O
-needs the macOS SDK. What you *can* do is hand a Mac the seed and let it do the
-rest, which is exactly what the flow above is.
+needs the macOS SDK. A Mac with a clone builds its own from the pinned seed, which is
+exactly what the flow above is.
 
 ## Troubleshooting
 

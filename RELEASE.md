@@ -30,14 +30,16 @@ prismio build && prismio build       # twice: the host must be a fixpoint of thi
 git status --short                   # only the intended files; no stray .prismio-* or build/
 ```
 
-The **seed** is what a new machine builds the compiler from. It is not part of the
-tree's own file, `bootstrap/seed.ll`, and a refreshed one is committed only when the
-maintainer says so (`.githooks/pre-commit` refuses it). The gate builds from it, so a
-commit is releasable only while the committed seed can still parse `src/`: the gate's "seed agreement" check
-builds the compiler from it. A new seed is cut *after* a tag, from the compiler that was tagged (step 5), so there is
-nothing to refresh before the gate, **provided `src/` still parses with it**. When it does not (a release that starts to
-use syntax the previous seed cannot read), the gate and CI cannot pass until a seed that parses `src/` is committed, and
-`tools/refresh_seed.py` followed by the maintainer's commit has to come first.
+The **seed** is what a new machine builds the compiler from. Git holds only its pin,
+`bootstrap/zstage.json` ([docs/STAGE0_PLAN.md](docs/STAGE0_PLAN.md)). The gate builds from it
+(`seed`) and asks every mirror for it (`stage0_published`), so a commit is releasable only
+while the pinned seed can still build `src/` and is published. A release needs no cut of its
+own. When `src/` has started to use something the pin cannot build, cut and publish first,
+and commit the new pin:
+
+```bash
+prismio bootstrap && prismio seed && prismio seed publish
+```
 
 ```bash
 git log --oneline -1     # the commit CI will run on
@@ -60,7 +62,7 @@ It lints, packages the host the way a user installs it (a bare generation has no
 `lib/runtime/*.bc`, so every program the suite builds would fail), puts the pinned
 LLVM first on `PATH` (the system's `clang` and `llvm-nm` cannot read LLVM 23
 bitcode), and runs the release gate: the two-generation byte-identical fixpoint,
-the candidate reproducing, the pinned release seed, the suite, the AIF differential,
+the candidate reproducing, the pinned seed and its mirrors, the suite, the AIF differential,
 the corpus built and run, the `--verify` sweep, the JIT, the cross target, and
 packaging with toolchain separation. Every check must be green.
 
@@ -77,7 +79,7 @@ CI does not run on push: it is started by hand on the commit being judged.
 Once that commit is pushed, run it with `gh workflow run ci.yml --ref main` (or the
 Actions tab's **Run workflow**) and find the run with `gh run list --workflow ci.yml`.
 It does source lists, a three-generation bootstrap **from the pinned
-release seed**, the fixpoint, the suite, the AIF differential, the seed neutrality check, packaging,
+seed**, the fixpoint, the suite, the AIF differential, the seed neutrality check, packaging,
 `verify_separation`, and a clean-environment smoke test of the packaged toolchain
 outside the checkout, on `windows-latest`, `ubuntu-latest` and `macos-latest`.
 
@@ -169,16 +171,9 @@ gh release create v0.1.0 \
     dist/release/prismio-0.1.0-*.sha256
 ```
 
-**Then cut the release's seed**, from the compiler that was just tagged. The next release
-builds from it:
-
-```bash
-python3 tools/refresh_seed.py --compiler <the tagged compiler>    # writes bootstrap/seed.ll
-# committing it is the maintainer's call: PRISMIO_ALLOW_SEED_COMMIT=1 git add bootstrap/seed.ll && git commit ...
-```
-
-The seed cut from a tag is committed after the tag, so a tag always builds from the
-*previous* release's seed, and the gate has already proved that one can parse `src/`.
+**A seed cut after the tag is optional.** A tag builds from whatever its `zstage.json` pins,
+which the gate has proved. Cut one (`prismio bootstrap && prismio seed && prismio seed publish`,
+then commit the pin) only if the next cycle will use the tag's features.
 
 **A `v1.0.0` tag already exists in this repository and is older than this work.**
 It is not what 0.1.0 releases from and is not touched here. Deleting a published

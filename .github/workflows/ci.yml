@@ -1,4 +1,4 @@
-# Bootstrap the compiler from the committed seed and prove it reaches a fixed
+# Bootstrap the compiler from the pinned seed and prove it reaches a fixed
 # point, then run the test engine's profiles against the compiler that produced it.
 #
 # The fixpoint check is the important one and it is cheap: a compiler that does
@@ -81,7 +81,19 @@ jobs:
         run: python -c "import json;print(json.load(open('third_party/llvm-paths.json'))['bin'])" >> "$GITHUB_PATH"
 
 
-      # The seed is bootstrap/seed.ll, committed with the tree: the bootstrap reads it.
+      # The seed is not in git: bootstrap/zstage.json pins it by SHA-256 and the bootstrap
+      # downloads it into a cache (docs/STAGE0_PLAN.md). The cache is moved under the
+      # runner's temp directory so that one path serves all three systems.
+      - name: Name the seed cache
+        shell: bash
+        run: echo "PRISMIO_CACHE_DIR=$RUNNER_TEMP/prismio-cache" >> "$GITHUB_ENV"
+
+      - name: Cache the pinned seed
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/prismio-cache/stage0
+          key: stage0-${{ runner.os }}-${{ hashFiles('bootstrap/zstage.json') }}
+
       - name: Bootstrap from the seed
         shell: bash
         run: |
@@ -166,11 +178,12 @@ jobs:
       # A seed that can no longer build the tree strands anyone starting from a
       # fresh checkout. The bootstrap above already proved this one builds it; this
       # checks the other property a seed has to keep.
-      - name: Check the committed seed is target-neutral
+      - name: Check the pinned seed is target-neutral
         shell: bash
         run: |
           set -e
-          SEED=bootstrap/seed.ll
+          SEED="$(python tools/stage0.py fetch)"
+          test -s "$SEED"
           grep -q '^target ' "$SEED" && {
             echo "seed carries a target directive; it must stay target-neutral"; exit 1; }
           echo "seed is target-neutral"
