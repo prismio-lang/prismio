@@ -33,7 +33,8 @@ public fn locator(files: Vec<IndexFile>, utf16: Bool, library: String, compiler:
     return Locator { utf16: utf16, library: library.clone(), compiler: compiler.clone(), files: files, paths: [], lines: [] }
 }
 
-// The source a compiled library module carries (`<name>.plib`), written once into `library` as `<name>.psm`. The
+// The source a compiled library module carries (`<name>.plib`), written once into `library` as `<name>.psm`, in a
+// folder for each segment of the module before the last: `std.core.display` and `std.io.display` are two files. The
 // compiler's positions for a library declaration are in that text. A `.plib` begins with NUL bytes, which a
 // `String` cannot hold, so the compiler is asked for the text (`prismio library-source`). Returns the file, or ""
 // when the module has none.
@@ -41,7 +42,10 @@ fn locatorExtract(plib: String, module: String, library: String, compiler: Strin
     let mut slash = plib.length - 1
     while (slash >= 0 and plib.byteAt(slash) != 47 and plib.byteAt(slash) != 92) { slash = slash - 1 }
     let name = plib.slice(slash + 1, plib.length - 5)
-    let target = joinPath(library, name.concat(".psm"))
+    let segments = module.split(".")
+    let mut folder = library.clone()
+    for i in 0..<(segments.length - 1) { folder = joinPath(folder, segments[i]) }
+    let target = joinPath(folder, name.concat(".psm"))
     if (fileExists(target)) { return target.clone() }
     let mut arguments: Vec<String> = []
     arguments.push("library-source")
@@ -50,6 +54,11 @@ fn locatorExtract(plib: String, module: String, library: String, compiler: Strin
     let result = runCaptured(compiler, arguments, 10000)
     if (result.ok == false or result.output.equals("")) { return "".clone() }
     makeDirectory(library)
+    let mut made = library.clone()
+    for i in 0..<(segments.length - 1) {
+        made = joinPath(made, segments[i])
+        makeDirectory(made)
+    }
     if (writeFile(target, result.output) == false) { return "".clone() }
     return target.clone()
 }
@@ -76,6 +85,26 @@ impl Locator {
             if (file.user and file.path.endsWith(tail)) { return file.id }
         }
         return 0 - 1
+    }
+
+    // The sources `import <module>` reads from the library beside the compiler, for a module the program did not
+    // load (a library module is read only when the program uses it) or a package, which has no file of its own.
+    public fn libraryFiles(self, module: String) -> Vec<String> {
+        let mut found: Vec<String> = []
+        if (module.startsWith("std.") == false or self.library.equals("")) { return found }
+        let mut arguments: Vec<String> = []
+        arguments.push("library-modules")
+        arguments.push(module.clone())
+        let result = runCaptured(self.compiler, arguments, 8000)
+        for line in result.output.split("\n") {
+            let at = line.indexOf(" ")
+            if (at < 0) { continue }
+            let name = line.slice(0, at).clone()
+            let mut path = line.slice(at + 1, line.length).trim().clone()
+            if (path.endsWith(".plib")) { path = locatorExtract(path, name, self.library, self.compiler) }
+            if (path.endsWith(".psm") and fileExists(path)) { found.push(path.clone()) }
+        }
+        return found
     }
 
     // Whether the file can be shown to the user: a source file that exists. The standard library of an

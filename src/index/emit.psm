@@ -37,6 +37,37 @@ fn ixIsBinding(kind: String) -> Bool {
     return kind.equals("let") or kind.equals("global") or kind.equals("const") or kind.equals("externvar")
 }
 
+// ` = 2` for a parameter written with a default, "" for one without: the text from its `=` to the `,` or `)`
+// that ends it. A default is a constant (a literal, `none`, a `const` or a variant), so the only `,` and `)`
+// inside one are in its brackets.
+fn ixParameterDefault(src: IxSources, slot: Int, name: Int) -> String {
+    let count = ixTokenCount(src, slot)
+    let mut depth = 0
+    // Before the `=` stands a type, where `<` and `>` are only brackets: the `,` of `Map<Int, Int>`.
+    let mut angles = 0
+    let mut assign = 0 - 1
+    let mut at = name + 1
+    while (at < count) {
+        let kind = ixKindAt(src, slot, at)
+        if (assign < 0) {
+            let text = ixTokenText(src, slot, at)
+            if (text.equals("<")) { angles = angles + 1 }
+            if (text.equals(">")) { angles = angles - 1 }
+            if (text.equals(">>")) { angles = angles - 2 }
+        }
+        if (kind == FmtKind.LPAREN or kind == FmtKind.LBRACKET or kind == FmtKind.LBRACE) { depth = depth + 1 }
+        if (kind == FmtKind.RPAREN or kind == FmtKind.RBRACKET or kind == FmtKind.RBRACE) {
+            if (depth == 0) { break }
+            depth = depth - 1
+        }
+        if (depth == 0 and angles == 0 and kind == FmtKind.COMMA) { break }
+        if (depth == 0 and assign < 0 and ixTokenText(src, slot, at).equals("=")) { assign = at }
+        at = at + 1
+    }
+    if (assign < 0 or at <= assign + 1) { return "".clone() }
+    return " = ".concat(ixSlice(src, slot, assign + 1, at - 1))
+}
+
 // One declaration, as a line.
 fn ixDeclLine(inout ix: Ix, inout src: IxSources, id: Int) -> String {
     let file = ix.dFile[id]
@@ -92,6 +123,7 @@ fn ixDeclLine(inout ix: Ix, inout src: IxSources, id: Int) -> String {
     if (signature.equals("") and ix.dType[id].equals("") == false) {
         signature = ix.dName[id].concat(": ", ix.dType[id])
     }
+    if (kind.equals("param") and nameToken >= 0) { signature = signature.concat(ixParameterDefault(src, slot, nameToken)) }
     let mut out = "{\"k\":\"decl\",\"id\":".concat(id.toString(), ",\"kind\":", ixQuote(kind), ",\"name\":",
                                                     ixQuote(ix.dName[id]), ",\"container\":", ix.dContainer[id].toString(),
                                                     ",\"f\":", file.toString(), ",\"l\":", ix.dLine[id].toString(),

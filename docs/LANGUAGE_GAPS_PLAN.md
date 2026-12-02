@@ -56,7 +56,6 @@ A failed probe shows only that the spelling tried was refused: re-run it before 
 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
-| E6 | Editor leftovers: snippets for `@derive` and narrowing; the name after `@` is not coloured in JetBrains (the server does not index tags); go-to-definition on an inline struct lands on its field; `t.0.1` is coloured as a float; no outline entry for an inline struct | the 2026-11-11 and 2026-12-02 editor passes | P1 |
 | E2 | A linter for programs (`prismio gate`'s lint is the compiler's own) | roadmap | P2 |
 | E3 | A package registry and version solving | roadmap, KNOWN_ISSUES | P2 |
 | E4 | WebAssembly past IR (blocked on a libc) | roadmap | P2 |

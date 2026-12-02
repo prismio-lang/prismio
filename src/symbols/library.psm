@@ -113,6 +113,28 @@ public fn libraryImportableModules() -> Vec<String> {
     return found
 }
 
+// The files `import <module>` reads, one `<module> <path>` per line: the module's own file, every file
+// of a package, or, for a directory, every module below it. What an editor opens for the import
+// (`prismio library-modules <module>`).
+public fn libraryImportFiles(module: String) -> Vec<String> {
+    libraryList()
+    let mut found: Vec<String> = []
+    let below = module.concat(".")
+    let mut exact = false
+    for m in 0..<libraryModules.length {
+        let name = libraryModules[m].clone()
+        if (name.equals(module) or libraryPublicModule(name).equals(module)) {
+            exact = true
+            found.push(name.concat(" ", libraryPaths[m]))
+        }
+    }
+    if (exact) { return found }
+    for m in 0..<libraryModules.length {
+        if (libraryModules[m].startsWith(below)) { found.push(libraryModules[m].concat(" ", libraryPaths[m])) }
+    }
+    return found
+}
+
 // The name a program imports to reach `module`: the package, for a part of one.
 public fn libraryPublicModule(module: String) -> String {
     if (module.equals("") or libraryModuleIsPart(module) == false) { return module.clone() }

@@ -778,6 +778,42 @@ def run_index_test():
         points_at(24, 13, "first", "fn")              # first(...)
         points_at(24, 5, "total", "let")              # total = ...
         points_at(21, 13, "Point", "struct")          # Point { ... }
+
+        # A parameter's default is part of what hover says of it, and a nested struct written by its path
+        # refers to its owner and to the struct, which is declared at the field that holds the body.
+        nested = root / "nested.psm"
+        nested.write_text(
+            "struct Window {\n"                                               # 1
+            "    size: struct { w: Int },\n"                                   # 2
+            "}\n"
+            "\n"
+            "fn area(width: Int, height: Int = 2) -> Int { return width * height }\n"   # 5
+            "\n"
+            "const SIDE = 4\n"                                                 # 7
+            "fn made(\n"
+            "    ratio: Float = 1.5,\n"
+            "    side: Int = SIDE,\n"
+            "    name: String = \"a, b)\",\n"
+            "    table: HashMap<Int, Int>? = none\n"
+            ") -> Int { return side }\n"                                        # 13
+            "fn read(s: Window.size) -> Int { return s.w }\n"                  # 14
+            "\n"
+            "fn main() -> Int { return read(Window.size { w: 1 }) + area(2) + made() }\n")
+        done, inner = indexed(target=nested)
+        if done.returncode != 0:
+            problems.append(f"the nested-struct program should check clean: {done.stderr[:300]}")
+        signatures = {d["name"]: d.get("sig") for d in inner if d["k"] == "decl" and d["user"] and d["kind"] == "param"}
+        want = {"width": "width: Int", "height": "height: Int = 2", "ratio": "ratio: Float = 1.5",
+                "side": "side: Int = SIDE", "name": "name: String = \"a, b)\"",
+                "table": "table: HashMap<Int, Int>? = none"}
+        for name, sig in want.items():
+            if signatures.get(name) != sig:
+                problems.append(f"the signature of parameter `{name}` reads {signatures.get(name)!r}, want {sig!r}")
+        named_in = {d["id"]: d for d in inner if d["k"] == "decl"}
+        for col, line_, name in ((12, 2, "Window"), (19, 2, "size")):
+            hit = [named_in.get(r["to"]) for r in inner if r["k"] == "ref" and (r["l"], r["c"]) == (14, col) and r["to"] >= 0]
+            if not hit or (hit[0]["name"], hit[0]["l"]) != (name, 1 if name == "Window" else 2):
+                problems.append(f"`{name}` of the type `Window.size` refers to {hit and (hit[0]['name'], hit[0]['l'])}")
         points_at(23, source.split("\n")[22].index("total") + 1, "total", "let")   # the closure's use of total
         points_at(26, 15, "Empty", "variant")         # a variant with no payload
         points_at(27, 15, "Circle", "variant")
@@ -1557,6 +1593,12 @@ def run_lsp_features_navigation_test():
         definition = ask("textDocument/definition", position=lsp_where(main_text, "add", 0, "add(p.x"))
         note(len(definition) == 1 and definition[0]["uri"] == main_uri
              and definition[0]["range"]["start"] == {"line": 4, "character": 3}, f"definition of a function: {definition}")
+        # A package has no file of its own: an import of it answers every file of it, used or not, each
+        # written where another library module of the same file name (std.core.display) cannot be.
+        definition = ask("textDocument/definition", position={"line": 0, "character": 12}) or []
+        parts = sorted("/".join(place["uri"].rsplit("/", 2)[1:]) for place in definition)
+        note(parts == ["io/display.psm", "io/input.psm", "io/number.psm", "io/output.psm"],
+             f"definition on an import of a package: {definition}")
         kinds = ask("textDocument/typeDefinition", position=lsp_where(main_text, "p", 0, "let p"))
         note(len(kinds) == 1 and kinds[0]["uri"] == shapes_uri, f"type definition of a variable: {kinds}")
 

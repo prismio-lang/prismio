@@ -226,6 +226,31 @@ fn ixWalkAliasName(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node: AS
     return true
 }
 
+// `Window.size`, `Window.Limits`: a nested struct written by its path. The annotation holds the hoisted name
+// (`Window$$size`); each word of the path refers to the struct that path so far names, the last one to the
+// declaration at the field that holds the nested body.
+fn ixWalkPathType(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node: ASTNode) -> Bool {
+    if (node.line < 1 or ixIsUserFile(ix, node.file) == false) { return false }
+    let path = node.s1.replaceAll("$$", ".")
+    if (path.contains(".") == false or ix.byType.get(path) < 0) { return false }
+    let slot = ixView(src, node.file)
+    let mut token = ixTokenAt(src, slot, node.line, node.col)
+    if (slot < 0 or token < 0) { return false }
+    let words = path.split(".")
+    // Sema rewrote the written path into one annotation, positioned at its last word.
+    if (ixTokenText(src, slot, token).equals(words[words.length - 1])) { token = token - 2 * (words.length - 1) }
+    if (token < 0 or ixTokenText(src, slot, token).equals(words[0]) == false) { return false }
+    let mut prefix = words[0].clone()
+    for i in 0..<words.length {
+        if (token >= ixTokenCount(src, slot) or ixTokenText(src, slot, token).equals(words[i]) == false) { break }
+        if (i > 0) { prefix = prefix.concat(".", words[i]) }
+        let id = ix.byType.get(prefix)
+        if (id >= 0) { ixEmitAt(ix, src, w, node.file, slot, token, id, "type", "", "") }
+        token = token + 2
+    }
+    return true
+}
+
 fn ixWalkAnnotation(inout ix: Ix, inout src: IxSources, inout w: IxWalk, ptr: Ptr) {
     if (nodeIsNull(ptr)) { return }
     let node = ptr_to_node(ptr)
@@ -238,6 +263,7 @@ fn ixWalkAnnotation(inout ix: Ix, inout src: IxSources, inout w: IxWalk, ptr: Pt
         return
     }
     if (ixWalkAliasName(ix, src, w, node)) { return }
+    if (ixWalkPathType(ix, src, w, node)) { return }
     if (node.s1.equals("") == false and node.line > 0 and node.s1.startsWith("$") == false) {
         let parameter = ixLookupTypeParameter(w, node.s1)
         if (parameter >= 0) {

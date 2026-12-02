@@ -13,6 +13,7 @@ import std.fs
 import std.json
 import std.core.option
 import std.string
+import uri
 
 public struct FeatureQuery {
     // The index file of the program the document belongs to.
@@ -131,9 +132,22 @@ fn featureImportDefinition(q: FeatureQuery, docs: Documents, loc: Locator) -> St
     let mut stop = from
     while (stop < row.length and (featureIsWordByte(row.byteAt(stop)) or row.byteAt(stop) == 46)) { stop = stop + 1 }
     if (q.col - 1 < from or q.col - 1 > stop) { return "[]".clone() }
-    let file = loc.fileOfModule(row.slice(from, stop))
-    if (file < 0 or loc.openable(file) == false) { return "[]".clone() }
-    return "[".concat(loc.location(docs, file, 1, 1, 1, 1), "]")
+    let module = row.slice(from, stop)
+    let file = loc.fileOfModule(module)
+    if (file >= 0 and loc.openable(file)) { return "[".concat(loc.location(docs, file, 1, 1, 1, 1), "]") }
+    // A library module the program did not load, or a package, which is its files: all of them.
+    let out = JsonWriter()
+    out.beginArray()
+    for path in loc.libraryFiles(module) {
+        out.beginObject()
+        out.key("uri")
+        out.string(pathToUri(path))
+        out.key("range")
+        out.raw("{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}")
+        out.endObject()
+    }
+    out.endArray()
+    return out.finish()
 }
 
 public fn featureDefinition(q: FeatureQuery, docs: Documents, loc: Locator) -> String {

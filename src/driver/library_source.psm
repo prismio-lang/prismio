@@ -32,9 +32,14 @@ public fn librarySourceCommand() -> Int {
 }
 
 // `prismio library-modules`: what a program can import from the library beside this compiler, one per
-// line, for a language server.
+// line, for a language server. `library-modules std.io` lists the files that one import reads instead,
+// as `<module> <path>`.
 public fn libraryModulesCommand() -> Int {
     libraryUseDirectory(libraryRoot(), true)
+    if (process.args.count > 2) {
+        for line in libraryImportFiles(process.args[2]) { println(line) }
+        return 0
+    }
     for line in libraryImportableModules() { println(line) }
     return 0
 }
