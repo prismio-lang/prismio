@@ -621,6 +621,8 @@ fn main() -> Int {
     // The lexical vocabulary as JSON, for an editor's lexer and a TextMate grammar to be
     // generated from rather than copy.
     if (first.equals("dump-tokens")) { return dumpTokensCommand() }
+    // The built-in tags and where each goes, for a language server's completion after `@`.
+    if (first.equals("dump-tags")) { return dumpTagsCommand() }
     if (first.equals("fmt")) { return fmtCommand() }
     // The source inside a compiled library module, for a language server to show a declaration of.
     if (first.equals("library-source")) { return librarySourceCommand() }

@@ -763,6 +763,7 @@ impl Server {
         out.key("triggerCharacters")
         out.beginArray()
         out.string(".")
+        out.string("@")
         out.endArray()
         out.endObject()
         out.key("documentFormattingProvider")

@@ -25,6 +25,7 @@ import common.diagnostics
 import common.source_files
 import common.diag_codes
 import common.expectations
+import std.io
 import std.string
 import std.core.option
 import std.collections.vec
@@ -52,11 +53,83 @@ public fn tagsAllowExperimental() {
 // The table
 // ---------------------------------------------------------
 
+// Every built-in tag, one line each: the name, how it is written with an argument (`{x}` is what the user fills in),
+// and what it does. The one list: `tagKnown` reads it, and so does an editor (`prismio dump-tags`).
+private fn tagLines() -> Vec<String> {
+    let mut lines: Vec<String> = []
+    lines.push("deprecated\tdeprecated\tEvery use warns P4117, with the message if one is given.")
+    lines.push("unavailable\tunavailable(\"{why}\")\tEvery use is an error that says why.")
+    lines.push("experimental\texperimental\tEvery use warns P4118 unless the build passes --experimental.")
+    lines.push("since\tsince(\"{0.3}\")\tThe version that added it, shown when an editor hovers the name.")
+    lines.push("nodiscard\tnodiscard\tWarns when a call's result is thrown away.")
+    lines.push("allow\tallow({deprecated})\tSilences the named warnings inside this declaration.")
+    lines.push("warn\twarn({deprecated})\tReports the named warnings inside this declaration.")
+    lines.push("deny\tdeny({deprecated})\tMakes the named warnings errors inside this declaration.")
+    lines.push("inline\tinline\tWorth inlining; `@inline(always)` and `@inline(never)` insist.")
+    lines.push("hot\thot\tRuns often.")
+    lines.push("cold\tcold\tRuns rarely; never inlined.")
+    lines.push("noreturn\tnoreturn\tNever returns to its caller, which is checked.")
+    lines.push("unroll\tunroll({4})\tHow far to unroll the loop: a count, `full` or `never`.")
+    lines.push("vectorize\tvectorize(width: {4})\tThe loop's vector width, or `never`.")
+    lines.push("interleave\tinterleave({2})\tHow many copies of the vectorised loop to interleave.")
+    lines.push("likely\tlikely\tThe condition is usually true.")
+    lines.push("unlikely\tunlikely\tThe condition is usually false.")
+    lines.push("noalloc\tnoalloc\tRefuses any allocation in this function or what it calls.")
+    lines.push("symbol\tsymbol(\"{name}\")\tThe linker name of this foreign function.")
+    lines.push("test\ttest\tA test, run by `prismio test`.")
+    lines.push("expect\texpect(\"{P4001}\")\tRequires the declaration or statement to be refused with this code.")
+    lines.push("derive\tderive({Eq})\tWrites the implementations of these traits for the type.")
+    return lines
+}
+
 private fn tagKnown(name: String) -> Bool {
-    return tagMarksApi(name) or name.equals("nodiscard") or tagIsLint(name) or tagIsHint(name)
-        or name.equals("unroll") or name.equals("vectorize") or name.equals("interleave")
-        or name.equals("likely") or name.equals("unlikely") or name.equals("noalloc")
-        or name.equals("symbol") or name.equals("test") or name.equals("expect") or name.equals("derive")
+    let start = name.concat("\t")
+    for line in tagLines() {
+        if (line.startsWith(start)) { return true }
+    }
+    return false
+}
+
+// The words an editor knows a target by.
+private fn tagTargetWords() -> Vec<String> {
+    return "fn method traitfn nestedfn extern externlet global struct field enum variant codeset trait impl loop if statement local".split(" ")
+}
+
+private fn tagTargetNamed(word: String) -> TagTarget {
+    if (word.equals("fn")) { return TagTarget.FUNCTION }
+    if (word.equals("method")) { return TagTarget.METHOD }
+    if (word.equals("traitfn")) { return TagTarget.TRAIT_METHOD }
+    if (word.equals("nestedfn")) { return TagTarget.NESTED_FN }
+    if (word.equals("extern")) { return TagTarget.EXTERN_FN }
+    if (word.equals("externlet")) { return TagTarget.EXTERN_GLOBAL }
+    if (word.equals("global")) { return TagTarget.GLOBAL }
+    if (word.equals("struct")) { return TagTarget.STRUCT }
+    if (word.equals("field")) { return TagTarget.FIELD }
+    if (word.equals("enum")) { return TagTarget.ENUM }
+    if (word.equals("variant")) { return TagTarget.VARIANT }
+    if (word.equals("codeset")) { return TagTarget.CODESET }
+    if (word.equals("trait")) { return TagTarget.TRAIT }
+    if (word.equals("impl")) { return TagTarget.IMPL }
+    if (word.equals("loop")) { return TagTarget.LOOP }
+    if (word.equals("if")) { return TagTarget.IF }
+    if (word.equals("local")) { return TagTarget.LOCAL }
+    return TagTarget.STATEMENT
+}
+
+// `prismio dump-tags`: every tag for an editor, as `name<TAB>targets<TAB>written<TAB>what it does`, the targets
+// comma-separated.
+public fn dumpTagsCommand() -> Int {
+    for line in tagLines() {
+        let parts = line.split("\t")
+        let mut targets = "".clone()
+        for word in tagTargetWords() {
+            if (targetAllowed(parts[0], tagTargetNamed(word)) == false) { continue }
+            if (targets.equals("") == false) { targets = targets.concat(",") }
+            targets = targets.concat(word)
+        }
+        println(parts[0].concat("\t", targets, "\t", parts[1], "\t", parts[2]))
+    }
+    return 0
 }
 
 private fn tagMarksApi(name: String) -> Bool {

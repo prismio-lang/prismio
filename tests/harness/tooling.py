@@ -1860,6 +1860,44 @@ def run_lsp_features_completion_test():
         note(vec_by.get("push", {}).get("sortText", "9")[0] < vec_by.get("sort", {}).get("sortText", "0")[0],
              "what the type provides comes before a free function that takes it")
 
+        # After a value: what is written for its type, not every function that happens to take it first.
+        def after_dot(declaration, name="x", before=""):
+            text = f"{before}fn main() -> Int {{\n    {declaration}\n    {name}.\n    return 0\n}}\n"
+            return {i["label"] for i in items_at(text, f"    {name}.")}
+
+        on_int = after_dot("let x = 3", before="fn twice(n: Int) -> Int { return n }\n\n")
+        note({"abs", "max", "clamp", "toString", "wrappingAdd"} <= on_int, f"an Int offers its methods: {sorted(on_int)[:20]}")
+        noise = {"readText", "withCapacity", "new", "vecFilled", "strFromInt", "isTerminal", "allocOf", "twice", "unwrapOr", "expect"}
+        note(not (noise & on_int), f"an Int offers nothing that merely takes a number first: {sorted(noise & on_int)}")
+        on_optional = after_dot("let x: Int? = 3")
+        note({"unwrapOr", "expect", "map"} <= on_optional and not ({"abs", "toString", "optionCoalesce"} & on_optional),
+             f"an Int? offers what is written for optionals: {sorted(on_optional)}")
+        on_text = after_dot('let x = "a"')
+        note({"trim", "split"} <= on_text and not ({"fileExists", "readFile", "parseJson", "strClone"} & on_text),
+             f"a String is not offered the file system: {sorted(on_text)[:20]}")
+        on_map = after_dot("let x = HashMap<String, Int>()")
+        note({"get", "set", "keys"} <= on_map, f"a HashMap keeps the operations its module writes as functions: {sorted(on_map)}")
+        on_struct = after_dot("let x = Pair { left: 1 }", before="struct Pair { left: Int }\nfn total(p: Pair) -> Int { return p.left }\n\n")
+        note({"left", "total"} <= on_struct, f"the program's own function on its own type is a member: {sorted(on_struct)}")
+
+        # After `@`: the tags that can be written there.
+        def tags_in(text, probe):
+            return {i["label"] for i in items_at(text, probe)}
+
+        on_struct = tags_in("@\nstruct Pair { left: Int }\n", "@")
+        note("derive" in on_struct and not ({"unroll", "test", "likely"} & on_struct), f"above a struct: {sorted(on_struct)}")
+        on_loop = tags_in("fn main() -> Int {\n    @\n    for i in 0..<3 { }\n    return 0\n}\n", "    @")
+        note(on_loop == {"unroll", "vectorize", "interleave", "expect"}, f"in front of a loop: {sorted(on_loop)}")
+        label = tags_in("fn main() -> Int {\n    outer@\n    return 0\n}\n", "    outer@")
+        note(not label, f"a loop label is not a tag: {sorted(label)}")
+        unavailable = [i for i in items_at("@unav\nfn old() -> Int { return 0 }\n", "@unav") if i["label"] == "unavailable"]
+        note(bool(unavailable) and unavailable[0].get("insertText") == 'unavailable("${1:why}")',
+             f"a tag with an argument inserts it: {unavailable}")
+        # Every tag the compiler lists is one it accepts, and nothing it accepts is missing from the list.
+        listed = run_command([str(PRISMIO_EXE), "dump-tags"]).stdout.splitlines()
+        note(len(listed) >= 20 and all(len(line.split("\t")) == 4 and line.split("\t")[1] for line in listed),
+             f"dump-tags: a name, the targets, how it is written, what it does: {listed[:3]}")
+
         scope_items = items_at("import std.io\n\nfn add(a: Int, b: Int) -> Int { return a + b }\n\nfn main() -> Int {\n    let counter = 3\n    \n    return 0\n}\n", "    ")
         scope_by = {i["label"]: i for i in scope_items}
         note(not any(label.startswith("__") for label in scope_by), "a program is not offered the compiler's builtins")

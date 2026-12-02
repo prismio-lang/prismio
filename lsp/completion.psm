@@ -356,9 +356,8 @@ fn completionNone() -> String {
     return "{\"isIncomplete\":false,\"items\":[]}".clone()
 }
 
-// Modules that are the library's way into the machine (`std.sys`; importing one is the marker that a file means to). Their names are
-// offered, with the import they need, only to a document that already imports them: otherwise `s.` on a String lists
-// `asmOps` and `offsetOf` because they happen to take a String first.
+// Modules that are the library's way into the machine (`std.sys`; importing one is the marker that a file means to). Their
+// names are offered, with the import they need, only to a document that already imports them.
 fn completionIsLowLevelModule(module: String) -> Bool {
     return module.equals("std.sys") or module.startsWith("std.sys.")
 }
@@ -620,6 +619,107 @@ fn completionTrimDoc(doc: String) -> String {
     return out
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Tags: after an `@`, the built-in tags that can be written where it is.
+// ---------------------------------------------------------------------------------------------------------------------
+
+// What the first code after the tag being written is, in the words of `dump-tags`, or "" when it cannot be told: the
+// rest of the line when it holds code, else the next line that is neither blank, a comment nor another tag.
+fn completionTagTarget(text: String, end: Int) -> String {
+    let mut at = end
+    // Past this tag's own argument list.
+    if (at < text.length and text.byteAt(at) == 40) { at = completionLineEnd(text, at) }
+    loop {
+        while (at < text.length and completionIsSpace(text.byteAt(at))) { at = at + 1 }
+        if (at >= text.length) { return "".clone() }
+        let next = text.byteAt(at)
+        if (next == 64 or (next == 47 and at + 1 < text.length and text.byteAt(at + 1) == 47)) {
+            at = completionLineEnd(text, at)
+            continue
+        }
+        break
+    }
+    let mut lineStart = at
+    while (lineStart > 0 and text.byteAt(lineStart - 1) != 10) { lineStart = lineStart - 1 }
+    let indented = lineStart < text.length and completionIsSpace(text.byteAt(lineStart))
+    let line = text.slice(at, completionLineEnd(text, at))
+    let mut external = false
+    for written in line.split(" ") {
+        let word = written.trim()
+        if (word.equals("public") or word.equals("private") or word.equals("internal") or word.equals("export")) { continue }
+        if (word.equals("extern")) {
+            external = true
+            continue
+        }
+        if (word.equals("fn") or word.equals("async") or word.equals("prop") or word.startsWith("fn(")) {
+            if (external) { return "extern".clone() }
+            if (indented) { return "method".clone() }
+            return "fn".clone()
+        }
+        if (word.equals("let") or word.equals("const")) {
+            if (external) { return "externlet".clone() }
+            if (indented) { return "local".clone() }
+            return "global".clone()
+        }
+        if (word.equals("struct") or word.equals("enum") or word.equals("trait") or word.equals("codeset")) { return word.clone() }
+        if (word.equals("impl") or word.startsWith("impl<")) { return "impl".clone() }
+        if (word.equals("for") or word.equals("while") or word.equals("loop") or word.startsWith("repeat") or word.endsWith("@")) {
+            return "loop".clone()
+        }
+        if (word.equals("if") or word.startsWith("if(")) { return "if".clone() }
+        if (word.endsWith(":") and indented) { return "field".clone() }
+        break
+    }
+    return "".clone()
+}
+
+// `{x}` of a tag's written form as the snippet's one tab stop.
+fn completionTagSnippet(written: String) -> String {
+    let open = written.indexOf("{")
+    let close = written.indexOf("}")
+    if (open < 0 or close < open) { return written.clone() }
+    return written.slice(0, open).concat("$", "{1:", written.slice(open + 1, close), "}", written.slice(close + 1, written.length))
+}
+
+fn completionTagItems(compiler: String, text: String, end: Int) -> String {
+    let mut arguments: Vec<String> = []
+    arguments.push("dump-tags")
+    let run = runCaptured(compiler, arguments, 5000)
+    let target = completionTagTarget(text, end)
+    // Arguments already written are not written again.
+    let parenthesised = end < text.length and text.byteAt(end) == 40
+    let out = JsonWriter()
+    out.beginObject()
+    out.key("isIncomplete")
+    out.bool(false)
+    out.key("items")
+    out.beginArray()
+    for line in run.output.split("\n") {
+        let parts = line.split("\t")
+        if (parts.length < 4) { continue }
+        if (target.equals("") == false and ",".concat(parts[1], ",").contains(",".concat(target, ",")) == false) { continue }
+        out.beginObject()
+        out.key("label")
+        out.string(parts[0])
+        out.key("kind")
+        out.int(14)
+        out.key("detail")
+        out.string("@".concat(parts[0]))
+        out.key("documentation")
+        out.string(parts[3].trim())
+        if (parenthesised == false) {
+            out.key("insertText")
+            out.string(completionTagSnippet(parts[2]))
+            out.key("insertTextFormat")
+            out.int(2)
+        }
+        out.endObject()
+    }
+    out.endArray()
+    out.endObject()
+    return out.finish()
+}
+
 public fn completionItems(compiler: String, program: Program, docs: Documents, docPath: String, documentText: String,
                           documentOffset: Int, scratch: String, keywords: Vec<String>) -> String {
     // `import std.string.|` asks for what the module declares: the compiler is asked through a program that imports it
@@ -642,6 +742,11 @@ public fn completionItems(compiler: String, program: Program, docs: Documents, d
     while (before > 0 and (text.byteAt(before - 1) == 32 or text.byteAt(before - 1) == 9)) { before = before - 1 }
     let afterDot = before > 0 and text.byteAt(before - 1) == 46
     if (completionInTextOrComment(text, offset) or completionDeclaresName(text, start)) { return completionNone() }
+    // `@de|` is a tag's name. A word against the `@`'s left makes it a loop label (`outer@`, `break@outer`).
+    if (start > 0 and text.byteAt(start - 1) == 64) {
+        if (start > 1 and completionIsWordByte(text.byteAt(start - 2))) { return completionNone() }
+        return completionTagItems(compiler, text, end)
+    }
     let importItems = completionImportItems(compiler, docPath, text, offset)
     if (importItems.equals("") == false) { return importItems }
 

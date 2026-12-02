@@ -22,7 +22,7 @@ public fn ixLoweredSignature(head: String, name: String) -> String {
 
 // The heads whose optional form (`T?`) answers `unwrapOr` and `expect`: the scalars that carry their absence in a
 // niche. `I32` is not here because `Int` is the 32-bit signed type.
-private fn ixIsOptionalScalarHead(head: String) -> Bool {
+public fn ixIsOptionalScalarHead(head: String) -> Bool {
     return head.equals("Int") or head.equals("I8") or head.equals("I16") or head.equals("I64") or head.equals("Isize")
         or head.equals("U8") or head.equals("U16") or head.equals("U32") or head.equals("U64") or head.equals("Usize")
         or head.equals("Float") or head.equals("F32") or head.equals("F16") or head.equals("BF16") or head.equals("F128")

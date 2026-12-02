@@ -65,10 +65,12 @@ fn ixCompleteDeclAs(inout ix: Ix, inout src: IxSources, id: Int, rank: Int, show
     ix.out.push(ixCompletionLine(ix.dName[id], written, sig, doc, rank, module))
 }
 
-// A member the compiler builds for a type, which no source declares (index/lowered.psm).
-fn ixCompleteBuiltinMembers(inout ix: Ix, head: String) {
+// A member the compiler builds for a type, which no source declares (index/lowered.psm). A scalar's `unwrapOr` and
+// `expect` are members of its optional form only, and a `T?` has none of `T`'s own.
+fn ixCompleteBuiltinMembers(inout ix: Ix, head: String, optional: Bool) {
     let mut lookup = head.clone()
     if (lookup.equals("List")) { lookup = "Vec".clone() }
+    if (ixIsOptionalScalarHead(lookup) != optional) { return }
     for name in ixLoweredNames(lookup) {
         let sig = ixLoweredSignature(lookup, name)
         let mut kind = "method"
@@ -81,8 +83,10 @@ fn ixOwnerIs(ix: Ix, id: Int, head: String) -> Bool {
     return ix.dOwner[id].equals(head)
 }
 
-// The members of the type `head`: its fields, the methods written for it and every function whose first
-// parameter is one (`x.f(a)` is `f(x, a)`), through the imports of the file being edited.
+// The members of the type `head`: after a value, its fields and the methods and properties written for it; after a type,
+// what the type owns. A free function that merely takes one first can be called as a method (`x.f(a)` is `f(x, a)`) but
+// is not offered as one, or `n.` on an `Int` lists everything in the library that takes a count or a descriptor. The
+// exceptions are in ixFreeFunctionIsMember. A `T?` offers what is written for optionals and nothing of `T`.
 public fn ixCompleteMembers(inout ix: Ix, inout src: IxSources, head: String, file: Int, asType: Bool, optional: Bool) {
     ix.out.push(ixContextLine("member"))
     // A value whose type is not known has no members to guess at.
@@ -96,7 +100,7 @@ public fn ixCompleteMembers(inout ix: Ix, inout src: IxSources, head: String, fi
             id = id + 1
             continue
         }
-        if (kind.equals("field") and typeId >= 0 and ix.dContainer[id] == typeId and asType == false) {
+        if (kind.equals("field") and typeId >= 0 and ix.dContainer[id] == typeId and asType == false and optional == false) {
             ixCompleteDecl(ix, src, id, 0)
         } else if ((kind.equals("variant") or kind.equals("code")) and typeId >= 0 and ix.dContainer[id] == typeId and asType) {
             ixCompleteDecl(ix, src, id, 0)
@@ -108,15 +112,19 @@ public fn ixCompleteMembers(inout ix: Ix, inout src: IxSources, head: String, fi
             ixCompleteDecl(ix, src, id, 0)
         } else if (kind.equals("fn") or kind.equals("method") or kind.equals("prop")) {
             let receiver = ixReceiverName(ix, id)
-            // After a value, what takes it as its receiver (`self`, or a first parameter of its type); after a type, what
-            // the type owns, which includes its associated functions (`StringBuilder.new`).
-            let fits = ixMemberFits(asType, ixOwnerIs(ix, id, head), receiver.equals(head) or (optional and receiver.equals("?")))
+            // After a value, what takes it as its receiver; after a type, what the type owns, which includes its
+            // associated functions (`StringBuilder.new`).
+            let mut receives = receiver.equals(head)
+            if (optional) { receives = receiver.equals("?") }
+            let mut fits = ixMemberFits(asType, ixOwnerIs(ix, id, head), receives)
+            if (fits and asType == false and optional == false and kind.equals("fn")) {
+                fits = ixFreeFunctionIsMember(ix, id, head, typeId)
+            }
+            if (fits and optional and ix.dName[id].equals(langName(LangItem.OPTION_COALESCE))) { fits = false }
             if (fits) {
-                // What the type declares for itself (a method, a property, an associated function) comes before a free
-                // function that merely takes one first (`m.mapGet(k)` is `mapGet(m, k)`): both are right, one is the API.
-                let own = ixOwnerIs(ix, id, head) or kind.equals("method") or kind.equals("prop")
-                let mut rank = 1
-                if (own) { rank = 0 }
+                // What the type declares for itself comes before a free function that takes it first.
+                let mut rank = 0
+                if (kind.equals("fn") and ixOwnerIs(ix, id, head) == false) { rank = 1 }
                 // After a value, a free function that takes it first is called as a method.
                 let mut shown = "".clone()
                 if (asType == false and kind.equals("fn")) { shown = "method".clone() }
@@ -125,7 +133,39 @@ public fn ixCompleteMembers(inout ix: Ix, inout src: IxSources, head: String, fi
         }
         id = id + 1
     }
-    if (asType == false) { ixCompleteBuiltinMembers(ix, head) }
+    if (asType == false) { ixCompleteBuiltinMembers(ix, head, optional) }
+}
+
+// Whether `name` is the type's name, lowered, in front of a capitalised word (`str` for `String`).
+private fn ixIsPlainSpelling(name: String, head: String) -> Bool {
+    if (head.equals("")) { return false }
+    let mut prefix = head.substring(0, 1).toLower().concat(head.substring(1, head.length - 1))
+    if (head.equals("String")) { prefix = "str".clone() }
+    if (name.length <= prefix.length or name.startsWith(prefix) == false) { return false }
+    let next = name.byteAt(prefix.length)
+    return next >= 65 and next <= 90
+}
+
+// Whether the free function `id`, whose first parameter is the value's type `head`, is offered after it: one the program
+// wrote for a type the program declares; one of the module the type comes from (`HashMap`'s operations are free functions
+// of std.collections.map, a `Vec`'s of std.collections.vec); or the free form of a method its own module writes for
+// sibling types (`abs`, `max` and `min` of std.math take an `Int` as free functions and are methods of `Float` and `I64`).
+private fn ixFreeFunctionIsMember(ix: Ix, id: Int, head: String, typeId: Int) -> Bool {
+    if (ix.dUser[id]) { return typeId >= 0 and ix.dUser[typeId] }
+    // Not the plain spellings a module writes beside a method (`resultIsOk`, `hashSetKeyAt`, `strClone`).
+    if (ixIsPlainSpelling(ix.dName[id], head)) { return false }
+    if (typeId >= 0 and ix.dFile[typeId] == ix.dFile[id]) { return true }
+    let module = diag_file_module(ix.dFile[id])
+    if ((head.equals("List") or head.equals("Vec") or head.equals("Array")) and module.equals("std.collections.vec")) { return true }
+    if (head.equals("String") and module.equals("std.string")) { return true }
+    let mut other = 0
+    while (other < ix.dKind.length) {
+        if (ix.dKind[other].equals("method") and ix.dFile[other] == ix.dFile[id] and ix.dName[other].equals(ix.dName[id])) {
+            return true
+        }
+        other = other + 1
+    }
+    return false
 }
 
 fn ixMemberFits(asType: Bool, owned: Bool, receives: Bool) -> Bool {
