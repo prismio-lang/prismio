@@ -283,7 +283,7 @@ impl Parser {
             p = arm.next
         }
         if (count != 2 or nodeIsNull(absentPtr) or nodeIsNull(presentPtr)) {
-            diag_error_at_code(DIAG_PARSE_TESTED_MATCH_NEEDS_WILDCARD, matchNode.file, matchNode.line, matchNode.col, matchNode.len,
+            diag_error_at_code(DIAG_PARSE_OPTIONAL_MATCH_SHAPE, matchNode.file, matchNode.line, matchNode.col, matchNode.len,
                                "a `match` on an optional has two arms: `none`, and a name for the value (or `_`), with no guard")
             self.abandon()
             return ptr_null()
