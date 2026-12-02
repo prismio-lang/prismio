@@ -1,24 +1,25 @@
-import std.map
 import std.io
-import std.input
-import std.option
-import std.display
-
-fn towerOfHanoi(n: Int, from: Int, to: Int, tmp: Int) -> Int {
-    let mut moves = 0
-
-    if n >= 1 {
-        moves += towerOfHanoi(n - 1, from, tmp, to)
-        moves += 1
-        moves += towerOfHanoi(n - 1, tmp, to, from)
-    }
-
-    return moves
-}
 
 fn main() {
-    let n = readInt().unwrapOr(0)
-    let moves = towerOfHanoi(n, 1,3,2)
+    //    let mut hits = 0
+    //    let p = &mut hits      // Ptr<mut Int>
+    //    *p = 5                 // writes hits
+    //    hits = hits + 1
+    //    println(*p)            // 6: same memory
+    //
+    //    let score = 40
+    //    let r = &score         // Ptr<Int>, read only
+    //    println(*r + 2)        // 42
 
-    print("Moves: ${moves}")
+    let mut x = 5
+    let h = &x
+    println(h.addr)
+
+    let a: Int? = 3
+    let b: Int? = 3
+
+
+    if a ?? 3 == b ?? 2 {
+        println(true)
+    }
 }
