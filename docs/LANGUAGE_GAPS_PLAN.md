@@ -87,11 +87,69 @@ F1 to F7 are [built](#built).
 - **Each row's change includes:** a `test_` and a `neg_` fixture; for anything owned, a `--verify` run with 0 leaked;
   both doc apps with compiler-checked examples; the language server, `prismio fmt` and both editor grammars.
 
-## Order
+## Release split (proposed 2026-12-02, audited against `RELEASE.md`, the other plans and the tree)
 
-1. **D1** (needs the function types built for C2). What is left of C2 is in `CLOSURES_PLAN.md`.
-2. **C1 and C4** (`@derive`), then A5 and A6.
-3. **The B leftovers (B10–B13), then the P2 rows.**
+**Rule.** 0.3.0 is what is built, plus whatever (a) finishes a feature 0.3.0 already announces, so its notes carry no
+"not yet" hole a user hits on day one, (b) is cheap and additive, or (c) would be a breaking change if left to 0.4.0.
+Everything else waits. New syntax cannot be used in `src/` until a seed is cut from the tagged compiler (`RELEASE.md`
+step 5), so **dogfooding the 0.3.0 features in `src/` is 0.4.0 work by construction**.
+
+### Finish for 0.3.0
+
+| Row | Why it is in | Size |
+|---|---|---|
+| C1 operator overloading (`Add`, `Sub`, `Mul`, `Div`, `Neg`) | P1; `Copy`/`Eq` already go through traits, so arithmetic on a user type is the first thing a day-one user tries. Additive | M |
+| C4 `@derive(Eq, Display, Copy…)` | P1; the tag machinery is built; also the prerequisite JSON asked for | M |
+| A5 struct update `P { x: 5, ..p }`, A6 field defaults | P1; A6 reuses the parameter-default machinery C3 just built, so the pair is a day | S |
+| B11 statements before the value in an `if`/`match` branch | B1's headline limit: the feature is announced in the notes, and "one expression only" is the first complaint | M |
+| D3 `wrapping`/`checked`/`saturating`, random numbers | P1; std only, no compiler change | S |
+| C2: `if`/`match` with closure branches | Today the temporary silently takes the first branch's closure type. Either build it or **refuse it with a clear error** (the minimum for 0.3.0); the optional function type is additive and can wait | S (error) |
+| E6 editor leftovers for B3-B6, A4, C3, F4, F5, C2 inference (index, hover, completion, snippets, both extensions) | P1; every language feature of this release has to work in the editor, and the VS Code and JetBrains plugins ship against it | M |
+| The leaks in KNOWN_ISSUES that this cycle's features hit (`iter` adapters; a helper that wraps its argument) | **Decide**, do not leave open by default: either fix in AIF or list in the notes under known limits | L, or notes |
+
+### Move to 0.4.0
+
+| Row | Why it waits |
+|---|---|
+| B10 `break` with a value, B12 `?` with `From`, B13 pattern leftovers, B7 `p?.x`, B8 `defer`, B9 `Never` | All additive and P2, or P1 with a workable spelling today (`let x = loop { … }` is rare) |
+| C2: optional function type, spawning a function value | Additive; spawning needs its own design (rule 4 of `CLOSURES_PLAN.md`) |
+| C3 leftovers: expression-bodied functions, non-constant defaults, named arguments on `extern fn`, closures, type-qualified calls | Additive. Non-constant defaults also need `BUDGET_PLAN.md`'s calls-as-values |
+| A7, A10-A13, C5-C8 | P2, additive |
+| D1 more adapters (`take`, `zip`, `enumerate`, `fold`); D2 `VecDeque`, priority queue, sorted map; D4-D7 | P2, or P1 with a big design (D2 wants `pop` without `T: Copy`) |
+| E2-E5 | roadmap |
+| `std.json` rebuild, `Simd<T, N>`, a non-allocating document view | See below: this is a contradiction in the plans |
+| UMS part 1 (profiles, `optimization`, built-in enums, the `build.ums` formatter) | See below |
+| Dogfooding: using named arguments, narrowing, `match` on optionals and inferred closures in `src/` | Needs the 0.3.0 seed first |
+| `BUDGET_PLAN.md` (already v0.4.0), `REGISTRY_PLAN.md` (v0.5.0), `STAGE0_PLAN.md` (seed out of git; not built) | Already scheduled |
+| PIR from `PIR_PLAN.md` §20.5 | Scheduled for 0.4 in the plan |
+
+### Two plans disagree with this one, and the maintainer decides
+
+1. **`JSON_PLAN.md` says `std.json`'s rebuild is v0.3.0 "after" three language features**: portable SIMD
+   (`Simd<T, N>`, `Mask`, `swizzle`, `clmul`; five builtin tables each), `@derive` for a `std` trait, and a view that
+   iterates without allocating. None of the three exists (`grep Simd src std` is empty), and it says that
+   if a prerequisite slips, `std.json` moves with it and today's `std/json.psm` stays. **Recommendation: move
+   the rebuild, SIMD and the view to 0.4.0; keep `@derive` (C4) in 0.3.0.** SIMD is a language feature of its own, with a
+   backend lowering per target, and it is the largest item in any plan.
+2. **`UMS_PLAN.md` part 1 is "v0.3.0 (next)"** and has not started (`ums/model/lowering.psm` has no `inherits` and
+   `profiles` still accepts only `debug` and `release`). It moves debug builds to -O1, touches `build.ums` and
+   needs a promoted host. **Recommendation: 0.4.0 with part 2**, which `BUDGET_PLAN.md` already puts there, unless it
+   is already under way (`build.ums` carries a one-line uncommitted change from you).
+
+### Release work that is not a feature (from `RELEASE.md`, status as of today)
+
+- The release notes page `releases/0.3.0.md` lists none of: named and default arguments, `match` on optionals,
+  narrowing, inferred closure parameters, `std.collections.iter`, the capture-assignment error. Each is in the
+  CHANGELOG; the page needs them, a migration note for the closure-capture error (the only one that can reject a
+  program that compiled), and its `lastUpdated` date.
+- `docs/KNOWN_ISSUES.md` is current to 2026-11-29 for the leak table; re-run it, and the "Not re-run" entries, on the
+  candidate.
+- Gate order: `prismio build` twice, `prismio gate`, push (needs your go-ahead), `ci.yml` on the pushed commit for the three
+  platforms, `prismio release` on each, the clean-environment smoke test, then tag, publish, **then** cut the seed.
+- Both doc apps: `verify-doc-examples.mjs` against the packaged toolchain. This session's new examples have only been
+  run with the debug compiler.
+- The editor extensions (`vscode-plugin`, `jetbrains-plugin`) hold local, unpushed commits and need their own release.
+- A `v1.0.0` tag already exists and predates this work (`RELEASE.md`); it is not touched.
 
 ## Built
 
