@@ -14,12 +14,65 @@ import ums.model.project
 import ums.model.build_module
 import std.string
 import std.fs
+import ums.format.format
+import ums.parser.lexer
+import ums.parser.token
 
 
 fn umsTestFail(message: String) -> Int {
     print("FAIL: ")
     println(message)
     return 1
+}
+
+// What a manifest says, apart from layout: its tokens, with the commas and semicolons that are only separators left out.
+fn umsTestMeaning(source: String) -> String {
+    let mut diagnostics = umsDiagnostics()
+    let tokens = umsLex(source, "memory:meaning", diagnostics)
+    let mut out = "".clone()
+    for token in tokens {
+        if (token.kind == UmsTokenKind.COMMA or token.kind == UmsTokenKind.SEMICOLON) { continue }
+        out = out.concat(source.substring(token.offset, token.len), "\u{1}")
+    }
+    return out
+}
+
+// The comments of a manifest, in order.
+fn umsTestComments(source: String) -> String {
+    let mut out = "".clone()
+    let lines = source.split("\n")
+    for line in lines {
+        let hash = line.indexOf("#")
+        let slashes = line.indexOf("//")
+        let mut at = hash
+        if (at < 0 or (slashes >= 0 and slashes < at)) { at = slashes }
+        // A `#` or `//` inside a string is not a comment: the fixtures keep strings free of both.
+        if (at >= 0) { out = out.concat(line.substring(at, line.length - at).trim(), "\n") }
+    }
+    return out
+}
+
+// Formatting `path` twice changes nothing the second time, and changes neither what it says nor a comment.
+fn umsTestFormat(path: String) -> Int {
+    let source = readFile(path)
+    let mut diagnostics = umsDiagnostics()
+    let once = umsFormat(source, path, false, diagnostics)
+    if (once.ok == false) {
+        umsDiagnosticsPrint(diagnostics)
+        return umsTestFail("the formatter refused ".concat(path))
+    }
+    let mut again = umsDiagnostics()
+    let twice = umsFormat(once.text, path, false, again)
+    if (twice.ok == false or twice.text.equals(once.text) == false) {
+        return umsTestFail("formatting ".concat(path, " is not idempotent"))
+    }
+    if (umsTestMeaning(source).equals(umsTestMeaning(once.text)) == false) {
+        return umsTestFail("formatting ".concat(path, " changed what it says"))
+    }
+    if (umsTestComments(source).equals(umsTestComments(once.text)) == false) {
+        return umsTestFail("formatting ".concat(path, " changed its comments"))
+    }
+    return 0
 }
 
 fn main() -> Int {
@@ -67,6 +120,144 @@ fn main() -> Int {
     if (invalidAuthorType.valid) {
         return umsTestFail("author arrays must contain only strings")
     }
+    let trailingArgument = umsLoadText(
+        "project { name = \"http\" version = \"1.0.0\" prismio = \"1.0\" } targets { executable(\"http\") { entry = \"src/main.psm\" native { source(\"src/main.psm\",) } } }",
+        "memory:trailing-argument-comma", "ums/tests/fixtures/valid", "debug")
+    // The call is not a valid native source (it is a .psm), which lowering says; parsing must not.
+    for each in trailingArgument.diagnostics {
+        if (each.code.startsWith("UMS1")) {
+            umsDiagnosticsPrint(trailingArgument.diagnostics)
+            return umsTestFail("a trailing comma in an argument list should parse")
+        }
+    }
+    if (trailingArgument.diagnostics.length != 1 or trailingArgument.diagnostics[0].code.equals("UMS2324") == false) {
+        umsDiagnosticsPrint(trailingArgument.diagnostics)
+        return umsTestFail("the trailing-comma call should reach lowering and be refused there")
+    }
+
+    // Built-in enums: bare, qualified and the 0.2 string (a warning that does not invalidate).
+    let head = "project { name = \"http\" version = \"1.0.0\" prismio = \"1.0\" } targets { executable(\"http\") { entry = \"src/main.psm\" "
+    let bare = umsLoadText(head.concat("runtime = none codeModel = kernel } }"), "memory:enum-bare", "ums/tests/fixtures/valid", "debug")
+    if (bare.valid == false or bare.diagnostics.length != 0 or bare.project.targets[0].runtime.equals("none") == false
+            or bare.project.targets[0].codeModel.equals("kernel") == false) {
+        umsDiagnosticsPrint(bare.diagnostics)
+        return umsTestFail("a bare runtime and codeModel should lower with no diagnostic")
+    }
+    let qualified = umsLoadText(head.concat("runtime = RuntimeMode.installed codeModel = CodeModel.large } }"), "memory:enum-qualified", "ums/tests/fixtures/valid", "debug")
+    if (qualified.valid == false or qualified.project.targets[0].runtime.equals("installed") == false
+            or qualified.project.targets[0].codeModel.equals("large") == false) {
+        umsDiagnosticsPrint(qualified.diagnostics)
+        return umsTestFail("a qualified built-in variant should lower")
+    }
+    let legacy = umsLoadText(head.concat("runtime = \"none\" } }"), "memory:enum-string", "ums/tests/fixtures/valid", "debug")
+    if (legacy.valid == false or legacy.diagnostics.length != 1 or legacy.diagnostics[0].code.equals("UMS2730") == false
+            or legacy.project.targets[0].runtime.equals("none") == false) {
+        umsDiagnosticsPrint(legacy.diagnostics)
+        return umsTestFail("the string form should still lower, with one UMS2730 warning")
+    }
+    let wrongType = umsLoadText(head.concat("runtime = CodeModel.small } }"), "memory:enum-wrong-type", "ums/tests/fixtures/valid", "debug")
+    if (wrongType.valid or wrongType.diagnostics[0].code.equals("UMS2715") == false) {
+        return umsTestFail("a variant of another built-in is UMS2715")
+    }
+    let wrongWord = umsLoadText(head.concat("codeModel = tiny } }"), "memory:enum-wrong-word", "ums/tests/fixtures/valid", "debug")
+    if (wrongWord.valid or wrongWord.diagnostics[0].code.equals("UMS2715") == false) {
+        return umsTestFail("an unknown variant is UMS2715")
+    }
+    let reserved = umsLoadText("const none = \"x\" ".concat(head, "} }"), "memory:enum-reserved", "ums/tests/fixtures/valid", "debug")
+    if (reserved.valid or reserved.diagnostics[0].code.equals("UMS2608") == false) {
+        umsDiagnosticsPrint(reserved.diagnostics)
+        return umsTestFail("a constant named after a built-in variant is UMS2608")
+    }
+
+    // Profiles (docs/UMS_PLAN.md §1).
+    let base = "project { name = \"http\" version = \"1.0.0\" prismio = \"1.0\" } targets { executable(\"http\") { entry = \"src/main.psm\" } } "
+    let profiled = "profiles { debug { debugInfo = false optimization = performance } fast { inherits = \"release\" optimization = balanced overflowChecks = true } small { inherits = \"fast\" optimization = minSize } } "
+    let plainDebug = umsLoadText(base, "memory:profile-default", "ums/tests/fixtures/valid", "debug")
+    if (plainDebug.valid == false or plainDebug.project.build.optimization.equals("none") == false
+            or plainDebug.project.build.debugInfo == false or plainDebug.project.build.overflowChecks == false) {
+        return umsTestFail("with no profiles block, debug is none, with debug info and overflow checks")
+    }
+    let plainRelease = umsLoadText(base, "memory:profile-release", "ums/tests/fixtures/valid", "release")
+    if (plainRelease.project.build.optimization.equals("performance") == false or plainRelease.project.build.debugInfo) {
+        return umsTestFail("with no profiles block, release is performance with no debug info")
+    }
+    let overridden = umsLoadText(base.concat(profiled), "memory:profile-override", "ums/tests/fixtures/valid", "debug")
+    if (overridden.valid == false or overridden.project.build.optimization.equals("performance") == false
+            or overridden.project.build.debugInfo or overridden.project.build.overflowChecks == false) {
+        umsDiagnosticsPrint(overridden.diagnostics)
+        return umsTestFail("a debug block changes only what it sets")
+    }
+    let fast = umsLoadText(base.concat(profiled), "memory:profile-fast", "ums/tests/fixtures/valid", "fast")
+    if (fast.valid == false or fast.project.build.optimization.equals("balanced") == false
+            or fast.project.build.overflowChecks == false or fast.project.build.debugInfo) {
+        umsDiagnosticsPrint(fast.diagnostics)
+        return umsTestFail("a custom profile starts from what it inherits")
+    }
+    let small = umsLoadText(base.concat(profiled), "memory:profile-small", "ums/tests/fixtures/valid", "small")
+    if (small.valid == false or small.project.build.optimization.equals("minSize") == false
+            or small.project.build.overflowChecks == false) {
+        return umsTestFail("inheritance follows a chain")
+    }
+    let defaulted = umsLoadText("build { defaultProfile = \"fast\" } ".concat(base, profiled), "memory:profile-default-name", "ums/tests/fixtures/valid", "")
+    if (defaulted.valid == false or defaulted.project.build.profile.equals("fast") == false
+            or defaulted.project.build.optimization.equals("balanced") == false) {
+        umsDiagnosticsPrint(defaulted.diagnostics)
+        return umsTestFail("no profile asked for is the manifest's defaultProfile")
+    }
+    let unnamedDefault = umsLoadText(base, "memory:profile-no-default", "ums/tests/fixtures/valid", "")
+    if (unnamedDefault.valid == false or unnamedDefault.project.build.profile.equals("debug") == false) {
+        return umsTestFail("with no defaultProfile, debug is the default")
+    }
+    let refusals = [
+        "profiles { fast { optimization = size } } ", "UMS2713",
+        "profiles { fast { inherits = \"fast\" } } ", "UMS2711",
+        "profiles { a { inherits = \"b\" } b { inherits = \"a\" } } ", "UMS2711",
+        "profiles { fast { inherits = \"nothing\" } } ", "UMS2712",
+        "profiles { Fast { inherits = \"release\" } } ", "UMS2701",
+        "profiles { debug { optimization = fastest } } ", "UMS2715",
+        "profiles { debug { debugInfo = performance } } ", "UMS2715",
+        "profiles { debug { speed = true } } ", "UMS2714",
+        "build { defaultProfile = \"nothing\" } ", "UMS2710"
+    ]
+    let mut at = 0
+    while (at < refusals.length) {
+        let refused = umsLoadText(refusals[at].concat(base), "memory:profile-refused", "ums/tests/fixtures/valid", "debug")
+        let mut found = false
+        for each in refused.diagnostics {
+            if (each.code.equals(refusals[at + 1])) { found = true }
+        }
+        if (refused.valid or found == false) {
+            umsDiagnosticsPrint(refused.diagnostics)
+            return umsTestFail("expected ".concat(refusals[at + 1], " for ", refusals[at]))
+        }
+        at = at + 2
+    }
+    let unknownSelected = umsLoadText(base, "memory:profile-unknown", "ums/tests/fixtures/valid", "nothing")
+    if (unknownSelected.valid) { return umsTestFail("asking for a profile that does not exist is an error") }
+
+    for path in ["build.ums", "sandbox/build.ums", "ums/tests/fixtures/valid/build.ums"] {
+        if (fileExists(path)) {
+            let status = umsTestFormat(path)
+            if (status != 0) { return status }
+        }
+    }
+    let layout = umsFormat("project{name=\"a\" authors=[\"x\",\"y\"]}  # trailing\n\n\n\ntargets { executable(\"a\") {entry=\"m\";} }",
+                           "memory:layout", false, umsDiagnostics())
+    let wanted = "project {\n    name = \"a\"\n    authors = [\"x\", \"y\"]\n}  # trailing\n\ntargets {\n    executable(\"a\") {\n        entry = \"m\"\n    }\n}\n"
+    if (layout.ok == false or layout.text.equals(wanted) == false) {
+        print(layout.text)
+        return umsTestFail("the layout rules should give the expected text")
+    }
+    let fixed = umsFormat("targets { executable(\"a\") { runtime = \"none\" codeModel = \"kernel\" } }", "memory:fix", true, umsDiagnostics())
+    if (fixed.text.contains("runtime = none") == false or fixed.text.contains("codeModel = kernel") == false) {
+        print(fixed.text)
+        return umsTestFail("--fix should write a built-in enum as the bare word")
+    }
+    let notFixed = umsFormat("targets { executable(\"a\") { runtime = \"none\" } }", "memory:nofix", false, umsDiagnostics())
+    if (notFixed.text.contains("runtime = \"none\"") == false) { return umsTestFail("without --fix the string is left alone") }
+    let refused = umsFormat("project { name = ", "memory:broken", false, umsDiagnostics())
+    if (refused.ok) { return umsTestFail("a manifest that does not parse is refused") }
+
     if (workspace.targetCount() != 1) {
         return umsTestFail("one target should be planned")
     }

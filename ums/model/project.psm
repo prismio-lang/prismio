@@ -48,8 +48,7 @@ struct UmsProjectMetadata {
 // starts with both on and `release` with both off, and a `profiles` block may
 // change either (lowering applies the selected profile's block, and validates
 // every block). The debug profile's `-g` also drops the program's object step
-// to -O0, because a variable folded into a register is one a debugger cannot
-// show.
+// to -O0 only in a 0.2 manifest: since 0.3 `optimization` alone picks the level.
 struct UmsBuildConfiguration {
     public profile: String,
     public stateDirectory: String,
@@ -58,7 +57,11 @@ struct UmsBuildConfiguration {
     public overflowChecks: Bool,
     // Off in every profile; a `profiles` block turns on --strict-float, which keeps float
     // adds in source order.
-    public strictFloat: Bool
+    public strictFloat: Bool,
+    // An OptimizationPolicy variant: none, size, minSize, balanced or performance (ums/model/builtin_enums.psm).
+    public optimization: String,
+    // What `prismio build` uses with no `--profile`: `build { defaultProfile = "..." }`, else "debug".
+    public defaultProfile: String
 }
 
 // Read by the installed compiler before it lowers the complete manifest. The
@@ -142,7 +145,9 @@ internal fn umsProjectModel(root: String, manifestPath: String, profile: String)
             buildDirectory: "build".clone(),
             debugInfo: profile.equals("debug"),
             overflowChecks: profile.equals("debug"),
-            strictFloat: false
+            strictFloat: false,
+            optimization: "performance".clone(),
+            defaultProfile: "debug".clone()
         },
         toolchain: UmsToolchainConfiguration { host: "".clone() },
         targets: [],

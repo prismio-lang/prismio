@@ -2,6 +2,11 @@
 //
 //   prismio fmt <file.psm | folder>...  [--check] [--write] [--range <from>:<to>]
 //   prismio fmt --stdin                 [--range <from>:<to>]
+//   prismio fmt build.ums | --stdin --ums  [--check] [--write] [--fix]
+//
+// `build.ums` is formatted by ums/format/format.psm (docs/UMS_PLAN.md §3): a folder also stands for the
+// `build.ums` files in it, and `--fix` applies the manifest's migrations (a string where a built-in enum goes
+// becomes the bare word). A manifest that does not parse is refused with its diagnostics.
 //
 // A folder stands for every `.psm` file under it, in order; a hidden folder (`.git`, `.prismio`) inside
 // it is not searched, and a folder named on the command line is searched even if it is hidden.
@@ -20,6 +25,8 @@ import common.diagnostics
 import fmt.scan
 import fmt.layout
 import common.diag_codes
+import ums.format.format
+import ums.model.diagnostic
 
 // A file with CRLF line ends keeps them; any other gets LF.
 private fn fmtLineEnding(text: String) -> String {
@@ -35,7 +42,7 @@ public fn fmtSource(text: String, fromLine: Int, toLine: Int) -> String {
 }
 
 private fn fmtUsage() {
-    diag_note("usage: prismio fmt <file.psm | folder>... [--check] [--write] [--range <from>:<to>], or prismio fmt --stdin")
+    diag_note("usage: prismio fmt <file.psm | build.ums | folder>... [--check] [--write] [--fix] [--range <from>:<to>], or prismio fmt --stdin [--ums]")
 }
 
 // What the command line named, as the files to format: a file as given, a folder as every `.psm` file
@@ -54,10 +61,18 @@ private fn fmtCollect(path: String, inout files: Vec<String>, depth: Int) {
         let child = joinPath(base, name)
         if (directoryExists(child)) {
             if (name.startsWith(".") == false) { fmtCollect(child, files, depth + 1) }
-        } else if (name.endsWith(".psm")) {
+        } else if (name.endsWith(".psm") or name.equals("build.ums")) {
             files.push(child)
         }
     }
+}
+
+// A manifest laid out, or the diagnostics that stopped it (printed here); `ok` says which.
+private fn fmtManifest(text: String, path: String, fix: Bool) -> UmsFormatted {
+    let mut diagnostics = umsDiagnostics()
+    let result = umsFormat(text, path, fix, diagnostics)
+    if (result.ok == false) { umsDiagnosticsPrint(diagnostics) }
+    return result
 }
 
 public fn fmtCommand() -> Int {
@@ -65,6 +80,8 @@ public fn fmtCommand() -> Int {
     let mut check = false
     let mut write = false
     let mut fromStdin = false
+    let mut asManifest = false
+    let mut fix = false
     let mut fromLine = 0
     let mut toLine = 0
     let mut argIndex = 2
@@ -76,6 +93,10 @@ public fn fmtCommand() -> Int {
             write = true
         } else if (argument.equals("--stdin")) {
             fromStdin = true
+        } else if (argument.equals("--ums")) {
+            asManifest = true
+        } else if (argument.equals("--fix")) {
+            fix = true
         } else if (argument.equals("--range")) {
             if (argIndex + 1 >= process.args.count) {
                 diag_error_code(DIAG_FMT_RANGE_NEEDS_BOUNDS, "`--range` needs `<from>:<to>`")
@@ -110,6 +131,12 @@ public fn fmtCommand() -> Int {
             diag_error_code(DIAG_FMT_STDIN_TAKES_NO_FILE, "`--stdin` takes no file and no `--write` or `--check`")
             return 1
         }
+        if (asManifest) {
+            let laid = fmtManifest(readAll(), "build.ums", fix)
+            if (laid.ok == false) { return 1 }
+            print(laid.text)
+            return 0
+        }
         print(fmtSource(readAll(), fromLine, toLine))
         return 0
     }
@@ -140,7 +167,14 @@ public fn fmtCommand() -> Int {
             return 1
         }
         let original = expect(text)
-        let formatted = fmtSource(original, fromLine, toLine)
+        let mut formatted = "".clone()
+        if (path.endsWith(".ums")) {
+            let laid = fmtManifest(original, path, fix)
+            if (laid.ok == false) { return 1 }
+            formatted = laid.text.clone()
+        } else {
+            formatted = fmtSource(original, fromLine, toLine)
+        }
         if (check == false and write == false) {
             print(formatted)
             continue

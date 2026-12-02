@@ -1,6 +1,6 @@
 import std.string
 
-enum UmsTokenKind {
+public enum UmsTokenKind {
     UNKNOWN,
     IDENTIFIER,
     STRING,
@@ -19,13 +19,13 @@ enum UmsTokenKind {
 }
 
 
-struct UmsToken {
-    internal kind: UmsTokenKind,
-    internal value: String,
-    internal offset: Int,
-    internal line: Int,
-    internal col: Int,
-    internal len: Int
+public struct UmsToken {
+    public kind: UmsTokenKind,
+    public value: String,
+    public offset: Int,
+    public line: Int,
+    public col: Int,
+    public len: Int
 }
 
 internal fn umsToken(kind: UmsTokenKind, value: String, offset: Int,

@@ -218,7 +218,7 @@ public fn umsManifestAddDependency(source: String, manifestPath: String,
     let tokens = umsLex(source, manifestPath, diagnostics)
     let document = umsParse(tokens, manifestPath, diagnostics)
     let project = umsLowerDocument(document, ".", manifestPath, "debug", diagnostics)
-    if (diagnostics.length > 0) { return umsManifestUnchanged(source) }
+    if (umsErrorCount(diagnostics) > 0) { return umsManifestUnchanged(source) }
 
     if (umsDependencyFind(project.dependencies, scope, name) >= 0) {
         umsDiagnosticAdd(diagnostics, "UMS2404", manifestPath, 0, 0, 0,

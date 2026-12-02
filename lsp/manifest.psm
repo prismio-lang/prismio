@@ -60,7 +60,14 @@ fn manifestScopeAt(text: String, offset: Int) -> String {
                 last = text.slice(from, i).clone()
                 continue
             }
-            if (b == 123) { stack.push(manifestScope(last)) }
+            if (b == 123) {
+                // Any name inside `profiles` is a profile: `fast { inherits = "release" }`.
+                if (stack.length > 0 and stack[stack.length - 1].equals("profiles")) {
+                    stack.push("profile".clone())
+                } else {
+                    stack.push(manifestScope(last))
+                }
+            }
             if (b == 125 and stack.length > 0) { stack.pop() }
         }
         i = i + 1
@@ -80,7 +87,8 @@ fn manifestEntries(scope: String) -> Vec<String> {
         found.push("targets\tblock\tThe executables, libraries and tests\ttargets {\n    $0\n}")
         found.push("commands\tblock\tProject commands: `prismio <name>`\tcommands {\n    $0\n}")
         found.push("dependencies\tblock\tPackages this project uses\tdependencies {\n    $0\n}")
-        found.push("profiles\tblock\tDebug and release build settings\tprofiles {\n    $0\n}")
+        found.push("profiles\tblock\tBuild settings: debug, release and your own\tprofiles {\n    $0\n}")
+        found.push("build\tblock\tWhich profile `prismio build` uses by default\tbuild {\n    defaultProfile = \"$0\"\n}")
     } else if (scope.equals("project")) {
         found.push("name\tkey\tThe package name\tname = \"$0\"")
         found.push("version\tkey\tThe package version\tversion = \"$0\"")
@@ -97,12 +105,12 @@ fn manifestEntries(scope: String) -> Vec<String> {
         found.push("test\tcall\tA program that exits 0 when it passes\ttest(\"$1\") {\n        entry = \"$0\"\n    }")
     } else if (scope.equals("target")) {
         found.push("entry\tkey\tThe source file the target starts at\tentry = \"$0\"")
-        found.push("runtime\tkey\t\"installed\" or \"none\"\truntime = \"$0\"")
+        found.push("runtime\tkey\tinstalled or none\truntime = $0")
         found.push("exportDynamic\tkey\tExport the program's symbols\texportDynamic = $0")
         found.push("freestanding\tkey\tNo operating system\tfreestanding = $0")
         found.push("triple\tkey\tThe target triple\ttriple = \"$0\"")
         found.push("features\tkey\tTarget features\tfeatures = \"$0\"")
-        found.push("codeModel\tkey\tsmall, kernel, medium or large\tcodeModel = \"$0\"")
+        found.push("codeModel\tkey\tsmall, kernel, medium or large\tcodeModel = $0")
         found.push("noRedZone\tkey\tDo not use the red zone\tnoRedZone = $0")
         found.push("native\tblock\tC and C++ sources compiled with the target\tnative {\n        $0\n    }")
         found.push("link\tblock\tLibraries and linker arguments\tlink {\n        $0\n    }")
@@ -134,7 +142,12 @@ fn manifestEntries(scope: String) -> Vec<String> {
     } else if (scope.equals("profiles")) {
         found.push("debug\tblock\tThe default profile\tdebug {\n        $0\n    }")
         found.push("release\tblock\tThe profile of `--release`\trelease {\n        $0\n    }")
+    } else if (scope.equals("build")) {
+        found.push("defaultProfile\tkey\tThe profile `prismio build` uses with no flag\tdefaultProfile = \"$0\"")
     } else if (scope.equals("profile")) {
+        found.push("inherits\tkey\tStart from another profile\tinherits = \"$0\"")
+        found.push("optimization\tkey\tnone, size, minSize, balanced or performance\toptimization = $0")
+        found.push("strictFloat\tkey\tKeep float adds in source order\tstrictFloat = $0")
         found.push("debugInfo\tkey\tEmit debug information\tdebugInfo = $0")
         found.push("overflowChecks\tkey\tTrap on integer overflow\toverflowChecks = $0")
     } else if (scope.equals("dependencies")) {
@@ -149,15 +162,21 @@ fn manifestEntries(scope: String) -> Vec<String> {
 fn manifestValues(key: String) -> Vec<String> {
     let mut found: Vec<String> = []
     if (key.equals("runtime")) {
-        found.push("\"installed\"")
-        found.push("\"none\"")
+        found.push("installed")
+        found.push("none")
     } else if (key.equals("codeModel")) {
-        found.push("\"small\"")
-        found.push("\"kernel\"")
-        found.push("\"medium\"")
-        found.push("\"large\"")
+        found.push("small")
+        found.push("kernel")
+        found.push("medium")
+        found.push("large")
+    } else if (key.equals("optimization")) {
+        found.push("none")
+        found.push("size")
+        found.push("minSize")
+        found.push("balanced")
+        found.push("performance")
     } else if (key.equals("exportDynamic") or key.equals("freestanding") or key.equals("noRedZone")
-               or key.equals("debugInfo") or key.equals("overflowChecks")) {
+               or key.equals("debugInfo") or key.equals("overflowChecks") or key.equals("strictFloat")) {
         found.push("true")
         found.push("false")
     }

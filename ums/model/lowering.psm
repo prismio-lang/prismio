@@ -1,5 +1,6 @@
 import std.io
 import ums.model.project
+import ums.model.builtin_enums
 import ums.model.diagnostic
 import ums.commands.command
 import ums.targets.target
@@ -29,6 +30,40 @@ impl UmsProjectModel {
         self.lowerError(diagnostics, statement, "UMS2001",
                       description.concat(" must be a string literal"))
         return false
+    }
+
+    // A built-in enum's value (docs/UMS_PLAN.md §2): a bare variant, `Type.variant`, or the string of 0.2, which still works
+    // with a warning and is rewritten by `prismio fmt --fix`. "" after reporting.
+    private fn lowerEnumValue(self, inout diagnostics: Vec<UmsDiagnostic>, property: UmsAstStatement,
+                              typeName: String, what: String, invalidCode: String) -> String {
+        let variants = umsBuiltinEnumVariants(typeName)
+        let value = property.value
+        if (value.kind == UmsAstValueKind.STRING) {
+            if (variants.contains("|".concat(value.text, "|")) == false) {
+                self.lowerError(diagnostics, property, invalidCode,
+                    what.concat(" is ", umsVariantList(typeName), ", not \"", value.text, "\""))
+                return "".clone()
+            }
+            self.lowerError(diagnostics, property, "UMS2730",
+                "write `".concat(property.name, " = ", value.text, "`: the string form is removed in 0.4.0"))
+            return value.text.clone()
+        }
+        if (value.kind == UmsAstValueKind.IDENTIFIER) {
+            let mut word = value.text.clone()
+            let dot = word.indexOf('.')
+            if (dot >= 0) {
+                if (word.substring(0, dot).equals(typeName) == false) {
+                    self.lowerError(diagnostics, property, "UMS2715",
+                        what.concat(" takes a ", typeName, ": ", umsVariantList(typeName)))
+                    return "".clone()
+                }
+                word = word.substring(dot + 1, word.length - dot - 1)
+            }
+            if (variants.contains("|".concat(word, "|"))) { return word }
+        }
+        self.lowerError(diagnostics, property, "UMS2715",
+            what.concat(" takes a ", typeName, ": ", umsVariantList(typeName)))
+        return "".clone()
     }
 
     private fn lowerAuthors(self, inout diagnostics: Vec<UmsDiagnostic>,
@@ -297,15 +332,10 @@ impl UmsProjectModel {
                 if (runtimeDeclared) {
                     self.lowerError(diagnostics, property, "UMS2102",
                                   "target runtime is declared more than once")
-                } else if (self.lowerString(diagnostics, property, "target runtime")) {
+                } else {
                     runtimeDeclared = true
-                    if (property.value.text.equals("installed") or property.value.text.equals("none")) {
-                        target.runtime = property.value.text.clone()
-                    } else {
-                        self.lowerError(diagnostics, property, "UMS2114",
-                            "target runtime is \"installed\" or \"none\", not \"".concat(
-                                property.value.text, "\""))
-                    }
+                    let mode = self.lowerEnumValue(diagnostics, property, "RuntimeMode", "target runtime", "UMS2114")
+                    if (mode.equals("") == false) { target.runtime = mode }
                 }
             } else if (property.kind == UmsAstStatementKind.ASSIGNMENT and
                        property.name.equals("exportDynamic")) {
@@ -343,19 +373,16 @@ impl UmsProjectModel {
                 if (declared.contains("|".concat(property.name, "|"))) {
                     self.lowerError(diagnostics, property, "UMS2102",
                                   "target ".concat(property.name, " is declared more than once"))
+                } else if (property.name.equals("codeModel")) {
+                    declared = declared.concat("|", property.name, "|")
+                    let model = self.lowerEnumValue(diagnostics, property, "CodeModel", "target codeModel", "UMS2116")
+                    if (model.equals("") == false) { target.codeModel = model }
                 } else if (self.lowerString(diagnostics, property, "target ".concat(property.name))) {
                     declared = declared.concat("|", property.name, "|")
                     if (property.name.equals("triple")) {
                         target.triple = property.value.text.clone()
-                    } else if (property.name.equals("features")) {
-                        target.features = property.value.text.clone()
-                    } else if (property.value.text.equals("small") or property.value.text.equals("kernel")
-                               or property.value.text.equals("medium") or property.value.text.equals("large")) {
-                        target.codeModel = property.value.text.clone()
                     } else {
-                        self.lowerError(diagnostics, property, "UMS2116",
-                            "target codeModel is small, kernel, medium or large, not \"".concat(
-                                property.value.text, "\""))
+                        target.features = property.value.text.clone()
                     }
                 }
             } else if (property.kind != UmsAstStatementKind.ASSIGNMENT or
@@ -598,54 +625,204 @@ impl UmsProjectModel {
     }
 }
 
+// One `name { ... }` block of `profiles`, read once: what it sets and what it inherits.
+struct UmsProfileDef {
+    name: String,
+    inherits: String,
+    hasInherits: Bool,
+    hasDebugInfo: Bool,
+    debugInfo: Bool,
+    hasOverflowChecks: Bool,
+    overflowChecks: Bool,
+    hasStrictFloat: Bool,
+    strictFloat: Bool,
+    hasOptimization: Bool,
+    optimization: String
+}
+
+// The settings a profile ends up with.
+struct UmsProfileSettings {
+    debugInfo: Bool,
+    overflowChecks: Bool,
+    strictFloat: Bool,
+    optimization: String
+}
+
+// `debug` and `release` always exist (docs/UMS_PLAN.md §1.3).
+private fn umsBuiltinProfile(name: String) -> UmsProfileSettings {
+    if (name.equals("release")) {
+        return UmsProfileSettings { debugInfo: false, overflowChecks: false, strictFloat: false,
+                                    optimization: "performance".clone() }
+    }
+    return UmsProfileSettings { debugInfo: true, overflowChecks: true, strictFloat: false, optimization: "none".clone() }
+}
+
+private fn umsIsBuiltinProfile(name: String) -> Bool {
+    return name.equals("debug") or name.equals("release")
+}
+
+// `[a-z][A-Za-z0-9]*`, at most 32 characters.
+private fn umsIsProfileName(name: String) -> Bool {
+    if (name.length == 0 or name.length > 32) { return false }
+    for i in 0..<name.length {
+        let b = name.byteAt(i)
+        let lower = b >= 97 and b <= 122
+        let other = (b >= 65 and b <= 90) or (b >= 48 and b <= 57)
+        if (i == 0 and lower == false) { return false }
+        if (lower == false and other == false) { return false }
+    }
+    return true
+}
+
+private fn umsProfileIndex(defs: Vec<UmsProfileDef>, name: String) -> Int {
+    for i in 0..<defs.length {
+        if (defs[i].name.equals(name)) { return i }
+    }
+    return -1
+}
+
+// A profile's settings: its parent's (or the built-in defaults), then its own.
+private fn umsProfileSettings(defs: Vec<UmsProfileDef>, name: String, depth: Int) -> UmsProfileSettings {
+    let at = umsProfileIndex(defs, name)
+    if (at < 0 or depth > 40) { return umsBuiltinProfile(name) }
+    let mut settings = umsBuiltinProfile(name)
+    if (defs[at].hasInherits) {
+        settings = umsProfileSettings(defs, defs[at].inherits, depth + 1)
+    }
+    if (defs[at].hasDebugInfo) { settings.debugInfo = defs[at].debugInfo }
+    if (defs[at].hasOverflowChecks) { settings.overflowChecks = defs[at].overflowChecks }
+    if (defs[at].hasStrictFloat) { settings.strictFloat = defs[at].strictFloat }
+    if (defs[at].hasOptimization) { settings.optimization = defs[at].optimization.clone() }
+    return settings
+}
+
 impl UmsProjectModel {
 
-    // `profiles { debug { debugInfo = false } release { overflowChecks = true } }`.
-    // Every block is checked; only the one naming the profile being built changes
-    // anything, since a build has exactly one profile.
+    // `profiles { debug { debugInfo = false } fast { inherits = "release" optimization = balanced } }`.
+    // Every block is checked; the selected one decides the build's settings (inheritance applied).
     private fn lowerProfiles(self, document: UmsAstDocument,
                              block: UmsAstStatement,
                              inout diagnostics: Vec<UmsDiagnostic>) {
-        let mut seenDebug = false
-        let mut seenRelease = false
+        let mut defs: Vec<UmsProfileDef> = []
+        let mut statements: Vec<Int> = []
         for i in 0..<block.children.length {
             let profile = document.statements[block.children[i]]
-            let isDebug = profile.name.equals("debug")
-            let isRelease = profile.name.equals("release")
             if (profile.kind != UmsAstStatementKind.CALL or profile.hasBlock == false or
-                profile.arguments.length != 0 or (isDebug == false and isRelease == false)) {
+                profile.arguments.length != 0 or umsIsProfileName(profile.name) == false) {
                 self.lowerError(diagnostics, profile, "UMS2701",
-                    "profiles holds debug { ... } and release { ... }, not '".concat(profile.name, "'"))
+                    "a profile is a name (letters and digits, starting with a lowercase letter, at most 32) and a block, not '".concat(profile.name, "'"))
                 continue
             }
-            if ((isDebug and seenDebug) or (isRelease and seenRelease)) {
+            if (umsProfileIndex(defs, profile.name) >= 0) {
                 self.lowerError(diagnostics, profile, "UMS2702",
                     "profile '".concat(profile.name, "' is declared more than once"))
                 continue
             }
-            if (isDebug) { seenDebug = true } else { seenRelease = true }
-            let selected = profile.name.equals(self.build.profile)
+            let mut def = UmsProfileDef {
+                name: profile.name.clone(), inherits: "".clone(), hasInherits: false,
+                hasDebugInfo: false, debugInfo: false, hasOverflowChecks: false, overflowChecks: false,
+                hasStrictFloat: false, strictFloat: false, hasOptimization: false, optimization: "".clone()
+            }
             for j in 0..<profile.children.length {
                 let setting = document.statements[profile.children[j]]
                 let known = setting.name.equals("debugInfo") or setting.name.equals("overflowChecks")
-                            or setting.name.equals("strictFloat")
+                            or setting.name.equals("strictFloat") or setting.name.equals("optimization")
+                            or setting.name.equals("inherits")
                 if (setting.kind != UmsAstStatementKind.ASSIGNMENT or known == false) {
-                    self.lowerError(diagnostics, setting, "UMS2703",
+                    self.lowerError(diagnostics, setting, "UMS2714",
                         "unknown profile setting '".concat(setting.name,
-                                                           "'; expected debugInfo, overflowChecks or strictFloat"))
+                            "'; expected inherits, optimization, debugInfo, overflowChecks or strictFloat"))
+                } else if (setting.name.equals("optimization")) {
+                    let policy = self.lowerEnumValue(diagnostics, setting, "OptimizationPolicy",
+                                                     "profile setting optimization", "UMS2715")
+                    if (policy.equals("") == false) {
+                        def.hasOptimization = true
+                        def.optimization = policy
+                    }
+                } else if (setting.name.equals("inherits")) {
+                    if (setting.value.kind != UmsAstValueKind.STRING) {
+                        self.lowerError(diagnostics, setting, "UMS2715",
+                            "profile setting inherits takes a string naming a profile")
+                    } else {
+                        def.hasInherits = true
+                        def.inherits = setting.value.text.clone()
+                    }
                 } else if (setting.value.kind != UmsAstValueKind.BOOLEAN) {
-                    self.lowerError(diagnostics, setting, "UMS2704",
-                        "profile setting '".concat(setting.name, "' must be true or false"))
-                } else if (selected) {
+                    self.lowerError(diagnostics, setting, "UMS2715",
+                        "profile setting '".concat(setting.name, "' takes true or false"))
+                } else {
                     let on = setting.value.text.equals("true")
                     if (setting.name.equals("debugInfo")) {
-                        self.build.debugInfo = on
+                        def.hasDebugInfo = true
+                        def.debugInfo = on
                     } else if (setting.name.equals("overflowChecks")) {
-                        self.build.overflowChecks = on
+                        def.hasOverflowChecks = true
+                        def.overflowChecks = on
                     } else {
-                        self.build.strictFloat = on
+                        def.hasStrictFloat = true
+                        def.strictFloat = on
                     }
                 }
+            }
+            defs.push(def)
+            statements.push(block.children[i])
+        }
+        // Inheritance: a known profile, no cycle, and a custom profile says where it starts.
+        for i in 0..<defs.length {
+            let at = document.statements[statements[i]]
+            if (defs[i].hasInherits) {
+                if (umsIsBuiltinProfile(defs[i].inherits) == false and umsProfileIndex(defs, defs[i].inherits) < 0) {
+                    self.lowerError(diagnostics, at, "UMS2712",
+                        "profile '".concat(defs[i].name, "' inherits '", defs[i].inherits, "', which is not a profile"))
+                } else {
+                    let mut walk = defs[i].inherits.clone()
+                    let mut steps = 0
+                    while (steps <= defs.length) {
+                        if (walk.equals(defs[i].name)) {
+                            self.lowerError(diagnostics, at, "UMS2711",
+                                "profile '".concat(defs[i].name, "' inherits itself"))
+                            break
+                        }
+                        let next = umsProfileIndex(defs, walk)
+                        if (next < 0 or defs[next].hasInherits == false) { break }
+                        walk = defs[next].inherits.clone()
+                        steps = steps + 1
+                    }
+                }
+            } else if (umsIsBuiltinProfile(defs[i].name) == false) {
+                self.lowerError(diagnostics, at, "UMS2713",
+                    "profile '".concat(defs[i].name, "' must say where it starts: inherits = \"debug\" or \"release\""))
+            }
+        }
+        if (self.build.defaultProfile.equals("") == false and umsIsBuiltinProfile(self.build.defaultProfile) == false
+                and umsProfileIndex(defs, self.build.defaultProfile) < 0) {
+            self.lowerError(diagnostics, block, "UMS2710",
+                "defaultProfile '".concat(self.build.defaultProfile, "' is not a profile"))
+        }
+        let chosen = self.build.profile
+        if (umsIsBuiltinProfile(chosen) == false and umsProfileIndex(defs, chosen) < 0) {
+            self.lowerError(diagnostics, block, "UMS2712", "there is no profile '".concat(chosen, "'"))
+            return
+        }
+        let settings = umsProfileSettings(defs, chosen, 0)
+        self.build.debugInfo = settings.debugInfo
+        self.build.overflowChecks = settings.overflowChecks
+        self.build.strictFloat = settings.strictFloat
+        self.build.optimization = settings.optimization.clone()
+    }
+
+    // `build { defaultProfile = "release" }`.
+    private fn lowerBuildBlock(self, document: UmsAstDocument, block: UmsAstStatement,
+                               inout diagnostics: Vec<UmsDiagnostic>) {
+        for i in 0..<block.children.length {
+            let setting = document.statements[block.children[i]]
+            if (setting.kind == UmsAstStatementKind.ASSIGNMENT and setting.name.equals("defaultProfile")) {
+                if (setting.value.kind != UmsAstValueKind.STRING) {
+                    self.lowerError(diagnostics, setting, "UMS2715", "defaultProfile takes a string naming a profile")
+                }
+            } else {
+                self.lowerError(diagnostics, setting, "UMS2714",
+                    "unknown build setting '".concat(setting.name, "'; expected defaultProfile"))
             }
         }
     }
@@ -723,6 +900,21 @@ impl UmsProjectModel {
 internal fn umsLowerDocument(document: UmsAstDocument, root: String, manifestPath: String,
                     profile: String, inout diagnostics: Vec<UmsDiagnostic>) -> UmsProjectModel {
     let project = umsProjectModel(root, manifestPath, profile)
+    // `build { defaultProfile = "..." }` is read first: with no profile asked for, it is the one built.
+    for root in document.roots {
+        let candidate = document.statements[root]
+        if (candidate.kind == UmsAstStatementKind.CALL and candidate.hasBlock and candidate.name.equals("build")) {
+            for child in candidate.children {
+                let setting = document.statements[child]
+                if (setting.kind == UmsAstStatementKind.ASSIGNMENT and setting.name.equals("defaultProfile")
+                        and setting.value.kind == UmsAstValueKind.STRING) {
+                    project.build.defaultProfile = setting.value.text.clone()
+                }
+            }
+        }
+    }
+    if (profile.equals("")) { project.build.profile = project.build.defaultProfile.clone() }
+    let mut buildBlocks = 0
     let mut projectBlocks = 0
     let mut toolchainBlocks = 0
     let mut targetBlocks = 0
@@ -782,6 +974,13 @@ internal fn umsLowerDocument(document: UmsAstDocument, root: String, manifestPat
                 project.lowerError(diagnostics, block, "UMS2009",
                                    "build.ums may contain only one dependencies block")
             }
+        } else if (block.name.equals("build")) {
+            buildBlocks = buildBlocks + 1
+            if (buildBlocks == 1) {
+                project.lowerBuildBlock(document, block, diagnostics)
+            } else {
+                project.lowerError(diagnostics, block, "UMS2015", "build.ums may contain only one build block")
+            }
         } else if (block.name.equals("profiles")) {
             profileBlocks = profileBlocks + 1
             if (profileBlocks == 1) {
@@ -797,5 +996,22 @@ internal fn umsLowerDocument(document: UmsAstDocument, root: String, manifestPat
         i = i + 1
     }
 
+    // No `profiles` block: the selected profile is a built-in one, or there is none.
+    if (profileBlocks == 0) {
+        let chosen = project.build.profile
+        if (umsIsBuiltinProfile(chosen)) {
+            let settings = umsBuiltinProfile(chosen)
+            project.build.debugInfo = settings.debugInfo
+            project.build.overflowChecks = settings.overflowChecks
+            project.build.strictFloat = settings.strictFloat
+            project.build.optimization = settings.optimization.clone()
+        } else {
+            umsDiagnosticAdd(diagnostics, "UMS2712", manifestPath, 0, 0, 0, "there is no profile '".concat(chosen, "'"))
+        }
+        if (umsIsBuiltinProfile(project.build.defaultProfile) == false) {
+            umsDiagnosticAdd(diagnostics, "UMS2710", manifestPath, 0, 0, 0,
+                "defaultProfile '".concat(project.build.defaultProfile, "' is not a profile"))
+        }
+    }
     return project
 }

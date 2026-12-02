@@ -74,7 +74,10 @@ impl Documents {
         let mut file = "".clone()
         if (path.endsWith(".psm") or path.endsWith(".ums")) {
             self.created = self.created + 1
-            file = joinPath(self.directory, "doc-".concat(self.created.toString(), ".psm"))
+            // The extension tells `prismio fmt` which formatter the text is for.
+            let mut extension = ".psm"
+            if (path.endsWith(".ums")) { extension = ".ums" }
+            file = joinPath(self.directory, "doc-".concat(self.created.toString(), extension))
             writeFile(file, text)
         }
         self.uris.push(uri.clone())

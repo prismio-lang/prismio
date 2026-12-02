@@ -1,0 +1,420 @@
+import std.string
+import ums.model.builtin_enums
+import ums.model.diagnostic
+import ums.parser.lexer
+import ums.parser.parser
+import ums.parser.token
+
+// The `build.ums` formatter (docs/UMS_PLAN.md §3).
+//
+// It reprints from the lexer's tokens and the text between them, not from the AST, so a construct lowering
+// does not know survives and a value is printed exactly as written (no quote or escape normalisation). The
+// gap between two tokens is whitespace and comments; a comment is kept where it was written, on its own line
+// above the next statement or after the statement it follows on the same line. Nothing is ever deleted
+// except a `;`, which the grammar treats as a blank.
+//
+// Layout: 4 spaces per block level, LF, one trailing newline, `key = value`, one blank line at most (none
+// after `{` or before `}`), and exactly one between top-level blocks. A list (an array, an argument list)
+// stays on one line when its statement fits in 100 columns and has no comment inside; otherwise it is one item
+// per line with a trailing comma.
+//
+// The file must parse: a manifest with a lex or parse error is refused and nothing is written.
+
+public struct UmsFormatted {
+    public ok: Bool,
+    public text: String
+}
+
+struct UmsComment {
+    text: String,
+    // Line breaks between the previous token, comment or start of file and this comment.
+    before: Int,
+    // On the line of the token before it.
+    same: Bool
+}
+
+struct UmsGap {
+    comments: Vec<UmsComment>,
+    // Line breaks between the last comment (or the previous token, with none) and the next token.
+    after: Int
+}
+
+// A list being read: its items as written, and whether anything about it forces one item per line.
+struct UmsListItems {
+    texts: Vec<String>,
+    leading: Vec<Vec<String>>,
+    trailing: Vec<String>,
+    dangling: Vec<String>,
+    hasComment: Bool
+}
+
+struct UmsFormatter {
+    source: String,
+    tokens: Vec<UmsToken>,
+    pos: Int,
+    fix: Bool,
+    // The comments in front of the token at `pos` that are not a trailing comment, and the line breaks between the
+    // last of them (or the previous token) and that token. `settle` establishes both after every token consumed.
+    carry: Vec<UmsComment>,
+    after: Int,
+    // The token whose gap `settle` already read: reading it again would find the same comments twice.
+    settled: Int
+}
+
+fn umsSpaces(count: Int) -> String {
+    let mut out = "".clone()
+    for i in 0..<count { out = out.concat(" ") }
+    return out
+}
+
+impl UmsFormatter {
+
+    // The kind of the token `offset` places on, clamped to the final EOF.
+    private fn kind(self, offset: Int) -> UmsTokenKind {
+        let mut at = self.pos + offset
+        if (at >= self.tokens.length) { at = self.tokens.length - 1 }
+        return self.tokens[at].kind
+    }
+
+    private fn raw(self, index: Int) -> String {
+        return self.source.substring(self.tokens[index].offset, self.tokens[index].len)
+    }
+
+    private fn end(self, index: Int) -> Int {
+        return self.tokens[index].offset + self.tokens[index].len
+    }
+
+    // The comments between token `index - 1` and token `index`, with the carried ones first.
+    private fn gap(self, index: Int) -> UmsGap {
+        let mut comments: Vec<UmsComment> = []
+        for carried in self.carry {
+            comments.push(UmsComment { text: carried.text.clone(), before: carried.before, same: false })
+        }
+        self.carry = []
+        if (index == self.settled) { return UmsGap { comments: comments, after: self.after } }
+        let mut start = 0
+        if (index > 0) { start = self.end(index - 1) }
+        let stop = self.tokens[index].offset
+        let mut breaks = 0
+        let mut total = 0
+        let mut i = start
+        while (i < stop) {
+            let b = self.source.byteAt(i)
+            if (b == 10) {
+                breaks = breaks + 1
+                total = total + 1
+                i = i + 1
+            } else if (b == 35 or (b == 47 and i + 1 < stop and self.source.byteAt(i + 1) == 47)) {
+                let mut last = i
+                while (last < stop and self.source.byteAt(last) != 10) { last = last + 1 }
+                let mut text = self.source.substring(i, last - i)
+                while (text.length > 0 and (text.byteAt(text.length - 1) == 13 or text.byteAt(text.length - 1) == 32
+                                            or text.byteAt(text.length - 1) == 9)) {
+                    text = text.substring(0, text.length - 1)
+                }
+                comments.push(UmsComment { text: text, before: breaks, same: total == 0 and index > 0 })
+                breaks = 0
+                i = last
+            } else {
+                i = i + 1
+            }
+        }
+        return UmsGap { comments: comments, after: breaks }
+    }
+
+    // Looks at what is in front of the token at `pos`: a comment on the line of the token just consumed is returned
+    // (it trails that token's statement), the others wait in `carry`, and `after` is set.
+    private fn settle(self) -> String {
+        let g = self.gap(self.pos)
+        self.settled = self.pos
+        let mut found = "".clone()
+        for k in 0..<g.comments.length {
+            if (k == 0 and g.comments[k].same) {
+                found = g.comments[k].text.clone()
+            } else {
+                self.carry.push(UmsComment { text: g.comments[k].text.clone(), before: g.comments[k].before, same: false })
+            }
+        }
+        self.after = g.after
+        return found
+    }
+
+    // Consumes the token at `pos` (a comma, `=`, a bracket, a semicolon). The comments around it move on to what follows.
+    private fn skip(self) {
+        let g = self.gap(self.pos)
+        for k in 0..<g.comments.length {
+            self.carry.push(UmsComment { text: g.comments[k].text.clone(), before: g.comments[k].before, same: false })
+        }
+        if (self.kind(0) != UmsTokenKind.EOF) { self.pos = self.pos + 1 }
+    }
+
+    // A single value token as it is written.
+    private fn value(self) -> String {
+        let text = self.raw(self.pos)
+        if (self.kind(0) != UmsTokenKind.EOF) { self.pos = self.pos + 1 }
+        return text
+    }
+
+    // `[a, b]` or `(a, b)`, the opening bracket at `pos`: the items, the comments among them.
+    private fn readList(self, close: UmsTokenKind) -> UmsListItems {
+        let list = UmsListItems { texts: [], leading: [], trailing: [], dangling: [], hasComment: false }
+        self.skip()
+        loop {
+            let g = self.gap(self.pos)
+            let mut lines: Vec<String> = []
+            for k in 0..<g.comments.length {
+                list.hasComment = true
+                // A comment on the line of the previous item (after its comma) trails it.
+                if (k == 0 and g.comments[k].same and list.texts.length > 0
+                        and list.trailing[list.trailing.length - 1].equals("")) {
+                    list.trailing[list.trailing.length - 1] = g.comments[k].text.clone()
+                } else {
+                    lines.push(g.comments[k].text.clone())
+                }
+            }
+            if (self.kind(0) == close or self.kind(0) == UmsTokenKind.EOF) {
+                for line in lines { list.dangling.push(line.clone()) }
+                break
+            }
+            list.texts.push(self.value())
+            list.leading.push(lines)
+            list.trailing.push("".clone())
+            if (self.kind(0) == UmsTokenKind.COMMA) { self.skip() }
+        }
+        if (self.kind(0) == close) { self.pos = self.pos + 1 }
+        // Comments carried past a final comma are the list's own.
+        for each in self.carry {
+            list.hasComment = true
+            list.dangling.push(each.text.clone())
+        }
+        self.carry = []
+        return list
+    }
+
+    private fn oneLine(self, list: UmsListItems, open: String, close: String) -> String {
+        let mut out = open.clone()
+        for k in 0..<list.texts.length {
+            if (k > 0) { out = out.concat(", ") }
+            out = out.concat(list.texts[k])
+        }
+        return out.concat(close)
+    }
+
+    // The list laid out at `indent`, after `head` (the text already on the line) and before `tail`.
+    private fn layoutList(self, list: UmsListItems, open: String, close: String, head: String, tail: String,
+                          indent: Int) -> String {
+        let single = self.oneLine(list, open, close)
+        if (list.hasComment == false and head.length + single.length + tail.length <= 100) {
+            return head.concat(single)
+        }
+        let inner = umsSpaces(indent + 4)
+        let mut out = head.concat(open)
+        for k in 0..<list.texts.length {
+            for line in list.leading[k] { out = out.concat("\n", inner, line) }
+            out = out.concat("\n", inner, list.texts[k], ",")
+            if (list.trailing[k].equals("") == false) { out = out.concat("  ", list.trailing[k]) }
+        }
+        for line in list.dangling { out = out.concat("\n", inner, line) }
+        return out.concat("\n", umsSpaces(indent), close)
+    }
+
+    // The value of an assignment or constant: one token, or a list.
+    private fn valueOrList(self, head: String, tail: String, indent: Int, name: String) -> String {
+        if (self.kind(0) == UmsTokenKind.LEFT_BRACKET) {
+            let list = self.readList(UmsTokenKind.RIGHT_BRACKET)
+            return self.layoutList(list, "[", "]", head, tail, indent)
+        }
+        let isString = self.kind(0) == UmsTokenKind.STRING
+        let text = self.value()
+        if (self.fix and isString and self.fixable(name, text)) {
+            return head.concat(text.substring(1, text.length - 2))
+        }
+        return head.concat(text)
+    }
+
+    // `runtime = "none"` and `codeModel = "kernel"` written as bare words (0.3, §2.3).
+    private fn fixable(self, name: String, text: String) -> Bool {
+        if (text.length < 2) { return false }
+        let word = text.substring(1, text.length - 2)
+        if (name.equals("runtime")) { return umsBuiltinEnumVariants("RuntimeMode").contains("|".concat(word, "|")) }
+        if (name.equals("codeModel")) { return umsBuiltinEnumVariants("CodeModel").contains("|".concat(word, "|")) }
+        return false
+    }
+
+    // The statements of a body until its closing brace (or the end of the file at the top level), as lines at `indent`.
+    private fn statements(self, indent: Int, enumBody: Bool, topLevel: Bool) -> String {
+        let mut out = "".clone()
+        let mut count = 0
+        let mut previousBlock = false
+        loop {
+            // Comments waiting in front of the next token, each on its own line.
+            let atEnd = self.kind(0) == UmsTokenKind.RIGHT_BRACE or self.kind(0) == UmsTokenKind.EOF
+            let startsBlock = atEnd == false and self.startsBlock()
+            let mut pending: Vec<UmsComment> = []
+            for held in self.carry {
+                pending.push(UmsComment { text: held.text.clone(), before: held.before, same: false })
+            }
+            self.carry = []
+            let mut firstOfStatement = true
+            for k in 0..<pending.length {
+                let mut blank = pending[k].before >= 2
+                if (topLevel and k == 0 and (previousBlock or startsBlock)) { blank = true }
+                if (count > 0) {
+                    out = out.concat("\n")
+                    if (blank) { out = out.concat("\n") }
+                }
+                out = out.concat(umsSpaces(indent), pending[k].text)
+                count = count + 1
+                previousBlock = false
+                firstOfStatement = false
+            }
+            if (atEnd) { break }
+            if (self.kind(0) == UmsTokenKind.SEMICOLON or (enumBody and self.kind(0) == UmsTokenKind.COMMA)) {
+                self.skip()
+                let trail = self.settle()
+                if (trail.equals("") == false) {
+                    if (count > 0) { out = out.concat("  ", trail) } else { self.carry.push(UmsComment { text: trail, before: 1, same: false }) }
+                }
+                continue
+            }
+            let mut blank = self.after >= 2
+            if (topLevel and firstOfStatement and (previousBlock or startsBlock)) { blank = true }
+            if (count > 0) {
+                out = out.concat("\n")
+                if (blank) { out = out.concat("\n") }
+            }
+            out = out.concat(self.item(indent, enumBody))
+            count = count + 1
+            previousBlock = startsBlock
+        }
+        if (topLevel) { return out.concat("\n") }
+        return out
+    }
+
+    // One statement at `indent`, with a same-line trailing comment.
+    private fn item(self, indent: Int, enumBody: Bool) -> String {
+        let pad = umsSpaces(indent)
+        let name = self.raw(self.pos)
+        if (enumBody) {
+            self.skip()
+            let mut text = pad.concat(name)
+            if (self.kind(0) == UmsTokenKind.EQUAL) {
+                self.skip()
+                text = text.concat(" = ", self.value())
+            }
+            return self.finish(text)
+        }
+        if (name.equals("const") and self.kind(1) == UmsTokenKind.IDENTIFIER and self.kind(2) == UmsTokenKind.EQUAL) {
+            let constName = self.raw(self.pos + 1)
+            self.skip()
+            self.skip()
+            self.skip()
+            return self.finish(self.valueOrList(pad.concat("const ", constName, " = "), "", indent, constName))
+        }
+        if (name.equals("enum") and self.kind(1) == UmsTokenKind.IDENTIFIER and self.kind(2) == UmsTokenKind.LEFT_BRACE) {
+            let enumName = self.raw(self.pos + 1)
+            self.skip()
+            self.skip()
+            return self.finish(self.body(pad.concat("enum ", enumName), indent, true))
+        }
+        self.skip()
+        if (self.kind(0) == UmsTokenKind.EQUAL) {
+            self.skip()
+            return self.finish(self.valueOrList(pad.concat(name, " = "), "", indent, name))
+        }
+        // A call: `name`, `name(args)`, `name { ... }`, `name(args) { ... }`.
+        let hasBlock = self.blockFollows()
+        let mut head = pad.concat(name)
+        if (self.kind(0) == UmsTokenKind.LEFT_PAREN) {
+            let list = self.readList(UmsTokenKind.RIGHT_PAREN)
+            let mut tail = "".clone()
+            if (hasBlock) { tail = " {" }
+            head = self.layoutList(list, "(", ")", head, tail, indent)
+        }
+        if (self.kind(0) == UmsTokenKind.LEFT_BRACE) {
+            return self.finish(self.body(head, indent, false))
+        }
+        return self.finish(head)
+    }
+
+    // `{ ... }` with the brace at `pos`: after `opener`, the lines at `indent + 4`, the closing brace at `indent`.
+    private fn body(self, opener: String, indent: Int, enumBody: Bool) -> String {
+        self.skip()
+        let mut out = opener.concat(" {")
+        let trail = self.settle()
+        if (trail.equals("") == false) { out = out.concat("  ", trail) }
+        let inner = self.statements(indent + 4, enumBody, false)
+        if (inner.equals("") == false) { out = out.concat("\n", inner) }
+        if (self.kind(0) == UmsTokenKind.RIGHT_BRACE) {
+            out = out.concat("\n", umsSpaces(indent), "}")
+            self.pos = self.pos + 1
+        }
+        return out
+    }
+
+    // Whether a `{` follows the argument list that starts at `pos` (or the name, with none).
+    private fn blockFollows(self) -> Bool {
+        let mut i = self.pos
+        if (self.tokens[i].kind == UmsTokenKind.LEFT_PAREN) {
+            let mut depth = 0
+            while (self.tokens[i].kind != UmsTokenKind.EOF) {
+                if (self.tokens[i].kind == UmsTokenKind.LEFT_PAREN) { depth = depth + 1 }
+                if (self.tokens[i].kind == UmsTokenKind.RIGHT_PAREN) {
+                    depth = depth - 1
+                    if (depth == 0) {
+                        i = i + 1
+                        break
+                    }
+                }
+                i = i + 1
+            }
+        }
+        return self.tokens[i].kind == UmsTokenKind.LEFT_BRACE
+    }
+
+    // A statement's end: the comment that follows it on its line, and the state for what comes next.
+    private fn finish(self, text: String) -> String {
+        if (self.kind(0) == UmsTokenKind.SEMICOLON) { self.skip() }
+        let comment = self.settle()
+        if (comment.equals("")) { return text }
+        return text.concat("  ", comment)
+    }
+
+    // Whether the statement at `pos` has a `{ ... }` body.
+    private fn startsBlock(self) -> Bool {
+        let name = self.raw(self.pos)
+        let mut i = self.pos
+        if (name.equals("const") and self.tokens[i + 1].kind == UmsTokenKind.IDENTIFIER and self.tokens[i + 2].kind == UmsTokenKind.EQUAL) { return false }
+        if (name.equals("enum") and self.tokens[i + 1].kind == UmsTokenKind.IDENTIFIER and self.tokens[i + 2].kind == UmsTokenKind.LEFT_BRACE) { return true }
+        i = i + 1
+        if (self.tokens[i].kind == UmsTokenKind.EQUAL) { return false }
+        if (self.tokens[i].kind == UmsTokenKind.LEFT_PAREN) {
+            let mut depth = 0
+            while (self.tokens[i].kind != UmsTokenKind.EOF) {
+                if (self.tokens[i].kind == UmsTokenKind.LEFT_PAREN) { depth = depth + 1 }
+                if (self.tokens[i].kind == UmsTokenKind.RIGHT_PAREN) {
+                    depth = depth - 1
+                    if (depth == 0) {
+                        i = i + 1
+                        break
+                    }
+                }
+                i = i + 1
+            }
+        }
+        return self.tokens[i].kind == UmsTokenKind.LEFT_BRACE
+    }
+}
+
+// `source` laid out, or `ok: false` with the diagnostics when it does not parse. `fix` also applies the 0.3
+// migrations (a string where a built-in enum goes becomes the bare word).
+public fn umsFormat(source: String, path: String, fix: Bool, inout diagnostics: Vec<UmsDiagnostic>) -> UmsFormatted {
+    let tokens = umsLex(source, path, diagnostics)
+    let document = umsParse(tokens, path, diagnostics)
+    if (umsErrorCount(diagnostics) > 0) { return UmsFormatted { ok: false, text: "".clone() } }
+    let formatter = UmsFormatter { source: source, tokens: tokens, pos: 0, fix: fix, carry: [], after: 0, settled: -1 }
+    formatter.settle()
+    let text = formatter.statements(0, false, true)
+    if (text.equals("\n")) { return UmsFormatted { ok: true, text: "".clone() } }
+    return UmsFormatted { ok: true, text: text }
+}

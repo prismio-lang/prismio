@@ -40,10 +40,10 @@ public fn umsLoadText(source: String, manifestPath: String, root: String,
     let project = umsLowerDocument(document, root, manifestPath, profile, diagnostics)
     project.validate(diagnostics)
     let mut plan = UmsBuildPlan { stateRoot: "".clone(), artifactRoot: "".clone() }
-    if (diagnostics.length == 0) {
+    if (umsErrorCount(diagnostics) == 0) {
         plan = umsBuildPlanCreate(project, diagnostics)
     }
-    let valid = diagnostics.length == 0
+    let valid = umsErrorCount(diagnostics) == 0
     return UmsWorkspace {
         project: project,
         plan: plan,

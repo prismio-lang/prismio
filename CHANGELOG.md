@@ -26,6 +26,16 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - A function whose loop reads a scalar optional with `expect` or `unwrapOr` no longer loses that loop's container
   guard, so `isSorted`, `binarySearch` and `sort` on a `Vec<Int?>` or `Vec<Float?>` are among those now guarded. Not
   timed.
+- **UMS part 1 (`docs/UMS_PLAN.md`).** Profiles have names you choose and may `inherits` another; `optimization`
+  (`none` -O1, `size` -Os, `minSize` -Oz, `balanced` -O2, `performance` -O3) alone picks the level, so `debugInfo` no
+  longer forces -O0 and a debug build is -O1; `--profile <name>` on `build`, `run`, `test`, `clean` (`P1148`, `P1149`)
+  and `build { defaultProfile }`. `runtime`, `codeModel` and `optimization` take bare built-in enum words
+  (`runtime = none`, `RuntimeMode.none`); the 0.2 string works with warning `UMS2730`, a new warning severity that does
+  not invalidate a manifest. `UMS2703`/`UMS2704` became `UMS2714`/`UMS2715`; `UMS2608`, `2710`-`2713` are new. A
+  trailing comma is allowed in an argument list.
+- **`prismio fmt build.ums`** (`ums/format/format.psm`): token-based, comment-preserving, idempotent; `--check`,
+  `--write`, `--stdin --ums`, `--fix`; a folder also stands for its `build.ums`; the language server formats `.ums`
+  documents and completes profiles, `build` and the bare enum words.
 - **Editor index: a named argument's label and a narrowed read.** `area(height: 3)` records `height` as a reference to the
   parameter (sema dropped the label when it put the arguments in order; `ast/call_labels.psm` keeps it), so hover, go to
   definition, references, rename and the parameter's colour reach it. A read of a name that `if x != none` proved to hold a

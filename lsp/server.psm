@@ -909,7 +909,8 @@ impl Server {
             self.send(rpcResult(idRaw, self.emptyResult(method)))
             return
         }
-        if (manifestIsPath(path) and method.equals("textDocument/completion") == false) {
+        let formats = method.equals("textDocument/formatting") or method.equals("textDocument/rangeFormatting")
+        if (manifestIsPath(path) and method.equals("textDocument/completion") == false and formats == false) {
             self.send(rpcResult(idRaw, self.emptyResult(method)))
             return
         }

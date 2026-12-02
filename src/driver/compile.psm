@@ -56,6 +56,8 @@ public struct CompileOptions {
     public debug: Bool,
     public debugInfo: Bool,
     public optimized: Bool,
+    // A profile's `optimization`, as the backend's level; -1 leaves what `-O` asked for (or the default).
+    public optLevel: Int,
     public jit: Bool,
     public overflowChecks: Bool,
     public strictFloat: Bool,
@@ -83,6 +85,7 @@ public fn compileOptions() -> CompileOptions {
         debug: false,
         debugInfo: false,
         optimized: false,
+        optLevel: -1,
         jit: false,
         overflowChecks: false,
         strictFloat: false,
@@ -644,6 +647,10 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     // Both settings are written for every build, on and off, rather than only
     // turned on: one process builds every target of a project, and the second
     // must not inherit the first's.
+    if (options.optLevel >= 0) {
+        ir_set_opt_level(options.optLevel)
+        options.optimized = options.optLevel > 0
+    }
     irSetDebugInfo(options.debugInfo, "prismio ".concat(BUILD_VERSION), path, options.optimized)
     if (options.debugInfo) {
         compiler_set_debug_info(1)

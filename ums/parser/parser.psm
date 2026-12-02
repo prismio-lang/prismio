@@ -89,6 +89,8 @@ impl UmsParser {
                 self.take(UmsTokenKind.RIGHT_PAREN)
                 break
             }
+            // A final comma, as in an array, so one-argument-per-line calls format stably.
+            if (self.take(UmsTokenKind.RIGHT_PAREN)) { break }
         }
     }
 

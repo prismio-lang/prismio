@@ -87,8 +87,9 @@ public fn rejectReservedCommandNames(workspace: UmsWorkspace) -> Int {
 private fn umsCommandProfile(startIndex: Int) -> String {
     for i in startIndex..<process.args.count {
         if (process.args[i].equals("--release")) { return "release" }
+        if (process.args[i].equals("--profile") and i + 1 < process.args.count) { return process.args[i + 1].clone() }
     }
-    return "debug"
+    return "".clone()
 }
 
 // A relative program resolves against the project root, because `build.ums` is

@@ -1,4 +1,5 @@
 import ums.parser.ast
+import ums.model.builtin_enums
 import ums.model.diagnostic
 import std.string
 
@@ -96,6 +97,10 @@ impl UmsConstants {
     // when it was written without one.
     private fn lookup(self, name: String, at: UmsAstValue) -> UmsAstValue {
         let dot = name.indexOf('.')
+        if (dot >= 0 and umsIsBuiltinEnum(name.substring(0, dot))) {
+            // `RuntimeMode.none`: the built-in's own spelling, resolved by the property it is assigned to.
+            return umsValueAt(at, at)
+        }
         if (dot >= 0) {
             let enumName = name.substring(0, dot)
             let variantName = name.substring(dot + 1, name.length - dot - 1)
@@ -209,6 +214,11 @@ impl UmsConstants {
         if (name.contains('.') or name.contains('-')) {
             self.error(statement.line, statement.col, statement.len, "UMS1202",
                 what.concat(" name '", name, "' must be letters, digits and '_'"))
+            return false
+        }
+        if (umsIsReservedName(name)) {
+            self.error(statement.line, statement.col, statement.len, "UMS2608",
+                "'".concat(name, "' is a built-in enum or one of its variants and cannot be declared"))
             return false
         }
         if (name.equals("args")) {

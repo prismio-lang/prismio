@@ -602,6 +602,57 @@ def run_fmt_test():
     return True
 
 
+@harness_test(suite="tooling", resources={"mem": 500})
+def run_fmt_manifest_test():
+    """`prismio fmt build.ums`: the manifest formatter as a command (docs/UMS_PLAN.md section 3)."""
+    print(f"\n{BLUE}--- Running fmt of a manifest ---{RESET}")
+    problems = []
+    env = dict(os.environ, PRISMIO_INTERNAL_HOSTED="1")
+
+    def fmt(*args, stdin=None):
+        return subprocess.run([str(PRISMIO_EXE), "fmt", *args], capture_output=True, text=True, env=env, input=stdin)
+
+    messy = 'project{name="demo" version="0.1.0" prismio="0.1.0"} # kept\ntargets{executable("demo"){entry="main.psm" runtime="none"}}\n'
+    laid = ('project {\n    name = "demo"\n    version = "0.1.0"\n    prismio = "0.1.0"\n}  # kept\n\n'
+            'targets {\n    executable("demo") {\n        entry = "main.psm"\n        runtime = "none"\n    }\n}\n')
+    fixed = laid.replace('runtime = "none"', "runtime = none")
+    with tempfile.TemporaryDirectory(prefix="prismio-fmtums-") as tmp:
+        root = Path(tmp).resolve()
+        manifest = root / "build.ums"
+        manifest.write_text(messy)
+        done = fmt(str(manifest))
+        if done.stdout != laid:
+            problems.append(f"fmt prints the laid-out manifest: {done.stdout!r} {done.stderr[:200]!r}")
+        if manifest.read_text() != messy:
+            problems.append("fmt without --write leaves the file alone")
+        done = fmt(str(manifest), "--check")
+        if done.returncode != 1 or "would reformat" not in done.stdout:
+            problems.append(f"--check says a messy manifest would change: {done.returncode} {done.stdout!r}")
+        done = fmt(str(root), "--write")
+        if done.returncode != 0 or manifest.read_text() != laid:
+            problems.append(f"a folder stands for the build.ums in it: {done.returncode} {done.stderr[:200]!r}")
+        if fmt(str(manifest), "--check").returncode != 0:
+            problems.append("a formatted manifest passes --check")
+        done = fmt(str(manifest), "--fix")
+        if done.stdout != fixed:
+            problems.append(f"--fix writes the bare word: {done.stdout!r}")
+        done = fmt("--stdin", "--ums", stdin=messy)
+        if done.stdout != laid:
+            problems.append(f"--stdin --ums formats a buffer: {done.stdout!r}")
+        broken = root / "broken.ums"
+        broken.write_text("project { name = \n")
+        done = fmt(str(broken), "--write")
+        if done.returncode == 0 or broken.read_text() != "project { name = \n" or "UMS" not in done.stdout + done.stderr:
+            problems.append(f"a manifest that does not parse is refused, with its diagnostics, and left alone: {done.returncode} {done.stdout!r}")
+    if problems:
+        print(f"{RED}[FAIL] fmt of a manifest{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] fmt formats build.ums, --check, --write, --fix, --stdin --ums, and refuses what does not parse{RESET}")
+    return True
+
+
 @harness_test(suite="tooling", resources={"cpu": 2, "mem": 800})
 def run_index_test():
     """`check --emit-index`: the semantic index an editor answers hover, definition and completion from.
@@ -1021,7 +1072,7 @@ def run_lsp_manifest_test():
             complete.version = 10
 
             labels, _ = complete("pro\n", "pro", 3)
-            note({"project", "targets", "commands", "toolchain", "dependencies", "profiles"} <= set(labels),
+            note({"project", "targets", "commands", "toolchain", "dependencies", "profiles", "build"} <= set(labels),
                  f"blocks at the top: {labels}")
             labels, _ = complete(good.replace('    version = "0.1.0"\n', "    \n"), "    \n", 4)
             note({"name", "version", "prismio", "license"} <= set(labels) and "entry" not in labels,
@@ -1032,7 +1083,7 @@ def run_lsp_manifest_test():
             labels, _ = complete(good.replace('    executable("demo")', '    exe("demo")'), "exe", 3)
             note({"executable", "library", "test"} <= set(labels), f"target kinds: {labels}")
             labels, _ = complete(good.replace('entry = "main.psm"', 'runtime = '), "runtime = ", 10)
-            note(labels == ['"installed"', '"none"'], f"values of runtime: {labels}")
+            note(labels == ["installed", "none"], f"values of runtime: {labels}")
             labels, _ = complete(good.replace('entry = "main.psm"', 'freestanding = '), "freestanding = ", 15)
             note(labels == ["true", "false"], f"values of a flag: {labels}")
             labels, _ = complete(good.replace('executable("demo")', 'executable("de'), "executable(\"de", 14)
@@ -1048,6 +1099,8 @@ def run_lsp_manifest_test():
                 "commands": ("commands {\n    ", "\n}"),
                 "command": ('commands {\n    command("c") {\n        ', '\n    }\n}'),
                 "profiles": ("profiles {\n    ", "\n}"), "profile": ("profiles {\n    debug {\n        ", "\n    }\n}"),
+                "custom profile": ("profiles {\n    fast {\n        ", "\n    }\n}"),
+                "build": ("build {\n    ", "\n}"),
                 "dependencies": ("dependencies {\n    ", "\n}"),
             }
             offered = 0
@@ -1072,6 +1125,22 @@ def run_lsp_manifest_test():
                     note(not rejected, f"`{item['label']}` offered in {name or 'top level'} but rejected: {rejected}")
                     offered += 1
             note(offered > 50, f"the table was exercised: {offered} entries")
+
+            # --- formatting: the manifest's formatter (ums/format), by way of `prismio fmt` ---
+            messy = 'project{name="demo" version="0.1.0" prismio="0.1.0"}\ntargets{executable("demo"){entry="main.psm"}}\n'
+            change(messy, complete.version)
+            complete.version += 1
+            client.diagnostics_for(uri)
+            reply = client.request("textDocument/formatting", {"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": True}})
+            edits = reply.get("result") or []
+            note(len(edits) == 1, f"formatting a manifest answers one edit: {reply}")
+            if len(edits) == 1:
+                note(edits[0]["newText"].startswith('project {\n    name = "demo"\n'), f"the edit lays the manifest out: {edits[0]['newText'][:80]!r}")
+            change(good, complete.version)
+            complete.version += 1
+            client.diagnostics_for(uri)
+            reply = client.request("textDocument/formatting", {"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": True}})
+            note(reply.get("result") == [], f"a formatted manifest needs no edit: {reply}")
 
             # --- closing a manifest withdraws what was said about it ---
             change(bad, complete.version)

@@ -29,6 +29,19 @@ public fn umsDiagnosticAdd(inout diagnostics: Vec<UmsDiagnostic>, code: String, 
     })
 }
 
+// Codes that warn: the manifest still loads. Everything else is an error.
+public fn umsDiagnosticIsWarning(code: String) -> Bool {
+    return code.equals("UMS2730")
+}
+
+public fn umsErrorCount(diagnostics: Vec<UmsDiagnostic>) -> Int {
+    let mut count = 0
+    for each in diagnostics {
+        if (umsDiagnosticIsWarning(each.code) == false) { count = count + 1 }
+    }
+    return count
+}
+
 // One diagnostic, rendered. `private` because only umsDiagnosticsPrint below
 // calls it, and the list form is what every caller outside this file wants.
 impl UmsDiagnostic {
@@ -44,7 +57,7 @@ impl UmsDiagnostic {
             }
             print(": ")
         }
-        print("error[")
+        if (umsDiagnosticIsWarning(self.code)) { print("warning[") } else { print("error[") }
         print(self.code)
         print("]: ")
         println(self.message)

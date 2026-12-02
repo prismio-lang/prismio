@@ -55,7 +55,11 @@ public fn checkUmsManifest(path: String, overlays: Vec<String>) -> Int {
     let workspace = umsLoadText(text, path, directoryOf(path), "debug")
     for found in workspace.diagnostics {
         if (found.path.equals("") == false and found.path.equals(path) == false) { continue }
-        diag_error_at_code(found.code, file, found.line, found.col, found.len, found.message)
+        if (umsDiagnosticIsWarning(found.code)) {
+            diag_warning_at_code(found.code, file, found.line, found.col, found.len, found.message)
+        } else {
+            diag_error_at_code(found.code, file, found.line, found.col, found.len, found.message)
+        }
     }
     diag_finish()
     if (diag_error_count() > 0) { return 1 }
@@ -274,6 +278,16 @@ internal fn configureUmsTargetLink(root: String, target: UmsTarget) -> Int {
     return 0
 }
 
+// An OptimizationPolicy as the backend's level (docs/UMS_PLAN.md §1.2): none is -O1, size -Os (4), minSize -Oz (5),
+// balanced -O2, performance -O3.
+public fn umsOptimizationLevel(policy: String) -> Int {
+    if (policy.equals("none")) { return 1 }
+    if (policy.equals("size")) { return 4 }
+    if (policy.equals("minSize")) { return 5 }
+    if (policy.equals("balanced")) { return 2 }
+    return 3
+}
+
 // How the selected profile builds: the manifest's `profiles` block applied over
 // the defaults -- `debug` with `-g` and overflow checks, `release` with neither.
 public fn umsProfileOptions(workspace: UmsWorkspace) -> CompileOptions {
@@ -281,6 +295,7 @@ public fn umsProfileOptions(workspace: UmsWorkspace) -> CompileOptions {
     options.debugInfo = workspace.project.build.debugInfo
     options.overflowChecks = workspace.project.build.overflowChecks
     options.strictFloat = workspace.project.build.strictFloat
+    options.optLevel = umsOptimizationLevel(workspace.project.build.optimization)
     return options
 }
 
@@ -317,17 +332,37 @@ struct ProjectRequest {
 // program's. Anything else starting with `-` is a flag this command does not
 // take, and is reported as that rather than taken for a name.
 public fn projectRequest(startIndex: Int, verb: String) -> ProjectRequest {
+    // "" until a flag names one: the manifest's `defaultProfile` (else debug) is then what is built.
     let request = ProjectRequest {
         valid: true,
-        profile: "debug".clone(),
+        profile: "".clone(),
         names: [],
         programArgumentsFrom: -1
     }
-    for i in startIndex..<process.args.count {
+    let mut named = false
+    let mut i = startIndex
+    while (i < process.args.count) {
         if (request.programArgumentsFrom >= 0) { break }
         let argument = process.args[i]
-        if (argument.equals("--release")) {
-            request.profile = "release".clone()
+        if (argument.equals("--release") or argument.equals("--profile")) {
+            let mut chosen = "release".clone()
+            if (argument.equals("--profile")) {
+                if (i + 1 >= process.args.count or process.args[i + 1].startsWith("-")) {
+                    diag_error_code(DIAG_PROJECT_PROFILE_NEEDS_NAME, "`--profile` takes the name of a profile")
+                    request.valid = false
+                    return request
+                }
+                chosen = process.args[i + 1].clone()
+                i = i + 1
+            }
+            if (named and request.profile.equals(chosen) == false) {
+                diag_error_code(DIAG_PROJECT_PROFILE_FLAGS_CONFLICT, "`--release` and `--profile` name different profiles")
+                diag_note("`--release` is `--profile release`; give one of them")
+                request.valid = false
+                return request
+            }
+            named = true
+            request.profile = chosen
         } else if (argument.equals("--")) {
             if (verb.equals("run") == false) {
                 diag_error_code(DIAG_PROJECT_BUILD_REFUSES_PROGRAM_ARGUMENTS, "`--` passes arguments to the program `run` starts, and `".concat(
@@ -341,7 +376,7 @@ public fn projectRequest(startIndex: Int, verb: String) -> ProjectRequest {
             if (verb.equals("run")) {
                 diag_note("arguments for the program go after `--`: `prismio run -- ".concat(argument, "`"))
             } else {
-                diag_note("a project command takes `--release` and target names")
+                diag_note("a project command takes `--release`, `--profile <name>` and target names")
             }
             request.valid = false
             return request
@@ -358,6 +393,7 @@ public fn projectRequest(startIndex: Int, verb: String) -> ProjectRequest {
         } else {
             request.names.push(argument.clone())
         }
+        i = i + 1
     }
     return request
 }
@@ -386,6 +422,8 @@ public fn umsProjectUsable(workspace: UmsWorkspace) -> Bool {
         umsDiagnosticsPrint(workspace.diagnostics)
         return false
     }
+    // A warning does not stop the build, but it is said once.
+    if (workspace.diagnostics.length > 0) { umsDiagnosticsPrint(workspace.diagnostics) }
     if (rejectReservedCommandNames(workspace) != 0) { return false }
     let required = workspace.project.metadata.prismioVersion
     if (prismioRequirementMet(required) == false) {
@@ -587,10 +625,11 @@ private fn buildUmsTestTarget(workspace: UmsWorkspace, target: UmsTarget) -> Boo
 //
 // The lockfile is deliberately left alone. It records what was resolved, not
 // what was built, and `cargo clean` does not remove `Cargo.lock` either.
-public fn cleanUmsProject(profile: String) -> Int {
-    let workspace = umsLoadProject(".", profile)
+public fn cleanUmsProject(requested: String) -> Int {
+    let workspace = umsLoadProject(".", requested)
     if (umsProjectUsable(workspace) == false) { return 1 }
 
+    let profile = workspace.project.build.profile
     let profileRoot = joinPath(workspace.plan.artifactRoot, profile)
     let mut removed: Vec<String> = []
     if (directoryExists(profileRoot)) {
