@@ -27,6 +27,31 @@ maintainer says so**: ~20 MB of IR per refresh would bloat the history. `.githoo
 .githooks` enables it; `PRISMIO_ALLOW_SEED_COMMIT=1` overrides, only on the maintainer's word). Commit by
 naming paths, never `git add -A` / `git commit -a`, and leave `bootstrap/` out.
 
+## Stage0: the seed is moving out of git (being built)
+
+[docs/STAGE0_PLAN.md](docs/STAGE0_PLAN.md) replaces the committed `bootstrap/seed.ll` with
+`bootstrap/stage0.json`: the seed's SHA-256, the commit it was cut from, and the mirrors that
+serve `<hash>.ll.xz` (R2 at `bootstrap.prismio.org`, plus one `seeds` release in
+`prismio-lang/prismio-bootstrap`). **Until the plan's migration step 3 deletes `seed.ll`, the
+section above still applies.** Once it lands, a new feature that `src/` will use goes like this:
+
+```
+1. teach the frontend; src/ does not use it yet    → commit A
+2. prismio bootstrap                               (build/gen2 from A)
+3. prismio seed                                    (cut, check it bootstraps, repin stage0.json; refuses a dirty src/ std/ runtime/ build.ums)
+4. prismio seed publish                            (R2 + GitHub mirror, downloaded back and hash-checked)
+5. git commit bootstrap/stage0.json                → commit B, a 4-line diff
+6. use the feature in src/                         → commit C, any time later
+```
+
+- Teaching or removing syntax needs no snapshot; only `src/` *using* something the pin lacks
+  does. A breaking change is teach-beside, cut, migrate `src/`, delete the old form.
+- The gate's `stage0_published` check refuses a pin that a mirror does not serve.
+- `prismio seed status` shows the pin and where it is; `prismio seed verify` re-cuts from
+  `built_from` and compares.
+- gen0 links this tree's `runtime/*.c`: a runtime function the pinned seed calls keeps its name
+  and arity until the pin moves past it.
+
 ## Runtime surface
 
 [The runtime surface](https://developers.prismio.org/runtime/supported-surface) is the map of what a program can call. Applications use
