@@ -1,0 +1,6 @@
+// A closure parameter has no type to take when nothing says what it is.
+@expect("P4001", message: "the type of closure parameter `x` is not known here")
+fn main() -> Int {
+    let f = |x| x + 1
+    return 0
+}

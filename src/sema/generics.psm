@@ -488,7 +488,14 @@ private fn monoImplBoundsHold(module: ASTNode, params: String,
             let mut boundPtr = ptr_to_node(genericParamPtr).child1
             while (nodeExists(boundPtr)) {
                 let concreteBound = monoCopyOne(boundPtr)
+                // `F: Fn(I.Item) -> B` holds of a closure by construction of the type; what it takes is
+                // checked where the impl's functions are called.
+                if (nodeIsCallableBound(concreteBound)) {
+                    boundPtr = ptr_to_node(boundPtr).next
+                    continue
+                }
                 monoSubstituteChain(concreteBound.child1, params, argsPtr)
+                monoSubstituteChain(concreteBound.child2, params, argsPtr)
                 if (monoTraitRefHasValidArity(module, concreteBound) == false) { return false }
                 if (monoImplements(module, argT, concreteBound) == false) { return false }
                 boundPtr = ptr_to_node(boundPtr).next
@@ -566,7 +573,7 @@ internal fn monoImplements(module: ASTNode, actual: TypeInfo, traitRef: ASTNode)
         let stmt = ptr_to_node(p)
         if (stmt.kind == NodeKind.IMPL_DECL and stmt.s2.equals(traitRef.s1)) {
             if (monoImplApplies(module, stmt, actual, traitRef)) {
-                return monoConstraintsHold(module, stmt, traitRef)
+                return monoConstraintsHold(module, stmt, traitRef, actual)
             }
         }
         p = stmt.next
@@ -600,7 +607,13 @@ private fn monoCheckBounds(module: ASTNode, at: ASTNode, name: String, params: S
                 while (nodeExists(boundPtr)) {
                     let concreteBound = monoCopyOne(boundPtr)
                     monoSubstituteChain(concreteBound.child1, params, argsPtr)
+                    monoSubstituteChain(concreteBound.child2, params, argsPtr)
                     monoSubstituteChain(concreteBound.child3, params, argsPtr)
+                    if (nodeIsCallableBound(concreteBound)) {
+                        // `Fn(I.Item) -> B`: the projection's base is known now.
+                        monoResolveProjections(module, concreteBound.child1)
+                        monoResolveProjections(module, concreteBound.child3)
+                    }
                     if (monoCheckOneBound(module, at, name, monoParamName(params, i),
                                           concreteBound, argT) == false) {
                         satisfied = false
@@ -1189,17 +1202,156 @@ internal fn monoTypeArgsFromExpected(module: ASTNode, call: ASTNode, expected: T
 }
 
 internal fn monoSolveTypeParam(module: ASTNode, template: ASTNode, argPtr: Ptr, paramName: String) -> ASTNode {
+    let direct = monoSolveFromArguments(module, template, argPtr, paramName)
+    if (nodeExists(node_to_ptr(direct))) { return direct }
+    return monoSolveFromConstraints(module, template, argPtr, paramName)
+}
+
+// `fn map<I: Iterator<Item = A>, A, ...>(it: I, ...)`: `A` is not in any argument, but `I` is, and what the
+// implementation chose for `Item` is `A`.
+private fn monoSolveFromConstraints(module: ASTNode, template: ASTNode, argPtr: Ptr, paramName: String) -> ASTNode {
+    let params = template.s2
+    let count = monoParamCount(params)
+    for i in 0..<count {
+        let genericParamPtr = monoGenericParamAt(template.genericInfo, i)
+        if (nodeExists(genericParamPtr)) {
+            let mut boundPtr = ptr_to_node(genericParamPtr).child1
+            while (nodeExists(boundPtr)) {
+                let bound = ptr_to_node(boundPtr)
+                let mut constraintPtr = bound.child2
+                while (nodeExists(constraintPtr)) {
+                    let constraint = ptr_to_node(constraintPtr)
+                    if (nodeExists(constraint.child1)) {
+                        let written = ptr_to_node(constraint.child1)
+                        if (written.i1 == 0 and written.i2 == 0 and written.s1.equals(paramName)) {
+                            let base = monoSolveFromArguments(module, template, argPtr, monoParamName(params, i))
+                            if (nodeExists(node_to_ptr(base))) {
+                                let projection = createNode(NodeKind.ASSOC_TYPE_REF)
+                                projection.s1 = constraint.s1.clone()
+                                projection.child1 = node_to_ptr(base)
+                                monoResolveOneProjection(module, projection)
+                                if (projection.kind == NodeKind.TYPE_ANNOTATION) { return projection }
+                            }
+                        }
+                    }
+                    constraintPtr = constraint.next
+                }
+                boundPtr = bound.next
+            }
+        }
+    }
+    return ptr_to_node(ptr_null())
+}
+
+private fn monoSolveFromArguments(module: ASTNode, template: ASTNode, argPtr: Ptr, paramName: String) -> ASTNode {
     let mut param = template.child1
     let mut arg = argPtr
     while (nodeExists(param) and nodeExists(arg)) {
         let paramNode = ptr_to_node(param)
-        let solved = monoMatchParam(module, ptr_to_node(paramNode.child1),
-                                    semaExpr(module, ptr_to_node(arg)), paramName)
-        if (nodeExists(node_to_ptr(solved))) { return solved }
+        // A closure with parameters still untyped says nothing yet: typing it is what
+        // would refuse it. It is given its types by monoInferClosureParams.
+        if (monoClosureUntyped(ptr_to_node(arg)) == false) {
+            let solved = monoMatchParam(module, ptr_to_node(paramNode.child1),
+                                        semaExpr(module, ptr_to_node(arg)), paramName)
+            if (nodeExists(node_to_ptr(solved))) { return solved }
+        }
         param = paramNode.next
         arg = ptr_to_node(arg).next
     }
     return ptr_to_node(ptr_null())
+}
+
+// A closure written with a parameter that has no type: `|x| x + 1`.
+internal fn monoClosureUntyped(node: ASTNode) -> Bool {
+    if (node.kind != NodeKind.CLOSURE_EXPR) { return false }
+    let mut p = node.child1
+    while (nodeExists(p)) {
+        if (nodeIsNull(ptr_to_node(p).child1)) { return true }
+        p = ptr_to_node(p).next
+    }
+    return false
+}
+
+// `f: F` with `F: Fn(T) -> U`, called with `|x| ..`: each untyped closure parameter takes the bound's
+// parameter type, where that is a bare type parameter the other arguments solve, or a type that names
+// none. A parameter this cannot settle stays untyped and is refused when the closure is typed.
+private fn monoInferClosureParams(module: ASTNode, template: ASTNode, argPtr: Ptr) {
+    let params = template.s2
+    let mut param = template.child1
+    let mut arg = argPtr
+    while (nodeExists(param) and nodeExists(arg)) {
+        let paramNode = ptr_to_node(param)
+        let closure = ptr_to_node(arg)
+        let written = ptr_to_node(paramNode.child1)
+        if (monoClosureUntyped(closure) and written.i1 == 0 and written.i2 == 0) {
+            let count = monoParamCount(params)
+            for i in 0..<count {
+                if (monoParamName(params, i).equals(written.s1)) {
+                    let genericParamPtr = monoGenericParamAt(template.genericInfo, i)
+                    let mut boundPtr = ptr_null()
+                    if (nodeExists(genericParamPtr)) { boundPtr = ptr_to_node(genericParamPtr).child1 }
+                    while (nodeExists(boundPtr)) {
+                        let bound = ptr_to_node(boundPtr)
+                        if (nodeIsCallableBound(bound)) { monoFillFromBound(module, template, argPtr, closure, bound) }
+                        boundPtr = bound.next
+                    }
+                }
+            }
+        }
+        param = paramNode.next
+        arg = ptr_to_node(arg).next
+    }
+}
+
+private fn monoAnnotationMentions(node: ASTNode, name: String) -> Bool {
+    if (node.s1.equals(name) and node.i2 == 0) { return true }
+    return monoMentionsChain(node.child1, name) or monoMentionsChain(node.child2, name)
+        or monoMentionsChain(node.child3, name)
+}
+
+private fn monoMentionsChain(ptr: Ptr, name: String) -> Bool {
+    let mut p = ptr
+    while (nodeExists(p)) {
+        if (monoAnnotationMentions(ptr_to_node(p), name)) { return true }
+        p = ptr_to_node(p).next
+    }
+    return false
+}
+
+private fn monoFillFromBound(module: ASTNode, template: ASTNode, argPtr: Ptr, closure: ASTNode, bound: ASTNode) {
+    let params = template.s2
+    let mut given = closure.child1
+    let mut wanted = bound.child1
+    while (nodeExists(given) and nodeExists(wanted)) {
+        let closureParam = ptr_to_node(given)
+        let wantedType = ptr_to_node(wanted)
+        if (nodeIsNull(closureParam.child1)) {
+            // What the bound writes, with the type parameters the other arguments solve put in
+            // (`I.Item` becomes `VecIter<Int>.Item`, then `Int`); one nothing solves stays as written.
+            let count = monoParamCount(params)
+            let solvedArgs = nodeList()
+            let mut complete = true
+            for i in 0..<count {
+                let solved = monoSolveTypeParam(module, template, argPtr, monoParamName(params, i))
+                if (nodeExists(node_to_ptr(solved))) {
+                    nodeListPush(solvedArgs, monoCopyOne(node_to_ptr(solved)))
+                } else {
+                    let same = createNode(NodeKind.TYPE_ANNOTATION)
+                    same.s1 = monoParamName(params, i)
+                    nodeListPush(solvedArgs, same)
+                    // Left as the parameter's own name, which the closure cannot be given.
+                    if (monoAnnotationMentions(wantedType, monoParamName(params, i))) { complete = false }
+                }
+            }
+            if (complete == false) { return }
+            let written = monoCopyOne(node_to_ptr(wantedType))
+            monoSubstituteChain(node_to_ptr(written), params, solvedArgs.head)
+            monoResolveProjections(module, node_to_ptr(written))
+            closureParam.child1 = node_to_ptr(written)
+        }
+        given = closureParam.next
+        wanted = wantedType.next
+    }
 }
 
 // Solving every type parameter does not prove the whole signature matches. In
@@ -1335,6 +1487,7 @@ internal fn monoResolveGenericCall(module: ASTNode, callExpr: ASTNode, callee: A
         if (template.kind == NodeKind.FUNCTION and template.s1.equals(callee.s1)
                 and packHasPackParameter(template) == false) {
             let params = template.s2
+            monoInferClosureParams(module, template, callExpr.child2)
             let count = monoParamCount(params)
             let holders = nodeList()
             for i in 0..<count {
@@ -1369,6 +1522,15 @@ internal fn monoResolveGenericCall(module: ASTNode, callExpr: ASTNode, callee: A
             }
         }
         templatePtr = template.next
+    }
+    // Nothing fit, and a closure whose parameter types nothing gave is the likely reason: say so.
+    let mut argAt = callExpr.child2
+    while (nodeExists(argAt)) {
+        if (monoClosureUntyped(ptr_to_node(argAt))) {
+            semaExpr(module, ptr_to_node(argAt))
+            return
+        }
+        argAt = ptr_to_node(argAt).next
     }
 }
 
@@ -1548,7 +1710,8 @@ internal fn monoResolveProjections(module: ASTNode, ptr: Ptr) {
 
 private fn monoResolveOneProjection(module: ASTNode, node: ASTNode) {
     if (nodeIsNull(node.child1)) { return }
-    let chosenPtr = monoFindAssocType(module, monoAnnotationText(node.child1), node.s1)
+    let mut chosenPtr = monoFindAssocType(module, monoAnnotationText(node.child1), node.s1)
+    if (nodeIsNull(chosenPtr)) { chosenPtr = monoFindGenericAssocType(module, ptr_to_node(node.child1), node.s1) }
     if (nodeIsNull(chosenPtr)) { return }
 
     // `T.Item?` is an optional whatever `Item` turned out to be, so the suffix
@@ -1564,6 +1727,101 @@ private fn monoResolveOneProjection(module: ASTNode, node: ASTNode) {
     node.i3 = chosen.i3
     if (optional == 1) { node.i3 = 1 }
     node.child1 = chosen.child1
+}
+
+// Whether every name in the annotation is a type that exists, so that resolving it reports nothing.
+private fn monoAnnotationKnown(module: ASTNode, tn: ASTNode) -> Bool {
+    if (tn.kind != NodeKind.TYPE_ANNOTATION) { return false }
+    if (tn.i1 == 1) { return nodeExists(tn.child1) and monoAnnotationKnown(module, ptr_to_node(tn.child1)) }
+    if (tn.i2 == 1) {
+        if (nodeIsNull(node_to_ptr(monoFindTypeTemplate(module, tn.s1)))) { return false }
+        let mut p = tn.child1
+        while (nodeExists(p)) {
+            if (monoAnnotationKnown(module, ptr_to_node(p)) == false) { return false }
+            p = ptr_to_node(p).next
+        }
+        return true
+    }
+    if (tn.s1.equals("Self")) { return false }
+    if (tn.s1.equals("Int") or tn.s1.equals("Float") or tn.s1.equals("Bool") or tn.s1.equals("String")
+        or tn.s1.equals("Char") or tn.s1.equals("Ptr")) { return true }
+    if (typeIsValid(typeFloatFromName(tn.s1)) or typeIsValid(typeIntFromName(tn.s1))) { return true }
+    return semaHasEnum(module, tn.s1) or semaHasStruct(module, tn.s1)
+}
+
+// What the generic impl `header` chose for `member`, with its parameters solved from `actual`; null when the
+// impl does not apply to that type.
+private fn monoSubstitutedAssoc(module: ASTNode, header: ASTNode, actual: TypeInfo, member: String) -> Ptr {
+    if (nodeIsNull(header.child1)) { return ptr_null() }
+    let params = header.s1
+    let target = ptr_to_node(header.child1)
+    let solvedArgs = nodeList()
+    let count = monoParamCount(params)
+    for i in 0..<count {
+        let solved = monoMatchParam(module, target, actual, monoParamName(params, i))
+        if (nodeIsNull(node_to_ptr(solved))) { return ptr_null() }
+        nodeListPush(solvedArgs, solved)
+    }
+    let concreteTarget = monoCopyOne(header.child1)
+    monoSubstituteChain(node_to_ptr(concreteTarget), params, solvedArgs.head)
+    if (typeEquals(semaAnnotationType(module, concreteTarget), actual) == false) { return ptr_null() }
+    let mut memberPtr = header.child3
+    while (nodeExists(memberPtr)) {
+        let candidate = ptr_to_node(memberPtr)
+        if (candidate.kind == NodeKind.ASSOC_TYPE and candidate.s1.equals(member)) {
+            let chosen = monoCopyOne(candidate.child1)
+            monoSubstituteChain(node_to_ptr(chosen), params, solvedArgs.head)
+            return node_to_ptr(chosen)
+        }
+        memberPtr = candidate.next
+    }
+    return ptr_null()
+}
+
+// `VecIter<Int>.Item`, where `Item` is declared by `impl<T> Iterator for VecIter<T> { type Item = T }`: the
+// impl's parameters are solved from the concrete base, and put into a copy of what the impl chose.
+private fn monoFindGenericAssocType(module: ASTNode, base: ASTNode, member: String) -> Ptr {
+    // Only an instantiated struct (`VecIter$Int`): a base that names a type parameter, `Self` or a
+    // type not made yet must not be looked up, which would report it.
+    if (monoAnnotationKnown(module, base) == false) { return ptr_null() }
+    let actual = semaAnnotationType(module, base)
+    if (typeIsValid(actual) == false) { return ptr_null() }
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let stmt = ptr_to_node(p)
+        if (stmt.kind == NodeKind.IMPL_DECL and nodeExists(stmt.child3)) {
+            let header = ptr_to_node(stmt.child3)
+            if (header.s1.equals("") == false and nodeExists(header.child1)) {
+                let params = header.s1
+                let target = ptr_to_node(header.child1)
+                let solvedArgs = nodeList()
+                let count = monoParamCount(params)
+                let mut all = true
+                for i in 0..<count {
+                    let solved = monoMatchParam(module, target, actual, monoParamName(params, i))
+                    if (nodeIsNull(node_to_ptr(solved))) { all = false } else { nodeListPush(solvedArgs, solved) }
+                }
+                if (all) {
+                    let concreteTarget = monoCopyOne(header.child1)
+                    monoSubstituteChain(node_to_ptr(concreteTarget), params, solvedArgs.head)
+                    if (typeEquals(semaAnnotationType(module, concreteTarget), actual)) {
+                        let mut memberPtr = header.child3
+                        while (nodeExists(memberPtr)) {
+                            let candidate = ptr_to_node(memberPtr)
+                            if (candidate.kind == NodeKind.ASSOC_TYPE and candidate.s1.equals(member)) {
+                                let chosen = monoCopyOne(candidate.child1)
+                                monoSubstituteChain(node_to_ptr(chosen), params, solvedArgs.head)
+                                return node_to_ptr(chosen)
+                            }
+                            memberPtr = candidate.next
+                        }
+                    }
+                }
+            }
+        }
+        p = stmt.next
+    }
+    return ptr_null()
 }
 
 private fn monoFindAssocType(module: ASTNode, targetText: String, member: String) -> Ptr {
@@ -1597,14 +1855,20 @@ private fn monoFindAssocType(module: ASTNode, targetText: String, member: String
 // bound rather than passing it vacuously -- the constraint asked about something
 // this trait does not have, and treating that as satisfied would make the
 // spelling meaningless.
-private fn monoConstraintsHold(module: ASTNode, implNode: ASTNode, traitRef: ASTNode) -> Bool {
+private fn monoConstraintsHold(module: ASTNode, implNode: ASTNode, traitRef: ASTNode, actual: TypeInfo) -> Bool {
     let header = ptr_to_node(implNode.child3)
     let mut p = traitRef.child2
     while (nodeExists(p)) {
         let wanted = ptr_to_node(p)
         let chosenPtr = monoImplAssocTypeAnnotation(header, wanted.s1)
         if (nodeIsNull(chosenPtr)) { return false }
-        if (monoAnnotationText(chosenPtr).equals(monoAnnotationText(wanted.child1)) == false) { return false }
+        if (monoAnnotationText(chosenPtr).equals(monoAnnotationText(wanted.child1)) == false) {
+            // A generic impl chose `T`; what it chose for this type is `T` put in.
+            if (header.s1.equals("")) { return false }
+            let put = monoSubstitutedAssoc(module, header, actual, wanted.s1)
+            if (nodeIsNull(put)) { return false }
+            if (monoAnnotationText(put).equals(monoAnnotationText(wanted.child1)) == false) { return false }
+        }
         p = wanted.next
     }
     return true

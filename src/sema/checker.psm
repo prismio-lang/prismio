@@ -6125,6 +6125,18 @@ private fn semaClosureBodyType(module: ASTNode, expr: ASTNode) -> TypeInfo {
 // `check` false leaves the struct literal it became untyped, for a caller that wraps it first: typing
 // it moves what it captured, which may happen once.
 private fn semaLowerClosure(module: ASTNode, expr: ASTNode, check: Bool) -> TypeInfo {
+    let mut untyped = expr.child1
+    while (nodeExists(untyped)) {
+        let param = ptr_to_node(untyped)
+        if (nodeIsNull(param.child1)) {
+            semaErrorAt(param, "the type of closure parameter ".concat(diagQuote(param.s1),
+                " is not known here"))
+            diag_note("write it, as in `|".concat(param.s1, ": Int|`; it can be left out only where a `fn(...)` type or an `F: Fn(...)` bound says what it is"))
+            nodeSetType(expr, typeInvalid())
+            return typeInvalid()
+        }
+        untyped = param.next
+    }
     let captures = nodeList()
     let declared = nodeList()
     semaClosureDeclaredNames(ptr_to_node(expr.child2), declared)
@@ -6424,8 +6436,10 @@ internal fn semaFnAccepts(module: ASTNode, node: ASTNode, expected: TypeInfo) ->
         let mut wanted = fnTypeParams(index)
         while (nodeExists(given) and nodeExists(wanted)) {
             let param = ptr_to_node(given)
-            let givenT = semaAnnotationType(module, ptr_to_node(param.child1))
-            if (typeEquals(givenT, nodeGetType(ptr_to_node(wanted))) == false) { return false }
+            if (nodeExists(param.child1)) {
+                let givenT = semaAnnotationType(module, ptr_to_node(param.child1))
+                if (typeEquals(givenT, nodeGetType(ptr_to_node(wanted))) == false) { return false }
+            }
             given = param.next
             wanted = ptr_to_node(wanted).next
         }
@@ -6472,6 +6486,20 @@ private fn semaFunctionAsClosure(node: ASTNode, index: Int) {
     node.child3 = ptr_null()
 }
 
+// `|x| ..` written where the function type `index` is expected: each parameter with no type takes the
+// type the function type has in that position. A closure with more or fewer parameters is left for
+// the match against the type to refuse.
+private fn semaFillClosureParams(node: ASTNode, index: Int) {
+    let mut given = node.child1
+    let mut wanted = fnTypeParams(index)
+    while (nodeExists(given) and nodeExists(wanted)) {
+        let param = ptr_to_node(given)
+        if (nodeIsNull(param.child1)) { param.child1 = node_to_ptr(monoCopyOne(wanted)) }
+        given = param.next
+        wanted = ptr_to_node(wanted).next
+    }
+}
+
 // Turns what is written into a value of the function type `expected`, where it can be one: a closure
 // becomes the type's variant that holds it. False when an error has been reported.
 internal fn semaFnCoerce(module: ASTNode, node: ASTNode, expected: TypeInfo) -> Bool {
@@ -6480,6 +6508,7 @@ internal fn semaFnCoerce(module: ASTNode, node: ASTNode, expected: TypeInfo) -> 
     if (semaNamesFunction(node)) { semaFunctionAsClosure(node, index) }
     let mut closure = ""
     if (node.kind == NodeKind.CLOSURE_EXPR) {
+        semaFillClosureParams(node, index)
         if (typeIsValid(semaLowerClosure(module, node, false)) == false) { return false }
         closure = node.s1.clone()
     } else {

@@ -47,7 +47,7 @@ F1, F2 and F6 are [built](#built): `==` between two optionals is refused and `a.
 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
-| C2 | Inferred closure parameter types; the rest of [function types](CLOSURES_PLAN.md): optional function types, spawn (the capture-assignment diagnostic is built) | `closures.md` "Not in 0.3" | P1 |
+| C2 | The rest of [function types](CLOSURES_PLAN.md): optional function types, `if`/`match` with closure branches, spawn. Inferred parameter types and the capture-assignment diagnostic are built | `closures.md` "Not in 0.3" | P1 |
 | C1 | Operator overloading for `+ - * /` and unary `-` (`Add`, `Sub`, `Neg`). `==` already goes through `Eq`, and indexing through `at` | `operator + requires numeric operands` | P1 |
 | C4 | `@derive(Eq, Display, …)`. Tags exist (`src/sema/tags.psm`), but every tag so far is a marker or a hint. A derive generates an `impl`, so it needs its own lowering | `SIMPLIFICATION_AUDIT.md` row 18 | P1 |
 | C3 | Named and default arguments ([design](#named-and-default-arguments-c3)); expression-bodied functions | `functions.md` "Not implemented"; P0 in `XEFY_PLAN.md` X3 | P1 |
@@ -60,7 +60,7 @@ F1, F2 and F6 are [built](#built): `==` between two optionals is refused and `a.
 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
-| D1 | Lazy iterator adapters `v.iter().map(f).sum()`. The `Iterator` trait exists (`std/core/iter.psm`), but there are no adapters | `stdlib/vec.md`; needs C2 | P1 |
+| D1 | More adapters and terminals past `map`/`filter`/`sum`/`count`/`collect`/`any`/`all` (`take`, `zip`, `enumerate`, `fold`, `for x in it` over an adapter); a generic method in a trait would let them be methods | `std/collections/iter.psm` | P2 |
 | D2 | `VecDeque`, a priority queue (a min-heap, O(n) heapify, `peek`/`pop` returning `T?`), a sorted map; `pop`/`removeAt` without `T: Copy` | the `priority_queue` benchmark is `unsupported` | P1 |
 | D3 | `wrapping`/`checked`/`saturating` arithmetic; random numbers | nothing in `std/math.psm` or `std/core/number.psm` | P1 |
 | D4 | Dates, time zones, timers | roadmap | P2 |
@@ -133,6 +133,7 @@ Each line is what was built and what it left out. The commit message has the res
 | E1 | `typeName(x)` and `check --type-of`. A position inside a generic template has no type | 2026-11-29 |
 | A8 | `+=` and friends on a field, element, map entry or tuple element, the target evaluated once. Overwriting a `String` field still leaks as `=` does (KNOWN_ISSUES, displaced field values) | 2026-11-29 |
 | A9 | `type Name = T`, generic and `private`. `internal` is not checked at a package edge, and messages name the expanded type | 2026-11-29 |
+| D1, C2 (inference) | Inferred closure parameter types (`fn(...)` types and `F: Fn(T) -> U` bounds, assoc types and `Iterator<Item = A>` constraints through generic impls); `std.collections.iter` | 2026-12-02 |
 | C2 (first part) | `fn(A) -> R` values by defunctionalization: closures and named functions stored, returned, composed and called; borrowed captures refused | 2026-11-29 |
 | A1 | Nested structs: inline `f: struct { … }` and scoped `struct Name { … }`, reached as `Owner.Name`; hoisted by the parser to `Owner$$name`; a brace literal works wherever a struct is expected. Not inside a generic parent (A12) | `238aed9` |
 | A3 | Destructuring `let P { x, y: b, .. } = p`. `let` only (A13) | `6b369bc` |

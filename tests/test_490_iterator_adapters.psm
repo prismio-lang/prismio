@@ -1,0 +1,18 @@
+// Lazy adapters over `Vec.iter()`: nothing runs until a terminal pulls items through the chain.
+import std.collections.iter
+
+fn main() -> Int {
+    let v: Vec<Int> = [1, 2, 3, 4, 5, 6]
+    let total = v.iter().filter(|x| x % 2 == 0).map(|x| x * 10).sum()
+    if (total != 120) { return 1 }
+    if (v.iter().map(|x| x + 1).count() != 6) { return 2 }
+    let doubled = v.iter().map(|x| x * 2).collect()
+    if (doubled.length != 6 or doubled[5] != 12) { return 3 }
+    if (v.iter().filter(|x| x > 4).collect().length != 2) { return 4 }
+    if (v.iter().any(|x| x == 3) == false) { return 5 }
+    if (v.iter().all(|x| x < 6)) { return 6 }
+    let empty: Vec<Int> = []
+    if (empty.iter().map(|x| x + 1).sum() != 0) { return 7 }
+    if (v.iter().filter(|x| x > 100).count() != 0) { return 8 }
+    return 0
+}

@@ -256,6 +256,19 @@ not in the table.
 - *A displaced field value, beyond the first assignment to a fresh local*: see [below](#assigning-a-struct-field-releases-the-value-it-replaces-only-where-no-view-can-be-live).
 - *Locals keyed by (function, name)*: see [Concurrency](#concurrency).
 
+### A struct returned by a helper that wrapped its argument leaks one block
+
+```
+struct Pt { x: Int }
+struct Holder { f: Pt }
+fn mk(sink f: Pt) -> Holder { return Holder { f: f } }
+fn main() -> Int { let h = mk(Pt { x: 1 })   // 2 allocated, 1 released, 1 leaked
+    return 0 }
+```
+
+Found 2026-12-02 through `std.collections.iter`: every adapter wraps an iterator and a closure, so a chain of `n`
+adapters leaks `n` blocks (a closure with no captures is 0 bytes). Not unsafe: 0 violations.
+
 ### An argument a helper stores in its own type on some paths only is leaked on the others
 
 ```

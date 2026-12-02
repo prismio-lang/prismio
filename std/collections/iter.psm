@@ -1,0 +1,131 @@
+// Lazy iterator adapters: `v.iter().filter(|x| x > 1).map(|x| x * 2).sum()`.
+//
+// An adapter is a struct that holds the iterator it wraps and the closure it applies, and is itself an
+// `Iterator`, so nothing runs until a terminal (`sum`, `count`, `collect`, `forEach`, `any`, `all`) pulls
+// elements through the chain, one at a time and with no intermediate `Vec`. A closure written at
+// the call takes its parameter types from the item type.
+//
+// **`iter` copies the vector.** A struct cannot hold a borrow, so the iterator owns a copy and
+// the elements are `T: Copy`. To walk a vector without the copy, use `for x in v`.
+//
+// **Free functions, not methods of the trait.** A generic method in a `trait` is not supported yet, so each
+// adapter is a function whose first parameter is the iterator: `it.map(f)` is `map(it, f)`.
+module freestanding(runtime)
+import std.core.copy
+import std.core.iter
+import std.collections.vec
+
+public struct VecIter<T: Copy> {
+    items: Vec<T>
+    at: Int
+}
+
+impl<T: Copy> Iterator for VecIter<T> {
+    type Item = T
+    fn hasNext(self) -> Bool { return self.at < self.items.length }
+    fn next(inout self) -> T {
+        let item = self.items[self.at]
+        self.at = self.at + 1
+        return item
+    }
+}
+
+// The elements of `items`, front to back.
+public fn iter<T: Copy>(items: Vec<T>) -> VecIter<T> {
+    return VecIter<T> { items: items.clone(), at: 0 }
+}
+
+public struct MapIter<I, A, B, F> {
+    inner: I
+    f: F
+}
+
+impl<I: Iterator, A, B, F: Fn(A) -> B> Iterator for MapIter<I, A, B, F> {
+    type Item = B
+    fn hasNext(self) -> Bool { return self.inner.hasNext() }
+    fn next(inout self) -> B { return self.f.call(self.inner.next()) }
+}
+
+// Each item through `f`. `A`, the item type, is read from `I: Iterator<Item = A>`.
+public fn map<I: Iterator<Item = A>, A, B, F: Fn(A) -> B>(it: I, f: F) -> MapIter<I, A, B, F> {
+    return MapIter<I, A, B, F> { inner: it, f: f }
+}
+
+// The items `keep` accepts. **One item is read ahead**, because `hasNext` cannot advance the iterator it
+// asks: `filter` pulls the first accepted item when it is made, and each `next` pulls the following one.
+public struct FilterIter<I, A: Copy, F> {
+    inner: I
+    keep: F
+    pending: Vec<A>
+}
+
+impl<I: Iterator, A: Copy, F: Fn(A) -> Bool> FilterIter<I, A, F> {
+    fn fill(inout self) {
+        while (self.pending.length == 0 and self.inner.hasNext()) {
+            let candidate = self.inner.next()
+            if (self.keep.call(candidate)) { self.pending.push(candidate) }
+        }
+    }
+}
+
+impl<I: Iterator, A: Copy, F: Fn(A) -> Bool> Iterator for FilterIter<I, A, F> {
+    type Item = A
+    fn hasNext(self) -> Bool { return self.pending.length > 0 }
+    fn next(inout self) -> A {
+        let item = self.pending.removeAt(0)
+        self.fill()
+        return item
+    }
+}
+
+public fn filter<I: Iterator<Item = A>, A: Copy, F: Fn(A) -> Bool>(it: I, keep: F) -> FilterIter<I, A, F> {
+    let pending: Vec<A> = []
+    let mut made = FilterIter<I, A, F> { inner: it, keep: keep, pending: pending }
+    made.fill()
+    return made
+}
+
+// The sum of an iterator of `Int`.
+public fn sum<I: Iterator>(it: I) -> Int {
+    let mut total = 0
+    let mut rest = it
+    while (rest.hasNext()) { total += rest.next() }
+    return total
+}
+
+// How many items there are.
+public fn count<I: Iterator>(it: I) -> Int {
+    let mut total = 0
+    let mut rest = it
+    while (rest.hasNext()) {
+        rest.next()
+        total += 1
+    }
+    return total
+}
+
+// Every item, in a `Vec`.
+public fn collect<I: Iterator>(it: I) -> Vec<I.Item> {
+    let mut out: Vec<I.Item> = []
+    let mut rest = it
+    while (rest.hasNext()) { out.push(rest.next()) }
+    return out
+}
+
+// Whether `test` accepts some item; stops at the first that it does.
+public fn any<I: Iterator, F: Fn(I.Item) -> Bool>(it: I, test: F) -> Bool {
+    let mut rest = it
+    while (rest.hasNext()) {
+        if (test.call(rest.next())) { return true }
+    }
+    return false
+}
+
+// Whether `test` accepts every item; stops at the first it does not.
+public fn all<I: Iterator, F: Fn(I.Item) -> Bool>(it: I, test: F) -> Bool {
+    let mut rest = it
+    while (rest.hasNext()) {
+        if (test.call(rest.next()) == false) { return false }
+    }
+    return true
+}

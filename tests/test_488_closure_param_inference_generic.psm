@@ -1,0 +1,17 @@
+// A closure written for `F: Fn(T) -> U` takes its parameter types from the bound, once the other arguments
+// have solved `T`.
+fn apply<T, U, F: Fn(T) -> U>(x: T, f: F) -> U { return f(x) }
+fn both<A, B, F: Fn(A, B) -> Int>(a: A, b: B, f: F) -> Int { return f(a, b) }
+
+fn main() -> Int {
+    let a = apply(4, |x| x + 1)
+    let s = apply("ab", |t| t.concat("c").length)
+    let c = both(2, 3, |p, q| p * q)
+    let o: Int? = 5
+    let m = o.map(|v| v * 2)
+    if (a != 5) { return 1 }
+    if (s != 3) { return 2 }
+    if (c != 6) { return 3 }
+    if (expect(m) != 10) { return 4 }
+    return 0
+}

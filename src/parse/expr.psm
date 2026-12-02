@@ -673,7 +673,19 @@ impl Parser {
         if (empty == false) {
             if (self.checkVal(TokenType.ARITHMETIC_OPERATOR, "|") == false) {
                 loop {
-                    nodeListPush(params, self.parseParameter(false))
+                    // `|x|`: a name with no type, which sema fills from the function type the closure
+                    // is written for (and refuses anywhere else).
+                    let after = self.peek()
+                    if (self.check(TokenType.IDENTIFIER)
+                        and ((after.type == TokenType.SEPARATOR and after.value.equals(","))
+                             or (after.type == TokenType.ARITHMETIC_OPERATOR and after.value.equals("|")))) {
+                        let bare = self.node(NodeKind.FUNCTION_PARAMETER)
+                        bare.s1 = self.current().value
+                        self.advance()
+                        nodeListPush(params, bare)
+                    } else {
+                        nodeListPush(params, self.parseParameter(false))
+                    }
                     if (self.matchVal(TokenType.SEPARATOR, ",") == false) { break }
                 }
             }

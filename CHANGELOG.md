@@ -48,6 +48,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   enum per signature, so ownership and release are the enum's. A closure capturing a borrowed value is refused.
 - **Closure capture assignment.** A closure that assigns a captured variable works on its own copy, so reading that
   variable in the enclosing function afterwards is an error (P4001). A counter closure nobody else reads is unchanged.
+- **Inferred closure parameter types** where a `fn(A) -> R` type or an `F: Fn(T) -> U` bound says them:
+  `apply(4, |x| x + 1)`, `o.map(|v| v * 2)`. A bound may name an associated type (`Fn(I.Item) -> B`) and constrain
+  one (`I: Iterator<Item = A>`), including through a generic `impl`.
+- **Lazy iterators** in `std.collections.iter`: `v.iter()`, `map`, `filter`, and `sum`, `count`, `collect`, `any`,
+  `all`. Each wrapped closure still leaks one empty block (KNOWN_ISSUES, a helper that stores its argument).
 - **Type aliases.** `type Id = Int` and `type Grid<T> = Vec<Vec<T>>`, expanded before checking, so an alias is the
   type itself. `private type` is its file's own.
 - **Compound assignment on a place.** `p.x += 1`, `v[i] += 1`, `grid[r].cells[c] -= 2`, `counts[key] += 1`, tuple

@@ -1,0 +1,18 @@
+// A closure written where a `fn(...)` type is expected takes its parameter types from it.
+
+struct Op { name: String, run: fn(Int, Int) -> Int }
+
+fn apply(f: fn(Int) -> Int, x: Int) -> Int { return f(x) }
+
+fn main() -> Int {
+    let double: fn(Int) -> Int = |x| x * 2
+    let mut ops: Vec<fn(Int, Int) -> Int> = []
+    ops.push(|a, b| a + b)
+    ops.push(|a, b| a * b)
+    let op = Op { name: "sub", run: |a, b| a - b }
+    if (apply(|n| n + 1, 4) != 5) { return 1 }
+    if (double(5) != 10) { return 2 }
+    if (ops[1](3, 4) != 12) { return 3 }
+    if (op.run(9, 2) != 7) { return 4 }
+    return 0
+}

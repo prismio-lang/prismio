@@ -1,4 +1,4 @@
-// expect-error: expected `:` in parameter type
+// expect-error: the type of closure parameter `x` is not known here
 // A closure's parameter types are written in v0.1. Inferring one means solving it
 // from the callee's signature at the call site, which is a different feature.
 fn applyTwice<F>(f: F, x: Int) -> Int {
