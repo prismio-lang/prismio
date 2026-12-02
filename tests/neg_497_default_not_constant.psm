@@ -1,0 +1,6 @@
+@expect("P4001", message: "a parameter default is a constant")
+fn text(value: Int, size: Int = 7 + 7) -> Int { return value + size }
+
+fn main() -> Int {
+    return 0
+}

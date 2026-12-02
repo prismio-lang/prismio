@@ -1,0 +1,9 @@
+// expect-error: a `match` on an optional has two arms
+// An optional `match` needs both its arms.
+fn main() -> Int {
+    let o: Int? = 1
+    match o {
+        none => { return 1 }
+    }
+    return 0
+}

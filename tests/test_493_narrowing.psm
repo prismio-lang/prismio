@@ -1,0 +1,30 @@
+// After a test against `none`, the optional is read as its value: in the `then` block, the right side of `and`, the `else`
+// of `== none`, and the rest of a block that an `if x == none` leaves.
+fn find(n: Int) -> Int? {
+    if (n > 2) { return n * 10 }
+    return none
+}
+
+fn early(o: Int?) -> Int {
+    if (o == none) { return -1 }
+    return o + 1
+}
+
+fn main() -> Int {
+    let a = find(5)
+    let b = find(1)
+    let mut total = 0
+    if (a != none) { total += a }
+    if (b != none) { total += 1000 }
+    if (a != none and a > 40) { total += 1 }
+    if (b == none) { total += 2 } else { total += b }
+    if (early(find(3)) != 31) { return 1 }
+    if (early(none) != -1) { return 2 }
+    let mut c = find(4)
+    if (c != none) {
+        c = none
+        if (c != none) { return 3 }
+    }
+    if (total != 53) { return 4 + total }
+    return 0
+}

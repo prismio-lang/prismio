@@ -39,7 +39,7 @@ import std.string
 import common.diag_codes
 
 // i1: 0 a plain pattern, 1 `lo..hi`, 2 `lo..<hi`, 3 a string, 4 a name that binds (it has a guard),
-// 5 a pattern with a pattern inside it (`F.X(E.A(v))`, `F.X(0)`).
+// 5 a pattern with a pattern inside it (`F.X(E.A(v))`, `F.X(0)`), 6 `none`, the absent arm of a `match` on an optional.
 private fn armIsTest(arm: ASTNode) -> Bool {
     if (arm.i1 >= 1 and arm.i1 <= 4) { return true }
     return arm.s1.equals("_") and arm.i2 == 1
@@ -188,6 +188,8 @@ impl Parser {
                 carrier.s1 = pattern.s1.clone()
             } else if (armHasNested(pattern)) {
                 arm.i1 = 5
+            } else if (pattern.kind == NodeKind.NONE_LITERAL_EXPR) {
+                arm.i1 = 6
             }
             arm.child1 = node_to_ptr(pattern)
         }
@@ -222,6 +224,11 @@ impl Parser {
     // The statements the `match` becomes: the head of a chain, the last of which is the one that decides.
     // Null after reporting.
     internal fn lowerTestedMatch(self, matchNode: ASTNode) -> Ptr {
+        let mut scan = matchNode.child2
+        while (nodeExists(scan)) {
+            if (ptr_to_node(scan).i1 == 6) { return self.lowerOptionalMatch(matchNode) }
+            scan = ptr_to_node(scan).next
+        }
         // The chain ends in what `_` does, and `_` ends the arms.
         let mut p = matchNode.child2
         let mut lastPtr = p
@@ -253,6 +260,67 @@ impl Parser {
             return node_to_ptr(holder)
         }
         return self.armChain(matchNode, root, matchNode.child2)
+    }
+
+    // `match o { none => a, v => b }` on an optional: the two arms in either order, the other one a name that takes
+    // the value or `_`. It is `if o == none { a } else { let v = expect(o) b }`, with `o` held once when it is
+    // not a variable. Null after reporting.
+    private fn lowerOptionalMatch(self, matchNode: ASTNode) -> Ptr {
+        let mut absentPtr = ptr_null()
+        let mut presentPtr = ptr_null()
+        let mut count = 0
+        let mut p = matchNode.child2
+        while (nodeExists(p)) {
+            let arm = ptr_to_node(p)
+            count = count + 1
+            if (arm.i1 == 6 and arm.i2 == 0 and nodeIsNull(absentPtr)) {
+                absentPtr = p
+            } else if (arm.i2 == 0 and nodeIsNull(presentPtr)
+                       and (arm.s1.equals("_") or (arm.i1 == 0 and nodeExists(arm.child1)
+                            and ptr_to_node(arm.child1).kind == NodeKind.IDENTIFIER_EXPR))) {
+                presentPtr = p
+            }
+            p = arm.next
+        }
+        if (count != 2 or nodeIsNull(absentPtr) or nodeIsNull(presentPtr)) {
+            diag_error_at_code(DIAG_PARSE_TESTED_MATCH_NEEDS_WILDCARD, matchNode.file, matchNode.line, matchNode.col, matchNode.len,
+                               "a `match` on an optional has two arms: `none`, and a name for the value (or `_`), with no guard")
+            self.abandon()
+            return ptr_null()
+        }
+        let absent = ptr_to_node(absentPtr)
+        let present = ptr_to_node(presentPtr)
+        let scrutinee = ptr_to_node(matchNode.child1)
+        let mut root = patternPath(scrutinee)
+        let mut holderPtr = ptr_null()
+        if (root.length == 0) {
+            root = "$m".concat(self.destructureSeq.toString())
+            self.destructureSeq = self.destructureSeq + 1
+            holderPtr = node_to_ptr(letHolder(scrutinee, root))
+        }
+        let test = armBinary(absent, "==", node_to_ptr(patternAccess(absent, root)),
+                             node_to_ptr(letNode(NodeKind.NONE_LITERAL_EXPR, absent)))
+        let valueBlock = ptr_to_node(present.child2)
+        if (present.s1.equals("_") == false) {
+            let name = ptr_to_node(present.child1)
+            let call = letNode(NodeKind.CALL_EXPR, name)
+            call.child1 = node_to_ptr(letName(name, "expect"))
+            call.child2 = node_to_ptr(patternAccess(name, root))
+            let decl = letNode(NodeKind.VARIABLE_DECL, name)
+            decl.s1 = name.s1.clone()
+            decl.child2 = node_to_ptr(call)
+            decl.next = valueBlock.child1
+            valueBlock.child1 = node_to_ptr(decl)
+        }
+        let branching = letNode(NodeKind.IF_STATEMENT, matchNode)
+        branching.child1 = node_to_ptr(test)
+        branching.child2 = absent.child2
+        branching.child3 = node_to_ptr(valueBlock)
+        if (nodeExists(holderPtr)) {
+            ptr_to_node(holderPtr).next = node_to_ptr(branching)
+            return holderPtr
+        }
+        return node_to_ptr(branching)
     }
 
     // The statements for the arms from `p` on.

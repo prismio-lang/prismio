@@ -1053,6 +1053,64 @@ private fn semaGlobalDeclaredIn(name: String, file: Int) -> Bool {
     return false
 }
 
+// ---------------------------------------------------------
+// Narrowing an optional after a test against `none`
+// ---------------------------------------------------------
+
+// The optional locals known to hold a value here, from `if x != none`, the right side of `x != none and ..`, the
+// `else` of `if x == none`, and what follows `if x == none { return }`. A read of one is the value, written
+// `expect(x)` in place. A name is blanked (not removed) when it is assigned or declared again, so that the
+// marks taken by the enclosing blocks stay valid.
+let mut narrowedNames: Vec<String>
+
+// The names tested against `none` by `test`: those that `x != none` (`present` true) or `x == none` (false)
+// proves a value for, when the whole test holds. `and` joins them; nothing else does.
+private fn semaNarrowNames(test: ASTNode, present: Bool, inout out: Vec<String>) {
+    if (test.kind != NodeKind.BINARY_EXPR) { return }
+    if (test.s1.equals("and") and present) {
+        semaNarrowNames(ptr_to_node(test.child1), present, out)
+        semaNarrowNames(ptr_to_node(test.child2), present, out)
+        return
+    }
+    let mut wanted = "=="
+    if (present) { wanted = "!=" }
+    if (test.s1.equals(wanted) == false) { return }
+    let left = ptr_to_node(test.child1)
+    let right = ptr_to_node(test.child2)
+    let mut name = ""
+    if (left.kind == NodeKind.IDENTIFIER_EXPR and right.kind == NodeKind.NONE_LITERAL_EXPR) { name = left.s1.clone() }
+    if (right.kind == NodeKind.IDENTIFIER_EXPR and left.kind == NodeKind.NONE_LITERAL_EXPR) { name = right.s1.clone() }
+    if (name.equals("") == false and ir_has_var_type(name) == 1 and ir_var_is_global(name) == 0) {
+        let t = typeFromSemKey(ir_get_var_type(name))
+        if (t.kind == TypeKind.OPTIONAL or typeIsValueOptional(t)) { out.push(name) }
+    }
+}
+
+private fn semaNarrowPush(names: Vec<String>) {
+    for name in names { narrowedNames.push(name.clone()) }
+}
+
+private fn semaNarrowTo(mark: Int) {
+    while (narrowedNames.length > mark) { narrowedNames.pop() }
+}
+
+internal fn semaNarrowForget(name: String) {
+    let mut i = 0
+    while (i < narrowedNames.length) {
+        if (narrowedNames[i].equals(name)) { narrowedNames[i] = "" }
+        i = i + 1
+    }
+}
+
+private fn semaIsNarrowed(name: String) -> Bool {
+    let mut i = 0
+    while (i < narrowedNames.length) {
+        if (narrowedNames[i].equals(name)) { return true }
+        i = i + 1
+    }
+    return false
+}
+
 private fn semaIdentifierExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     if (ir_has_var_type(expr.s1) == 0) {
         semaErrorAt(expr, "unknown identifier ".concat(diagQuote(expr.s1)))
@@ -1072,6 +1130,23 @@ private fn semaIdentifierExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         semaCheckGlobalAccess(expr)
     }
     let mut t = typeFromSemKey(ir_get_var_type(expr.s1))
+    if (expr.s2.equals("$raw") == false and semaIsNarrowed(expr.s1)
+        and (t.kind == TypeKind.OPTIONAL or typeIsValueOptional(t))) {
+        // Known to hold a value here: read it as `expect(x)`, the node becoming the call.
+        let inner = createNode(NodeKind.IDENTIFIER_EXPR)
+        nodeSpanFrom(inner, expr)
+        inner.s1 = expr.s1.clone()
+        inner.s2 = "$raw"
+        let callee = createNode(NodeKind.IDENTIFIER_EXPR)
+        nodeSpanFrom(callee, expr)
+        callee.s1 = "expect"
+        expr.kind = NodeKind.CALL_EXPR
+        expr.s1 = ""
+        expr.child1 = node_to_ptr(callee)
+        expr.child2 = node_to_ptr(inner)
+        expr.typeInfo = ptr_null()
+        return semaExpr(module, expr)
+    }
     nodeSetType(expr, t)
     return t
 }
@@ -1407,7 +1482,13 @@ private fn semaUnaryExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
 // Only the right operand is *not* evaluated like a call's -- codegen branches
 // around it (`generateCoalesce`), so `a ?? exit(1)` runs `exit` only when `a` is
 // absent.
+// A name written as the operand of `expect`, `??` or a test against `none` means the optional itself, narrowed or not.
+private fn semaReadAsWritten(node: ASTNode) {
+    if (node.kind == NodeKind.IDENTIFIER_EXPR) { node.s2 = "$raw" }
+}
+
 private fn semaCoalesceExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
+    semaReadAsWritten(ptr_to_node(expr.child1))
     let leftNode = ptr_to_node(expr.child1)
     let rightNode = ptr_to_node(expr.child2)
     let leftT = semaExpr(module, leftNode)
@@ -1493,8 +1574,18 @@ private fn semaBinaryExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
 
     let leftNode = ptr_to_node(expr.child1)
     let rightNode = ptr_to_node(expr.child2)
+    if (rightNode.kind == NodeKind.NONE_LITERAL_EXPR) { semaReadAsWritten(leftNode) }
+    if (leftNode.kind == NodeKind.NONE_LITERAL_EXPR) { semaReadAsWritten(rightNode) }
     let mut leftT = semaExpr(module, leftNode)
+    // `x != none and x > 3`: the right side runs only when the left held.
+    let narrowMark = narrowedNames.length
+    if (expr.s1.equals("and")) {
+        let mut proven: Vec<String> = []
+        semaNarrowNames(leftNode, true, proven)
+        semaNarrowPush(proven)
+    }
     let mut rightT = semaExpr(module, rightNode)
+    semaNarrowTo(narrowMark)
 
     // A pointer beside a value is read through (src/sema/pointer.psm); the operands
     // below are then the values, and nothing after this knows a pointer was written.
@@ -1830,7 +1921,20 @@ private fn semaTypeNameCall(module: ASTNode, expr: ASTNode) -> TypeInfo {
 }
 
 private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
+    if (semaBindCallArguments(module, expr) == false) {
+        nodeSetType(expr, typeInvalid())
+        return typeInvalid()
+    }
     let callee = ptr_to_node(expr.child1)
+    if (callee.kind == NodeKind.IDENTIFIER_EXPR and callee.s1.equals("expect") and nodeExists(expr.child2)) {
+        semaReadAsWritten(ptr_to_node(expr.child2))
+    }
+    // `maybe.expect("..")`, `maybe.map(f)`: the methods of an optional are read from the optional.
+    if (callee.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(callee.child1)
+            and (callee.s1.equals("expect") or callee.s1.equals("unwrapOr") or callee.s1.equals("okOr")
+                 or callee.s1.equals("map") or callee.s1.equals("andThen") or callee.s1.equals("matches"))) {
+        semaReadAsWritten(ptr_to_node(callee.child1))
+    }
     if (callee.kind == NodeKind.IDENTIFIER_EXPR and callee.s1.equals("typeName")
             and expr.s1.equals("") and ir_decl_count("typeName") == 0
             and ir_has_var_type("typeName") == 0) {
@@ -3348,6 +3452,7 @@ private fn semaDefaultEmptyMap(stmt: ASTNode) {
 }
 
 private fn semaVariableDecl(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInfo) {
+    semaNarrowForget(stmt.s1)
     semaDefaultEmptyVec(stmt)
     semaDefaultEmptyMap(stmt)
     let mut varT = typeInvalid()
@@ -3551,6 +3656,8 @@ private fn semaCheckArrayCopy(value: ASTNode, targetT: TypeInfo, valueT: TypeInf
 
 private fn semaAssignment(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInfo) {
     let target = ptr_to_node(stmt.child1)
+    // Assigned, so no longer known to hold a value (the right side is read first, still narrowed).
+    if (target.kind == NodeKind.IDENTIFIER_EXPR) { semaNarrowForget(target.s1) }
     if (target.kind == NodeKind.UNARY_EXPR and target.s1.equals("*")) {
         semaDerefAssignment(module, stmt, target)
         return
@@ -3736,10 +3843,19 @@ private fn semaIfStatement(module: ASTNode, stmt: ASTNode, expectedReturn: TypeI
     // The arms are exclusive, so a value one moves is still whole in the other, and
     // an arm that leaves (`continue`, `return`) hands nothing on to the code after.
     ir_moved_branches_begin()
+    // `if x != none { .. }` knows a value inside; `if x == none { .. } else { .. }` in its `else`.
+    let narrowMark = narrowedNames.length
+    let mut provenThen: Vec<String> = []
+    let mut provenElse: Vec<String> = []
+    semaNarrowNames(ptr_to_node(stmt.child1), true, provenThen)
+    semaNarrowNames(ptr_to_node(stmt.child1), false, provenElse)
+    semaNarrowPush(provenThen)
     semaBlock(module, ptr_to_node(stmt.child2), expectedReturn)
+    semaNarrowTo(narrowMark)
     semaMovedArmEnd(semaBlockDiverges(ptr_to_node(stmt.child2)))
     if (nodeExists(stmt.child3)) {
         let elseNode = ptr_to_node(stmt.child3)
+        semaNarrowPush(provenElse)
         if (elseNode.kind == NodeKind.IF_STATEMENT) {
             semaStatement(module, elseNode, expectedReturn)
             semaMovedArmEnd(semaStmtDiverges(elseNode))
@@ -3747,6 +3863,7 @@ private fn semaIfStatement(module: ASTNode, stmt: ASTNode, expectedReturn: TypeI
             semaBlock(module, elseNode, expectedReturn)
             semaMovedArmEnd(semaBlockDiverges(elseNode))
         }
+        semaNarrowTo(narrowMark)
         semaMovedBranchesEnd(false)
     } else {
         semaMovedBranchesEnd(true)
@@ -3942,11 +4059,18 @@ private fn semaStatement(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInf
 // of the block rather than overwriting it.
 internal fn semaBlock(module: ASTNode, block: ASTNode, expectedReturn: TypeInfo) {
     ir_scope_push()
+    let narrowMark = narrowedNames.length
 
     let mut stmtPtr = block.child1
     while (nodeExists(stmtPtr)) {
         let stmt = ptr_to_node(stmtPtr)
         semaStatement(module, stmt, expectedReturn)
+        // `if x == none { return }` leaves a value in `x` for the rest of the block.
+        if (stmt.kind == NodeKind.IF_STATEMENT and nodeIsNull(stmt.child3) and semaBlockDiverges(ptr_to_node(stmt.child2))) {
+            let mut proven: Vec<String> = []
+            semaNarrowNames(ptr_to_node(stmt.child1), false, proven)
+            semaNarrowPush(proven)
+        }
 
         // Anything after a statement control cannot continue past is dead. It
         // used to be emitted anyway, producing instructions after a terminator
@@ -3959,10 +4083,12 @@ internal fn semaBlock(module: ASTNode, block: ASTNode, expectedReturn: TypeInfo)
         stmtPtr = stmt.next
     }
 
+    semaNarrowTo(narrowMark)
     ir_scope_pop()
 }
 
 internal fn semaPredeclareFunction(module: ASTNode, fnNode: ASTNode) {
+    namedNoteDeclaration(fnNode)
     // Builtins have compiler-owned identity and signatures. Allowing source to
     // declare one would bring back the exact ambiguity the reserved spelling is
     // meant to remove: a name that looks foreign or user-defined but whose call
@@ -4207,8 +4333,25 @@ private fn semaExternGlobalWritable(name: String, file: Int) -> Bool {
     return importedMutable
 }
 
+private fn semaCheckParameterDefaults(fnNode: ASTNode) {
+    let mut p = fnNode.child1
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        if (nodeExists(param.child2)) {
+            let value = ptr_to_node(param.child2)
+            if (semaDefaultIsConstant(value) == false) {
+                semaErrorAt(value, "a parameter default is a constant: a literal, `none`, a `const` or a variant")
+            } else if (param.s2.equals("inout") or param.s2.equals("sink")) {
+                semaErrorAt(param, "an `".concat(param.s2, "` parameter cannot have a default"))
+            }
+        }
+        p = param.next
+    }
+}
+
 private fn semaFunction(module: ASTNode, fnNode: ASTNode) {
     semaCheckPropertyDecl(module, fnNode)
+    semaCheckParameterDefaults(fnNode)
     ir_clear_local_var_types()
     ir_clear_moved()
     ir_clear_borrowed()
@@ -4216,6 +4359,7 @@ private fn semaFunction(module: ASTNode, fnNode: ASTNode) {
     closureEnclosingGenerics = fnNode.genericInfo
     closureAssignedCaptures = []
     closureAssignedEnd = []
+    narrowedNames = []
     semaAsyncContext = 0
     if (nodeIsAsync(fnNode)) { semaAsyncContext = 1 }
     semaScopeDepth = 0
@@ -6648,8 +6792,10 @@ public fn analyzeModule(module: ASTNode) {
     semaRegisterNamedTypes(module)
     fnTypesReset()
     borrowingClosures = []
+    namedDefaultsReset()
     closureAssignedCaptures = []
     closureAssignedEnd = []
+    narrowedNames = []
     fnLiterals = []
     semaSetFunctionsRegistered(false)
     semaSynthesiseFnTypes(module, module.child1)

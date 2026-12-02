@@ -1,0 +1,15 @@
+// expect-error: give the absence an error with `.okOr(error)` first
+// `?` on an optional in a function that returns a `Result`: the `Result` has to say why.
+fn find(n: Int) -> Int? {
+    if (n > 2) { return n }
+    return none
+}
+
+fn run(n: Int) -> Result<Int, String> {
+    let v = find(n)?
+    return Result<Int, String>.Ok(v)
+}
+
+fn main() -> Int {
+    return 0
+}

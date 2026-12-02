@@ -1,0 +1,30 @@
+// `match` on an optional: `none` and a name for the value, in either order, as a statement and as a value.
+fn find(n: Int) -> Int? {
+    if (n > 2) { return n * 10 }
+    return none
+}
+
+fn describe(o: Int?) -> Int {
+    match o {
+        none => { return -1 }
+        v => { return v + 1 }
+    }
+}
+
+fn main() -> Int {
+    if (describe(5) != 6) { return 1 }
+    if (describe(none) != -1) { return 2 }
+    let big = match find(4) {
+        v => v
+        none => 0
+    }
+    if (big != 40) { return 3 }
+    let small = match find(1) { none => 7, _ => 8 }
+    if (small != 7) { return 4 }
+    let held: Int? = 3
+    match held {
+        none => { return 5 }
+        _ => { }
+    }
+    return 0
+}

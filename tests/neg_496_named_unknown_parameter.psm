@@ -1,0 +1,6 @@
+fn text(value: Int, size: Int = 14) -> Int { return value + size }
+
+@expect("P4001", message: "has no parameter named `weight`")
+fn main() -> Int {
+    return text(1, weight: 2)
+}

@@ -53,6 +53,12 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   one (`I: Iterator<Item = A>`), including through a generic `impl`.
 - **Lazy iterators** in `std.collections.iter`: `v.iter()`, `map`, `filter`, and `sum`, `count`, `collect`, `any`,
   `all`. Each wrapped closure still leaks one empty block (KNOWN_ISSUES, a helper that stores its argument).
+- **`match` on an optional**: `none` and a name (or `_`), as a statement or a value.
+- **Narrowing after a test against `none`**: `if x != none { x + 1 }`, `x != none and x > 3`, the `else` of
+  `x == none`, and the rest of a block after `if x == none { return }`. Read as `expect(x)`; assigning ends it.
+- `?` on an optional in a `Result` function, and the reverse, say which of `okOr` and `ok` to use.
+- **Named and default arguments**: `fn text(v: Int, size: Int = 14)`, `text(1, size: 5)`. Constant defaults;
+  methods and generic functions; the call is rewritten into parameter order before overload resolution.
 - **Type aliases.** `type Id = Int` and `type Grid<T> = Vec<Vec<T>>`, expanded before checking, so an alias is the
   type itself. `private type` is its file's own.
 - **Compound assignment on a place.** `p.x += 1`, `v[i] += 1`, `grid[r].cells[c] -= 2`, `counts[key] += 1`, tuple

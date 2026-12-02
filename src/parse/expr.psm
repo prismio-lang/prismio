@@ -502,6 +502,18 @@ impl Parser {
     // One argument of a call. `...args` passes a pack on as separate arguments, so the
     // marker is only meaningful here and in a parameter list.
     private fn parseArgument(self) -> ASTNode {
+        // `size: 14`: an argument named for its parameter. It is a STRUCT_FIELD marked `i3 = 7`, and sema
+        // puts it in its place (sema/named_args.psm); it never reaches the checker as written.
+        let after = self.peek()
+        if (self.check(TokenType.IDENTIFIER) and after.type == TokenType.SEPARATOR and after.value.equals(":")) {
+            let named = self.node(NodeKind.STRUCT_FIELD)
+            named.s1 = self.current().value
+            named.i3 = 7
+            self.advance()
+            self.advance()
+            named.child1 = node_to_ptr(self.parseBracketed())
+            return named
+        }
         if (self.check(TokenType.ELLIPSIS) == false) { return self.parseBracketed() }
         let spread = self.node(NodeKind.SPREAD_EXPR)
         self.advance()

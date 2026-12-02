@@ -9,15 +9,9 @@ says so. A failed probe shows only that the spelling tried was refused. Re-run t
 
 ## Open
 
-### Absence handling (F): first, because it is cheap and it is a safety hole
+### Absence handling (F)
 
-F1, F2 and F6 are [built](#built): `==` between two optionals is refused and `a.matches(b)` replaces it.
-
-| # | Gap | Evidence | Pri |
-|---|---|---|---|
-| F5 | `match` on a `T?` | `optionals.md` "Not in 0.3" | P1 |
-| F4 | Flow narrowing after `x != none` | `optionals.md` "Not in 0.3" | P2 |
-| F7 | Nothing steers a failure that must say *why* to `Result` rather than `T?` | `optionals.md` | P2 |
+F1 to F7 are [built](#built).
 
 ### Aggregates
 
@@ -50,7 +44,7 @@ F1, F2 and F6 are [built](#built): `==` between two optionals is refused and `a.
 | C2 | The rest of [function types](CLOSURES_PLAN.md): optional function types, `if`/`match` with closure branches, spawn. Inferred parameter types and the capture-assignment diagnostic are built | `closures.md` "Not in 0.3" | P1 |
 | C1 | Operator overloading for `+ - * /` and unary `-` (`Add`, `Sub`, `Neg`). `==` already goes through `Eq`, and indexing through `at` | `operator + requires numeric operands` | P1 |
 | C4 | `@derive(Eq, Display, …)`. Tags exist (`src/sema/tags.psm`), but every tag so far is a marker or a hint. A derive generates an `impl`, so it needs its own lowering | `SIMPLIFICATION_AUDIT.md` row 18 | P1 |
-| C3 | Named and default arguments ([design](#named-and-default-arguments-c3)); expression-bodied functions | `functions.md` "Not implemented"; P0 in `XEFY_PLAN.md` X3 | P1 |
+| C3 | Expression-bodied functions; non-constant defaults; named arguments on `extern fn`, closures and type-qualified calls | `functions.md` "Not implemented" | P2 |
 | C5 | `impl Trait` in return position (not probed) | none | P2 |
 | C6 | A generic method in a `trait`, and with it a pack bounded by a type parameter | `P3201 a generic method in a trait is not supported yet`; KNOWN_ISSUES *Traits* | P2 |
 | C7 | `import m as n`; re-exports | `modules.md` | P2 |
@@ -82,30 +76,6 @@ F1, F2 and F6 are [built](#built): `==` between two optionals is refused and `a.
 
 - `language/index.md`: "there is no dynamic dispatch or trait object". `dyn Trait` works, and `traits.md` documents it.
 
-## Named and default arguments (C3)
-
-Not built. The probes are in `XEFY_PLAN.md` X3.
-
-```prismio
-fn text(value: String, size: Int = 14, bold: Bool = false) { ... }
-text("a", bold: true)               // size takes its default
-```
-
-- **Calls:** `name: value` names a parameter of the callee. Any parameter except `self` can be named, so a public
-  function's parameter names become part of its API. Positional arguments come first.
-- **Defaults:** `name: Type = expr`. In the first cut a default is a constant: a literal, `none`, a `const`, or a
-  variant with no payload. An `inout` parameter cannot have one.
-- **Overloads:** a candidate fits when every argument has a parameter and every parameter left over has a default.
-  A candidate that needs no default wins, so every call that compiles today resolves as it does now. A generic
-  parameter is solved only from the written arguments.
-- **Refused in the first cut:** `extern fn`, calls through closures and function types, builtins, `trait` and trait
-  `impl` methods, and functions with a pack.
-- **Lowering:** sema rewrites the argument chain into parameter order with the defaults copied in. The rewrite must be
-  idempotent, because `semaCallExpr` can run twice. Write it as one binding helper shared by
-  `semaFindFunctionOverload` and the `mono*` matchers in `src/sema/generics.psm`.
-- **Open:** whether named arguments may come in any order (recommended: declaration order first, which needs no
-  temporaries), and when non-constant defaults come in (after the first cut).
-
 ## Rules for every row
 
 - **New syntax waits for the seed before `src/` uses it.** Teach the frontend, run `prismio seed`, have the
@@ -120,7 +90,7 @@ text("a", bold: true)               // size takes its default
 ## Order
 
 1. **D1** (needs the function types built for C2). What is left of C2 is in `CLOSURES_PLAN.md`.
-2. **C1 and C4** (`@derive`), then C3, A5 and A6.
+2. **C1 and C4** (`@derive`), then A5 and A6.
 3. **The B leftovers (B10–B13), then the P2 rows.**
 
 ## Built
@@ -133,6 +103,8 @@ Each line is what was built and what it left out. The commit message has the res
 | E1 | `typeName(x)` and `check --type-of`. A position inside a generic template has no type | 2026-11-29 |
 | A8 | `+=` and friends on a field, element, map entry or tuple element, the target evaluated once. Overwriting a `String` field still leaks as `=` does (KNOWN_ISSUES, displaced field values) | 2026-11-29 |
 | A9 | `type Name = T`, generic and `private`. `internal` is not checked at a package edge, and messages name the expanded type | 2026-11-29 |
+| F4, F5, F7 | `match` on `T?` (`none` and a name); narrowing in `if`, `and`, `else` of `== none`, and after an early exit, written `expect(x)` in place; `?` advice between `T?` and `Result`. Not through a loop condition, a field or a global | 2026-12-02 |
+| C3 | `name: value` arguments and `p: T = const` defaults on functions, methods and generics (`sema/named_args.psm`); the first declaration that can take the call. Refused on extern, closures, builtins, packs | 2026-12-02 |
 | D1, C2 (inference) | Inferred closure parameter types (`fn(...)` types and `F: Fn(T) -> U` bounds, assoc types and `Iterator<Item = A>` constraints through generic impls); `std.collections.iter` | 2026-12-02 |
 | C2 (first part) | `fn(A) -> R` values by defunctionalization: closures and named functions stored, returned, composed and called; borrowed captures refused | 2026-11-29 |
 | A1 | Nested structs: inline `f: struct { … }` and scoped `struct Name { … }`, reached as `Owner.Name`; hoisted by the parser to `Owner$$name`; a brace literal works wherever a struct is expected. Not inside a generic parent (A12) | `238aed9` |

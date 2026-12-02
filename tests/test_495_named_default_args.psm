@@ -1,0 +1,35 @@
+// Named arguments and parameter defaults: the call is put in parameter order, with the defaults in.
+fn text(value: Int, size: Int = 14, bold: Bool = false) -> Int {
+    if (bold) { return value + size + 1000 }
+    return value + size
+}
+
+fn label(prefix: String = "a", n: Int = 1) -> String { return prefix.concat(n.toString()) }
+
+fn pick<T>(a: T, b: T, first: Bool = true) -> T {
+    if (first) { return a }
+    return b
+}
+
+struct Box { n: Int }
+impl Box {
+    fn grow(self, by: Int = 1, times: Int = 2) -> Int { return self.n + by * times }
+}
+
+fn main() -> Int {
+    if (text(1) != 15) { return 1 }
+    if (text(1, 2) != 3) { return 2 }
+    if (text(1, bold: true) != 1015) { return 3 }
+    if (text(size: 5, value: 1) != 6) { return 4 }
+    if (text(1, size: 2, bold: true) != 1003) { return 5 }
+    if (label().equals("a1") == false) { return 6 }
+    if (label(n: 7).equals("a7") == false) { return 7 }
+    if (label("z").equals("z1") == false) { return 8 }
+    if (pick(1, 2) != 1) { return 9 }
+    if (pick(1, 2, first: false) != 2) { return 10 }
+    let b = Box { n: 10 }
+    if (b.grow() != 12) { return 11 }
+    if (b.grow(times: 3) != 13) { return 12 }
+    if (b.grow(by: 5) != 20) { return 13 }
+    return 0
+}

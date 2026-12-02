@@ -55,11 +55,17 @@ private fn semaTryCheck(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInfo
     if (isResult and returnsResult == false) {
         semaErrorAt(stmt, "`?` on a `Result` returns its error from the function, so the function must return a `Result`")
         diag_note("this one returns ".concat(typeDisplay(expectedReturn)))
+        if (returnsOptional) {
+            diag_note("an optional does not say why it is empty: if the failure matters, return a `Result`; if it does not, drop the error with `.ok()` first")
+        }
         return false
     }
     if (isOptional and returnsOptional == false) {
         semaErrorAt(stmt, "`?` on an optional returns `none` from the function, so the function must return an optional")
         diag_note("this one returns ".concat(typeDisplay(expectedReturn)))
+        if (returnsResult) {
+            diag_note("a `Result` has to say why: give the absence an error with `.okOr(error)` first, as in `value.okOr(\"missing\")?`")
+        }
         return false
     }
 

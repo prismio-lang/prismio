@@ -1476,6 +1476,12 @@ impl Parser {
         self.expectVal(TokenType.SEPARATOR, ":", "parameter type")
         param.child1 = node_to_ptr(self.parseTypeAnnotation())
 
+        // `size: Int = 14`: the value a call that leaves the argument out takes. Kept on `child2`; sema checks it is
+        // a constant and copies it into the call (sema/named_args.psm).
+        if (isExtern == false and self.matchVal(TokenType.ASSIGNMENT_OPERATOR, "=")) {
+            param.child2 = node_to_ptr(self.parseExpression(0))
+        }
+
         if (isExtern) {
             self.parseFfiContract(ptr_to_node(param.child1))
         }
