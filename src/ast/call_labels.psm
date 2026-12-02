@@ -1,0 +1,26 @@
+// The `name:` labels of named arguments (`area(height: 3, width: 4)`), kept for the editor.
+//
+// Sema puts a call that names its arguments in parameter order and drops the labels from the tree
+// (`sema/named_args.psm`), so the index, which walks sema's output, would never see them. Each label
+// sema consumed is recorded here with the parameter it named, and the index writes a reference to that
+// parameter at the label: hover shows the parameter, go-to-definition and rename reach it.
+
+import ast.nodes
+
+public struct CallLabel {
+    public file: Int,
+    public line: Int,
+    public col: Int,
+    public len: Int,
+    public param: Ptr
+}
+
+let mut callLabels: Vec<CallLabel>
+
+public fn callLabelsReset() { callLabels = [] }
+
+public fn callLabelsAdd(label: CallLabel) { callLabels.push(CallLabel { file: label.file, line: label.line, col: label.col, len: label.len, param: label.param }) }
+
+public fn callLabelCount() -> Int { return callLabels.length }
+
+public fn callLabelAt(i: Int) -> CallLabel { return CallLabel { file: callLabels[i].file, line: callLabels[i].line, col: callLabels[i].col, len: callLabels[i].len, param: callLabels[i].param } }

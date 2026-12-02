@@ -15,6 +15,7 @@
 // compiles there should be none, which is what the corpus test holds this to.
 
 import std.collections.vec
+import ast.call_labels
 import ast.nodes
 import ast.types
 import common.source_files
@@ -649,8 +650,21 @@ fn ixCompleteAfterGenericType(inout ix: Ix, inout src: IxSources, inout w: IxWal
     if (ix.byType.get(head) >= 0) { ixCompleteMembers(ix, src, head, callee.file, true, false) }
 }
 
+// A read of a name that is known to hold a value, which sema wrote as `expect(x)` at the name's own span: the reference
+// is to the variable, and what it is here is the value's type, not the optional the variable was declared with.
+fn ixWalkNarrowedRead(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node: ASTNode, callee: ASTNode) -> Bool {
+    if (callee.kind != NodeKind.IDENTIFIER_EXPR or callee.s1.equals("expect") == false or nodeExists(node.child2) == false) { return false }
+    let arg = ptr_to_node(node.child2)
+    if (arg.kind != NodeKind.IDENTIFIER_EXPR or arg.line != callee.line or arg.col != callee.col) { return false }
+    let local = ixLookupLocal(w, arg.s1)
+    if (local < 0) { return false }
+    ixEmitRef(ix, src, w, arg, ixBaseName(arg.s1), local, "read", ixNodeType(node), "")
+    return true
+}
+
 fn ixWalkCall(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node: ASTNode) {
     let callee = ptr_to_node(node.child1)
+    if (ixWalkNarrowedRead(ix, src, w, node, callee)) { return }
     let mut target = 0 - 1
     if (callee.kind == NodeKind.IDENTIFIER_EXPR) {
         // The word being typed is a call's name already followed by its parentheses (`pri|(x)`, or the pair an editor closed):
@@ -1349,8 +1363,24 @@ fn ixNoteSplitPrints(inout ix: Ix, inout src: IxSources, inout w: IxWalk) {
     }
 }
 
+// `area(height: 3)`: sema dropped the label when it put the arguments in order; each one is a reference to the
+// parameter it named.
+fn ixEmitCallLabels(inout ix: Ix, inout src: IxSources, inout w: IxWalk) {
+    for i in 0..<callLabelCount() {
+        let label = callLabelAt(i)
+        let param = ptr_to_node(label.param)
+        let to = ix.byKey.get(ixKey(param.file, param.line, param.col))
+        if (to < 0) { continue }
+        let slot = ixView(src, label.file)
+        let token = ixTokenAt(src, slot, label.line, label.col)
+        if (slot < 0 or token < 0) { continue }
+        ixEmitAt(ix, src, w, label.file, slot, token, to, "read", ix.dType[to], "")
+    }
+}
+
 public fn ixWalk(inout ix: Ix, inout src: IxSources, inout w: IxWalk, merged: ASTNode) {
     ixWalkChainDecls(ix, src, w, merged.child1)
     ixWalkChainDecls(ix, src, w, merged.child2)
+    ixEmitCallLabels(ix, src, w)
     ixNoteSplitPrints(ix, src, w)
 }

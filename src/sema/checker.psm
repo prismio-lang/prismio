@@ -4,6 +4,7 @@
 import symbols.bindings
 import symbols.type_registry
 import symbols.declarations
+import ast.call_labels
 import ast.nodes
 import lexer.token
 import ast.types
@@ -6856,6 +6857,7 @@ public fn analyzeModule(module: ASTNode) {
     fnTypesReset()
     borrowingClosures = []
     namedDefaultsReset()
+    callLabelsReset()
     closureAssignedCaptures = []
     closureAssignedEnd = []
     narrowedNames = []

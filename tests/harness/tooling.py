@@ -780,6 +780,32 @@ def run_index_test():
         if not stats or stats[0]["unresolved"] != 0:
             problems.append(f"stats: {stats}")
 
+        # A named argument's label is a reference to the parameter it names, and a read of a name that is known to hold a
+        # value is the value's type: sema drops the one and rewrites the other, so the index has to put them back.
+        labelled = root / "labelled.psm"
+        labelled_source = (
+            "fn area(width: Int, height: Int = 2) -> Int { return width * height }\n"   # 1
+            "fn main() -> Int {\n"                                                       # 2
+            "    let a: Int? = 5\n"                                                      # 3
+            "    if (a != none) {\n"                                                     # 4
+            "        return area(height: 3, width: a)\n"                                 # 5
+            "    }\n"
+            "    return 0\n"
+            "}\n")
+        labelled.write_text(labelled_source)
+        done, records = indexed(target=labelled)
+        if done.returncode != 0:
+            problems.append(f"the labelled-call program should check clean: {done.stderr[:300]}")
+        decls = {(d["name"], d["kind"]): d for d in records if d["k"] == "decl" and d["user"]}
+        refs = [r for r in records if r["k"] == "ref"]
+        by_id = {d["id"]: d for d in records if d["k"] == "decl"}
+        row = labelled_source.split("\n")[4]
+        points_at(5, row.index("height") + 1, "height", "param")
+        points_at(5, row.index("width") + 1, "width", "param")
+        read = [r for r in refs if r["l"] == 5 and r["c"] == row.rindex("a") + 1]
+        if not read or read[0].get("ty") != "Int":
+            problems.append(f"a narrowed read of `a: Int?` should be an Int: {read}")
+
         # A name that is nothing is unresolved, with its place.
         broken = root / "broken.psm"
         broken.write_text("fn main() -> Int {\n    return nothing(1)\n}\n")

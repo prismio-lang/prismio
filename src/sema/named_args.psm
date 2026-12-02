@@ -15,6 +15,7 @@
 // Refused: a pack, an `extern fn`, a call through a closure or a function value, a builtin, and a
 // parameter default that is not a constant (a literal, `none`, a negated literal, a name or a variant).
 
+import ast.call_labels
 import ast.nodes
 import ast.types
 import common.diagnostics
@@ -106,7 +107,7 @@ private fn namedHasPack(decl: ASTNode) -> Bool {
 // The call's arguments in `decl`'s parameter order, defaults copied in; the receiver, when there is one, is
 // the first parameter and is not part of the answer. Null when `decl` cannot take what is written.
 // `reason` says why when the names are what failed.
-private fn namedBind(decl: ASTNode, receiver: Bool, argPtr: Ptr) -> NamedBinding {
+private fn namedBind(decl: ASTNode, receiver: Bool, argPtr: Ptr, inout labels: Vec<CallLabel>) -> NamedBinding {
     if (namedHasPack(decl)) { return NamedBinding { args: ptr_null(), reason: "" } }
     let total = namedParamCount(decl)
     let mut slots: Vec<Ptr> = []
@@ -122,10 +123,14 @@ private fn namedBind(decl: ASTNode, receiver: Bool, argPtr: Ptr) -> NamedBinding
             sawNamed = true
             // Which parameter it is for.
             let mut index = -1
+            let mut named: Ptr = ptr_null()
             let mut q = decl.child1
             let mut k = 0
             while (nodeExists(q)) {
-                if (ptr_to_node(q).s1.equals(arg.s1) and (receiver == false or k > 0)) { index = k }
+                if (ptr_to_node(q).s1.equals(arg.s1) and (receiver == false or k > 0)) {
+                    index = k
+                    named = q
+                }
                 q = ptr_to_node(q).next
                 k = k + 1
             }
@@ -136,6 +141,7 @@ private fn namedBind(decl: ASTNode, receiver: Bool, argPtr: Ptr) -> NamedBinding
                 return NamedBinding { args: ptr_null(), reason: "the argument for `".concat(arg.s1, "` is given twice") }
             }
             slots[index] = arg.child1
+            labels.push(CallLabel { file: arg.file, line: arg.line, col: arg.col, len: arg.s1.length, param: named })
         } else {
             if (sawNamed) {
                 return NamedBinding { args: ptr_null(), reason: "a positional argument cannot follow a named one" }
@@ -225,8 +231,10 @@ internal fn semaBindCallArguments(module: ASTNode, call: ASTNode) -> Bool {
     for each in candidates {
         let decl = ptr_to_node(each)
         if (namedHasPack(decl)) { continue }
-        let bound = namedBind(decl, receiver, call.child2)
+        let mut labels: Vec<CallLabel> = []
+        let bound = namedBind(decl, receiver, call.child2, labels)
         if (nodeExists(bound.args)) {
+            for label in labels { callLabelsAdd(label) }
             call.child2 = bound.args
             return true
         }

@@ -60,7 +60,7 @@ F1 to F7 are [built](#built).
 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
-| E6 | Editor leftovers. Go-to-definition on an inline struct lands on its field. `t.0.1` is coloured as a float. The snippets use the old spellings. There is no outline entry for an inline struct. Hover and rename on `$` temporaries are untested. Editor support for B3–B6 and A4 is unchecked past the index | the 2026-11-11 editor pass | P1 |
+| E6 | Editor leftovers (**2026-12-02: named-argument labels, narrowed reads and `@tag`/`name:` colours done; the snippets, JetBrains `@tag` name colour and an inline struct's outline entry remain**). Go-to-definition on an inline struct lands on its field. `t.0.1` is coloured as a float. The snippets use the old spellings. There is no outline entry for an inline struct. Hover and rename on `$` temporaries are untested. Editor support for B3–B6 and A4 is unchecked past the index | the 2026-11-11 editor pass | P1 |
 | E2 | A linter for programs (`prismio gate`'s lint is the compiler's own) | roadmap | P2 |
 | E3 | A package registry and version solving | roadmap, KNOWN_ISSUES | P2 |
 | E4 | WebAssembly past IR (blocked on a libc) | roadmap | P2 |
@@ -99,7 +99,7 @@ step 5), so **dogfooding the 0.3.0 features in `src/` is 0.4.0 work by construct
 | D3 `wrapping`/`checked`/`saturating`, random numbers | P1; std only, no compiler change | S |
 | C2: `if`/`match` with closure branches | Today the temporary silently takes the first branch's closure type. Either build it or **refuse it with a clear error** (the minimum for 0.3.0); the optional function type is additive and can wait | S (error) |
 | E6 editor leftovers for B3-B6, A4, C3, F4, F5, C2 inference (index, hover, completion, snippets, both extensions) | P1; every language feature of this release has to work in the editor, and the VS Code and JetBrains plugins ship against it | M |
-| The leaks in KNOWN_ISSUES that this cycle's features hit (`iter` adapters; a helper that wraps its argument) | **Decide**, do not leave open by default: either fix in AIF or list in the notes under known limits | L, or notes |
+| The leaks in KNOWN_ISSUES that this cycle's features hit (`iter` adapters; a helper that wraps its argument) | **Decided 2026-12-02: listed as a known limit** (0.3.0 notes; not unsound, 0 violations). A fix is a new AIF ownership rule that must be reconciled with the existing owners, too risky at release. Revisit in 0.4.0 | L, or notes |
 
 ### Move to 0.4.0
 
@@ -117,7 +117,9 @@ step 5), so **dogfooding the 0.3.0 features in `src/` is 0.4.0 work by construct
 | `BUDGET_PLAN.md` (already v0.4.0), `REGISTRY_PLAN.md` (v0.5.0), `STAGE0_PLAN.md` (seed out of git; not built) | Already scheduled |
 | PIR from `PIR_PLAN.md` §20.5 | Scheduled for 0.4 in the plan |
 
-### Two plans disagree with this one, and the maintainer decides
+### Two plans disagree with this one (decided 2026-12-02)
+
+**Decision:** the `std.json` rebuild, SIMD and the view move to 0.4.0 (`JSON_PLAN.md` updated). UMS part 1 **stays in 0.3.0**.
 
 1. **`JSON_PLAN.md` says `std.json`'s rebuild is v0.3.0 "after" three language features**: portable SIMD
    (`Simd<T, N>`, `Mask`, `swizzle`, `clmul`; five builtin tables each), `@derive` for a `std` trait, and a view that

@@ -26,6 +26,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - A function whose loop reads a scalar optional with `expect` or `unwrapOr` no longer loses that loop's container
   guard, so `isSorted`, `binarySearch` and `sort` on a `Vec<Int?>` or `Vec<Float?>` are among those now guarded. Not
   timed.
+- **Editor index: a named argument's label and a narrowed read.** `area(height: 3)` records `height` as a reference to the
+  parameter (sema dropped the label when it put the arguments in order; `ast/call_labels.psm` keeps it), so hover, go to
+  definition, references, rename and the parameter's colour reach it. A read of a name that `if x != none` proved to hold a
+  value hovers as `Int`, not `Int?`. Both are checked in the `index` harness test.
 - The modifiers `inline`, `noinline`, `hot`, `cold` and `noreturn` still work and now warn (`P4122`) with the tag to
   write. Files of the toolchain's own library are not warned about. `std` and the compiler now write only the tags.
 - **PIR's plan runs on every build** (of a file or a project, `aif`, `dump-ast`, `--emit plib`). PIR is a stage of the compiler
