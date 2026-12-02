@@ -1880,6 +1880,38 @@ def run_lsp_features_completion_test():
         on_struct = after_dot("let x = Pair { left: 1 }", before="struct Pair { left: Int }\nfn total(p: Pair) -> Int { return p.left }\n\n")
         note({"left", "total"} <= on_struct, f"the program's own function on its own type is a member: {sorted(on_struct)}")
 
+        # A bare dot holds no method of a module that only decorates a type (std.term's colours) unless it is imported,
+        # and says the list is not whole; a letter finds them, with their import.
+        def asked(text, probe):
+            nonlocal richer
+            items_at(text, probe)
+            lines = text.split("\n")
+            row = next(n for n, l in enumerate(lines) if l.endswith(probe) or l.startswith(probe))
+            return ask("textDocument/completion", position={"line": row, "character": len(probe)})
+
+        bare = 'fn main() -> Int {\n    let s = "a"\n    s.\n    return 0\n}\n'
+        reply = asked(bare, "    s.")
+        labels = {i["label"] for i in reply["items"]}
+        note("trim" in labels and not ({"red", "onGray", "bold"} & labels) and reply["isIncomplete"] is True
+             and not any(i.get("additionalTextEdits") for i in reply["items"]),
+             f"a bare dot on a String holds what it can call now: {len(labels)} {sorted(labels & {'red', 'bold'})} {reply['isIncomplete']}")
+        reply = asked(bare.replace("s.\n", "s.re\n"), "    s.re")
+        red = [i for i in reply["items"] if i["label"] == "red"]
+        note(bool(red) and (red[0].get("additionalTextEdits") or [{}])[0].get("newText") == "import std.term\n",
+             f"a letter after the dot finds a colour, with its import: {red[:1]}")
+        reply = asked("import std.term\n\n" + bare, "    s.")
+        note("red" in {i["label"] for i in reply["items"]} and reply["isIncomplete"] is False, "an imported module's methods are on the bare dot")
+        by = {i["label"]: i for i in items_at("fn main() -> Int {\n    let x = 3\n    x.\n    return 0\n}\n", "    x.")}
+        note(by["abs"]["sortText"] < by["eq"]["sortText"] and by["toString"]["sortText"] < by["cmp"]["sortText"],
+             f"what is particular to a type comes before the core traits' methods: {[by[n]['sortText'] for n in ('abs', 'toString', 'cmp', 'eq')]}")
+        tuple_members = items_at('fn main() -> Int {\n    let t = (1, "a")\n    t.\n    return 0\n}\n', "    t.")
+        note([(i["label"], i.get("detail")) for i in tuple_members] == [("0", "Int"), ("1", "String")], f"a tuple's elements: {tuple_members}")
+        nested = items_at('fn main() -> Int {\n    let t = (1, (2, 3))\n    t.\n    return 0\n}\n', "    t.")
+        note([i["label"] for i in nested] == ["0", "1"], f"a tuple that holds a tuple has two elements: {nested}")
+        note(items_at("fn main() -> Int {\n    let y = 1.\n    return 0\n}\n", "    let y = 1.") == [], "a number being written offers nothing")
+        scope = {i["label"] for i in items_at("fn main() -> Int {\n    let n = 3\n    for i in 0..n { }\n    return 0\n}\n", "    let n = 3")}
+        note("optionCoalesce" not in scope, "the compiler's function for `??` is not offered anywhere")
+
         # After `@`: the tags that can be written there.
         def tags_in(text, probe):
             return {i["label"] for i in items_at(text, probe)}

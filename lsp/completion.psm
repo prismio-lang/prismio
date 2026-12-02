@@ -356,6 +356,32 @@ fn completionNone() -> String {
     return "{\"isIncomplete\":false,\"items\":[]}".clone()
 }
 
+// Modules whose methods decorate a type another module owns: `"x".red()` is std.term's. Until the document imports
+// one, its methods are not on a bare `x.`, where they would be a third of a String's list; a letter after the dot
+// finds them, with the import they need.
+fn completionIsOptInMethods(module: String) -> Bool {
+    return module.equals("std.term")
+}
+
+// `1.|` is a number being written (`1.5`), not a value whose members are asked for. `t.0.|` is a tuple's element.
+fn completionAfterNumber(text: String, dot: Int) -> Bool {
+    let mut first = dot
+    while (first > 0 and completionIsWordByte(text.byteAt(first - 1))) { first = first - 1 }
+    if (first == dot or (first > 0 and text.byteAt(first - 1) == 46)) { return false }
+    for i in first..<dot {
+        let b = text.byteAt(i)
+        if ((b < 48 or b > 57) and b != 95) { return false }
+    }
+    return true
+}
+
+fn completionImported(imports: Vec<String>, module: String) -> Bool {
+    for earlier in imports {
+        if (earlier.equals(module)) { return true }
+    }
+    return false
+}
+
 // Modules that are the library's way into the machine (`std.sys`; importing one is the marker that a file means to). Their
 // names are offered, with the import they need, only to a document that already imports them.
 fn completionIsLowLevelModule(module: String) -> Bool {
@@ -742,6 +768,7 @@ public fn completionItems(compiler: String, program: Program, docs: Documents, d
     while (before > 0 and (text.byteAt(before - 1) == 32 or text.byteAt(before - 1) == 9)) { before = before - 1 }
     let afterDot = before > 0 and text.byteAt(before - 1) == 46
     if (completionInTextOrComment(text, offset) or completionDeclaresName(text, start)) { return completionNone() }
+    if (afterDot and completionAfterNumber(text, before - 1)) { return completionNone() }
     // `@de|` is a tag's name. A word against the `@`'s left makes it a loop label (`outer@`, `break@outer`).
     if (start > 0 and text.byteAt(start - 1) == 64) {
         if (start > 1 and completionIsWordByte(text.byteAt(start - 2))) { return completionNone() }
@@ -864,14 +891,25 @@ public fn completionItems(compiler: String, program: Program, docs: Documents, d
     // Keywords belong to a scope; after a dot, in a type or after a module's name they are not what is being written.
     let context = indexCompletionContext(output)
     let offerKeywords = afterDot == false and (context.equals("") or context.equals("scope"))
+    let found = indexCompletions(output)
+    // On a bare dot, an opt-in module's methods are held back, and the list says it is not the whole one so that a
+    // client asks again as the name is typed.
+    let bare = afterDot and offset == start
+    let mut withheld: Vec<Bool> = []
+    let mut incomplete = false
+    for item in found {
+        let held = bare and context.equals("member") and completionIsOptInMethods(item.module)
+            and completionImported(imports, item.module) == false
+        withheld.push(held)
+        if (held) { incomplete = true }
+    }
     let out = JsonWriter()
     out.beginObject()
     out.key("isIncomplete")
-    out.bool(false)
+    out.bool(incomplete)
     out.key("items")
     out.beginArray()
     let mut offered: Vec<String> = []
-    let found = indexCompletions(output)
     // Overloads of one name are one entry: the first is shown, and the others are listed in its documentation.
     let mut leader: Vec<Int> = []
     for i in 0..<found.length {
@@ -888,7 +926,7 @@ public fn completionItems(compiler: String, program: Program, docs: Documents, d
     let mut parenthesised = false
     if (end < text.length and text.byteAt(end) == 40) { parenthesised = true }
     for i in 0..<found.length {
-        if (leader[i] != i) { continue }
+        if (leader[i] != i or withheld[i]) { continue }
         // The overload shown is the one with the fewest parameters: `concat(other)` before `concat(a, b, c, d, e, f, ...more)`.
         let mut chosen = i
         let mut fewest = completionParameterNames(found[i].detail, found[i].label).length

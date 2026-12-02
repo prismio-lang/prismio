@@ -39,6 +39,8 @@ fn ixCompleteDecl(inout ix: Ix, inout src: IxSources, id: Int, rank: Int) {
 // types `v.sort(`, so the server drops the receiver parameter from its call snippet.
 fn ixCompleteDeclAs(inout ix: Ix, inout src: IxSources, id: Int, rank: Int, shown: String) {
     if (ix.dName[id].equals("self") or ix.dName[id].equals("") or ix.dName[id].startsWith("$")) { return }
+    // What the compiler calls for `??` is not written by anyone.
+    if (ix.dUser[id] == false and ix.dName[id].equals(langName(LangItem.OPTION_COALESCE))) { return }
     let slot = ixView(src, ix.dFile[id])
     let mut doc = "".clone()
     let mut sig = ix.dType[id].clone()
@@ -120,11 +122,16 @@ public fn ixCompleteMembers(inout ix: Ix, inout src: IxSources, head: String, fi
             if (fits and asType == false and optional == false and kind.equals("fn")) {
                 fits = ixFreeFunctionIsMember(ix, id, head, typeId)
             }
-            if (fits and optional and ix.dName[id].equals(langName(LangItem.OPTION_COALESCE))) { fits = false }
             if (fits) {
                 // What the type declares for itself comes before a free function that takes it first.
                 let mut rank = 0
                 if (kind.equals("fn") and ixOwnerIs(ix, id, head) == false) { rank = 1 }
+                // The core traits' methods (`eq`, `cmp`, `hash`, `show`, `copyOf`) are on everything; what is particular
+                // to the type comes before them.
+                if (asType == false and ix.dUser[id] == false and diag_file_module(ix.dFile[id]).startsWith("std.core.")
+                        and kind.equals("method") and optional == false and head.equals("Result") == false) {
+                    rank = 8
+                }
                 // After a value, a free function that takes it first is called as a method.
                 let mut shown = "".clone()
                 if (asType == false and kind.equals("fn")) { shown = "method".clone() }
@@ -134,6 +141,40 @@ public fn ixCompleteMembers(inout ix: Ix, inout src: IxSources, head: String, fi
         id = id + 1
     }
     if (asType == false) { ixCompleteBuiltinMembers(ix, head, optional) }
+}
+
+// The members of a tuple, `t.0` and `t.1`: the numbers of its elements, each shown with its type. The struct a tuple
+// stands for is not part of the program's index. `written` is the type as shown (`(Int, String)`) and `instance` the
+// compiler's name for it (`Tuple2$Int$String`), which says how many elements there are: the shown form of a tuple that
+// holds a generic or a tuple is flattened, and then the types are left out rather than shown wrong.
+public fn ixCompleteTuple(inout ix: Ix, written: String, instance: String) {
+    if (written.startsWith("(") == false or written.endsWith(")") == false) { return }
+    let mut elements: Vec<String> = []
+    let mut depth = 0
+    let mut from = 1
+    for i in 1..<written.length {
+        let b = written.byteAt(i)
+        let last = i == written.length - 1
+        if (last or (b == 44 and depth == 0)) {
+            let element = written.substring(from, i - from).trim().clone()
+            if (element.equals("") == false) { elements.push(element) }
+            from = i + 1
+        } else if (b == 40 or b == 60 or b == 91) {
+            depth = depth + 1
+        } else if (b == 41 or b == 93 or (b == 62 and written.byteAt(i - 1) != 45)) {
+            depth = depth - 1
+        }
+    }
+    let mut count = elements.length
+    if (instance.length > 5 and instance.startsWith("Tuple")) {
+        let digit = instance.byteAt(5)
+        if (digit >= 50 and digit <= 52) { count = digit - 48 }
+    }
+    for number in 0..<count {
+        let mut shown = "".clone()
+        if (count == elements.length) { shown = elements[number].clone() }
+        ix.out.push(ixCompletionLine(number.toString(), "field", shown, "", 0, ""))
+    }
 }
 
 // Whether `name` is the type's name, lowered, in front of a capitalised word (`str` for `String`).

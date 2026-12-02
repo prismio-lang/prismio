@@ -452,6 +452,9 @@ fn ixCompleteAfterDot(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node:
     let mut head = ixBaseHead(ix, w, base)
     if (shown.startsWith("[")) { head = "Array".clone() }
     ixCompleteMembers(ix, src, head, node.file, false, shown.endsWith("?"))
+    let mut instance = "".clone()
+    if (nodeExists(base.typeInfo)) { instance = nodeGetType(base).name.clone() }
+    ixCompleteTuple(ix, shown, instance)
     if (head.equals("Ptr")) { ixCompletePointee(ix, src, shown, node.file) }
 }
 
