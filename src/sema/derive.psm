@@ -1,0 +1,159 @@
+// `@derive(Eq, Display, Copy, Ord)` on a struct: the `impl` the program would write for it.
+//
+//     @derive(Eq, Display)
+//     struct P { x: Int, y: Int }
+//
+// is, for every name in the list, the same `impl` written out as source (below), parsed, and added to the module
+// as if it had been written beside the struct. The nodes take the struct's position, so an error in one
+// (a field whose type has no `Eq`) is reported at the `@derive`. Nothing else in the compiler knows a derive happened.
+//
+// Structs only, and not generic ones (the `impl<T: Eq>` it needs is not generated). An enum is refused with that
+// said, rather than given an impl that compares tags and ignores payloads.
+
+import ast.nodes
+import ast.tags
+import common.diagnostics
+import driver.imports
+import std.string
+
+private fn deriveFieldNames(decl: ASTNode) -> Vec<String> {
+    let mut names: Vec<String> = []
+    let mut p = decl.child1
+    while (nodeExists(p)) {
+        let field = ptr_to_node(p)
+        if (field.kind == NodeKind.STRUCT_FIELD) { names.push(field.s1.clone()) }
+        p = field.next
+    }
+    return names
+}
+
+private fn deriveEq(name: String, fields: Vec<String>) -> String {
+    let mut body = "true"
+    if (fields.length > 0) {
+        body = ""
+        let mut i = 0
+        while (i < fields.length) {
+            if (i > 0) { body = body.concat(" and ") }
+            body = body.concat("Eq.eq(self.", fields[i], ", other.", fields[i], ")")
+            i = i + 1
+        }
+    }
+    return "impl Eq for ".concat(name, " { fn eq(self, other: Self) -> Bool { return ", body, " } }\n")
+}
+
+private fn deriveDisplay(name: String, fields: Vec<String>) -> String {
+    if (fields.length == 0) {
+        return "impl Display for ".concat(name, " { fn show(self) -> String { return \"", name, "\" } }\n")
+    }
+    // `"P { x: ".concat(show(self.x), ", y: ", show(self.y), " }")`
+    let mut parts = "\"".concat(name, " { ", fields[0], ": \".concat(show(self.", fields[0], ")")
+    let mut i = 1
+    while (i < fields.length) {
+        parts = parts.concat(", \", ", fields[i], ": \", show(self.", fields[i], ")")
+        i = i + 1
+    }
+    parts = parts.concat(", \" }\")")
+    return "impl Display for ".concat(name, " { fn show(self) -> String { return ", parts, " } }\n")
+}
+
+private fn deriveCopy(name: String, fields: Vec<String>) -> String {
+    let mut init = ""
+    let mut i = 0
+    while (i < fields.length) {
+        if (i > 0) { init = init.concat(", ") }
+        init = init.concat(fields[i], ": Copy.copyOf(self.", fields[i], ")")
+        i = i + 1
+    }
+    return "impl Copy for ".concat(name, " { fn copyOf(self) -> Self { return ", name, " { ", init, " } } }\n")
+}
+
+private fn deriveOrd(name: String, fields: Vec<String>) -> String {
+    let mut body = ""
+    let mut i = 0
+    while (i < fields.length) {
+        body = body.concat("let c", i.toString(), " = Ord.cmp(self.", fields[i], ", other.", fields[i], ")\n",
+                           "if (c", i.toString(), " != 0) { return c", i.toString(), " }\n")
+        i = i + 1
+    }
+    return "impl Ord for ".concat(name, " { fn cmp(self, other: Self) -> Int {\n", body, "return 0\n} }\n")
+}
+
+// Where one of the impls a derive wrote says it is: the tag's line, and a column a thousand per impl to the right, so
+// that two impls of one struct are not at the same place (a function is told from another by where it is written).
+private fn derivePlace(node: ASTNode, at: ASTNode, slot: Int) {
+    nodeSpanFrom(node, at)
+    node.col = at.col + 1000 * slot
+    let mut child = node.child1
+    while (nodeExists(child)) {
+        derivePlace(ptr_to_node(child), at, slot)
+        child = ptr_to_node(child).next
+    }
+    child = node.child2
+    while (nodeExists(child)) {
+        derivePlace(ptr_to_node(child), at, slot)
+        child = ptr_to_node(child).next
+    }
+    child = node.child3
+    while (nodeExists(child)) {
+        derivePlace(ptr_to_node(child), at, slot)
+        child = ptr_to_node(child).next
+    }
+}
+
+// Puts `statement` in the chain right after `after`, where the program would have written it.
+private fn deriveInsert(after: ASTNode, statement: ASTNode) {
+    statement.next = after.next
+    after.next = node_to_ptr(statement)
+}
+
+// Adds the `impl`s every `@derive` asks for. Run before anything reads the module's declarations.
+internal fn semaExpandDerives(module: ASTNode) {
+    let sites = tagsSiteCount()
+    for site in 0..<sites {
+        let decl = ptr_to_node(tagsSiteNode(site))
+        if (decl.kind != NodeKind.STRUCT_DECL and decl.kind != NodeKind.ENUM_DECL) { continue }
+        let mut tagPtr = tagsSiteTags(site)
+        while (nodeExists(tagPtr)) {
+            let tag = ptr_to_node(tagPtr)
+            tagPtr = tag.next
+            if (tag.s1.equals("derive") == false) { continue }
+            if (decl.kind == NodeKind.ENUM_DECL) {
+                semaErrorAt(tag, "`@derive` is for structs; an enum's impl is written by hand")
+                continue
+            }
+            if (decl.s2.equals("") == false) {
+                semaErrorAt(tag, "`@derive` does not cover a generic struct yet; write the impl by hand")
+                continue
+            }
+            let fields = deriveFieldNames(decl)
+            let mut lastPtr = node_to_ptr(decl)
+            let mut slot = 1
+            let mut argPtr = tag.child1
+            while (nodeExists(argPtr)) {
+                let arg = ptr_to_node(argPtr)
+                argPtr = arg.next
+                let mut text = ""
+                if (arg.s2.equals("Eq")) { text = deriveEq(decl.s1, fields) }
+                else if (arg.s2.equals("Display")) { text = deriveDisplay(decl.s1, fields) }
+                else if (arg.s2.equals("Copy")) { text = deriveCopy(decl.s1, fields) }
+                else if (arg.s2.equals("Ord")) { text = deriveOrd(decl.s1, fields) }
+                else {
+                    semaErrorAt(arg, "`@derive` knows `Eq`, `Display`, `Copy` and `Ord`, not `".concat(arg.s2, "`"))
+                    continue
+                }
+                // The impl and the functions it brings come from one parse and share one place, which is
+                // what the conformance check matches them by; the next trait's are a place of their own.
+                let parsed = parseSource(text, decl.file)
+                let mut statementPtr = parsed.child1
+                while (nodeExists(statementPtr)) {
+                    let statement = ptr_to_node(statementPtr)
+                    statementPtr = statement.next
+                    derivePlace(statement, tag, slot)
+                    deriveInsert(ptr_to_node(lastPtr), statement)
+                    lastPtr = node_to_ptr(statement)
+                }
+                slot = slot + 1
+            }
+        }
+    }
+}

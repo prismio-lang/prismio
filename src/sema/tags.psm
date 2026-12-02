@@ -56,7 +56,7 @@ private fn tagKnown(name: String) -> Bool {
     return tagMarksApi(name) or name.equals("nodiscard") or tagIsLint(name) or tagIsHint(name)
         or name.equals("unroll") or name.equals("vectorize") or name.equals("interleave")
         or name.equals("likely") or name.equals("unlikely") or name.equals("noalloc")
-        or name.equals("symbol") or name.equals("test") or name.equals("expect")
+        or name.equals("symbol") or name.equals("test") or name.equals("expect") or name.equals("derive")
 }
 
 private fn tagMarksApi(name: String) -> Bool {
@@ -102,6 +102,7 @@ private fn targetAllowed(name: String, t: TagTarget) -> Bool {
     if (tagMarksApi(name)) { return targetIsApi(t) }
     if (tagIsLint(name)) { return targetIsDeclaration(t) }
     if (name.equals("test")) { return t == TagTarget.FUNCTION }
+    if (name.equals("derive")) { return t == TagTarget.STRUCT or t == TagTarget.ENUM }
     if (name.equals("expect")) { return targetIsRejectable(t) or targetIsStatement(t) }
     if (tagIsHint(name) or name.equals("noalloc")) { return targetHasBody(t) }
     if (name.equals("nodiscard")) {
@@ -310,6 +311,11 @@ private fn argumentProblem(tag: ASTNode) -> String {
     if (tagName.equals("interleave")) {
         if (count == 1 and name.equals("") and isPowerOfTwo(value, 1)) { return "".clone() }
         return "`@interleave` takes a count that is a power of two from 1 to 1024"
+    }
+    // The names are checked where the impls are made (sema/derive.psm).
+    if (tagName.equals("derive")) {
+        if (count > 0) { return "".clone() }
+        return "`@derive` takes the traits to write, such as `@derive(Eq, Display)`"
     }
     if (count == 0) { return "".clone() }
     return shown.concat(" takes no arguments")

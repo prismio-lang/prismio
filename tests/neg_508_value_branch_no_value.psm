@@ -1,0 +1,9 @@
+// expect-error: the last line of a branch of an `if` or `match` expression is its value
+fn main() -> Int {
+    let n = 3
+    let a = if (n > 2) {
+        let t = n
+        return t
+    } else { 0 }
+    return a
+}

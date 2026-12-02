@@ -63,6 +63,48 @@ impl Int {
     let MAX: Int = 2147483647
     let MIN: Int = -2147483648
 
+    // Arithmetic that says what it does on overflow. `+ - *` wrap in release builds and may be assumed not to
+    // overflow by the optimiser, so the wrapping forms compute in `I64` and narrow, which is defined.
+    // `checked` answers `none`, `saturating` stops at `Int.MAX` or `Int.MIN`.
+    public fn wrappingAdd(self, other: Int) -> Int { return ((self as I64) + (other as I64)) as Int }
+    public fn wrappingSub(self, other: Int) -> Int { return ((self as I64) - (other as I64)) as Int }
+    public fn wrappingMul(self, other: Int) -> Int { return ((self as I64) * (other as I64)) as Int }
+
+    public fn checkedAdd(self, other: Int) -> Int? {
+        let wide = (self as I64) + (other as I64)
+        if (wide > (2147483647 as I64) or wide < (-2147483648 as I64)) { return none }
+        return wide as Int
+    }
+    public fn checkedSub(self, other: Int) -> Int? {
+        let wide = (self as I64) - (other as I64)
+        if (wide > (2147483647 as I64) or wide < (-2147483648 as I64)) { return none }
+        return wide as Int
+    }
+    public fn checkedMul(self, other: Int) -> Int? {
+        let wide = (self as I64) * (other as I64)
+        if (wide > (2147483647 as I64) or wide < (-2147483648 as I64)) { return none }
+        return wide as Int
+    }
+
+    public fn saturatingAdd(self, other: Int) -> Int {
+        let wide = (self as I64) + (other as I64)
+        if (wide > (2147483647 as I64)) { return 2147483647 }
+        if (wide < (-2147483648 as I64)) { return -2147483648 }
+        return wide as Int
+    }
+    public fn saturatingSub(self, other: Int) -> Int {
+        let wide = (self as I64) - (other as I64)
+        if (wide > (2147483647 as I64)) { return 2147483647 }
+        if (wide < (-2147483648 as I64)) { return -2147483648 }
+        return wide as Int
+    }
+    public fn saturatingMul(self, other: Int) -> Int {
+        let wide = (self as I64) * (other as I64)
+        if (wide > (2147483647 as I64)) { return 2147483647 }
+        if (wide < (-2147483648 as I64)) { return -2147483648 }
+        return wide as Int
+    }
+
     // Bits: the ones set, the zeros above the highest one and below the lowest
     // (a zero has as many as the type is wide), and the value rotated by `n`
     // places, taken modulo the width. Each is one LLVM intrinsic, so one
@@ -175,6 +217,49 @@ impl Int {
 impl I64 {
     let MAX: I64 = 9223372036854775807
     let MIN: I64 = -9223372036854775808
+
+    // As on `Int`. The wrapping forms go through `U64`, where overflow is defined, and the checks read that result.
+    public fn wrappingAdd(self, other: I64) -> I64 { return ((self as U64) + (other as U64)) as I64 }
+    public fn wrappingSub(self, other: I64) -> I64 { return ((self as U64) - (other as U64)) as I64 }
+    public fn wrappingMul(self, other: I64) -> I64 { return ((self as U64) * (other as U64)) as I64 }
+
+    public fn checkedAdd(self, other: I64) -> I64? {
+        let r = self.wrappingAdd(other)
+        if ((other > 0 and r < self) or (other < 0 and r > self)) { return none }
+        return r
+    }
+    public fn checkedSub(self, other: I64) -> I64? {
+        let r = self.wrappingSub(other)
+        if ((other > 0 and r > self) or (other < 0 and r < self)) { return none }
+        return r
+    }
+    public fn checkedMul(self, other: I64) -> I64? {
+        if (self == 0 or other == 0) { return 0 }
+        let least: I64 = -9223372036854775808
+        if ((self == -1 and other == least) or (other == -1 and self == least)) { return none }
+        let r = self.wrappingMul(other)
+        if (r / other != self) { return none }
+        return r
+    }
+
+    public fn saturatingAdd(self, other: I64) -> I64 {
+        let r = self.checkedAdd(other)
+        if (r != none) { return expect(r) }
+        if (other > 0) { return 9223372036854775807 }
+        return -9223372036854775808
+    }
+    public fn saturatingSub(self, other: I64) -> I64 {
+        let r = self.checkedSub(other)
+        if (r != none) { return expect(r) }
+        if (other < 0) { return 9223372036854775807 }
+        return -9223372036854775808
+    }
+    public fn saturatingMul(self, other: I64) -> I64 {
+        let r = self.checkedMul(other)
+        if (r != none) { return expect(r) }
+        if ((self < 0) != (other < 0)) { return -9223372036854775808 }
+        return 9223372036854775807
+    }
 
     public fn countOnes(self) -> Int { return __builtin_count_ones(self) }
     public fn leadingZeros(self) -> Int { return __builtin_leading_zeros(self) }

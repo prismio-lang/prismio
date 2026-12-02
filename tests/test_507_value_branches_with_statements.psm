@@ -1,0 +1,30 @@
+// A branch of an `if` or `match` expression may run statements before its value.
+fn load(n: Int) -> Int { return n * 10 }
+
+fn main() -> Int {
+    let n = 3
+    let a = if (n > 2) {
+        let t = load(n)
+        let u = t + 1
+        u * 2
+    } else {
+        0
+    }
+    if (a != 62) { return 1 }
+    let b = match n {
+        1 => 100
+        3 => {
+            let mut s = 0
+            for i in 0..<n { s += i }
+            s + 7
+        }
+        _ => 0
+    }
+    if (b != 10) { return 2 }
+    let c = if (n < 2) { 5 } else if (n < 4) {
+        let k = n + 1
+        k
+    } else { 9 }
+    if (c != 4) { return 3 }
+    return 0
+}

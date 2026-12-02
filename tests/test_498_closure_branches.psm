@@ -1,0 +1,18 @@
+// `if` and `match` values whose branches are closures, written where a function type is expected.
+fn pick(k: Int) -> fn(Int) -> Int {
+    let chosen: fn(Int) -> Int = if (k > 2) { |x: Int| x + 1 } else { |x: Int| x * 2 }
+    return chosen
+}
+
+fn main() -> Int {
+    let a = pick(3)
+    let b = pick(1)
+    let c: fn(Int) -> Int = match 2 {
+        1 => |x: Int| x - 1
+        _ => |x: Int| x * 10
+    }
+    if (a(5) != 6) { return 1 }
+    if (b(5) != 10) { return 2 }
+    if (c(5) != 50) { return 3 }
+    return 0
+}

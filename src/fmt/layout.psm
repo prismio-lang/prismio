@@ -645,7 +645,9 @@ public fn fmtLayout(text: String, tokens: FmtTokens, fromLine: Int, toLine: Int,
             let midExpression = previous != FmtKind.NONE and previousIsAngle == false and wildcard == false and continuing
             // A line that opens with an operator continues the one before: `+ b`, `.next()`, `or c`.
             let word = fmtText(text, tokens, i)
-            let leadingOperator = kind == FmtKind.DOT or (fmtIsOperator(kind) and fmtIsSign(text, tokens, i) == false)
+            // An operator right after `{` is not binary: a closure (`|x| x + 1`) that opens its block.
+            let leadingOperator = kind == FmtKind.DOT
+                or (fmtIsOperator(kind) and fmtIsSign(text, tokens, i) == false and previous != FmtKind.LBRACE)
                 or (kind == FmtKind.KEYWORD and (word.equals("and") or word.equals("or")))
             if (insideBrackets or midExpression or leadingOperator) {
                 if (closing == false) { target = target + 4 }

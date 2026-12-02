@@ -1,0 +1,34 @@
+// Wrapping, checked and saturating arithmetic on `Int` and `I64`, and `std.random`.
+import std.math
+import std.random
+
+fn main() -> Int {
+    if (Int.MAX.wrappingAdd(1) != Int.MIN) { return 1 }
+    if (Int.MIN.wrappingSub(1) != Int.MAX) { return 2 }
+    if (Int.MAX.checkedAdd(1) != none or Int.MAX.checkedAdd(0).matches(Int.MAX) == false) { return 3 }
+    if (Int.MIN.checkedSub(1) != none) { return 4 }
+    if (65536.checkedMul(65536) != none) { return 5 }
+    if (Int.MAX.saturatingAdd(5) != Int.MAX or Int.MIN.saturatingSub(5) != Int.MIN) { return 6 }
+    if (100000.saturatingMul(-100000) != Int.MIN) { return 7 }
+    let big: I64 = I64.MAX
+    if (big.wrappingAdd(1) != I64.MIN) { return 8 }
+    if (big.checkedAdd(1) != none or big.checkedSub(1).matches(big - 1) == false) { return 9 }
+    if (big.checkedMul(2) != none or big.checkedMul(1).matches(big) == false) { return 10 }
+    if (I64.MIN.checkedMul(-1) != none) { return 11 }
+    if (big.saturatingAdd(1) != I64.MAX or I64.MIN.saturatingSub(1) != I64.MIN) { return 12 }
+    if (big.saturatingMul(-2) != I64.MIN or big.saturatingMul(2) != I64.MAX) { return 13 }
+
+    let mut a = Rng.seeded(42)
+    let mut b = Rng.seeded(42)
+    if (a.nextU64() != b.nextU64()) { return 14 }
+    let mut seen = 0
+    for i in 0..<1000 {
+        let r = a.range(1, 7)
+        if (r < 1 or r > 6) { return 15 }
+        seen = seen | (1 << r)
+        let f = b.nextFloat()
+        if (f < 0.0 or f >= 1.0) { return 16 }
+    }
+    if (seen != 126) { return 17 }
+    return 0
+}

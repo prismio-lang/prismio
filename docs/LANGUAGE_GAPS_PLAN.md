@@ -17,8 +17,6 @@ F1 to F7 are [built](#built).
 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
-| A5 | Struct update `P { x: 5, ..p }` | `P3201 … found ..` | P1 |
-| A6 | Field defaults `x: Int = 3` | `P3201 … found =` | P1 |
 | A7 | Tuple structs `struct P(Int, Int)`, unit structs `struct Marker` | `P3201 expected { in struct body` | P2 |
 | A10 | Anonymous unions `Int \| String` | per docs | P2 |
 | A11 | Associated `const` in an `impl` | `P3201 an impl block holds fn, prop and let …` | P2 |
@@ -30,7 +28,6 @@ F1 to F7 are [built](#built).
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
 | B10 | `break` with a value (the other half of B1) | B1's limits | P1 |
-| B11 | `if`/`match` value branches with statements before the value | B1's limits | P1 |
 | B12 | `?` converting the error (`From`); `?` in a closure's expression body or in a global | B2's limits | P1 |
 | B13 | Pattern leftovers: `\|` combined with tested arms; open ranges `lo..` and `..hi`; `n @ pat`; `if let … and cond` | B4–B6, B3 limits | P2 |
 | B7 | Optional chaining `p?.x` | `optionals.md` "Not in 0.3" | P2 |
@@ -41,9 +38,7 @@ F1 to F7 are [built](#built).
 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
-| C2 | The rest of [function types](CLOSURES_PLAN.md): optional function types, `if`/`match` with closure branches, spawn. Inferred parameter types and the capture-assignment diagnostic are built | `closures.md` "Not in 0.3" | P1 |
-| C1 | Operator overloading for `+ - * /` and unary `-` (`Add`, `Sub`, `Neg`). `==` already goes through `Eq`, and indexing through `at` | `operator + requires numeric operands` | P1 |
-| C4 | `@derive(Eq, Display, …)`. Tags exist (`src/sema/tags.psm`), but every tag so far is a marker or a hint. A derive generates an `impl`, so it needs its own lowering | `SIMPLIFICATION_AUDIT.md` row 18 | P1 |
+| C2 | Spawning a function value (rule 4 of `CLOSURES_PLAN.md`) | `closures.md` | P2 |
 | C3 | Expression-bodied functions; non-constant defaults; named arguments on `extern fn`, closures and type-qualified calls | `functions.md` "Not implemented" | P2 |
 | C5 | `impl Trait` in return position (not probed) | none | P2 |
 | C6 | A generic method in a `trait`, and with it a pack bounded by a type parameter | `P3201 a generic method in a trait is not supported yet`; KNOWN_ISSUES *Traits* | P2 |
@@ -56,7 +51,6 @@ F1 to F7 are [built](#built).
 |---|---|---|---|
 | D1 | More adapters and terminals past `map`/`filter`/`sum`/`count`/`collect`/`any`/`all` (`take`, `zip`, `enumerate`, `fold`, `for x in it` over an adapter); a generic method in a trait would let them be methods | `std/collections/iter.psm` | P2 |
 | D2 | `VecDeque`, a priority queue (a min-heap, O(n) heapify, `peek`/`pop` returning `T?`), a sorted map; `pop`/`removeAt` without `T: Copy` | the `priority_queue` benchmark is `unsupported` | P1 |
-| D3 | `wrapping`/`checked`/`saturating` arithmetic; random numbers | nothing in `std/math.psm` or `std/core/number.psm` | P1 |
 | D4 | Dates, time zones, timers | roadmap | P2 |
 | D5 | `select` over channels; non-blocking send and receive; mutexes, atomics, condvars; cancellation | `concurrency.md` | P2 |
 | D6 | Doc comments that a tool extracts | `lexical-structure.md` | P2 |
@@ -161,6 +155,7 @@ Each line is what was built and what it left out. The commit message has the res
 | E1 | `typeName(x)` and `check --type-of`. A position inside a generic template has no type | 2026-11-29 |
 | A8 | `+=` and friends on a field, element, map entry or tuple element, the target evaluated once. Overwriting a `String` field still leaks as `=` does (KNOWN_ISSUES, displaced field values) | 2026-11-29 |
 | A9 | `type Name = T`, generic and `private`. `internal` is not checked at a package edge, and messages name the expanded type | 2026-11-29 |
+| A5, A6, B11, C1, C2, C4, D3 | Struct update and field defaults; statements before a branch value (`if`/`match` that ends a branch is its value); `+ - * /`, `-` through `Add`..`Neg`; closure branches and `(fn(..) -> ..)?`; `@derive(Eq, Display, Copy, Ord)` on non-generic structs; wrapping/checked/saturating on `Int` and `I64`, `std.random`. Not yet: operator `Output` types, `@derive` on enums/generics, `Default`/`Key` derives, checked arithmetic on the other widths | 2026-12-02 |
 | F4, F5, F7 | `match` on `T?` (`none` and a name); narrowing in `if`, `and`, `else` of `== none`, and after an early exit, written `expect(x)` in place; `?` advice between `T?` and `Result`. Not through a loop condition, a field or a global | 2026-12-02 |
 | C3 | `name: value` arguments and `p: T = const` defaults on functions, methods and generics (`sema/named_args.psm`); the first declaration that can take the call. Refused on extern, closures, builtins, packs | 2026-12-02 |
 | D1, C2 (inference) | Inferred closure parameter types (`fn(...)` types and `F: Fn(T) -> U` bounds, assoc types and `Iterator<Item = A>` constraints through generic impls); `std.collections.iter` | 2026-12-02 |

@@ -1,0 +1,33 @@
+// `+ - * /` and unary `-` on a struct that writes the trait.
+struct V2 { x: Int, y: Int }
+
+impl Add for V2 { fn add(self, other: Self) -> Self { return V2 { x: self.x + other.x, y: self.y + other.y } } }
+impl Sub for V2 { fn sub(self, other: Self) -> Self { return V2 { x: self.x - other.x, y: self.y - other.y } } }
+impl Mul for V2 { fn mul(self, other: Self) -> Self { return V2 { x: self.x * other.x, y: self.y * other.y } } }
+impl Div for V2 { fn div(self, other: Self) -> Self { return V2 { x: self.x / other.x, y: self.y / other.y } } }
+impl Neg for V2 { fn neg(self) -> Self { return V2 { x: 0 - self.x, y: 0 - self.y } } }
+
+fn twice<T: Add>(a: T) -> T { return a + a }
+
+fn main() -> Int {
+    let a = V2 { x: 6, y: 8 }
+    let b = V2 { x: 2, y: 4 }
+    let s = a + b
+    if (s.x != 8 or s.y != 12) { return 1 }
+    let d = a - b
+    if (d.x != 4 or d.y != 4) { return 2 }
+    let m = a * b
+    if (m.x != 12 or m.y != 32) { return 3 }
+    let q = a / b
+    if (q.x != 3 or q.y != 2) { return 4 }
+    let n = -a
+    if (n.x != -6 or n.y != -8) { return 5 }
+    let c = (a + b) - b * b
+    if (c.x != 4 or c.y != -4) { return 6 }
+    let t = twice(a)
+    if (t.x != 12) { return 7 }
+    let mut acc = V2 { x: 0, y: 0 }
+    acc += a
+    if (acc.y != 8) { return 8 }
+    return 0
+}

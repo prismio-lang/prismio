@@ -1,0 +1,5 @@
+// expect-error: `@derive` knows `Eq`, `Display`, `Copy` and `Ord`, not `Hash`
+@derive(Hash)
+struct P { x: Int }
+
+fn main() -> Int { return 0 }

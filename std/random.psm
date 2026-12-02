@@ -1,0 +1,58 @@
+// A small, fast pseudo-random generator: SplitMix64, which passes BigCrush and is what seeds the xoshiro family.
+//
+//     import std.random
+//     let mut rng = Rng.seeded(42)
+//     let roll = rng.range(1, 7)          // 1 to 6
+//     let unit = rng.nextFloat()          // [0, 1)
+//
+// **Not for secrets.** The stream is fully determined by the seed, which is the point for tests and simulations
+// and the reason not to use it for keys or tokens. `Rng.fromClock()` seeds from the wall clock.
+import std.math
+import std.time
+
+public struct Rng {
+    state: U64
+}
+
+impl Rng {
+    // The same seed gives the same stream, on every platform.
+    public fn seeded(seed: U64) -> Rng { return Rng { state: seed } }
+
+    // Seeded from the wall clock: a different stream each run.
+    public fn fromClock() -> Rng { return Rng { state: unixTime().asNanos as U64 } }
+
+    // The next 64 random bits.
+    public fn nextU64(inout self) -> U64 {
+        self.state = self.state + (0x9E3779B97F4A7C15 as U64)
+        let mut z = self.state
+        z = (z ^ (z >> 30)) * (0xBF58476D1CE4E5B9 as U64)
+        z = (z ^ (z >> 27)) * (0x94D049BB133111EB as U64)
+        return z ^ (z >> 31)
+    }
+
+    // An integer in `0 ..< bound`, with no modulo bias. A `bound` of 0 or less answers 0.
+    public fn below(inout self, bound: Int) -> Int {
+        if (bound <= 1) { return 0 }
+        let limit = bound as U64
+        // Reject the few draws that would make some answers likelier than others.
+        let zone = (0 as U64) - ((0 as U64) - limit) % limit
+        loop {
+            let draw = self.nextU64()
+            if (draw < zone) { return (draw % limit) as Int }
+        }
+    }
+
+    // An integer in `lo ..< hi`. `hi <= lo` answers `lo`.
+    public fn range(inout self, lo: Int, hi: Int) -> Int {
+        if (hi <= lo) { return lo }
+        return lo + self.below(hi - lo)
+    }
+
+    // A float in `[0, 1)` with 53 random bits.
+    public fn nextFloat(inout self) -> Float {
+        let bits = self.nextU64() >> 11
+        return (bits as Float) / 9007199254740992.0
+    }
+
+    public fn nextBool(inout self) -> Bool { return (self.nextU64() & (1 as U64)) == (1 as U64) }
+}

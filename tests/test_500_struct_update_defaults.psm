@@ -1,0 +1,23 @@
+// A field default (`x: Int = 3`), and struct update (`P { x: 5, ..p }`).
+struct Config {
+    width: Int = 80
+    height: Int = 24
+    title: String = "untitled"
+    verbose: Bool = false
+}
+
+struct Pt { x: Int, y: Int, z: Int }
+
+fn main() -> Int {
+    let a = Config { height: 30 }
+    if (a.width != 80 or a.height != 30 or a.verbose) { return 1 }
+    if (a.title.equals("untitled") == false) { return 2 }
+    let b = Config { verbose: true, width: 100 }
+    if (b.width != 100 or b.height != 24 or b.verbose == false) { return 3 }
+    let p = Pt { x: 1, y: 2, z: 3 }
+    let q = Pt { y: 9, ..p }
+    if (q.x != 1 or q.y != 9 or q.z != 3) { return 4 }
+    let c = Config { width: 5, ..a }
+    if (c.width != 5 or c.height != 30) { return 5 }
+    return 0
+}

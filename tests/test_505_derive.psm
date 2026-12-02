@@ -1,0 +1,27 @@
+// `@derive(Eq, Display, Copy, Ord)` on a struct writes the impls.
+@derive(Eq, Display, Copy, Ord)
+struct Pt { x: Int, y: Int }
+
+@derive(Eq, Display)
+struct Named { name: String, age: Int }
+
+@derive(Display)
+struct Marker {}
+
+fn same<T: Eq>(a: T, b: T) -> Bool { return Eq.eq(a, b) }
+fn order<T: Ord>(a: T, b: T) -> Int { return Ord.cmp(a, b) }
+
+fn main() -> Int {
+    let a = Pt { x: 1, y: 2 }
+    let b = Pt { x: 1, y: 3 }
+    if (same(a, a) == false or same(a, b)) { return 1 }
+    if (order(a, b) >= 0 or order(b, a) <= 0 or order(a, a) != 0) { return 2 }
+    if (show(a).equals("Pt { x: 1, y: 2 }") == false) { return 3 }
+    let c = a.copyOf()
+    if (same(a, c) == false) { return 4 }
+    let n = Named { name: "ann", age: 7 }
+    if (show(n).equals("Named { name: ann, age: 7 }") == false) { return 5 }
+    if (same(n, Named { name: "ann", age: 7 }) == false) { return 6 }
+    if (show(Marker {}).equals("Marker") == false) { return 7 }
+    return 0
+}

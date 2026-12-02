@@ -795,10 +795,33 @@ private fn semaZeroValue(module: ASTNode, annotation: ASTNode) -> ASTNode {
 // property of a *binding*, and a value returned or pushed into a nodeList is
 // moved instead of dropped. This is the third bug of that exact shape in this
 // session; see monoCopyOne in sema/generics.psm for the first.
-private fn semaOmittedField(module: ASTNode, expr: ASTNode, field: ASTNode) -> ASTNode {
+private fn semaOmittedField(module: ASTNode, expr: ASTNode, field: ASTNode, structName: String, base: Ptr) -> ASTNode {
     let synth = createNode(NodeKind.STRUCT_FIELD)
     synth.s1 = field.s1
     nodeSpanFrom(synth, expr)
+    // `..base` takes the field from it; a declared default is copied in; anything else is zero.
+    let mut value = ptr_null()
+    if (nodeExists(base)) {
+        let read = createNode(NodeKind.MEMBER_ACCESS_EXPR)
+        nodeSpanFrom(read, expr)
+        read.s1 = field.s1.clone()
+        read.child1 = node_to_ptr(monoCopyOne(base))
+        value = node_to_ptr(read)
+    } else if (nodeExists(field.child2)) {
+        if (semaDefaultIsConstant(ptr_to_node(field.child2)) == false) {
+            semaErrorAt(ptr_to_node(field.child2), "a field default is a constant: a literal, `none`, a `const` or a variant")
+        }
+        value = node_to_ptr(monoCopyOne(field.child2))
+    }
+    if (nodeExists(value)) {
+        synth.child1 = value
+        // Written by the program, not synthesised: it is checked, and a value it reads is moved.
+        let valueNode = ptr_to_node(value)
+        let expected = semaFindStructFieldType(module, synth, structName, field.s1)
+        semaCheckValue(module, valueNode, expected, "struct field ".concat(diagQuote(field.s1)))
+        semaMoveOperand(valueNode)
+        return synth
+    }
     synth.child1 = node_to_ptr(semaZeroValue(module, ptr_to_node(field.child1)))
     return synth
 }
@@ -810,6 +833,31 @@ internal fn semaFillOmittedFields(module: ASTNode, expr: ASTNode, structName: St
     let decl = findStructDeclNamed(module, structName)
     if (nodeIsNull(node_to_ptr(decl))) { return }
 
+    // `..base`: a plain name or a path of fields, read once per field it supplies.
+    let base = expr.child3
+    expr.child3 = ptr_null()
+    if (nodeExists(base)) {
+        let baseNode = ptr_to_node(base)
+        let mut plain = baseNode.kind == NodeKind.IDENTIFIER_EXPR
+        if (baseNode.kind == NodeKind.MEMBER_ACCESS_EXPR) {
+            plain = true
+            let mut innerPtr = base
+            while (ptr_to_node(innerPtr).kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(ptr_to_node(innerPtr).child1)) {
+                innerPtr = ptr_to_node(innerPtr).child1
+            }
+            if (ptr_to_node(innerPtr).kind != NodeKind.IDENTIFIER_EXPR) { plain = false }
+        }
+        if (plain == false) {
+            semaErrorAt(baseNode, "the value after `..` is a variable or a field path, because each field it supplies reads it")
+            return
+        }
+        let baseT = semaExpr(module, baseNode)
+        if (typeIsValid(baseT) and (baseT.kind != TypeKind.STRUCT or baseT.name.equals(structName) == false)) {
+            semaErrorAt(baseNode, "`..` takes the rest from a ".concat(diagQuote(structName), ", and this is ", typeDisplay(baseT)))
+            return
+        }
+    }
+
     let additions = nodeList()
     let mut declField = decl.child1
     while (nodeExists(declField)) {
@@ -820,7 +868,7 @@ internal fn semaFillOmittedFields(module: ASTNode, expr: ASTNode, structName: St
         let arrayField = nodeExists(field.child1)
             and semaIsSizedArrayAnnotation(ptr_to_node(field.child1))
         if (arrayField == false and semaLiteralHasField(expr, field.s1) == false) {
-            nodeListPush(additions, semaOmittedField(module, expr, field))
+            nodeListPush(additions, semaOmittedField(module, expr, field, structName, base))
         }
         declField = field.next
     }

@@ -1,0 +1,6 @@
+// expect-error: each closure is a type of its own
+fn main() -> Int {
+    let k = 3
+    let f = if (k > 2) { |x: Int| x + 1 } else { |x: Int| x * 2 }
+    return 0
+}

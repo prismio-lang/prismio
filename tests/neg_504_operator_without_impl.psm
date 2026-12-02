@@ -1,0 +1,8 @@
+struct V2 { x: Int, y: Int }
+
+@expect("P4001", message: "needs `impl Add for V2`")
+fn main() -> Int {
+    let a = V2 { x: 1, y: 2 }
+    let b = a + a
+    return b.x
+}

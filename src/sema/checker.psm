@@ -1420,6 +1420,50 @@ private fn semaHasTextForm(t: TypeInfo) -> Bool {
         or t.kind == TypeKind.CHAR or t.kind == TypeKind.STRING
 }
 
+// `a + b` on a struct is `a.add(b)`, and `-a` is `a.neg()`, where the struct writes `impl Add` (`Neg`): the node becomes
+// the method call and is checked as one.
+private fn semaOperatorCall(module: ASTNode, expr: ASTNode, receiver: ASTNode, op: String) -> TypeInfo {
+    let mut method = op.clone()
+    let mut traitName = ""
+    if (op.equals("+")) { method = "add"
+        traitName = "Add" }
+    if (op.equals("-")) { method = "sub"
+        traitName = "Sub" }
+    if (op.equals("*")) { method = "mul"
+        traitName = "Mul" }
+    if (op.equals("/")) { method = "div"
+        traitName = "Div" }
+    if (op.equals("neg")) { method = "neg"
+        traitName = "Neg" }
+    let receiverT = nodeGetType(receiver)
+    let traitRef = createNode(NodeKind.TRAIT_REF)
+    traitRef.s1 = traitName.clone()
+    nodeSpanFrom(traitRef, expr)
+    if (monoImplements(module, receiverT, traitRef) == false) {
+        let mut shown = op.clone()
+        let mut parameters = "self, other: Self"
+        if (op.equals("neg")) {
+            shown = "-"
+            parameters = "self"
+        }
+        semaErrorAt(expr, "operator ".concat(diagQuote(shown), " on ", typeDisplay(receiverT), " needs `impl ", traitName, " for ", typeDisplay(receiverT), "`"))
+        diag_note("write `fn ".concat(method, "(", parameters, ") -> Self` in it"))
+        nodeSetType(expr, typeInvalid())
+        return typeInvalid()
+    }
+    let callee = createNode(NodeKind.MEMBER_ACCESS_EXPR)
+    nodeSpanFrom(callee, expr)
+    callee.s1 = method
+    callee.child1 = node_to_ptr(receiver)
+    let other = expr.child2
+    expr.kind = NodeKind.CALL_EXPR
+    expr.s1 = ""
+    expr.child1 = node_to_ptr(callee)
+    expr.child2 = other
+    expr.typeInfo = ptr_null()
+    return semaExpr(module, expr)
+}
+
 private fn semaUnaryExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     if (semaRefIsAddressOf(expr)) { return semaAddressOf(module, expr) }
     if (expr.s1.equals("*")) { return semaDeref(module, expr) }
@@ -1450,6 +1494,10 @@ private fn semaUnaryExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         }
         nodeSetType(expr, operandT)
         return operandT
+    }
+
+    if (uop.equals("-") and typeIsValid(operandT) and operandT.kind == TypeKind.STRUCT) {
+        return semaOperatorCall(module, expr, operand, "neg")
     }
 
     if (uop.equals("-")) {
@@ -1635,6 +1683,11 @@ private fn semaBinaryExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         semaExpectAssignable(rightNode, "boolean operator right operand", typeBool(), rightT)
         nodeSetType(expr, typeBool())
         return typeBool()
+    }
+
+    if ((op.equals("+") or op.equals("-") or op.equals("*") or op.equals("/"))
+        and typeIsValid(leftT) and leftT.kind == TypeKind.STRUCT) {
+        return semaOperatorCall(module, expr, leftNode, op)
     }
 
     if (op.equals("+") or op.equals("-") or op.equals("*") or op.equals("/")) {
@@ -3728,6 +3781,11 @@ private fn semaAssignment(module: ASTNode, stmt: ASTNode, expectedReturn: TypeIn
         let valueT = semaValueTypeAgainst(module, value, targetT)
         if (semaPtrAssignedItsPointee(value, targetT, valueT)) { return }
         semaExpectAssignable(value, "assignment", targetT, valueT)
+        if (typeIsValid(valueT) and typeIsValid(targetT) and typeEquals(valueT, targetT) == false
+            and targetT.kind == TypeKind.STRUCT and valueT.kind == TypeKind.STRUCT
+            and targetT.name.startsWith(semaClosurePrefix()) and valueT.name.startsWith(semaClosurePrefix())) {
+            diag_note("each closure is a type of its own; give the value a function type where it is stored, as in `let f: fn(Int) -> Int = if ...`")
+        }
         semaCheckArrayCopy(value, targetT, valueT)
     }
     // A global keeps what it is given, and so does a binding given a payload binder.
@@ -6526,6 +6584,8 @@ private fn semaSynthesiseFnTypes(module: ASTNode, head: Ptr) {
 }
 
 internal fn semaFnTypeOf(t: TypeInfo) -> Int {
+    // `(fn(Int) -> Int)?`: a closure written for it is converted to the function type, and the optional wraps that.
+    if (typeIsValid(t) and t.kind == TypeKind.OPTIONAL and nodeExists(t.child)) { return semaFnTypeOf(typeOptionalInner(t)) }
     if (typeIsValid(t) == false or t.kind != TypeKind.STRUCT or fnTypeIsName(t.name) == false) { return -1 }
     return fnTypeIndex(t.name)
 }
@@ -6646,8 +6706,10 @@ private fn semaFillClosureParams(node: ASTNode, index: Int) {
 
 // Turns what is written into a value of the function type `expected`, where it can be one: a closure
 // becomes the type's variant that holds it. False when an error has been reported.
-internal fn semaFnCoerce(module: ASTNode, node: ASTNode, expected: TypeInfo) -> Bool {
-    let index = semaFnTypeOf(expected)
+internal fn semaFnCoerce(module: ASTNode, node: ASTNode, given: TypeInfo) -> Bool {
+    let index = semaFnTypeOf(given)
+    let mut expected = given
+    if (typeIsValid(given) and given.kind == TypeKind.OPTIONAL and nodeExists(given.child)) { expected = typeOptionalInner(given) }
     if (index < 0) { return true }
     if (semaNamesFunction(node)) { semaFunctionAsClosure(node, index) }
     let mut closure = ""
@@ -6768,6 +6830,7 @@ public fn analyzeModule(module: ASTNode) {
     semaResolveNestedStructs(module)
     // Before any pass rewrites what a tag is written on.
     tagsCheckModule(module)
+    semaExpandDerives(module)
     semaInferReset()
     semaTryReset()
     // First, before any pass rewrites the bodies a `const fn` is run from.

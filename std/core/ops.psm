@@ -1,0 +1,17 @@
+// Operators on a type of your own: `a + b` is `a.add(b)` when `a` is a struct that writes `impl Add`.
+//
+//     struct V2 { x: Int, y: Int }
+//     impl Add for V2 { fn add(self, other: Self) -> Self { return V2 { x: self.x + other.x, y: self.y + other.y } } }
+//     let c = a + b
+//
+// **Both operands and the result are `Self`.** A `Vec2 * Float` that answers a `Vec2` is written as an
+// ordinary method (`v.scale(2.0)`): a trait with an operand type and a result type of its own needs
+// associated types in operator position, which is not built. `==` goes through `Eq` and `v[i]` through `at`;
+// ordering (`<`) is not overloaded.
+module prelude freestanding(runtime)
+
+trait Add { fn add(self, other: Self) -> Self }
+trait Sub { fn sub(self, other: Self) -> Self }
+trait Mul { fn mul(self, other: Self) -> Self }
+trait Div { fn div(self, other: Self) -> Self }
+trait Neg { fn neg(self) -> Self }

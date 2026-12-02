@@ -1,0 +1,9 @@
+struct Pt { x: Int, y: Int }
+struct Q { x: Int, y: Int }
+
+@expect("P4001", message: "`..` takes the rest from a `Pt`")
+fn main() -> Int {
+    let q = Q { x: 1, y: 2 }
+    let p = Pt { x: 5, ..q }
+    return p.x
+}

@@ -1,0 +1,14 @@
+// An optional function type, `(fn(Int) -> Int)?`: a callback that may be absent.
+struct Hooks { onDone: (fn(Int) -> Int)? }
+fn run(h: Hooks, x: Int) -> Int {
+    if (h.onDone != none) {
+        let f = expect(h.onDone)
+        return f(x)
+    }
+    return x
+}
+fn main() -> Int {
+    let a = Hooks { onDone: |n: Int| n + 1 }
+    let b = Hooks { onDone: none }
+    return run(a, 1) + run(b, 5) - 7
+}

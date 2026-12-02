@@ -914,6 +914,8 @@ private fn copyTypeAnnotationChain(ptr: Ptr) -> Ptr {
         copy.len = source.len
         copy.file = source.file
         copy.child1 = copyTypeAnnotationChain(source.child1)
+        // A function type's result.
+        copy.child2 = copyTypeAnnotationChain(source.child2)
         nodeListPush(copies, copy)
         p = source.next
     }
@@ -928,6 +930,7 @@ internal fn copyTypeAnnotationInto(target: ASTNode, sourcePtr: Ptr) {
     target.i2 = source.i2
     target.i3 = source.i3
     target.child1 = copyTypeAnnotationChain(source.child1)
+    target.child2 = copyTypeAnnotationChain(source.child2)
 }
 
 private fn copyTraitRefChain(ptr: Ptr) -> Ptr {
@@ -1028,6 +1031,16 @@ impl Parser {
             typeNode.child1 = params.head
             if (self.matchVal(TokenType.ARROW, "->")) { typeNode.child2 = node_to_ptr(self.parseTypeAnnotation()) }
             return typeNode
+        }
+
+        // `(fn(Int) -> Int)?` -- a function type that may be absent. Parenthesised, because the `?` of `fn() -> Int?`
+        // belongs to its result.
+        if (self.checkVal(TokenType.SEPARATOR, "(") and self.peek().type == TokenType.KEYWORD and self.peek().value.equals("fn")) {
+            self.advance()
+            let inner = self.parseTypeAnnotation()
+            self.expectVal(TokenType.SEPARATOR, ")", "a parenthesised function type")
+            if (self.matchVal(TokenType.SEPARATOR, "?")) { inner.i3 = 1 }
+            return inner
         }
 
         // `(Int, String)` -- a tuple type, written as the generic struct it is (parse/tuples.psm).
@@ -2485,6 +2498,10 @@ impl Parser {
                 field.child1 = node_to_ptr(self.parseInlineStruct(structNode, fieldName))
             } else {
                 field.child1 = node_to_ptr(self.parseTypeAnnotation())
+                // `x: Int = 3`: what a literal that leaves the field out gets (sema/types.psm, semaOmittedField).
+                if (self.matchVal(TokenType.ASSIGNMENT_OPERATOR, "=")) {
+                    field.child2 = node_to_ptr(self.parseExpression(0))
+                }
             }
             self.recordTags(tags, TagTarget.FIELD, field, tagKeyField())
             nodeListPush(fields, field)

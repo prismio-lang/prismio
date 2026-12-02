@@ -38,6 +38,44 @@ import common.diagnostics
 import std.string
 import common.diag_codes
 
+// The last line of each branch of an `if` or `match` statement becomes an assignment to `temp`, so that the statement
+// is a value. False when a branch does not end in one (it returns, or is empty).
+private fn valueTailAssign(stmt: ASTNode, temp: String) -> Bool {
+    if (stmt.kind == NodeKind.EXPRESSION_STATEMENT) {
+        let target = createNode(NodeKind.IDENTIFIER_EXPR)
+        nodeSpanFrom(target, stmt)
+        target.s1 = temp.clone()
+        stmt.kind = NodeKind.ASSIGNMENT_STATEMENT
+        let value = stmt.child1
+        stmt.child1 = node_to_ptr(target)
+        stmt.child2 = value
+        return true
+    }
+    if (stmt.kind == NodeKind.IF_STATEMENT) {
+        if (valueTailBlock(ptr_to_node(stmt.child2), temp) == false) { return false }
+        if (nodeIsNull(stmt.child3)) { return false }
+        let elseNode = ptr_to_node(stmt.child3)
+        if (elseNode.kind == NodeKind.IF_STATEMENT) { return valueTailAssign(elseNode, temp) }
+        return valueTailBlock(elseNode, temp)
+    }
+    if (stmt.kind == NodeKind.MATCH_STATEMENT) {
+        let mut arm = stmt.child2
+        while (nodeExists(arm)) {
+            if (valueTailBlock(ptr_to_node(ptr_to_node(arm).child2), temp) == false) { return false }
+            arm = ptr_to_node(arm).next
+        }
+        return true
+    }
+    return false
+}
+
+private fn valueTailBlock(block: ASTNode, temp: String) -> Bool {
+    if (nodeIsNull(block.child1)) { return false }
+    let mut lastPtr = block.child1
+    while (nodeExists(ptr_to_node(lastPtr).next)) { lastPtr = ptr_to_node(lastPtr).next }
+    return valueTailAssign(ptr_to_node(lastPtr), temp)
+}
+
 impl Parser {
     // The cursor is on `if`.
     internal fn parseIfExpr(self) -> ASTNode {
@@ -91,10 +129,7 @@ impl Parser {
             let arm = self.node(NodeKind.MATCH_ARM)
             self.parseArmHead(arm)
             self.expectVal(TokenType.FAT_ARROW, "=>", "match arm")
-            if (self.checkVal(TokenType.SEPARATOR, "{")) {
-                self.fatal("an arm of a `match` expression is an expression; a block of statements is an arm of a `match` statement")
-            }
-            arm.child2 = node_to_ptr(self.parseValueBranch(temp, at, false))
+            arm.child2 = node_to_ptr(self.parseValueBranch(temp, at, self.checkVal(TokenType.SEPARATOR, "{")))
             nodeListPush(arms, arm)
             self.matchVal(TokenType.SEPARATOR, ",")
         }
@@ -164,12 +199,63 @@ impl Parser {
         self.stmtCalls = 0
         self.noHoist = 0
 
-        if (braced) { self.expectVal(TokenType.SEPARATOR, "{", "branch of an `if` expression") }
-        let value = self.parseBracketed()
-        if (braced) { self.expectVal(TokenType.SEPARATOR, "}", "branch of an `if` expression: it is one expression") }
+        // `{ let t = f(); t + 1 }`: statements, then the value, as a closure's block has. A branch of one
+        // expression is the same block with nothing before it.
+        let mut value = ptr_to_node(ptr_null())
+        let statements = nodeList()
+        let mut written = ptr_null()
+        if (braced) {
+            let inner = self.parseBlock()
+            if (self.dead == 1) { return inner }
+            let mut lastPtr = inner.child1
+            let mut previousPtr = ptr_null()
+            while (nodeExists(lastPtr) and nodeExists(ptr_to_node(lastPtr).next)) {
+                previousPtr = lastPtr
+                lastPtr = ptr_to_node(lastPtr).next
+            }
+            let lastKind = ptr_to_node(lastPtr).kind
+            if (nodeIsNull(lastPtr) or (lastKind != NodeKind.EXPRESSION_STATEMENT
+                    and lastKind != NodeKind.IF_STATEMENT and lastKind != NodeKind.MATCH_STATEMENT)) {
+                self.fatal("the last line of a branch of an `if` or `match` expression is its value")
+                return inner
+            }
+            if (lastKind == NodeKind.EXPRESSION_STATEMENT) {
+                value = ptr_to_node(ptr_to_node(lastPtr).child1)
+            } else {
+                // An `if` or `match` that ends the branch is the branch's value: its own branches' last lines are
+                // assigned to a temporary of its own, which is the value.
+                let inner2 = self.valueTempName()
+                let declared = parserNodeFrom(NodeKind.VARIABLE_DECL, at)
+                declared.s1 = inner2.clone()
+                let annotation = parserNodeFrom(NodeKind.TYPE_ANNOTATION, at)
+                annotation.s1 = "$infer"
+                declared.child1 = node_to_ptr(annotation)
+                if (valueTailAssign(ptr_to_node(lastPtr), inner2) == false) {
+                    self.fatal("the last line of a branch of an `if` or `match` expression is its value")
+                    return inner
+                }
+                let name = parserNodeFrom(NodeKind.IDENTIFIER_EXPR, at)
+                name.s1 = inner2.clone()
+                value = name
+                // The declaration, then the statement, then the value.
+                declared.next = lastPtr
+                if (nodeExists(previousPtr)) {
+                    ptr_to_node(previousPtr).next = node_to_ptr(declared)
+                } else {
+                    inner.child1 = node_to_ptr(declared)
+                }
+                previousPtr = lastPtr
+                lastPtr = ptr_null()
+            }
+            if (nodeExists(previousPtr)) {
+                if (nodeExists(lastPtr)) { ptr_to_node(previousPtr).next = ptr_null() }
+                written = inner.child1
+            }
+        } else {
+            value = self.parseBracketed()
+        }
 
         let block = parserNodeFrom(NodeKind.BLOCK, at)
-        let statements = nodeList()
         let mut before = self.preHead
         while (nodeExists(before)) {
             let earlier = ptr_to_node(before)
@@ -177,6 +263,14 @@ impl Parser {
             earlier.next = ptr_null()
             nodeListPush(statements, earlier)
             before = following
+        }
+        // What the branch wrote before its value.
+        while (nodeExists(written)) {
+            let statement = ptr_to_node(written)
+            let following = statement.next
+            statement.next = ptr_null()
+            nodeListPush(statements, statement)
+            written = following
         }
         let target = parserNodeFrom(NodeKind.IDENTIFIER_EXPR, at)
         target.s1 = temp.clone()

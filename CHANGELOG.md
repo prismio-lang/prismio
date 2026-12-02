@@ -59,6 +59,15 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - `?` on an optional in a `Result` function, and the reverse, say which of `okOr` and `ok` to use.
 - **Named and default arguments**: `fn text(v: Int, size: Int = 14)`, `text(1, size: 5)`. Constant defaults;
   methods and generic functions; the call is rewritten into parameter order before overload resolution.
+- **Operator overloading**: `+ - * /` and unary `-` on a struct through `impl Add`, `Sub`, `Mul`, `Div`, `Neg`
+  (`std.core.ops`, in the prelude); `a += b` follows `+`.
+- **`@derive(Eq, Display, Copy, Ord)`** on a non-generic struct writes the `impl`s from its fields.
+- **Field defaults** (`x: Int = 3`) and **struct update** (`P { x: 5, ..p }`).
+- **Statements before a branch's value** in `if` and `match` expressions; an `if`/`match` that ends a branch is its value.
+- **Closure branches and `(fn(Int) -> Int)?`**: `if`/`match` values with closure branches where the function type is
+  written, and an optional function type. A function type's result was dropped when a type was copied, which is what made
+  closure branches fail with "does not match `fn(Int)`".
+- **`wrappingAdd`/`checkedAdd`/`saturatingAdd`** (and `Sub`, `Mul`) on `Int` and `I64`, and **`std.random`** (SplitMix64).
 - **Type aliases.** `type Id = Int` and `type Grid<T> = Vec<Vec<T>>`, expanded before checking, so an alias is the
   type itself. `private type` is its file's own.
 - **Compound assignment on a place.** `p.x += 1`, `v[i] += 1`, `grid[r].cells[c] -= 2`, `counts[key] += 1`, tuple
