@@ -4,27 +4,25 @@ toolchain {
 
 project {
     name = "prismio"
-    version = "0.2.0"
-    prismio = "0.2.0"
+    version = "0.3.0"
+    prismio = "0.3.0"
     description = "Prismio compiler"
     license = "Apache-2.0"
-    authors = [
-    "Saksham Jaiswal"
-    ]
+    authors = ["Saksham Jaiswal"]
 }
 
 // `.prismio/build/debug/prismio` is the compiler every command in this checkout
-// runs, so the debug profile builds it optimised: -g drops the program to -O0,
-// and overflow checks would make it a different, slower compiler. Set either to
-// true to step through the compiler in a debugger.
+// runs, so the debug profile builds it at full optimization and without debug
+// info or overflow checks, which would make it a different, slower compiler.
+// Set `debugInfo` or `overflowChecks` to true, and `optimization` to none, to
+// step through the compiler in a debugger.
 profiles {
     debug {
+        optimization = performance
         debugInfo = false
         overflowChecks = false
-
     }
 }
-
 
 targets {
     // The compiler is an ordinary Prismio program who-se runtime and backend are
@@ -37,7 +35,7 @@ targets {
         entry = "lsp/main.psm"
         // This checkout's runtime, compiled from source, as the compiler carries it: the build
         // needs no installed toolchain, and a runtime/ edit reaches the server with the next build.
-        runtime = "none"
+        runtime = none
         native {
             source("runtime/lang_runtime.c", "runtime/program_support.c")
             include("runtime")
@@ -50,7 +48,7 @@ targets {
     // any runtime bitcode exists.
     executable("toolchain-layout") {
         entry = "tools/toolchain_layout.psm"
-        runtime = "none"
+        runtime = none
         native {
             source("runtime/lang_runtime.c", "runtime/program_support.c")
             include("runtime")
@@ -62,18 +60,18 @@ targets {
         // It carries this checkout's runtime, compiled from source, rather than
         // the installed one -- which is what makes a runtime/ edit reach the next
         // compiler generation.
-        runtime = "none"
+        runtime = none
         // `run --jit` resolves a jitted module's runtime calls in this process.
         exportDynamic = true
         native {
             // Must match RUNTIME_SOURCES in tools/bootstrap.py;
             // tools/check_source_lists.py checks that it does.
             source(
-            "runtime/lang_runtime.c",
-            "runtime/program_support.c",
-            "runtime/build_driver.c",
-            "runtime/llvm-api-backend.c",
-            "runtime/llvm_bridge.cpp"
+                "runtime/lang_runtime.c",
+                "runtime/program_support.c",
+                "runtime/build_driver.c",
+                "runtime/llvm-api-backend.c",
+                "runtime/llvm_bridge.cpp",
             )
 
             include("runtime")
@@ -107,8 +105,14 @@ commands {
     // command is running on.
     command("release") {
         description = "Cut a compiler release for this host: build, fixpoint, OS-floor check, archive, SHA-256"
-        run("tools/release.py", "--build-with", ".prismio/build/release/prismio",
-        "--out", "dist/release", args)
+        run(
+            "tools/release.py",
+            "--build-with",
+            ".prismio/build/release/prismio",
+            "--out",
+            "dist/release",
+            args,
+        )
     }
 
     // The project host, which `prismio build` leaves as a complete toolchain:
@@ -162,8 +166,13 @@ commands {
     command("lists") {
         description = "Check the hand-maintained source lists and that every extern has a definition"
         run("tools/check_source_lists.py")
-        run("tools/package.py", "--compiler", ".prismio/build/debug/prismio",
-        "--out", "dist/Prismio")
+        run(
+            "tools/package.py",
+            "--compiler",
+            ".prismio/build/debug/prismio",
+            "--out",
+            "dist/Prismio",
+        )
         run("tools/check_externs.py", "--dist", "dist/Prismio")
     }
 

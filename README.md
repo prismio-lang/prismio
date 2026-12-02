@@ -30,7 +30,7 @@ for it: the stack, a bulk-freed region, a single owner with a deterministic free
 a reference count. It shows you each decision, and it can check them against a
 real run.
 
-> **Status: 0.2.0.** Read the [release notes](https://docs.prismio.org/releases/0.2.0),
+> **Status: 0.3.0.** Read the [release notes](https://docs.prismio.org/releases/0.3.0),
 > and the breaking changes in them before upgrading a program written for 0.1.0. The language
 > and standard library can still change in incompatible ways before 1.0.
 
@@ -55,7 +55,7 @@ C++** workload on Windows. Then:
 
 ```console
 $ prismio --version
-prismio 0.2.0
+prismio 0.3.0
 llvm 23.1.5
 compiler /home/you/.prismio/bin
 stdlib /home/you/.prismio/stdlib

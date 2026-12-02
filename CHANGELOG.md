@@ -36,6 +36,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - **`prismio fmt build.ums`** (`ums/format/format.psm`): token-based, comment-preserving, idempotent; `--check`,
   `--write`, `--stdin --ums`, `--fix`; a folder also stands for its `build.ums`; the language server formats `.ums`
   documents and completes profiles, `build` and the bare enum words.
+- **Version 0.3.0.** `build.ums` says `0.3.0`; the seed is cut from this compiler and this repository's `build.ums` is on the
+  new forms (formatted, `optimization = performance` in `debug`, which now builds the compiler -O3 again).
 - **Editor index: a named argument's label and a narrowed read.** `area(height: 3)` records `height` as a reference to the
   parameter (sema dropped the label when it put the arguments in order; `ast/call_labels.psm` keeps it), so hover, go to
   definition, references, rename and the parameter's colour reach it. A read of a name that `if x != none` proved to hold a

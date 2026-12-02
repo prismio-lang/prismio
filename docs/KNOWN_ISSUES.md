@@ -1167,6 +1167,13 @@ link, because `link.exe` is given no builtins library. Not run on Linux or Windo
 
 ## Editor tooling
 
+### Go to definition on `import std.io` answers nothing when nothing from the module is used
+
+Found 2026-12-02 by the JetBrains plugin's `testAnImportNavigatesToItsModuleFromAnySegment`. A 0.2.0 server wrote the library
+module out and answered its file; 0.3.0 loads a library package only when the program uses it, so an import that nothing uses
+has no file for `Locator.fileOfModule` to find. With a call of `println` after `import std.io` it navigates. Fix: resolve the
+module's source from the toolchain's `stdlib/` when it is not loaded.
+
 ### The language server on Windows has run the fixtures and the suite, and no editor
 
 The whole suite runs on the Windows 11 ARM64 VM (2026-11-10: 759 of 759 once the atomic alignment and `test_366_syscalls` were fixed; the first run, on 2026-11-03, read 726 of 727), the `lsp*` fixtures skip two checks there (a killed check; memory growth). No editor has been run on Windows, and paths are canonicalised only for separators and the drive letter (an 8.3 name or a directory in another case still names a different file to the server). **Observed 2026-11-03.**
