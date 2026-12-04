@@ -1,0 +1,133 @@
+// An argument that views an element of a counted Vec is held for the call. A parameter has no count of its own,
+// so a callee that took the element out of the Vec freed what its parameter named. Each case writes, allocates and
+// then asserts what the parameter reads, because `--verify` does not see a read of a freed block;
+// tools/sanitizer_smoke.py runs this file too.
+//
+// The parameter still names the element it was passed (SPEC 8.4 makes it the Vec and the index;
+// docs/KNOWN_ISSUES.md, "A view crosses a call as a copy, or as an address").
+
+import std.string
+
+struct Node { id: Int, name: String }
+
+fn text(n: Int) -> String { return "a node name past twelve bytes ".concat(n.toString()) }
+fn node(n: Int) -> Node { return Node { id: n, name: text(n) } }
+
+let mut held: Vec<Node>
+
+// The element type is counted: each element is also pushed into a second Vec, which dies here.
+fn counted(from: Int, count: Int) -> Vec<Node> {
+    let mut other: Vec<Node> = []
+    let mut v: Vec<Node> = []
+    for i in 0..<count {
+        v.push(node(from + i))
+        other.push(v[i])
+    }
+    return v
+}
+
+fn reads(n: Node, id: Int) -> Bool {
+    let filler = node(900)
+    return n.id == id and n.name.equals(text(id)) and filler.id == 900
+}
+
+fn replaceHeld(n: Node) -> Bool {
+    held[0] = node(9)
+    return reads(n, 5)
+}
+
+fn replaceHeldFurtherDown() { held[0] = node(10) }
+
+fn calls(n: Node) -> Bool {
+    replaceHeldFurtherDown()
+    return reads(n, 5)
+}
+
+fn forwards(n: Node) -> Bool { return replaceHeld(n) }
+
+fn replaceIn(n: Node, inout v: Vec<Node>) -> Bool {
+    v[0] = node(9)
+    return reads(n, 5)
+}
+
+fn handsBack(n: Node) -> Node {
+    held[0] = node(9)
+    return n
+}
+
+trait Writer { fn write(self, n: Node) -> Bool }
+struct Held { slot: Int }
+impl Writer for Held {
+    fn write(self, n: Node) -> Bool {
+        held[self.slot] = node(9)
+        return reads(n, 5)
+    }
+}
+
+fn through(writer: dyn Writer, n: Node) -> Bool { return writer.write(n) }
+
+fn throughValue(write: fn(Node) -> Bool, n: Node) -> Bool { return write(n) }
+
+let mut rows: Vec<Vec<Node>>
+
+fn replaceInRow(n: Node) -> Bool {
+    rows[0][0] = node(9)
+    return reads(n, 5)
+}
+
+@test
+fn anElementOfAnElementPassed() {
+    rows = []
+    rows.push(counted(5, 2))
+    assert(replaceInRow(rows[0][0]), "an element read through another")
+    assert(rows[0][0].id == 9, "the row holds the new one")
+}
+
+@test
+fn anElementPassedWhileTheCalleeReplacesIt() {
+    held = counted(5, 2)
+    assert(replaceHeld(held[0]), "the parameter reads the element it was passed")
+    assert(held[0].id == 9, "the Vec holds the new one")
+}
+
+@test
+fn aBindingPassedOn() {
+    held = counted(5, 2)
+    let first = held[0]
+    assert(replaceHeld(first), "the parameter reads the element the binding named")
+    assert(first.id == 9, "the binding follows the index")
+}
+
+@test
+fn aStoreFurtherDownTheCalls() {
+    held = counted(5, 2)
+    assert(calls(held[0]), "a store two calls down")
+    held = counted(5, 2)
+    assert(forwards(held[0]), "a parameter passed on")
+}
+
+@test
+fn aLocalVecPassedInout() {
+    let mut v = counted(5, 2)
+    assert(replaceIn(v[0], v), "an element and its Vec in one call")
+    assert(v[0].id == 9, "the Vec holds the new one")
+}
+
+@test
+fn anElementHandedBack() {
+    held = counted(5, 2)
+    let back = handsBack(held[0])
+    assert(reads(back, 5), "the result is the element passed in")
+}
+
+@test
+fn anElementPassedThroughATraitObject() {
+    held = counted(5, 2)
+    assert(through(Held { slot: 0 }, held[0]), "a trait object's method")
+}
+
+@test
+fn anElementPassedThroughAFunctionValue() {
+    held = counted(5, 2)
+    assert(throughValue(|n: Node| replaceHeld(n), held[0]), "a function value")
+}

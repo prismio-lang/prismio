@@ -2538,6 +2538,17 @@ public fn generateModule(module: ASTNode) {
     ir_declare_function_param("i32")
     ir_declare_function_end()
 
+    ir_declare_function_begin("list_elem_hold", "i32")
+    ir_declare_function_param("ptr")
+    ir_declare_function_param("ptr")
+    ir_declare_function_end()
+
+    ir_declare_function_begin("list_elem_drop", "void")
+    ir_declare_function_param("ptr")
+    ir_declare_function_param("i32")
+    ir_declare_function_param("ptr")
+    ir_declare_function_end()
+
     ir_declare_function_begin("rc_alloc", "ptr")
     ir_declare_function_param(irPtrIntType())
     ir_declare_function_end()

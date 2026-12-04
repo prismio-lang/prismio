@@ -6365,6 +6365,88 @@ private fn generateCallStringBuiltin(expr: ASTNode, funcName: String) -> String 
 }
 
 
+// A call argument that views an element a `Vec` counts is held for the call: the callee,
+// or anything it calls, may take the element out of the Vec, which drops the count the
+// Vec held, and the parameter has none of its own (SPEC 8.4; PIR_PLAN §20.3b). Whether
+// this Vec counts is asked of it before the call, since the callee may replace it.
+struct ArgumentHolds {
+    internal elements: Vec<String>,
+    internal modes: Vec<String>
+}
+
+// The element read or binding `argument` views: itself, or what a field held inline in it
+// is reached through. A field held by pointer is an object of its own.
+private fn irCountedViewRoot(argument: ASTNode) -> ASTNode {
+    let mut at = argument
+    while (at.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(at.child1) and irMemberIsInlineStruct(at)) {
+        at = ptr_to_node(at.child1)
+    }
+    return at
+}
+
+// An element read of a boxed `Vec`, which may itself be an element: `rows[i][j]`.
+private fn irIsHeldElementRead(expr: ASTNode) -> Bool {
+    if (irIsBoxedElementView(expr)) { return true }
+    if (expr.kind != NodeKind.CALL_EXPR or nodeIsNull(expr.child1)) { return false }
+    if (isStaticBoxedListGet(expr, ptr_to_node(expr.child1).s1) == false) { return false }
+    let list = ptr_to_node(expr.child2)
+    if (list.kind != NodeKind.CALL_EXPR or nodeIsNull(list.child1)
+            or ptr_to_node(list.child1).s1.equals("list_get") == false) {
+        return false
+    }
+    // The Vec read from is not a temporary this call would have to release.
+    let mut from = ptr_to_node(list.child2)
+    while (from.kind == NodeKind.CALL_EXPR and nodeExists(from.child1)
+            and ptr_to_node(from.child1).s1.equals("list_get")) {
+        from = ptr_to_node(from.child2)
+    }
+    return from.kind != NodeKind.CALL_EXPR and irIsStructElement(list)
+}
+
+private fn irArgumentViewsCounted(argument: ASTNode) -> Bool {
+    let root = irCountedViewRoot(argument)
+    if (irIsHeldElementRead(root) == false and viewsIsBoxed(root) == false) { return false }
+    if (nodeHasType(root) == false or nodeGetType(root).kind != TypeKind.STRUCT) { return false }
+    // A type no site counts has no count to take: its Vec parks what it displaces.
+    return aif_type_is_counted(nodeGetType(root).name) == 1
+}
+
+private fn irFieldWithin(argument: ASTNode, root: ASTNode, address: String) -> String {
+    if (node_to_ptr(argument) == node_to_ptr(root)) { return address.clone() }
+    let base = irFieldWithin(ptr_to_node(argument.child1), root, address)
+    return irInlineFieldAddress(argument, base)
+}
+
+// The value of `argument` (irArgumentViewsCounted), holding the element it views.
+private fn irGenerateHeldArgument(argument: ASTNode, holds: ArgumentHolds) -> String {
+    let root = irCountedViewRoot(argument)
+    let mut origin: ViewOrigin
+    if (irIsHeldElementRead(root)) {
+        origin = irGenerateBoxedElementView(root)
+    } else {
+        origin = viewsGenerate(root)
+    }
+    ir_call_begin()
+    ir_call_arg("ptr", origin.handle)
+    ir_call_arg("ptr", origin.address)
+    let mode = ir_get_temp_name(ir_call_end("i32", "list_elem_hold"))
+    holds.elements.push(origin.address.clone())
+    holds.modes.push(mode)
+    return irFieldWithin(argument, root, origin.address)
+}
+
+// Lets go of what the call held. A held element the call hands back keeps the count: the
+// caller reads the result, and the Vec may no longer hold it.
+private fn irReleaseHeldArguments(holds: ArgumentHolds, result: String) {
+    for i in 0..<holds.elements.length {
+        ir_call_begin()
+        ir_call_arg("ptr", holds.elements[i])
+        ir_call_arg("i32", holds.modes[i])
+        ir_call_arg("ptr", result)
+        ir_call_end("void", "list_elem_drop")
+    }
+}
+
 private fn generateCall(expr: ASTNode) -> String {
     let callee = ptr_to_node(expr.child1)
     let funcName = callee.s1
@@ -6570,6 +6652,7 @@ private fn generateCall(expr: ASTNode) -> String {
     // Which storage key the element argument carried, so the entry-point
     // choice below can tell a scalar from a struct without re-deriving it.
     let mut elemStoreKey = ""
+    let holds = ArgumentHolds { elements: [], modes: [] }
     // The pointer a pointer-path send handed the channel, which is the message
     // it releases if the channel was closed (generateUndeliveredRelease).
     let mut sentMessage = ""
@@ -6606,7 +6689,13 @@ private fn generateCall(expr: ASTNode) -> String {
                 ownedTempType = irOwnedTemporaryDeclType(wrapped)
             }
         }
-        let mut argVal = generateExpression(argNode)
+        let held = isForeign == false and irArgumentViewsCounted(argNode)
+        let mut argVal = ""
+        if (held) {
+            argVal = irGenerateHeldArgument(argNode, holds)
+        } else {
+            argVal = generateExpression(argNode)
+        }
         let mut argStore = storageType(getExprType(argNode))
         if (isForeign == false and irIsSizedArray(argNode)
                 and isViewKey(calleeParamStorage(expr, funcName, argIndex))) {
@@ -6942,6 +7031,7 @@ private fn generateCall(expr: ASTNode) -> String {
 
     if (retType.equals("void")) {
         ir_call_end("void", callName)
+        irReleaseHeldArguments(holds, "null")
         if (releaseTemps) {
             generateOwnedTemporaryReleases(ownedTempVals, ownedTempKinds, ownedTempTypes)
         }
@@ -7024,6 +7114,11 @@ private fn generateCall(expr: ASTNode) -> String {
     let mut tempId = ir_call_end(retType, callName)
     if (arenaPlaced) { ir_arena_hint_end() }
     let result = ir_get_temp_name(tempId)
+    if (retType.equals("ptr")) {
+        irReleaseHeldArguments(holds, result)
+    } else {
+        irReleaseHeldArguments(holds, "null")
+    }
 
     // After the call and before anything reads `result`, which is the whole
     // of the ordering requirement: the callee borrowed these for the call's
@@ -7158,6 +7253,7 @@ private fn generateDynCall(e: ASTNode) -> String {
     let table = ir_get_temp_name(ir_ptr_slot(object, 1))
     let method = ir_get_temp_name(ir_ptr_slot(table, e.i1))
 
+    let holds = ArgumentHolds { elements: [], modes: [] }
     ir_call_begin()
     ir_call_arg("ptr", value)
     let mut argPtr = e.child2
@@ -7165,7 +7261,12 @@ private fn generateDynCall(e: ASTNode) -> String {
     while (nodeExists(argPtr)) {
         let argNode = ptr_to_node(argPtr)
         let mut argStore = storageType(getExprType(argNode))
-        let mut argVal = generateExpression(argNode)
+        let mut argVal = ""
+        if (irArgumentViewsCounted(argNode)) {
+            argVal = irGenerateHeldArgument(argNode, holds)
+        } else {
+            argVal = generateExpression(argNode)
+        }
         // `e.i2` marks the parameters that are `[T]` views (semaDynDispatch).
         if (position < 31 and (e.i2 & (1 << position)) != 0 and irIsSizedArray(argNode)) {
             argVal = irViewMake(argVal.clone(), nodeGetType(argNode).length.toString())
@@ -7180,7 +7281,17 @@ private fn generateDynCall(e: ASTNode) -> String {
     // resolves a type by its storage spelling; handing it `Int` fails with
     // "unknown type key", which is the same distinction `storageType` exists to
     // draw everywhere else in this file.
-    let temp = ir_call_end_indirect(storageType(getExprType(e)), method)
-    if (temp < 0) { return "" }
-    return ir_get_temp_name(temp)
+    let retType = storageType(getExprType(e))
+    let temp = ir_call_end_indirect(retType, method)
+    if (temp < 0) {
+        irReleaseHeldArguments(holds, "null")
+        return ""
+    }
+    let result = ir_get_temp_name(temp)
+    if (retType.equals("ptr")) {
+        irReleaseHeldArguments(holds, result)
+    } else {
+        irReleaseHeldArguments(holds, "null")
+    }
+    return result
 }

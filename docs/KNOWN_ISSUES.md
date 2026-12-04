@@ -116,12 +116,10 @@ fn main() -> Int {
 }
 ```
 
-### A counted element passed as an argument is freed if the callee assigns it
+### A counted element passed to a spawned task is freed if the Vec is written before the join
 
-Run 2026-12-05 under AddressSanitizer. Where the analysis counts an element type (a `Vec` held in a global, or an
-element also pushed into another `Vec`), an argument `g[0]` takes no count and does not follow the index: a callee that
-assigns `g[0]` frees what its parameter names. A binding in the same function follows the index and is clean
-([Element views](#element-views)); a parameter is PIR P5 work, views passed as `(handle, index)`.
+Run 2026-12-05 under AddressSanitizer: heap-use-after-free in the task. A call holds a counted element it is passed
+(`PIR_PLAN.md` §20.3b); a `spawn` does not, since the task outlives the statement that started it.
 
 ```prismio
 import std.io
@@ -129,20 +127,17 @@ import std.string
 struct N { id: Int, name: String }
 fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
 let mut g: Vec<N>
-fn fill() -> Vec<N> {
+fn counted() -> Vec<N> {
+    let mut other: Vec<N> = []
     let mut v: Vec<N> = []
     v.push(mk(5))
+    other.push(v[0])
     return v
 }
-fn read(n: N) {
-    g[0] = mk(9)
-    let filler = mk(1)
-    println(n.name)
-    println(filler.name)
-}
+fn read(n: N) -> Int { let filler = mk(1)  println(n.name)  println(filler.name)  return 0 }
 fn main() -> Int {
-    g = fill()
-    read(g[0])
+    g = counted()
+    scope { let t = spawn read(g[0])  g[0] = mk(9)  let k = join t }
     return 0
 }
 ```
@@ -188,7 +183,8 @@ Thirteen of the interpreter's view hazards over `tests/` (2026-12-05) were this 
 ### A view crosses a call as a copy, or as an address
 
 A parameter and a result carry an address, not a Vec and an index, so a boxed element handed to a call keeps the
-element it was (see [Memory safety](#a-counted-element-passed-as-an-argument-is-freed-if-the-callee-assigns-it)), and where a view of an inline
+element it was, even once the callee has stored over the index (a counted one is held for the call, so it is still
+there to read), and where a view of an inline
 element would cross a call the compiler passes a copy: a returned element, an argument whose `Vec`
 the same call can change (another argument is an `inout` rooted at it, or it is a global), and an
 argument of the type the call returns, which the callee may hand back. The copy differs from the view
@@ -246,12 +242,23 @@ likewise not released (`total(made()[0..<2])`, `tests/test_522_slice_lifetimes.p
 Run 2026-12-05: `let mut last = make(100)  for step in 0..<40 { last = slots[step % 4] }`, where `make` builds a struct
 holding a `Vec`, leaks the 3 blocks of the first value ([`GRAPH_CHURN_FINDINGS.md`](GRAPH_CHURN_FINDINGS.md)).
 
+### A counted element keeps what its fields own
+
+Run 2026-12-05. Releasing a counted element frees the struct and not the `String` or `Vec` its fields hold: 100
+rounds of an element pushed into a second `Vec` read `600 allocated, 500 released, 100 leaked`, the names.
+
+### A counted element handed back by the call it was passed to stays counted
+
+Run 2026-12-05. A call holds a counted element it is passed, and keeps the hold when the callee returns that
+element, which the caller then reads and the `Vec` may no longer hold: one struct per such call is never released
+(`handsBack` in `tests/test_539_counted_element_arguments.psm`).
+
 ### Which of these PIR takes
 
 Most of what is open here is ownership that the analysis decides per name, per type or per function and that
 [`PIR_PLAN.md`](PIR_PLAN.md) decides per value and per path. Fix these there (§20.5), not with another special
 case in `src/aifcore/` or codegen. The stage is the plan's; a row with two names both. Of the
-[memory safety](#memory-safety) entries, the counted argument is P5's and the pushed field P6's; the rest are
+[memory safety](#memory-safety) entries, the spawned task's argument is P5's and the pushed field P6's; the rest are
 [`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md)'s or undecided, and a slice that outlives its `Vec` is to be a
 compile error (§3.3), not a repaired view.
 
@@ -272,7 +279,7 @@ compile error (§3.3), not a repaired view.
 
 ### What the test suite still leaks
 
-`python3 docs/pir_impact/audit.py`, 2026-12-05: **5,399 leaked blocks in 43 programs, 0 violations**.
+`python3 docs/pir_impact/audit.py`, 2026-12-05: **5,494 leaked blocks in 44 programs, 0 violations**.
 
 | Program | Leaked | Cause |
 |---|---|---|
@@ -281,6 +288,7 @@ compile error (§3.3), not a repaired view.
 | `factory_shared_once` (probe) | 200 | One shared element makes a whole factory leak (P6). |
 | `test_407_drops_declined` | 146 | The shapes the PIR plan must decline (pinned). |
 | `test_58_region_serves` | 100 | Values that escape their `region` fall back to the heap and are not released (pinned). |
+| `test_539_counted_element_arguments` | 95 | Counted elements shared with a global, and the two entries on counted elements above. |
 | `test_537_boxed_element_views` | 84 | Elements of a counted type shared with a global. |
 | `test_352_global_store_escapes`, `test_515_bare_global_containers` | 60, 25 | [A module-level value](#a-module-level-value-releases-nothing). |
 | `test_529_trait_object_ownership` | 59 | [A trait object's implementations are joined](#a-trait-objects-implementations-are-joined). |

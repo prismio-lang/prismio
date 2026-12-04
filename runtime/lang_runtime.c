@@ -3870,6 +3870,32 @@ PRISMIO_NOINLINE void list_set_park_slow(void* lp, int index, void* value) {
 // overwritten element, so it is released at once. Under the uncounted modes it
 // is parked rather than freed -- see list_set_park_slow -- and it used to leak.
 // CYCLE is counted and left as it was.
+// A call argument that views an element of a counted Vec holds it for the call
+// (src/ir/expr.psm): the callee may take it out of the Vec, which drops the count the
+// Vec held. The answer says which count was taken, 0 for none, since the Vec that
+// would say so may be gone by the time the call returns.
+int list_elem_hold(void* lp, void* element) {
+    RtList* l = (RtList*)lp;
+    if (!l || !element) return 0;
+    if (l->elem_own == AIF_ELEM_RC) {
+        rc_retain(element);
+        return 1;
+    }
+    if (l->elem_own == AIF_ELEM_RC_ATOMIC || l->elem_own == AIF_ELEM_CYCLE_ATOMIC) {
+        rc_retain_atomic(element);
+        return 2;
+    }
+    return 0;
+}
+
+// Lets go of the hold. An element the call handed back keeps it: the caller reads the
+// result, and the Vec may hold it no longer.
+void list_elem_drop(void* element, int mode, void* result) {
+    if (element == result) return;
+    if (mode == 1) rc_release(element);
+    if (mode == 2) rc_release_atomic(element);
+}
+
 void list_set(void* lp, int index, void* value) {
     RtList* l = (RtList*)lp;
     if ((unsigned)index >= (unsigned)l->len) list_index_fail(index, l->len);

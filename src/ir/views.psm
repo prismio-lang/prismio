@@ -132,6 +132,8 @@ private fn viewsKindOf(expr: ASTNode) -> Int {
 
 internal fn viewsIsView(expr: ASTNode) -> Bool { return viewsKindOf(expr) != VIEW_NONE }
 
+internal fn viewsIsBoxed(expr: ASTNode) -> Bool { return viewsKindOf(expr) == VIEW_BOXED }
+
 private fn viewsSlotOf(name: String) -> Int {
     if (ir_var_is_global(name) == 1 or ir_has_var_type(name) == 0) { return -1 }
     return viewOfSlot.getOr(ir_get_var_slot(name), -1)

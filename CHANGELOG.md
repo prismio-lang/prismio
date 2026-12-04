@@ -156,6 +156,12 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   (`docs/KNOWN_ISSUES.md`). Hosted benchmarks unchanged within noise (geomean 0.994 against two baseline runs at
   0.998 of each other; `graph_churn`, the one affected, same time and peak memory). `tests/test_537`; `test_317` and
   `vec_element_replace_probe` now expect the new element.
+- **Fixed a use-after-free: a `Vec` element passed to a function that stores over it.** Where the element type is
+  reference-counted (an element also held by a second `Vec`, a module-level `Vec`), `f(v[i])`, with `f` or anything
+  it calls assigning, clearing or removing that element, freed what `f`'s parameter named. The call now holds the
+  element until it returns; the parameter reads the element it was passed. Only such calls change: 13 in the
+  compiler's own build, none in the hosted benchmarks. A callee that returns the held element leaves one struct
+  unreleased, and a `spawn` is not covered (`docs/KNOWN_ISSUES.md`). `tests/test_539`.
 - **PIR stage P5, first slice: a replaced value that is still read ends with its block.** Where a reassigned local's old
   value, or a view of it, is read later in the block that holds the assignment and nowhere past it, it is released when
   that block is left, instead of never (`tests/test_536`: its two new cases and `fieldViewOfTheOld` release every block;

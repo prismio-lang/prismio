@@ -58,6 +58,7 @@ FIXTURES = [
     # old value afterwards, which --verify does not see.
     ("test_536_reassigned_view_dies.psm", False),
     ("test_537_boxed_element_views.psm", False),
+    ("test_539_counted_element_arguments.psm", False),
 ]
 
 

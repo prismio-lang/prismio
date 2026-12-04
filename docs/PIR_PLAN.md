@@ -1048,15 +1048,32 @@ stops the program (`tests/test_538`).
 | Hosted benchmarks, baseline, new, baseline | geomean 0.994, the baselines 0.998 apart; `graph_churn` within 1%, identical peak RSS |
 | Noise floor (one compiler twice) | geomean 1.0002, 90% of 73 workloads within 2.4% |
 
+**Third slice: a counted element is held across a call.** Where the analysis counts an element type, `list_set`
+and a removal drop the `Vec`'s count at once, and a parameter had none of its own: a callee that took the element
+out of the `Vec` freed what its parameter named, a use-after-free `--verify` cannot see. A call argument that is
+such an element (a read, a read through another, a binding of one, or a field held inline in one) now takes a count
+before the call (`list_elem_hold`, which asks the `Vec` whether it counts) and lets it go after
+(`list_elem_drop`), through a direct call, a function value or a trait object. A callee that returns the element
+keeps the count, and one struct per such call is never released. This is the backstop the `(Vec, index)` form needs
+wherever it cannot be used; it does not change what the parameter reads.
+
+| Measure | Result |
+|---|---|
+| Calls that take a hold | 13 in the `src/main.psm` build, none in the hosted benchmarks, and the fixtures `test_100`, `test_129`, `test_511` and `test_539` |
+| IR of every other program of `tests/` and the hosted benchmarks | identical |
+| Two-generation fixpoint | holds |
+| Ledger | no program that existed before moves, 0 violations |
+
 **Left in P5:**
 
+- a counted element passed to a `spawn`, which is still a use-after-free if the `Vec` is written before the join
+  (`docs/KNOWN_ISSUES.md`, "A counted element passed to a spawned task");
 - elements displaced by `v[i] = x`: the delay repair for an `ELEM_SET`, in place of parking until the `Vec` dies;
 - slices of a boxed `Vec`, fields and binders read out of a boxed element, and `String` element views. Resolving
   at each read covers the element binding only; what is read out of the old element needs the delay repair (§7.4),
   which would also turn P4's "keep" from a leak into a drop;
-- views across calls (below). A counted element passed as an argument is a use-after-free until then
-  (`docs/KNOWN_ISSUES.md`, "A counted element passed as an argument is freed if the callee assigns it"), and
-  `--verify` cannot see it, so its fixtures go in `tools/sanitizer_smoke.py` and assert the value read;
+- views across calls (below): a parameter still names the element it was passed, and an inline element crosses as
+  a copy;
 - the exit criterion of §20's table. The AST passes it names (`overwritesMark`, `semaRemovalVerdict`,
   `columnsMark`) are all still there.
 
@@ -1069,13 +1086,13 @@ stops the program (`tests/test_538`).
 - It carries the `Vec`, the index and the offset, with a null handle meaning a plain value. Results stay copies,
   and so does an argument of the function's return type.
 - No path may leave the counted-argument use-after-free: where the new form cannot be used, an indirect call
-  included, the caller copies or retains.
+  included, the hold above stays.
 - The interpreter changes in the same commit, and the fixpoint is read with `PRISMIO_OBJ_CACHE=0
   PRISMIO_BUILD_CACHE=0`.
 - Count the parameters and call sites that take the new form before the benchmark A/B (baseline, new, baseline,
   one session), and measure the form applied everywhere as the upper bound.
-- Done means the KNOWN_ISSUES reproducer is a case of `tests/test_537`, clean under AddressSanitizer, the entry
-  is deleted, and P4115 is unchanged.
+- Done means `tests/test_539` and `tests/test_537` expect the new element, clean under AddressSanitizer, the
+  KNOWN_ISSUES entry "A view crosses a call as a copy, or as an address" is deleted, and P4115 is unchanged.
 
 ### 20.4 · What 0.3 measured
 
@@ -1128,8 +1145,8 @@ tag (`1252e51`), not `c6d7432`; the cycle's baseline was taken there on 2026-12-
 
 In order:
 
-1. **The rest of P5** (§20.3b): the delay repair for displaced elements, then slices and fields of boxed elements,
-   then views across calls as `(handle, index)`, an ABI change to measure on the benchmarks before committing. A
+1. **The rest of P5** (§20.3b): views across calls as `(handle, index)`, an ABI change to measure on the benchmarks
+   before committing, then the delay repair for displaced elements, then slices and fields of boxed elements. A
    global `Vec` element held across a growth was unsound for a second reason, fixed in the analysis on 2026-12-03:
    a module-level `let` had a location per function, so a push in one never reached the Vec another assigned. P7's
    constraints from PIR have to keep one location per global (`aifNameKey` in `src/aif/walk.psm`).
