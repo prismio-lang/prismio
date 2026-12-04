@@ -1,6 +1,6 @@
 # PIR: Prismio's middle IR, a layered hybrid
 
-**Status (audited 2026-12-05 at `b3d6ba4`):** stages P0–P4 and the first two slices of P5 are built and ship in
+**Status (audited 2026-12-05 at `b3d6ba4`):** stages P0–P4 and the first two slices of P5 (two more since, §20.3b) are built and ship in
 0.3 (§20). PIR is a stage of the compiler: its plan runs on every build, `aif` and `dump-ast` (`--pir=off` leaves
 it out, for comparisons). It covers 5,403 of the 5,415 functions of the compiler's own build (all 12 refusals are
 indirect calls), and its interpreter agrees with 382 programs of `tests/` and disagrees with one (`test_287`).
@@ -735,7 +735,8 @@ and per-field versions, and a view carries a pin (object, slot, version, the pin
 was read through). A pin on a binding of a boxed struct element also carries the Vec and index, and is read
 again before a use once the Vec is written (§20.3b). Any other read through a pin whose place has since been
 written is a **hazard**, reported after the run with both source positions: the view still reads what it was
-taken from. For a `String` element, a slice or a field of a boxed element, and a view that crossed a call, that
+taken from. For a `String` element, a slice or a field of a boxed element, and a view that crossed a call into a
+parameter that is not the Vec and the index (§20.3b), that
 is where the compiled program still differs from SPEC §8.4 (KNOWN_ISSUES, "Element views"). A fixed array is held by handle and
 copied when stored or returned. Failures print the runtime's message and exit with its status.
 What it does not model ends the run with `pir ineligible: <what>` (status 125) when it is reached:
@@ -926,7 +927,7 @@ whole suite is byte-identical except for measured fixes, each with a fixture. St
 | **P2** | elaboration for P0's functions (A1–A3, A6), stage A plan | the first two §15 probes and `test_273` at 0 leaked; byte-identical elsewhere; the sanitizer gate clean | `irHoistBorrowedTemporaries`, `irFindBorrowedTemporary` for covered functions |
 | **P3** | `match`, `and`/`or`, `??`, `expect`; exits for `return` | the `and`/`or` temporary, `test_205` and the binder probes at 0 | `nodeReturnsAliasBeyondBare`, `E_held`/`ret_key` in codegen |
 | **P4** | loops; `break`, `continue`, labels; what an assignment replaces (§20.3a) | every loop in `tests/` builds and verifies (**met**) | nothing before P9 (§20.3a) |
-| **P5** | places, state chains, view repair (A7, §6, §7.4); **two slices built** (§20.3b) | `test_317`–`321`, `test_388`, `test_389` give the same verdicts or better; delays measured on `graph_churn` peak RSS | `overwritesMark`, `semaRemovalVerdict`, `columnsMark` |
+| **P5** | places, state chains, view repair (A7, §6, §7.4); **four slices built** (§20.3b) | `test_317`–`321`, `test_388`, `test_389` give the same verdicts or better; delays measured on `graph_churn` peak RSS | `overwritesMark`, `semaRemovalVerdict`, `columnsMark` |
 | **P6** | signatures for every function; witnesses; `delegate` | PIR builds every function of the compiler; the IR fixpoint holds with the signatures in the plan; `test_269` at 0 | `chainRetainsAliasOf`, `chainAssignsAliasOf`, `irValueAliasesName` |
 | **P7** | AIF's constraints from PIR; the oracle reads `--emit-pir` | `tools/aif_differential.py` agrees on every default source | the AST walk in `src/aif/walk.psm` |
 | **P8** | the fact engine, one domain at a time | each domain reproduces its AST pass's marks byte for byte before that pass is deleted | `ranges`, `relations`, `nowrap`, `counters`, `contents`, `residues`, `strides`, `reductions`, `tiling`, as each lands |
@@ -1068,36 +1069,47 @@ wherever it cannot be used; it does not change what the parameter reads.
 | Ledger | no program that existed before moves, 0 violations |
 | Interpreter | `test_287` is still the one mismatch; `test_539` matches, with 24 view hazards (a parameter keeps its element, which `(handle, index)` removes). `test_540` holds the calls it refuses |
 
+**Fourth slice: a struct parameter that is the Vec and the index.** A parameter that takes the form has two hidden
+parameters after the ordinary ones, the Vec and the index, with a null Vec for a value that is no view; it is tracked
+as a binding of an element is, so each read after a write goes to the index again. `src/aifcore/param_views.psm`
+decides it once for codegen and the interpreter. Because it changes what a program prints, every condition is read off
+the checked program and none off the analysis, whose facts differ between `--debug` and release (SPEC 7.1): the first
+version used them, and `no_inference` caught `test_539` answering differently.
+
+A parameter takes it when it is a plain borrow of a struct some Vec read answers; its function is reached only by
+direct calls (a function value is dispatched by direct calls; a trait object's method, a `spawn` target, an export and
+library code are not), returns nothing, a number, a `Bool` or a `Char`, only reads fields of it or passes it to a
+function of the program, and reads no field that lives inside the element (an element read again is held by its Vec
+alone, and a counted one is freed by the next store); the function or one it calls may store over an element of that
+type; and some call passes it a view. Every other parameter keeps the element it was passed, and the third slice's
+hold stays at every call.
+
+| Measure | Result |
+|---|---|
+| `src/main.psm` | of 4,486 struct parameters, 337 are plain borrows of an element type in directly called functions, 247 pass the conditions on the function, 4 of those may see a store over their type, 3 are passed a view (6 call sites), all in `ums`. The one store over a `Vec<UmsTarget>` element in `src/` and `ums/` is the planner filling a project as it is loaded (`ums/builder/build_plan.psm`), so nothing replaces the target these view; they take the form because the summary is by type |
+| Hosted benchmarks | no parameter takes the form; IR identical |
+| The upper bound: the same with "may store over its type" skipped, which is safe and only costs reads | 115 parameters of the compiler's build (475 call sites) and one of the benchmarks, `churnFragSum` in `graph_churn` (5 sites). Base, forced, base, median of 7: `graph_churn_alloc` retires 2.2% more instructions and `_full` 1.1% more, `_single` and `_transfer` no more; time within 0.8% on all four, the two baselines within 0.9%; same results and peak memory |
+| IR of `tests/` and the benchmarks | 428 identical; `src/main.psm`, `test_538`, `test_539`, `test_540` differ |
+| Same parameters at release, `--debug` and `--pir=off` | all 432 programs |
+| Two-generation fixpoint | holds |
+| Ledger | 5,545 blocks, 0 violations; the 5 new are a case added to `test_539` |
+| Interpreter | `test_287` is still the one mismatch; view hazards over `tests/` fall from 37 site pairs to 22, in the same 7 programs |
+| Compile cost, the compiler building itself | +0.7% instructions, +31 MiB (+1.5%) peak footprint, left for the compile-cost step (§20.5) |
+
 **Left in P5:**
 
 - a counted element stored into a field or a global, or returned, which takes no count of it and is a
   use-after-free with no call holding it, older than PIR (P6, holders);
 - elements displaced by `v[i] = x`: the delay repair for an `ELEM_SET`, in place of parking until the `Vec` dies;
 - slices of a boxed `Vec`, fields and binders read out of a boxed element, and `String` element views. Resolving
-  at each read covers the element binding only; what is read out of the old element needs the delay repair (§7.4),
-  which would also turn P4's "keep" from a leak into a drop;
-- views across calls (below): a parameter still names the element it was passed, and an inline element crosses as
-  a copy;
+  at each read covers the element binding and parameter only; what is read out of the old element needs the delay
+  repair (§7.4), which would also turn P4's "keep" from a leak into a drop, and would let a counted element release
+  the fields it leaks today;
+- an inline element across a call, which crosses as a copy: passing it as a view means dropping the copy sema writes
+  and the release of that temporary;
+- the parameters the fourth slice leaves: those of a function that stores, returns or may hand back part of them;
 - the exit criterion of §20's table. The AST passes it names (`overwritesMark`, `semaRemovalVerdict`,
   `columnsMark`) are all still there.
-
-**Design notes for views across calls** (constraints to meet, not decisions taken):
-
-- A function has one calling form, which every caller agrees on. Function values, `dyn` implementations,
-  closures, `spawn` targets, externs, exports and library code keep today's.
-- The new form is only needed for a parameter whose callee may write or move a `Vec` before the parameter's last
-  read: a summary over the call graph (`src/ir/columns.psm`'s "cannot reach a store" is the model).
-- It carries the `Vec`, the index and the offset, with a null handle meaning a plain value. Results stay copies,
-  and so does an argument of the function's return type.
-- No path may leave the counted-argument use-after-free: where the new form cannot be used, an indirect call
-  included, the hold above stays.
-- The interpreter changes in the same commit, and the fixpoint is read with `PRISMIO_OBJ_CACHE=0
-  PRISMIO_BUILD_CACHE=0`.
-- Count the parameters and call sites that take the new form before the benchmark A/B (baseline, new, baseline,
-  one session), and measure the form applied everywhere as the upper bound.
-- Done means `tests/test_539` and `tests/test_537` expect the new element, `tests/test_540` (indirect calls and
-  tasks, which keep today's form) is unchanged, clean under AddressSanitizer, the
-  KNOWN_ISSUES entry "A view crosses a call as a copy, or as an address" is deleted, and P4115 is unchanged.
 
 ### 20.4 · What 0.3 measured
 
@@ -1150,10 +1162,10 @@ tag (`1252e51`), not `c6d7432`; the cycle's baseline was taken there on 2026-12-
 
 In order:
 
-1. **The rest of P5** (§20.3b): views across calls as `(handle, index)`, an ABI change to measure on the benchmarks
-   before committing, then the delay repair for displaced elements, then slices and fields of boxed elements. A
-   global `Vec` element held across a growth was unsound for a second reason, fixed in the analysis on 2026-12-03:
-   a module-level `let` had a location per function, so a push in one never reached the Vec another assigned. P7's
+1. **The rest of P5** (§20.3b): the delay repair for displaced elements, then slices and fields of boxed elements,
+   then inline elements across calls. A global
+   `Vec` element held across a growth was unsound for a second reason, fixed in the analysis on 2026-12-03: a
+   module-level `let` had a location per function, so a push in one never reached the Vec another assigned. P7's
    constraints from PIR have to keep one location per global (`aifNameKey` in `src/aif/walk.psm`).
 2. **P6, signatures, witnesses and `delegate`.** It owns a use-after-free with no view in it: `shared.push(b.node)`
    then `shared.clear()` frees the struct `b.node` still names, because the field is no counted holder (§7.6, §8.2;

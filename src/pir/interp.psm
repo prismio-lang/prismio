@@ -26,6 +26,7 @@ import pir.interp_ops
 import pir.interp_code
 import pir.interp_builtins
 import pir.interp_nodes
+import aifcore.param_views
 
 private fn pirDepthLimit() -> Int { return 100000 }
 
@@ -175,7 +176,15 @@ private fn pirExecute(program: PirProgram, shapes: PirShapes, heap: PirHeap, tab
                     let argument = base + pirOperandAt(program.funcs[func], node, i)
                     let port = inner + pirPortAt(program.funcs[x], 0, i)
                     m.regs[port] = m.regs[argument]
-                    m.pins[port] = pirPinHeld(heap, m.pins[argument])
+                    // A parameter in the view form reads what is at the index now, as a binding does;
+                    // any other holds the element it was handed.
+                    let operand = pirOperandAt(program.funcs[func], node, i)
+                    if (aifParamViewFollows(program.funcs[x].name, i)
+                            and pirReadThroughElement(program.funcs[func], operand) == false) {
+                        m.pins[port] = m.pins[argument]
+                    } else {
+                        m.pins[port] = pirPinHeld(heap, m.pins[argument])
+                    }
                 }
                 m.frameFunc.push(func)
                 m.frameStep.push(step + 1)
@@ -459,4 +468,13 @@ public fn pirInterpret(program: PirProgram, module: ASTNode, argv0: String, leak
     pirReportHazards(program, heap, m)
     if (leaks) { pirReportLeaks(program, heap, m) }
     return m.status
+}
+
+// Whether `value` is an element read through another element, which passes no Vec: the
+// one it was read from is itself an element the callee may replace.
+private fn pirReadThroughElement(f: PirFunc, value: Int) -> Bool {
+    let read = f.valDef[value]
+    if (read < 0 or f.op[read] != PirOp.ELEM) { return false }
+    let vec = f.valDef[pirOperandAt(f, read, 0)]
+    return vec >= 0 and f.op[vec] == PirOp.ELEM
 }

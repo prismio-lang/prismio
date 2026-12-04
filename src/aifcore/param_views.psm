@@ -1,0 +1,466 @@
+// SPEC 8.4 across a call: which struct parameters take the Vec and index of the element they are passed
+// beside its address, and so read what is at the index now (docs/PIR_PLAN.md §20.3b). Codegen and the PIR
+// interpreter both ask here, so that they agree. PRISMIO_PARAM_VIEW_TRACE reports how many parameters pass
+// each condition.
+//
+// The form changes what a parameter reads, so every condition is read off the checked program and none off
+// the analysis: its facts differ with the analysis level, and the output may not (SPEC 7.1).
+//
+// A parameter takes the form when it is a plain borrow of a struct some Vec read answers; its function is
+// reached only by direct calls and returns nothing that could hold part of it; the function only reads fields
+// of it or passes it on to a function of the program, and reads no field that lives inside it; the function,
+// or one it calls, may put another element over one of that type; and some call passes it a view. Any other
+// parameter keeps the element it was passed.
+
+import std.collections.vec
+import std.collections.map
+import std.string
+import std.io
+import std.process
+import ast.nodes
+import ast.types
+import ast.vtables
+import ast.fn_attrs
+import common.source_files
+import symbols.declarations
+
+// What one walk of the module learns, by function.
+struct ParamViewScan {
+    internal decls: Vec<Ptr>,
+    internal symbols: Vec<String>,
+    internal ids: HashMap<String, Int>,
+    // The struct names some read of a boxed element answers.
+    internal elements: Vec<String>,
+    // Symbols that something other than a direct call reaches: a trait object's table, a task.
+    internal indirect: Vec<String>,
+    // Direct calls, as (caller, call).
+    internal callers: Vec<Int>,
+    internal calls: Vec<Ptr>,
+    // The names each function binds to a boxed element, `;name;`.
+    internal bound: Vec<String>,
+    // The struct names whose elements each function may put another value over, in a Vec, `;name;`;
+    // `*` for any. Its own writes first, then those of what it calls.
+    internal rewrites: Vec<String>,
+    // The struct names each function reads a field out of that may live inside the element, `;name;`.
+    internal interiors: Vec<String>
+}
+
+// The name codegen emits `decl` under.
+private fn paramViewsSymbol(decl: ASTNode) -> String {
+    if (decl.s2.equals("")) { return decl.s1.clone() }
+    return decl.s2.clone()
+}
+
+// The parameters that take the form, `;symbol#ordinal;`.
+let mut followed = ""
+
+public fn aifParamViewsMark(module: ASTNode) {
+    followed = ";".clone()
+    let scan = ParamViewScan { decls: [], symbols: [], ids: HashMap<String, Int>(), elements: [], indirect: [],
+                               callers: [], calls: [], bound: [], rewrites: [],
+                               interiors: [] }
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let decl = ptr_to_node(p)
+        if (decl.kind == NodeKind.FUNCTION and nodeExists(decl.child2)) {
+            let symbol = paramViewsSymbol(decl)
+            scan.ids.set(symbol.clone(), scan.symbols.length)
+            scan.symbols.push(symbol.clone())
+            scan.decls.push(p)
+            scan.bound.push(";".clone())
+            scan.rewrites.push(";".clone())
+            scan.interiors.push(";".clone())
+        }
+        p = decl.next
+    }
+    for f in 0..<scan.decls.length {
+        paramViewsWalk(scan, f, ptr_to_node(scan.decls[f]).child2)
+    }
+    let makes = vtableMakes(module)
+    for make in makes {
+        let node = ptr_to_node(make)
+        let impl_ = vtableImpl(module, vtableTrait(node), node.s2)
+        if (nodeIsNull(node_to_ptr(impl_))) { continue }
+        let mut record = impl_.child2
+        while (nodeExists(record)) {
+            let r = ptr_to_node(record)
+            if (r.kind == NodeKind.IMPL_METHOD) {
+                scan.indirect.push(vtableMethodSymbol(module, impl_, r.s1))
+            }
+            record = r.next
+        }
+    }
+    paramViewsSpread(scan)
+    paramViewsDecide(scan)
+}
+
+public fn aifParamViewFollows(symbol: String, ordinal: Int) -> Bool {
+    if (followed.length < 2) { return false }
+    return followed.contains(";".concat(symbol, "#", ordinal.toString(), ";"))
+}
+
+// A read of a struct element of a Vec, which is a view where the Vec stores the element boxed. Whether it
+// does is codegen's to say, at the call: elsewhere it passes no Vec.
+private fn paramViewsElementRead(expr: ASTNode) -> Bool {
+    if (expr.kind != NodeKind.CALL_EXPR or nodeIsNull(expr.child1) or nodeIsNull(expr.child2)) { return false }
+    if (ptr_to_node(expr.child1).s1.equals("list_get") == false or nodeHasType(expr) == false) { return false }
+    return nodeGetType(expr).kind == TypeKind.STRUCT
+}
+
+private fn paramViewsRewrites(scan: ParamViewScan, f: Int, name: String) -> Bool {
+    return scan.rewrites[f].contains(";".concat(name, ";")) or scan.rewrites[f].contains(";*;")
+}
+
+private fn paramViewsAdd(scan: ParamViewScan, f: Int, name: String) -> Bool {
+    if (paramViewsRewrites(scan, f, name)) { return false }
+    scan.rewrites.set(f, scan.rewrites[f].concat(name, ";"))
+    return true
+}
+
+// Carries what a callee may rewrite to its callers, until nothing changes. A function is taken up again only
+// when its own set has grown.
+private fn paramViewsSpread(scan: ParamViewScan) {
+    // The calls of each function, as lists threaded through the calls.
+    let mut first: Vec<Int> = []
+    for _ in 0..<scan.decls.length { first.push(-1) }
+    let mut following: Vec<Int> = []
+    for i in 0..<scan.calls.length {
+        let callee = scan.ids.getOr(paramViewsCallee(ptr_to_node(scan.calls[i])), -1)
+        if (callee < 0 or callee == scan.callers[i]) {
+            following.push(-1)
+        } else {
+            following.push(first[callee])
+            first.set(callee, i)
+        }
+    }
+    let mut queue: Vec<Int> = []
+    for f in 0..<scan.decls.length {
+        if (scan.rewrites[f].length > 1 and first[f] >= 0) { queue.push(f) }
+    }
+    let mut at = 0
+    while (at < queue.length) {
+        let from = queue[at]
+        at = at + 1
+        let names = scan.rewrites[from].split(";")
+        let mut call = first[from]
+        while (call >= 0) {
+            let to = scan.callers[call]
+            let mut grew = false
+            for name in names {
+                if (name.length > 0 and paramViewsAdd(scan, to, name)) { grew = true }
+            }
+            if (grew and first[to] >= 0) { queue.push(to) }
+            call = following[call]
+        }
+    }
+}
+
+// What a call of a list builtin or a foreign function writes over in the Vecs it is handed, and what a
+// call that goes through a table may.
+private fn paramViewsOwnWrites(scan: ParamViewScan, f: Int, call: ASTNode) {
+    let callee = paramViewsCallee(call)
+    let name = ptr_to_node(call.child1).s1.clone()
+    if (scan.ids.getOr(callee, -1) >= 0) { return }
+    if (name.equals("list_get") or name.equals("list_len") or name.equals("list_capacity")
+            or name.startsWith("list_new") or name.startsWith("list_push") or name.equals("list_reserve")) {
+        return
+    }
+    let mut argPtr = call.child2
+    while (nodeExists(argPtr)) {
+        let argument = ptr_to_node(argPtr)
+        if (nodeHasType(argument)) {
+            let t = nodeGetType(argument)
+            if (t.kind == TypeKind.LIST) {
+                if (nodeIsNull(t.child)) {
+                    let _any = paramViewsAdd(scan, f, "*")
+                } else {
+                    let element = ptr_to_type(t.child)
+                    if (element.kind == TypeKind.STRUCT) { let _one = paramViewsAdd(scan, f, element.name) }
+                }
+            }
+        }
+        argPtr = argument.next
+    }
+}
+
+private fn paramViewsWalk(scan: ParamViewScan, f: Int, head: Ptr) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)) {
+            if (paramViewsElementRead(n)) {
+                let name = nodeGetType(n).name.clone()
+                if (scan.elements.contains(name) == false) { scan.elements.push(name) }
+            }
+            scan.callers.push(f)
+            scan.calls.push(p)
+            paramViewsOwnWrites(scan, f, n)
+        }
+        if (n.kind == NodeKind.MEMBER_ACCESS_EXPR) { paramViewsInterior(scan, f, n) }
+        if (n.kind == NodeKind.DYN_CALL) { let _all = paramViewsAdd(scan, f, "*") }
+        if (n.kind == NodeKind.SPAWN_EXPR and nodeExists(n.child1)) {
+            let call = ptr_to_node(n.child1)
+            if (nodeExists(call.child1)) { scan.indirect.push(paramViewsCallee(call)) }
+        }
+        if (n.kind == NodeKind.VARIABLE_DECL and nodeExists(n.child2)) {
+            let value = ptr_to_node(n.child2)
+            if (paramViewsElementRead(value)
+                    or (value.kind == NodeKind.IDENTIFIER_EXPR and paramViewsBound(scan, f, value.s1))) {
+                scan.bound.set(f, scan.bound[f].concat(n.s1, ";"))
+            }
+        }
+        paramViewsWalk(scan, f, n.child1)
+        paramViewsWalk(scan, f, n.child2)
+        paramViewsWalk(scan, f, n.child3)
+        p = n.next
+    }
+}
+
+// A field that is not a scalar, a String or a Vec may live inside its struct (an inline struct or array),
+// and a view of it points into the element. An element read again is held by its Vec alone, which, where
+// the type is counted, frees it under that view when another is stored over the index. A String or a Vec
+// field is safe there only because releasing a counted element leaves its fields (docs/KNOWN_ISSUES.md,
+// "A counted element keeps what its fields own").
+private fn paramViewsInterior(scan: ParamViewScan, f: Int, member: ASTNode) {
+    if (nodeIsNull(member.child1)) { return }
+    let object = ptr_to_node(member.child1)
+    if (nodeHasType(object) == false or nodeGetType(object).kind != TypeKind.STRUCT) { return }
+    if (nodeHasType(member)) {
+        let kind = nodeGetType(member).kind
+        if (kind == TypeKind.INT or kind == TypeKind.FLOAT or kind == TypeKind.BOOL or kind == TypeKind.CHAR
+                or kind == TypeKind.STRING or kind == TypeKind.LIST or kind == TypeKind.PTR) {
+            return
+        }
+    }
+    let name = nodeGetType(object).name.clone()
+    if (scan.interiors[f].contains(";".concat(name, ";")) == false) {
+        scan.interiors.set(f, scan.interiors[f].concat(name, ";"))
+    }
+}
+
+// Whether function `f` does anything with its parameter `param`, or a name bound to it, but read a field of
+// it or pass it to a function of the program: stores it, returns it, hands it to the runtime, to a table or to
+// a task. A name is matched wherever it appears, so one that shadows it counts too.
+private fn paramViewsEscapes(scan: ParamViewScan, f: Int, param: String) -> Bool {
+    let mut names: Vec<String> = []
+    names.push(param.clone())
+    let body = ptr_to_node(scan.decls[f]).child2
+    while (true) {
+        let before = names.length
+        if (paramViewsMentions(scan, body, names)) { return true }
+        // A new alias may have been used above where it was found.
+        if (names.length == before) { break }
+    }
+    return false
+}
+
+private fn paramViewsMentions(scan: ParamViewScan, head: Ptr, inout names: Vec<String>) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        if (paramViewsMention(scan, p, names)) { return true }
+        p = ptr_to_node(p).next
+    }
+    return false
+}
+
+private fn paramViewsNamed(p: Ptr, names: Vec<String>) -> Bool {
+    if (nodeIsNull(p)) { return false }
+    let n = ptr_to_node(p)
+    return n.kind == NodeKind.IDENTIFIER_EXPR and names.contains(n.s1)
+}
+
+private fn paramViewsMention(scan: ParamViewScan, p: Ptr, inout names: Vec<String>) -> Bool {
+    let n = ptr_to_node(p)
+    if (n.kind == NodeKind.IDENTIFIER_EXPR) { return names.contains(n.s1) }
+    if (n.kind == NodeKind.MEMBER_ACCESS_EXPR and paramViewsNamed(n.child1, names)) { return false }
+    if (n.kind == NodeKind.VARIABLE_DECL and paramViewsNamed(n.child2, names)) {
+        if (names.contains(n.s1) == false) { names.push(n.s1.clone()) }
+        return false
+    }
+    // A task outlives the statement, so even a call it makes is no passing on.
+    if (n.kind == NodeKind.SPAWN_EXPR and nodeExists(n.child1)) {
+        let call = ptr_to_node(n.child1)
+        return paramViewsMentions(scan, call.child2, names)
+    }
+    if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)
+            and scan.ids.getOr(paramViewsCallee(n), -1) >= 0) {
+        let mut argPtr = n.child2
+        while (nodeExists(argPtr)) {
+            if (paramViewsNamed(argPtr, names) == false and paramViewsMention(scan, argPtr, names)) { return true }
+            argPtr = ptr_to_node(argPtr).next
+        }
+        return false
+    }
+    return paramViewsMentions(scan, n.child1, names) or paramViewsMentions(scan, n.child2, names)
+        or paramViewsMentions(scan, n.child3, names)
+}
+
+private fn paramViewsBound(scan: ParamViewScan, f: Int, name: String) -> Bool {
+    return scan.bound[f].contains(";".concat(name, ";"))
+}
+
+private fn paramViewsCallee(call: ASTNode) -> String {
+    if (call.s2.equals("") == false) { return call.s2.clone() }
+    return ptr_to_node(call.child1).s1.clone()
+}
+
+// The struct a parameter or return annotation names, through `?`, or "".
+private fn paramViewsStructName(annotation: Ptr) -> String {
+    if (nodeIsNull(annotation)) { return "".clone() }
+    let node = ptr_to_node(annotation)
+    if (nodeHasType(node)) {
+        let t = nodeGetType(node)
+        if (t.kind == TypeKind.STRUCT) { return t.name.clone() }
+        if (t.kind == TypeKind.OPTIONAL and nodeExists(t.child)) {
+            let inner = ptr_to_type(t.child)
+            if (inner.kind == TypeKind.STRUCT) { return inner.name.clone() }
+        }
+        return "".clone()
+    }
+    return node.s1.clone()
+}
+
+private fn paramViewsDecide(scan: ParamViewScan) {
+    let mut structs = 0
+    let mut borrows = 0
+    let mut elements = 0
+    let mut direct = 0
+    let mut kept = 0
+    let mut hazards = 0
+    // Candidates, as function and parameter ordinal.
+    let mut fns: Vec<Int> = []
+    let mut ordinals: Vec<Int> = []
+    for f in 0..<scan.decls.length {
+        let decl = ptr_to_node(scan.decls[f])
+        let symbol = scan.symbols[f].clone()
+        let mayView = nodeExists(decl.child3) and paramViewsResultCarries(decl.child3)
+        let mut paramPtr = decl.child1
+        let mut ordinal = 0
+        while (nodeExists(paramPtr)) {
+            let param = ptr_to_node(paramPtr)
+            let name = paramViewsStructName(param.child1)
+            let at = ordinal
+            ordinal = ordinal + 1
+            paramPtr = param.next
+            if (name.equals("")) { continue }
+            structs = structs + 1
+            if (param.s2.equals("inout") or param.s2.equals("sink")) { continue }
+            borrows = borrows + 1
+            if (scan.elements.contains(name) == false) { continue }
+            elements = elements + 1
+            if (scan.indirect.contains(symbol) or nodeIsExported(decl) or decl.s1.equals("main")
+                    or fileFromLibraryRoot(decl.file)) {
+                continue
+            }
+            direct = direct + 1
+            if (mayView or paramViewsEscapes(scan, f, param.s1)) { continue }
+            if (scan.interiors[f].contains(";".concat(name, ";"))) { continue }
+            kept = kept + 1
+            if (paramViewsRewrites(scan, f, name) == false) { continue }
+            hazards = hazards + 1
+            fns.push(f)
+            ordinals.push(at)
+        }
+    }
+    // A candidate takes the form when some direct call passes it a view: an element read, a binding of one, or
+    // a parameter that takes the form itself.
+    let mut taken: Vec<Bool> = []
+    for _ in 0..<fns.length { taken.push(false) }
+    let mut changed = true
+    while (changed) {
+        changed = false
+        for c in 0..<fns.length {
+            if (taken[c]) { continue }
+            if (paramViewsSites(scan, fns, ordinals, taken, c) > 0) {
+                taken.set(c, true)
+                changed = true
+            }
+        }
+    }
+    let mut chosen = 0
+    let mut functions: Vec<Int> = []
+    let mut viewSites = 0
+    let mut allSites = 0
+    for c in 0..<fns.length {
+        if (taken[c] == false) { continue }
+        chosen = chosen + 1
+        followed = followed.concat(scan.symbols[fns[c]], "#", ordinals[c].toString(), ";")
+        viewSites = viewSites + paramViewsSites(scan, fns, ordinals, taken, c)
+        if (functions.contains(fns[c]) == false) {
+            functions.push(fns[c])
+            allSites = allSites + paramViewsCallCount(scan, scan.symbols[fns[c]])
+        }
+    }
+    if (process.env("PRISMIO_PARAM_VIEW_TRACE") == none) { return }
+    for c in 0..<fns.length {
+        if (taken[c]) { eprintln("param view: ".concat(scan.symbols[fns[c]], " #", ordinals[c].toString())) }
+    }
+    eprintln("param views: struct parameters ".concat(structs.toString(), ", borrows ", borrows.toString(),
+        ", of a boxed element type ", elements.toString()))
+    eprintln("param views: called only directly (upper bound) ".concat(direct.toString(),
+        ", not kept or returned ", kept.toString(), ", whose element type it may rewrite ", hazards.toString()))
+    eprintln("param views: passed a view ".concat(chosen.toString(), " in ", functions.length.toString(),
+        " functions; call sites passing a view ", viewSites.toString(), ", calls of those functions ",
+        allSites.toString()))
+}
+
+private fn paramViewsResultCarries(annotation: Ptr) -> Bool {
+    let node = ptr_to_node(annotation)
+    if (nodeHasType(node) == false) { return true }
+    let kind = nodeGetType(node).kind
+    return kind != TypeKind.INT and kind != TypeKind.BOOL and kind != TypeKind.FLOAT and kind != TypeKind.CHAR
+        and kind != TypeKind.VOID
+}
+
+private fn paramViewsCallCount(scan: ParamViewScan, symbol: String) -> Int {
+    let mut count = 0
+    for i in 0..<scan.calls.length {
+        if (paramViewsCallee(ptr_to_node(scan.calls[i])).equals(symbol)) { count = count + 1 }
+    }
+    return count
+}
+
+private fn paramViewsSites(scan: ParamViewScan, fns: Vec<Int>, ordinals: Vec<Int>, taken: Vec<Bool>, c: Int) -> Int {
+    let symbol = scan.symbols[fns[c]].clone()
+    let mut count = 0
+    for i in 0..<scan.calls.length {
+        let call = ptr_to_node(scan.calls[i])
+        if (paramViewsCallee(call).equals(symbol) == false) { continue }
+        let mut argPtr = call.child2
+        let mut at = 0
+        while (nodeExists(argPtr) and at < ordinals[c]) {
+            argPtr = ptr_to_node(argPtr).next
+            at = at + 1
+        }
+        if (nodeIsNull(argPtr)) { continue }
+        let argument = ptr_to_node(argPtr)
+        if (paramViewsElementRead(argument)) {
+            count = count + 1
+        } else if (argument.kind == NodeKind.IDENTIFIER_EXPR) {
+            let caller = scan.callers[i]
+            if (paramViewsBound(scan, caller, argument.s1)
+                    or paramViewsForwarded(scan, fns, ordinals, taken, caller, argument.s1)) {
+                count = count + 1
+            }
+        }
+    }
+    return count
+}
+
+// Whether `name` is a parameter of function `f` that takes the form.
+private fn paramViewsForwarded(scan: ParamViewScan, fns: Vec<Int>, ordinals: Vec<Int>, taken: Vec<Bool>, f: Int,
+        name: String) -> Bool {
+    for c in 0..<fns.length {
+        if (fns[c] != f or taken[c] == false) { continue }
+        let decl = ptr_to_node(scan.decls[f])
+        let mut paramPtr = decl.child1
+        let mut at = 0
+        while (nodeExists(paramPtr)) {
+            let param = ptr_to_node(paramPtr)
+            if (at == ordinals[c] and param.s1.equals(name)) { return true }
+            paramPtr = param.next
+            at = at + 1
+        }
+    }
+    return false
+}

@@ -1,6 +1,8 @@
 // A counted element passed to a call that goes through a table or a function value, and to a task: held as a
-// direct call holds it (test_539_counted_element_arguments.psm). `--pir-run` refuses these functions, which is
-// why they are apart. tools/sanitizer_smoke.py runs this file too.
+// direct call holds it (test_539_counted_element_arguments.psm). A trait object's method and a task keep the
+// element they were passed. A function value is dispatched by direct calls, so the parameter behind it takes the
+// view form and reads what is at the index. `--pir-run` refuses these functions, which is why they are apart.
+// tools/sanitizer_smoke.py runs this file too.
 
 import std.string
 
@@ -28,7 +30,7 @@ fn reads(n: Node, id: Int) -> Bool {
 
 fn replaceHeld(n: Node) -> Bool {
     held[0] = node(9)
-    return reads(n, 5)
+    return reads(n, 9)
 }
 
 trait Writer { fn write(self, n: Node) -> Bool }
@@ -60,7 +62,7 @@ fn anElementPassedThroughATraitObject() {
 @test
 fn anElementPassedThroughAFunctionValue() {
     held = counted(5, 2)
-    assert(throughValue(|n: Node| replaceHeld(n)), "a function value")
+    assert(throughValue(|n: Node| replaceHeld(n)), "a function value reads what is at the index")
 }
 
 @test

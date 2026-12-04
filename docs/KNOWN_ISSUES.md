@@ -116,6 +116,22 @@ fn main() -> Int {
 }
 ```
 
+### A field of an element copied into a global outlives its Vec
+
+Run 2026-12-05 under AddressSanitizer: heap-use-after-free, the same with the 0.3 baseline. The global names the
+element's `String`, which is released with the local `Vec`. The same happens where a called function is passed the
+element and stores its field.
+
+```prismio
+import std.io
+import std.string
+struct N { id: Int, name: String }
+fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
+let mut word: String
+fn run() { let mut v: Vec<N> = []  v.push(mk(5))  word = v[0].name }
+fn main() -> Int { run()  let x = mk(77)  println(word)  return x.id - 77 }
+```
+
 ### A counted element stored or returned is freed under what keeps it
 
 Run 2026-12-05 under AddressSanitizer: heap-use-after-free, and the plain build segfaults, at `1252e51` too. A struct
@@ -155,6 +171,31 @@ Run 2026-12-04 under AddressSanitizer. `shared.push(b.node)` followed by `shared
 still names; reading `b.node.name` afterwards reads freed memory. No view is held across anything: the field is not
 counted as a holder.
 
+### A field held inside a counted element is read after it is freed
+
+Run 2026-12-05 under AddressSanitizer: heap-use-after-free, the same with the 0.3 baseline. The parameter form
+declines a function that reads such a field. Where the element type is counted, a store over the index frees the displaced element at once,
+and a binding of a struct field held inside it still points there.
+
+```prismio
+import std.io
+struct Pos { a: Int, b: Int }
+struct N { id: Int, pos: Pos }
+fn mk(i: Int) -> N { return N { id: i, pos: Pos { a: i, b: i } } }
+fn main() -> Int {
+    let mut other: Vec<N> = []
+    let mut v: Vec<N> = []
+    v.push(mk(5))
+    other.push(v[0])
+    other.clear()
+    let p = v[0].pos
+    v[0] = mk(9)
+    let filler = mk(77)
+    println(p.a.toString())
+    return filler.id - 77
+}
+```
+
 ### A slice of a global is not followed into the function that reassigns it
 
 Re-run 2026-12-05. Slice lifetimes are checked inside one function (plan §3.3). `let s = g[0..<1]`, then a call that assigns the
@@ -179,7 +220,8 @@ at that index now. A `Vec` that stores its elements inline (a struct of plain da
 
 Re-run 2026-12-05. A binding of `v[i]` follows the index for both storage kinds. `v[a..<b][i]` of a `Vec` that stores its elements
 boxed, and a struct field read out of a boxed element (`v[i].inner`), still keep the pointer they read: after a store
-over the index they name the old element, which is parked until the `Vec` dies.
+over the index they name the old element, which is parked until the `Vec` dies, or, where the element type is counted,
+freed ([memory safety](#a-field-held-inside-a-counted-element-is-read-after-it-is-freed)).
 
 ### A view of a `String` element keeps its text
 
@@ -189,14 +231,24 @@ Thirteen of the interpreter's view hazards over `tests/` (2026-12-05) were this 
 
 ### A view crosses a call as a copy, or as an address
 
-A parameter and a result carry an address, not a Vec and an index, so a boxed element handed to a call keeps the
-element it was, even once the callee has stored over the index (a counted one is held for the call, so it is still
-there to read), and where a view of an inline
-element would cross a call the compiler passes a copy: a returned element, an argument whose `Vec`
-the same call can change (another argument is an `inout` rooted at it, or it is a global), and an
-argument of the type the call returns, which the callee may hand back. The copy differs from the view
-only if the element is written after it crossed. An element passed `inout` to such a call cannot be a
-copy and is refused (P4115). Passing the Vec and index through calls is PIR P5 work.
+A result carries an address, not a Vec and an index, and so does a parameter unless it takes the view form
+(`PIR_PLAN.md` §20.3b), so an element handed to a call otherwise keeps the element it was, even once the callee has
+stored over the index (a counted one is held for the call, so it is still there to read).
+
+A parameter takes the Vec and the index when it is a plain borrow of a struct the Vec stores boxed, a direct call
+passes it an element or a binding of one, and its function:
+
+- returns nothing, or a number, a `Bool` or a `Char`;
+- only reads fields of it, or passes it on to a function of the program: it is not stored, returned, handed to the
+  runtime, to a trait object or to a task;
+- reads no struct, array or other field that lives inside it.
+
+A trait object's method, a `spawn` target, an export and a library function never take it, and an element read
+through another (`rows[i][j]`) is passed without its Vec. Where an element a Vec holds inline would cross a call the
+compiler passes a copy: a returned element, an argument whose `Vec` the same call can change (another argument is an
+`inout` rooted at it, or it is a global), and an argument of the type the call returns, which the callee may hand
+back. The copy differs from the view only if the element is written after it crossed. An element passed `inout` to
+such a call cannot be a copy and is refused (P4115).
 
 ### Only a plain struct is refused on its way out of a borrow
 
@@ -230,6 +282,10 @@ when a global `Vec` is cleared, so a loop that does either grows without bound. 
 | 100 rounds of `g.push(word(i))` then `g.clear()` | 102 / 0 |
 | 100 assignments of a fresh `String` to a global | 101 / 0 |
 
+Views rely on this. A binding of an element of a global `Vec`, or a parameter that is that `Vec` and an index, stays
+readable after the global is assigned another `Vec` only because the old one is never released. Giving a global an
+owner at assignment has to keep such a view's `Vec` alive first.
+
 ### A trait object's implementations are joined
 
 A call through a `dyn` object is analysed as a call of any implementation the program builds an object from
@@ -254,6 +310,10 @@ holding a `Vec`, leaks the 3 blocks of the first value ([`GRAPH_CHURN_FINDINGS.m
 Run 2026-12-05. Releasing a counted element frees the struct and not the `String` or `Vec` its fields hold: 100
 rounds of an element pushed into a second `Vec` read `600 allocated, 500 released, 100 leaked`, the names.
 
+Views rely on this. A `String` or `Vec` field read out of an element that was read again at its index (a binding, or a
+parameter that is the Vec and the index) stays readable after another store only because those fields are never
+released. Releasing them has to keep such a view alive first (`PIR_PLAN.md` §7.4).
+
 ### A counted element a call may keep stays counted
 
 Run 2026-12-05. A call holds a counted element it is passed, and never lets go where the callee hands the element or a
@@ -266,7 +326,8 @@ another function), or where the call starts a task: one struct per such call is 
 Most of what is open here is ownership that the analysis decides per name, per type or per function and that
 [`PIR_PLAN.md`](PIR_PLAN.md) decides per value and per path. Fix these there (§20.5), not with another special
 case in `src/aifcore/` or codegen. The stage is the plan's; a row with two names both. Of the
-[memory safety](#memory-safety) entries, the pushed field and the stored or returned element are P6's; the rest are
+[memory safety](#memory-safety) entries, the field inside a counted element is P5's, the pushed field, the field copied
+into a global and the stored or returned element are P6's; the rest are
 [`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md)'s or undecided, and a slice that outlives its `Vec` is to be a
 compile error (§3.3), not a repaired view.
 
@@ -287,7 +348,7 @@ compile error (§3.3), not a repaired view.
 
 ### What the test suite still leaks
 
-`python3 docs/pir_impact/audit.py`, 2026-12-05: **5,540 leaked blocks in 45 programs, 0 violations**.
+`python3 docs/pir_impact/audit.py`, 2026-12-05: **5,545 leaked blocks in 45 programs, 0 violations**.
 
 | Program | Leaked | Cause |
 |---|---|---|
@@ -296,7 +357,7 @@ compile error (§3.3), not a repaired view.
 | `factory_shared_once` (probe) | 200 | One shared element makes a whole factory leak (P6). |
 | `test_407_drops_declined` | 146 | The shapes the PIR plan must decline (pinned). |
 | `test_58_region_serves` | 100 | Values that escape their `region` fall back to the heap and are not released (pinned). |
-| `test_539_counted_element_arguments` | 107 | Counted elements shared with a global, and the two entries on counted elements above. |
+| `test_539_counted_element_arguments` | 112 | Counted elements shared with a global, and the two entries on counted elements above. |
 | `test_537_boxed_element_views` | 84 | Elements of a counted type shared with a global. |
 | `test_352_global_store_escapes`, `test_515_bare_global_containers` | 60, 25 | [A module-level value](#a-module-level-value-releases-nothing). |
 | `test_529_trait_object_ownership` | 59 | [A trait object's implementations are joined](#a-trait-objects-implementations-are-joined). |

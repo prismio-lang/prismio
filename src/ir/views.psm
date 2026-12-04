@@ -171,7 +171,7 @@ private fn viewsMayBeView(expr: ASTNode) -> Bool {
 // What may move a Vec's storage or shorten it, or take the view somewhere this does not
 // follow: any call but the few that only read and write elements, a store of the binding
 // into another, and a store over the binding itself.
-private fn viewsHazard(n: ASTNode, name: String, boxed: Bool) -> Bool {
+internal fn viewsHazard(n: ASTNode, name: String, boxed: Bool) -> Bool {
     if (n.kind == NodeKind.CALL_EXPR) { return viewsCallMayMove(n, boxed) }
     if (n.kind == NodeKind.SPAWN_EXPR) { return true }
     if (n.kind == NodeKind.VARIABLE_DECL or n.kind == NodeKind.ASSIGNMENT_STATEMENT) {
@@ -258,6 +258,21 @@ internal fn viewsDeclare(slot: String, init: Ptr) -> String {
         isView = kind != VIEW_NONE
         origin = viewsGenerate(ptr_to_node(init))
     }
+    let at = viewsTrack(slot, kind, isView == false)
+    viewsStoreOrigin(at, origin)
+    return origin.address.clone()
+}
+
+// Makes the parameter in `slot` a tracked binding of a boxed element, from the Vec and
+// index its caller passed beside it; a null Vec when what it was passed is no view.
+internal fn viewsDeclareParam(slot: String, handle: String, index: String) {
+    let at = viewsTrack(slot, VIEW_BOXED, true)
+    viewsStoreOrigin(at, ViewOrigin { handle: handle.clone(), index: index.clone(), offset: "0".clone(),
+                                      address: "null".clone(), boxed: true })
+}
+
+// The slots of a new tracked binding, for the one in `slot`.
+private fn viewsTrack(slot: String, kind: Int, mixed: Bool) -> Int {
     let at = viewHandles.length
     let handle = "viewhandle.".concat(viewCount.toString())
     let index = "viewindex.".concat(viewCount.toString())
@@ -275,11 +290,10 @@ internal fn viewsDeclare(slot: String, init: Ptr) -> String {
     viewHandles.push(handleSlot)
     viewIndexes.push(indexSlot)
     viewOffsets.push(offsetSlot)
-    viewMixed.push(isView == false)
+    viewMixed.push(mixed)
     viewKinds.push(kind)
-    viewsStoreOrigin(at, origin)
     viewOfSlot.set(slot.clone(), at)
-    return origin.address.clone()
+    return at
 }
 
 private fn viewsStoreOrigin(at: Int, origin: ViewOrigin) {

@@ -152,14 +152,24 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   it is now the `Vec` and the index, read again at each use, as an inline element already was. **Behaviour change:**
   after `let held = v[0]` and `v[0] = x`, `held` reads `x`; after a removal it reads what moved into the index, and an
   index past the end stops the program. **Fixes a use-after-free** where the element type was counted. A field or
-  slice of a boxed element, and an element passed to a call, still keep what they were taken from
+  slice of a boxed element still keeps what it was taken from
   (`docs/KNOWN_ISSUES.md`). Hosted benchmarks unchanged within noise (geomean 0.994 against two baseline runs at
   0.998 of each other; `graph_churn`, the one affected, same time and peak memory). `tests/test_537`; `test_317` and
   `vec_element_replace_probe` now expect the new element.
+- **A struct `Vec` element passed to a function that only reads it is the `Vec` and the index there too (SPEC §8.4).**
+  **Behaviour change:** where the function, or one it calls, stores over that index, the parameter reads the new
+  element, and one whose `Vec` no longer has the index stops the program. This holds for a plain borrow passed an
+  element or a binding of one by a direct call, in a function that returns nothing, a number, a `Bool` or a `Char`,
+  only reads the parameter's fields or passes it on, and reads no struct or array field held inside it. Any other
+  parameter keeps the element it was passed. The choice is read off the program alone, so `--debug` and release agree.
+  3 parameters of the compiler's own build take it and none in the hosted benchmarks, whose code is unchanged;
+  compiling the compiler costs 0.7% more instructions and 31 MiB (1.5%) more peak memory. `tests/test_538`,
+  `test_539`, `test_540`.
 - **Fixed a use-after-free: a `Vec` element passed to a function that stores over it.** Where the element type is
   reference-counted (an element also held by a second `Vec`, a module-level `Vec`), `f(v[i])`, with `f` or anything
   it calls assigning, clearing or removing that element, freed what `f`'s parameter named. The call now holds the
-  element until it returns; the parameter reads the element it was passed. A `spawn` holds it too. Only such calls
+  element until it returns; a parameter that is not the view above reads the element it was passed. A `spawn` holds
+  it too. Only such calls
   change: 13 in the compiler's own build, none in the hosted benchmarks. A task, and a callee that returns the held
   element, a view into it, or may keep it, leave one struct unreleased. Not covered: an element stored into a field
   or a global, or returned, with no call holding it (`docs/KNOWN_ISSUES.md`). `tests/test_539`, `tests/test_540`.

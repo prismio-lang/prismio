@@ -4,8 +4,9 @@
 // tools/sanitizer_smoke.py runs this file too. Calls the interpreter does not model are in
 // test_540_counted_element_indirect_calls.psm.
 //
-// The parameter still names the element it was passed (SPEC 8.4 makes it the Vec and the index;
-// docs/KNOWN_ISSUES.md, "A view crosses a call as a copy, or as an address").
+// A parameter that takes the view form is the Vec and the index (SPEC 8.4), and reads what is there now. One that
+// does not (it is handed back or kept, a view of it is returned, or it was read through another element) keeps the
+// element it was passed.
 
 import std.string
 
@@ -34,21 +35,21 @@ fn reads(n: Node, id: Int) -> Bool {
 
 fn replaceHeld(n: Node) -> Bool {
     held[0] = node(9)
-    return reads(n, 5)
+    return reads(n, 9)
 }
 
 fn replaceHeldFurtherDown() { held[0] = node(10) }
 
 fn calls(n: Node) -> Bool {
     replaceHeldFurtherDown()
-    return reads(n, 5)
+    return reads(n, 10)
 }
 
 fn forwards(n: Node) -> Bool { return replaceHeld(n) }
 
 fn replaceIn(n: Node, inout v: Vec<Node>) -> Bool {
     v[0] = node(9)
-    return reads(n, 5)
+    return reads(n, 9)
 }
 
 fn handsBack(n: Node) -> Node {
@@ -91,7 +92,7 @@ fn anElementOfAnElementPassed() {
 @test
 fn anElementPassedWhileTheCalleeReplacesIt() {
     held = counted(5, 2)
-    assert(replaceHeld(held[0]), "the parameter reads the element it was passed")
+    assert(replaceHeld(held[0]), "the parameter reads what is at the index")
     assert(held[0].id == 9, "the Vec holds the new one")
 }
 
@@ -99,7 +100,7 @@ fn anElementPassedWhileTheCalleeReplacesIt() {
 fn aBindingPassedOn() {
     held = counted(5, 2)
     let first = held[0]
-    assert(replaceHeld(first), "the parameter reads the element the binding named")
+    assert(replaceHeld(first), "the parameter reads what is at the binding's index")
     assert(first.id == 9, "the binding follows the index")
 }
 
@@ -116,6 +117,36 @@ fn aLocalVecPassedInout() {
     let mut v = counted(5, 2)
     assert(replaceIn(v[0], v), "an element and its Vec in one call")
     assert(v[0].id == 9, "the Vec holds the new one")
+}
+
+// A view of an inline field points into the element, so a parameter whose function takes one keeps the element.
+struct Place { x: Int, y: Int }
+struct Marker { id: Int, place: Place }
+
+let mut markers: Vec<Marker>
+
+fn marker(n: Int) -> Marker { return Marker { id: n, place: Place { x: n, y: n } } }
+
+fn countedMarkers(from: Int) -> Vec<Marker> {
+    let mut other: Vec<Marker> = []
+    let mut v: Vec<Marker> = []
+    v.push(marker(from))
+    other.push(v[0])
+    return v
+}
+
+fn inlineField(m: Marker) -> Bool {
+    markers[0] = marker(9)
+    let place = m.place
+    markers[0] = marker(10)
+    let filler = marker(900)
+    return place.x == 5 and m.id == 5 and filler.id == 900
+}
+
+@test
+fn anInlineFieldViewedAcrossStores() {
+    markers = countedMarkers(5)
+    assert(inlineField(markers[0]), "the parameter keeps the element it was passed")
 }
 
 @test

@@ -25,6 +25,7 @@ import std.string
 import std.io
 import aifcore.dispositions
 import aifcore.layout_search
+import aifcore.param_views
 import common.native
 import common.library_emission
 import sema.decl_index
@@ -418,6 +419,14 @@ private fn generateFunction(func: ASTNode) {
         paramPtr = paramNode.next
     }
 
+    // After the parameters the source names, so their ordinals hold: the Vec and index
+    // of each that takes the view form (aifcore/param_views.psm).
+    let viewParams = followedParams(func, emittedName)
+    for name in viewParams {
+        ir_function_param("ptr", "pv_handle_".concat(name))
+        ir_function_param("i32", "pv_index_".concat(name))
+    }
+
     ir_function_body_start()
     // A single source callsite cannot duplicate this body, and a callsite in a
     // loop is exactly where exposing the body to the caller lets LICM and the
@@ -496,6 +505,9 @@ private fn generateFunction(func: ASTNode) {
         irFunctionDecl = node_to_ptr(func)
         irFunctionBody = func.child2
         viewsReset(func.child2)
+        for name in viewParams {
+            viewsDeclareParam(ir_get_var_slot(name), "%pv_handle_".concat(name), "%pv_index_".concat(name))
+        }
         // Only a loop repeats arithmetic often enough for `nsw` to matter, but any
         // fixed-array subscript may have a check the walk's facts make unnecessary.
         // And a parameter's range can settle a `%` with no loop in sight: a generator's step is
@@ -538,6 +550,19 @@ private fn generateFunction(func: ASTNode) {
     // function's location rather than none.
     debugCloseFunction()
     ir_function_end()
+}
+
+private fn followedParams(func: ASTNode, symbol: String) -> Vec<String> {
+    let mut names: Vec<String> = []
+    let mut paramPtr = func.child1
+    let mut ordinal = 0
+    while (nodeExists(paramPtr)) {
+        let param = ptr_to_node(paramPtr)
+        if (aifParamViewFollows(symbol, ordinal)) { names.push(param.s1.clone()) }
+        ordinal = ordinal + 1
+        paramPtr = param.next
+    }
+    return names
 }
 
 internal fn functionHasStringParam(func: ASTNode) -> Bool {
@@ -2081,6 +2106,8 @@ public fn generateModule(module: ASTNode) {
     // A private Vec field no view of an element outlives releases a displaced element
     // at the store too (ir/columns.psm), so it needs the same entry points.
     columnsMark(module)
+    // Before any body is emitted: a callee's form is every caller's.
+    aifParamViewsMark(module)
     // `i3` is otherwise unused on FUNCTION nodes. Clear the per-emission thunk
     // mark because this AST may be compiled once as a workload and again as the
     // real program in the same process.

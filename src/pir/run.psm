@@ -13,6 +13,7 @@ import common.diagnostics
 import common.diag_codes
 import common.source_files
 import pir.graph
+import aifcore.param_views
 import pir.builder
 import pir.summaries
 import pir.leaks
@@ -35,6 +36,8 @@ public fn pirRun(module: ASTNode, sourcePath: String, emit: String, coverage: Bo
 // the interpreter. Answers the status to exit with.
 public fn pirRunInterpreted(module: ASTNode, sourcePath: String, emit: String, coverage: Bool, overflowChecks: Bool, argv0: String, plan: Bool) -> Int {
     let program = pirBuildProgram(module, overflowChecks, plan)
+    // The calling forms are the compiled program's, so codegen's question is asked here too.
+    aifParamViewsMark(module)
     if (pirReportProgram(program, sourcePath, emit, coverage) == false) { return 1 }
     return pirInterpret(program, module, argv0, plan)
 }

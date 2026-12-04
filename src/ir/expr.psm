@@ -26,6 +26,7 @@ import aifcore.constraints
 import aifcore.dispositions
 import aifcore.keys
 import aifcore.ownership
+import aifcore.param_views
 import aifcore.structure
 import common.builtin_names
 import common.lang_items
@@ -6433,17 +6434,18 @@ private fn irCallMayReturnView(call: ASTNode, symbol: String) -> Bool {
     return aif_fn_lookup(symbol) < 0 or aif_fn_may_return_view_of_param(symbol) == 1
 }
 
-// The value of `argument` (irArgumentViewsCounted), holding the element it views. A hold
-// that is `kept` is never let go of: what was passed it may keep it past the call, in a
-// field or a global that takes no count of it, or read it after the statement ends.
-private fn irGenerateHeldArgument(argument: ASTNode, kept: Bool, holds: ArgumentHolds) -> String {
+// What `root`, an element read or a binding of one, views.
+private fn irGenerateViewRoot(root: ASTNode) -> ViewOrigin {
+    if (irIsHeldElementRead(root)) { return irGenerateBoxedElementView(root) }
+    return viewsGenerate(root)
+}
+
+// The value of `argument` (irArgumentViewsCounted), which `origin` views, holding the
+// element. A hold that is `kept` is never let go of: what was passed it may keep it past
+// the call, in a field or a global that takes no count of it, or read it after the
+// statement ends.
+private fn irHoldArgument(argument: ASTNode, origin: ViewOrigin, kept: Bool, holds: ArgumentHolds) -> String {
     let root = irCountedViewRoot(argument)
-    let mut origin: ViewOrigin
-    if (irIsHeldElementRead(root)) {
-        origin = irGenerateBoxedElementView(root)
-    } else {
-        origin = viewsGenerate(root)
-    }
     ir_call_begin()
     ir_call_arg("ptr", origin.handle)
     ir_call_arg("ptr", origin.address)
@@ -6457,6 +6459,18 @@ private fn irGenerateHeldArgument(argument: ASTNode, kept: Bool, holds: Argument
 
 // Lets go of what the call held and did not keep. A held element the call hands back keeps the count: the
 // caller reads the result, and the Vec may no longer hold it.
+private fn irGenerateHeldArgument(argument: ASTNode, kept: Bool, holds: ArgumentHolds) -> String {
+    let origin = irGenerateViewRoot(irCountedViewRoot(argument))
+    return irHoldArgument(argument, origin, kept, holds)
+}
+
+// Whether `argument` can be passed with its Vec: a boxed element read where it stands, or
+// a binding of one. A read through another element passes none, since its Vec is itself an
+// element the callee may replace.
+private fn irPassesView(argument: ASTNode) -> Bool {
+    return irIsBoxedElementView(argument) or viewsIsBoxed(argument)
+}
+
 private fn irReleaseHeldArguments(holds: ArgumentHolds, result: String) {
     for i in 0..<holds.elements.length {
         ir_call_begin()
@@ -6675,6 +6689,10 @@ private fn generateCall(expr: ASTNode) -> String {
     let holds = ArgumentHolds { elements: [], modes: [] }
     let mut calledSymbol = funcName.clone()
     if (expr.s2.equals("") == false) { calledSymbol = expr.s2.clone() }
+    // The Vec and index of each argument the callee takes in the view form, passed after
+    // the arguments it names.
+    let mut viewHandleArgs: Vec<String> = []
+    let mut viewIndexArgs: Vec<String> = []
     // The pointer a pointer-path send handed the channel, which is the message
     // it releases if the channel was closed (generateUndeliveredRelease).
     let mut sentMessage = ""
@@ -6712,13 +6730,28 @@ private fn generateCall(expr: ASTNode) -> String {
             }
         }
         let held = isForeign == false and irArgumentViewsCounted(argNode)
+        let follows = isForeign == false and aifParamViewFollows(calledSymbol, argIndex)
+        let passes = follows and irPassesView(argNode)
         let mut argVal = ""
-        if (held) {
-            let kept = aif_call_arg_escapes(node_to_ptr(expr), argIndex) == 1
-                or irCallMayReturnView(expr, calledSymbol)
-            argVal = irGenerateHeldArgument(argNode, kept, holds)
+        if (held or passes) {
+            let origin = irGenerateViewRoot(irCountedViewRoot(argNode))
+            if (passes) {
+                viewHandleArgs.push(origin.handle.clone())
+                viewIndexArgs.push(origin.index.clone())
+            }
+            if (held) {
+                let kept = aif_call_arg_escapes(node_to_ptr(expr), argIndex) == 1
+                    or irCallMayReturnView(expr, calledSymbol)
+                argVal = irHoldArgument(argNode, origin, kept, holds)
+            } else {
+                argVal = origin.address.clone()
+            }
         } else {
             argVal = generateExpression(argNode)
+        }
+        if (follows and passes == false) {
+            viewHandleArgs.push("null".clone())
+            viewIndexArgs.push("0".clone())
         }
         let mut argStore = storageType(getExprType(argNode))
         if (isForeign == false and irIsSizedArray(argNode)
@@ -6894,6 +6927,11 @@ private fn generateCall(expr: ASTNode) -> String {
         }
         argPtr = argNode.next
         argIndex = argIndex + 1
+    }
+
+    for i in 0..<viewHandleArgs.length {
+        ir_call_arg("ptr", viewHandleArgs[i])
+        ir_call_arg("i32", viewIndexArgs[i])
     }
 
     let mut callName = funcName
