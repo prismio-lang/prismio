@@ -146,6 +146,7 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   the message, and the declaration it is about) in place of substring lines; 155 `test_*.psm` fixtures are `@test`
   functions; nine tag fixtures became `test_450_tag_refusals.psm`. Each conversion was kept only after reporting the
   same diagnostics, or passing with the same output, `--verify` ledger and PIR result as before.
+- `tools/lint.py` passes again: each slice-lifetime code (`P4129`-`P4131`) is raised through one function.
 - **PIR stage P4: what an assignment replaces (`docs/PIR_PLAN.md` §20.3a).** A `let mut` value that a later `let` takes,
   or takes a view of, is now released at each reassignment when PIR proves the other binding dead by the store
   (`tests/test_536`: 63 -> 33 leaked blocks under `--verify`, 0 violations). **Fixed a use-after-free**: reassigning a

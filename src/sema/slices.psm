@@ -463,9 +463,8 @@ private fn sliceDrop(name: String, slot: String, path: String, mode: Int, at: AS
         }
         let loops = sliceLoopsAfter(holder)
         if (loops.equals("") == false) {
-            diag_error_at_code(DIAG_SEMA_SLICE_DROPPED_IN_LOOP, at.file, at.line, at.col, at.len,
-                diagQuote(slicePlaceShown(place)).concat(" is ", what, " in a loop, while ", sliceShownName(holder),
-                    ", declared outside the loop, views it"))
+            sliceLoopError(at, diagQuote(slicePlaceShown(place)).concat(" is ", what, " in a loop, while ",
+                sliceShownName(holder), ", declared outside the loop, views it"))
             diag_note("slice it inside the loop, or after the loop")
         }
         ir_mark_moved(sliceDeadKey(factHolder[i]))
@@ -513,10 +512,22 @@ internal fn semaSlicesCheckUse(expr: ASTNode) {
     sliceReportDead(expr, expr.s1, deadDrop[at])
 }
 
+// One function per code, whatever the shape that raised it.
+private fn sliceDeadError(at: ASTNode, message: String) {
+    diag_error_at_code(DIAG_SEMA_SLICE_DEAD, at.file, at.line, at.col, at.len, message)
+}
+
+private fn sliceLoopError(at: ASTNode, message: String) {
+    diag_error_at_code(DIAG_SEMA_SLICE_DROPPED_IN_LOOP, at.file, at.line, at.col, at.len, message)
+}
+
+internal fn semaSliceEscapeError(at: ASTNode, message: String) {
+    diag_error_at_code(DIAG_SEMA_SLICE_ESCAPES, at.file, at.line, at.col, at.len, message)
+}
+
 private fn sliceReportDead(at: ASTNode, name: String, drop: Int) {
     let dropped = ptr_to_node(dropNode[drop])
-    diag_error_at_code(DIAG_SEMA_SLICE_DEAD, at.file, at.line, at.col, at.len,
-        sliceShownName(name).concat(" views storage that has since been ", dropWhat[drop]))
+    sliceDeadError(at, sliceShownName(name).concat(" views storage that has since been ", dropWhat[drop]))
     diag_note_at(dropped.file, dropped.line, dropped.col, dropped.len, "it was ".concat(dropWhat[drop], " here"))
     diag_note("slice again after that, or copy the elements into a Vec of their own with `toVec`")
 }
@@ -526,8 +537,7 @@ internal fn semaSlicesCheckBase(base: ASTNode) {
     if (base.kind != NodeKind.IDENTIFIER_EXPR or factHolder.length == 0) { return }
     let slot = sliceSlotOf(base.s1)
     if (slot.equals("") == false and ir_is_moved(sliceDeadKey("alias:".concat(slot))) == 1) {
-        diag_error_at_code(DIAG_SEMA_SLICE_DEAD, base.file, base.line, base.col, base.len,
-            diagQuote(base.s1).concat(" borrows storage that has since been replaced"))
+        sliceDeadError(base, diagQuote(base.s1).concat(" borrows storage that has since been replaced"))
     }
 }
 
@@ -641,9 +651,8 @@ private fn sliceAcquire(name: String, slot: String, roots: Vec<Int>, at: ASTNode
                         and sliceReaches(placePath[p], dropPath[d], dropMode[d])
                         and ir_binding_depth(placeName[p]) <= depth) {
                     let dropped = ptr_to_node(dropNode[d])
-                    diag_error_at_code(DIAG_SEMA_SLICE_DROPPED_IN_LOOP, at.file, at.line, at.col, at.len,
-                        sliceShownName(name).concat(", declared outside the loop, views ", diagQuote(slicePlaceShown(p)),
-                            ", which the loop replaces"))
+                    sliceLoopError(at, sliceShownName(name).concat(", declared outside the loop, views ",
+                        diagQuote(slicePlaceShown(p)), ", which the loop replaces"))
                     diag_note_at(dropped.file, dropped.line, dropped.col, dropped.len, "it is ".concat(dropWhat[d], " here"))
                     break
                 }
@@ -654,7 +663,7 @@ private fn sliceAcquire(name: String, slot: String, roots: Vec<Int>, at: ASTNode
 }
 
 private fn sliceRefuseEscape(at: ASTNode, message: String, note: String) {
-    diag_error_at_code(DIAG_SEMA_SLICE_ESCAPES, at.file, at.line, at.col, at.len, message)
+    semaSliceEscapeError(at, message)
     diag_note(note)
 }
 
@@ -815,9 +824,8 @@ private fn sliceCheckArgument(module: ASTNode, argument: ASTNode, mark: Int) {
     for p in roots {
         for d in mark..<dropSlot.length {
             if (dropSlot[d].equals(placeSlot[p]) and sliceReaches(placePath[p], dropPath[d], dropMode[d])) {
-                diag_error_at_code(DIAG_SEMA_SLICE_DEAD, argument.file, argument.line, argument.col, argument.len,
-                    "this argument views ".concat(diagQuote(slicePlaceShown(p)), ", which is ", dropWhat[d],
-                        " by the same call"))
+                sliceDeadError(argument, "this argument views ".concat(diagQuote(slicePlaceShown(p)), ", which is ",
+                    dropWhat[d], " by the same call"))
                 return
             }
         }

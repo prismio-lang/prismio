@@ -3000,4 +3000,3 @@ private fn generateOneVtable(module: ASTNode, make: ASTNode) {
     }
     ir_vtable_end(name)
 }
-

@@ -1088,6 +1088,18 @@ In order:
    a second reason, fixed in the analysis on 2026-12-03: a module-level `let` had a location per
    function, so a push in one never reached the Vec another assigned. P7's constraints from PIR have
    to keep one location per global (`aifNameKey` in `src/aif/walk.psm`).
+   **Where P5 starts (2026-12-04).** The use-after-free is any counted element viewed across `v[i] = x`, local or
+   global (`docs/KNOWN_ISSUES.md`, "A counted element is freed under a view of it"); `--verify` cannot see it, so
+   its fixtures go in `tools/sanitizer_smoke.py` and assert the value read. Resolve-at-read covers the element
+   binding only: a field, slice or binder read out of the old element survives the store and needs the delay
+   repair (§7.4), which also turns P4's "keep" from a leak into a drop. The interpreter's hazards over `tests/`
+   are 29 site pairs in 8 programs: `test_142` and `test_144` (`std`'s sort holds its pivot, whose index nothing
+   writes until the last swap; the hazard is per place, not per index), `test_155`, `test_162`, `test_317`,
+   `test_321` (a field, not an element), `test_389` and `vec_element_replace_probe`. Those that assert the old
+   element pin what SPEC §8.4 rejects. Not yet measured: how many bindings in `src/` and the benchmarks become
+   tracked, which is the performance risk, and any of them that read an element after removing it, which would
+   become a bounds error in the compiler itself.
+
 3. **P6, signatures, witnesses and `delegate`.** It owns a use-after-free with no view in it: `shared.push(b.node)`
    then `shared.clear()` frees the struct `b.node` still names, because the field is no counted holder (§7.6, §8.2;
    `docs/KNOWN_ISSUES.md`, "A field pushed into a `Vec`"). It unblocks the probes `factory_shared_once` and

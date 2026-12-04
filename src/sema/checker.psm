@@ -4408,8 +4408,7 @@ private fn semaPredeclareGlobal(module: ASTNode, varNode: ASTNode) {
         }
     }
     if (semaSliceCarries(module, varT)) {
-        diag_error_at_code(DIAG_SEMA_SLICE_ESCAPES, varNode.file, varNode.line, varNode.col, varNode.len,
-            "the global ".concat(diagQuote(varNode.s1), " cannot hold a view"))
+        semaSliceEscapeError(varNode, "the global ".concat(diagQuote(varNode.s1), " cannot hold a view"))
         diag_note("any function can replace what it views; keep a Vec, or pass the slice down")
     }
     ir_register_global_name(varNode.s1)
@@ -5032,7 +5031,7 @@ private fn semaBuildDynIfNeeded(module: ASTNode, argNode: ASTNode, paramT: TypeI
     let actual = nodeGetType(argNode)
     if (semaCoercesToDyn(module, paramT, actual) == false) { return }
     if (semaSliceCarries(module, actual)) {
-        diag_error_at_code(DIAG_SEMA_SLICE_ESCAPES, argNode.file, argNode.line, argNode.col, argNode.len,
+        semaSliceEscapeError(argNode,
             "a value holding a Slice cannot become a trait object, which may outlive what it views")
     }
 
