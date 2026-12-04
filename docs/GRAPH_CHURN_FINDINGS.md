@@ -272,6 +272,9 @@ slots[k] = Node { value: old.value + 1, edges: old.edges }
 // --verify: 54 allocated, 54 released, 80 violation(s)  -- a double release
 ```
 
+**Re-run 2026-12-05:** `--verify` now reads 0 violations and AddressSanitizer reports a heap-use-after-free, with the
+current compiler and with `1252e51` (`docs/KNOWN_ISSUES.md`, "A field moved out of an element view").
+
 `old.edges` is moved out of a borrowed view into the new element, so the parked old element and the new one
 both own the edge list. In other shapes the same move leaks instead (`let a = Node { edges: old.edges }`: 2
 leaked). Sema should refuse a move out of a view, as it refuses `list_push(dst, b)` on a parameter ("cannot

@@ -5,20 +5,14 @@ leaves this file in the commit that fixes it; the commit message carries the evi
 (`git log` is this project's record). Anything described as a decision is one the project
 has made on purpose.
 
-Nothing below is unsoundness unless it says so. **Partly re-run 2026-11-29** with the local toolchain built
-2026-11-28: the leak table and the small reproducers, which carry that day's numbers. Performance, platform, PIR,
-oracle, allocator and editor entries, and most marked **Not re-run**, were not. **Audited 2026-10-09** against the project
-host (`.prismio/build/debug/prismio`, built 2026-10-08; the three commits after it touch the
-AArch64 backend, a benchmark arm and docs, none of the analysis):
+Nothing below is unsoundness unless it says so. **Audited 2026-12-05** with the compiler at `b3d6ba4`:
 
-- Every runnable program in `../tests` was built with `--verify` and run: 281 programs, 274 of
-  them print a ledger, **0 violations**, and 20 still leaked (463 blocks; see [Ownership](#ownership-leaks),
-  which no longer lists the two the PIR plan has fixed since). That is after the fixes made later the same day,
-  below: the audit itself read 25 programs and 192 blocks. The other seven print nothing and two harness fixtures
-  (`aif_tiers`, `aif_concurrency`) need arguments the suite gives them.
-- Each reproducer below was run on that date and its numbers are the ones it printed. An entry
-  that says **Not re-run** was not: its figures are from the date it names, or from the file
-  this one replaced, and it should be re-run before anyone builds on it.
+- Every program of `../tests` and `pir_impact/probes` that prints a ledger was built with `--verify` and run: 421
+  programs, **0 violations**, 43 still leaking (see [what the suite leaks](#what-the-test-suite-still-leaks)).
+- The memory-safety, element-view and ownership entries were re-run, under AddressSanitizer where the claim is
+  about memory safety. An entry that says **Not re-run** was not: its figures are from the date it names, or from
+  the file this one replaced, and it should be re-run before anyone builds on it. Neither were the codegen,
+  freestanding, allocator, concurrency, editor, toolchain and platform sections, whose entries carry their own dates.
 - Examples are valid Prismio and, unless an entry says otherwise, are the programs that were
   measured.
 
@@ -52,8 +46,8 @@ history at `c9f71ef`: `git show c9f71ef:aif/evidence/RESULTS-<name>.md`
 ## Memory safety
 
 **These are unsoundness.** None of the programs writes `import std.raw`, so each breaks the rule in
-[`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md). Run 2026-11-29 with the local toolchain built 2026-11-28.
-The plan has the decided fix for each.
+[`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md). The payload and the moved-field entries were re-filed here on
+2026-12-05 from the lists of leaks and open findings, and have no decided fix yet.
 
 ### `--verify` does not see a `String` or `Vec` read of a freed block
 
@@ -65,6 +59,62 @@ another String's bytes. A violation appears only when the second holder also rel
 assert the value, after allocating a block of the same size so the freed one is reused. Seeing it would take
 instrumented loads (AddressSanitizer on the emitted IR); poisoning freed blocks changes the bytes read but reports
 nothing.
+
+### A payload matched out of a `Result` into an outer `String` is released twice
+
+Run 2026-12-05 (AddressSanitizer: double free), and the same with `--pir=off` and with the 0.3 baseline compiler
+(`1252e51`). `--verify` reports it: `1 allocated, 1 released, 1 violation(s)`. It does not matter what the other arm
+does (assigns a literal, a `clone`, the `Err` payload, or returns). The same shape returning `Result.Ok(v)` is
+balanced.
+
+```prismio
+import std.io
+import std.string
+fn word(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+fn run(q: Result<String, String>) -> String {
+    let v: String
+    match (q) { Result.Ok(a) => { v = a } Result.Err(e) => { v = "no".clone() } }
+    return v
+}
+fn main() -> Int {
+    let r = run(Result.Ok(word(1)))
+    println(r)
+    return 0
+}
+```
+
+The binding is a borrow of the scrutinee, and storing it into a variable that outlives the arm gives the payload a
+second owner.
+
+### A field moved out of an element view is read after it is freed
+
+Run 2026-12-05 under AddressSanitizer: heap-use-after-free, the same with the 0.3 baseline and with `--pir=off`.
+`--verify` reads `174 allocated, 174 released, 0 violations`. `old.edges` is moved out of a borrowed view into the
+new element, and the displaced element releases it with itself. Sema should refuse the move, as it refuses one out of a
+parameter, or copy; which one is a language decision ([`GRAPH_CHURN_FINDINGS.md`](GRAPH_CHURN_FINDINGS.md)).
+
+```prismio
+struct Node { value: Int, edges: Vec<Int> }
+fn make(i: Int) -> Node {
+    let mut edges: Vec<Int> = []
+    for k in 0..<3 { edges.push(i + k) }
+    return Node { value: i, edges: edges }
+}
+fn main() -> Int {
+    let mut slots: Vec<Node> = []
+    for i in 0..<4 { slots.push(make(i)) }
+    let mut total = 0
+    for step in 0..<40 {
+        let k = step % 4
+        let old = slots[k]
+        slots[k] = Node { value: old.value + 1, edges: old.edges }
+        let filler = make(step)
+        total = total + slots[k].edges[2] + filler.value
+    }
+    if (total == 0) { return 1 }
+    return 0
+}
+```
 
 ### A counted element passed as an argument is freed if the callee assigns it
 
@@ -103,35 +153,15 @@ Run 2026-12-04 under AddressSanitizer. `shared.push(b.node)` followed by `shared
 still names; reading `b.node.name` afterwards reads freed memory. No view is held across anything: the field is not
 counted as a holder.
 
-### A row borrowed from a `Vec` of `Vec`s survives the reassignment of the outer one
-
-```prismio
-import std.io
-fn main() -> Int {
-    let n = readInt() ?? 0
-    let mut grid: Vec<Vec<Int>> = [[n, n]]
-    let row = grid[0]
-    grid = [[900]]
-    let w: Vec<Int> = [555, 556]
-    println(w[0])
-    println(row[0])
-    return 0
-}
-```
-
-Given `41`, `row[0]` printed `0`; a `--verify` build stopped with *index 0 is out of range for a Vec of length 0*.
-It compiles with no diagnostic. A slice of `row` is refused after the reassignment; the borrow itself is not
-followed (run 2026-12-03).
-
 ### A slice of a global is not followed into the function that reassigns it
 
-Slice lifetimes are checked inside one function (plan §3.3). `let s = g[0..<1]`, then a call that assigns the
+Re-run 2026-12-05. Slice lifetimes are checked inside one function (plan §3.3). `let s = g[0..<1]`, then a call that assigns the
 global `g`, then `s[0]` compiles. In the one program measured (2026-12-03) `s[0]` read the old element and the
 old storage was still allocated, so nothing was corrupted; that is not a rule anything enforces.
 
 ### A pointer kept where the compiler does not look outlives its `Block`
 
-A pointer from `block.pointer` or `block.at(i)` is followed through bindings and calls (plan §3.3, §3.1). One
+**Not re-run since 2026-11-29.** A pointer from `block.pointer` or `block.at(i)` is followed through bindings and calls (plan §3.3, §3.1). One
 stored in a struct field or a `Vec` is not. A `--verify` build stops the later access (plan §3.2); a normal or
 `-g` build reads released memory. The same holds for freeing an address from `alloc` twice, and a
 `__builtin_mem_*` access at a raw address is checked in no build.
@@ -145,7 +175,7 @@ at that index now. A `Vec` that stores its elements inline (a struct of plain da
 
 ### A slice of a boxed `Vec`, and a field of a boxed element, keep what they were taken from
 
-A binding of `v[i]` follows the index for both storage kinds. `v[a..<b][i]` of a `Vec` that stores its elements
+Re-run 2026-12-05. A binding of `v[i]` follows the index for both storage kinds. `v[a..<b][i]` of a `Vec` that stores its elements
 boxed, and a struct field read out of a boxed element (`v[i].inner`), still keep the pointer they read: after a store
 over the index they name the old element, which is parked until the `Vec` dies.
 
@@ -179,6 +209,24 @@ field by field and does not call `copyOf` for it.
 
 ## Ownership: leaks
 
+Every item in this section is a **leak, never a double free**: the conservative direction
+when the analysis cannot prove a release. `--verify` reports `allocated / released /
+leaked / violations`; `PRISMIO_VERIFY_TRACE=1` prints where each leaked block was
+allocated (`aif_trace_print` in `../runtime/lang_runtime.c`; symbolise with `atos -o
+<exe> -l 0x100000000`, or build with `--verify -g`). **Probe with strings longer than
+twelve bytes**: a shorter one is stored inline, never reaches the ledger, and reads clean.
+
+### A module-level value releases nothing
+
+Run 2026-12-05. What a global holds has no owner that ends: not at exit, not when the global is assigned, and not
+when a global `Vec` is cleared, so a loop that does either grows without bound. This is most of the suite's ledger.
+
+| Program, over a `let mut g: Vec<String>` or a global `String` | allocated / released |
+|---|---|
+| 100 assignments of a fresh `Vec` to `g` | 301 / 0 |
+| 100 rounds of `g.push(word(i))` then `g.clear()` | 102 / 0 |
+| 100 assignments of a fresh `String` to a global | 101 / 0 |
+
 ### A trait object's implementations are joined
 
 A call through a `dyn` object is analysed as a call of any implementation the program builds an object from
@@ -190,86 +238,61 @@ drop and read a `sink` argument, 31 allocated, 23 released, 0 violations.
 ### A `sink` parameter dropped on only some paths leaks on the others
 
 `fn f(sink s: S, n: Int) { if n > 0 { drop(s) } }`: the caller leaves `s` to `f`, which releases it only when
-`n > 0`. Measured 2026-12-03: three calls, two releases. A temporary `Vec` that is sliced in an argument is
+`n > 0`. Run 2026-12-05: three calls, two releases. A temporary `Vec` that is sliced in an argument is
 likewise not released (`total(made()[0..<2])`, `tests/test_522_slice_lifetimes.psm`: 1 block).
 
-> **2026-10-21:** `graph_churn_*` turned up shapes that are now fixed (a fresh struct held by two `Vec`s of one type,
-> an overwritten element or a displaced field parked or leaked until its container dies, two bindings of one name
-> sharing one analysis key, the move checker rejecting exclusive branches); what is still open from that work is in
-> [`GRAPH_CHURN_FINDINGS.md`](GRAPH_CHURN_FINDINGS.md): a field moved out of an element view is released twice, and a
-> view assigned to an owning local leaks the value it replaced.
+### A view assigned to an owning local leaks the value it replaced
 
-Every item in this section is a **leak, never a double free**: the conservative direction
-when the analysis cannot prove a release. `--verify` reports `allocated / released /
-leaked / violations`; `PRISMIO_VERIFY_TRACE=1` prints where each leaked block was
-allocated (`aif_trace_print` in `../runtime/lang_runtime.c`; symbolise with `atos -o
-<exe> -l 0x100000000`, or build with `--verify -g`). **Probe with strings longer than
-twelve bytes**: a shorter one is stored inline, never reaches the ledger, and reads clean.
-
-```
-prismio build tests/test_269_struct_pass_through_escapes.psm --verify -o /tmp/t && /tmp/t
-```
-
-A program that starts itself (`test_153`, `test_183`, `test_188`, `test_258`, `test_259`)
-prints one ledger per process; the table counts the parent's, which prints last. Those five
-read clean now.
+Run 2026-12-05: `let mut last = make(100)  for step in 0..<40 { last = slots[step % 4] }`, where `make` builds a struct
+holding a `Vec`, leaks the 3 blocks of the first value ([`GRAPH_CHURN_FINDINGS.md`](GRAPH_CHURN_FINDINGS.md)).
 
 ### Which of these PIR takes
 
 Most of what is open here is ownership that the analysis decides per name, per type or per function and that
 [`PIR_PLAN.md`](PIR_PLAN.md) decides per value and per path. Fix these there (§20.5), not with another special
-case in `src/aifcore/` or codegen. The stage is the plan's; a row with two names both. The
-[memory safety](#memory-safety) entries are not among them: [`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md)
-has decided each, and a slice that outlives its `Vec` is to be a compile error (§3.3), not a repaired view.
+case in `src/aifcore/` or codegen. The stage is the plan's; a row with two names both. Of the
+[memory safety](#memory-safety) entries, the counted argument is P5's and the pushed field P6's; the rest are
+[`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md)'s or undecided, and a slice that outlives its `Vec` is to be a
+compile error (§3.3), not a repaired view.
 
 | Entry | PIR mechanism |
 |---|---|
-| [Element views](#element-views): a slice or field of a boxed element, a view across a call | places and view repair (P5), views passed as `(handle, index)` |
-| A field or element displaced while a view may be live; a container field that parks | delaying the displaced value's drop, §7.4 (P5) |
+| [Element views](#element-views): a slice or field of a boxed element, a `String` element, a view across a call | places and view repair (P5), views passed as `(handle, index)` |
+| A field or element displaced while a view may be live; a container field that parks | delaying the displaced value's drop, §7.4 (P5: done for reassigned locals, not for elements or fields) |
 | A reassigned binding that releases nothing (an enum, or a binding another may still name) | witnesses (P6) |
 | The argument a pass-through function does not return; a result handed back and then stored | `settle`, signatures (P6) |
 | A literal on the right of `and`/`or`; a view of a binding kept past its block | arm drops (P3's remainder), *materialise* (P5) |
 | Per-type field keys, a struct literal bound ahead of a call, a counted owner's shared sites | field keys per object, §8.2 (P6/P7) |
+| A module-level value releases nothing | one location per global in the analysis (P7), and an owner at exit and at assignment, which no stage owns yet |
 | Library producers sharing one allocation site | sites per instance, §8.1 (P9) |
 | A literal beside owned values in a field or container | `clone` nodes (A9), `tag` witnesses (P6) |
 | [An empty `Vec` made in an argument](#an-empty-vec-made-in-an-argument-is-never-released) | per-path ownership of call temporaries (P5/P6) |
 | A task's result through its handle | the holder owns it, `delegate`, §13 (P6) |
-| An argument stored on some paths only; a payload bound by a `match` and assigned outward | per-path ownership, `take` (P5/P6) |
+| An argument stored on some paths only | per-path ownership, `take` (P5/P6) |
 
 ### What the test suite still leaks
 
-Counts from `--verify`, re-run 2026-11-29: **155 leaked blocks in 16 programs, 0 violations**. Newer fixtures are
-not in the table.
+`python3 docs/pir_impact/audit.py`, 2026-12-05: **5,399 leaked blocks in 43 programs, 0 violations**.
 
 | Program | Leaked | Cause |
 |---|---|---|
+| `test_511_global_vec_across_functions` | 4,232 | [A module-level value](#a-module-level-value-releases-nothing). |
+| `test_321_field_store_parks` | 300 | A field store whose displaced value a view may still be reading keeps it, on purpose. |
+| `factory_shared_once` (probe) | 200 | One shared element makes a whole factory leak (P6). |
+| `test_407_drops_declined` | 146 | The shapes the PIR plan must decline (pinned). |
 | `test_58_region_serves` | 100 | Values that escape their `region` fall back to the heap and are not released (pinned). |
-| `test_269_struct_pass_through_escapes` | 9 | A function that returns *one of* its parameters, with the result returned, pushed, carried round a loop or assigned outward: the argument that is not returned has no owner ([below](#the-argument-a-pass-through-function-does-not-return-is-leaked)). |
-| `test_185_view_outlives_binding` | 8 | A view that outlives its base's binding keeps the base unreleased. |
-| `test_53_aif_views` | 7 | The same. |
-| `test_127_enum_null_variant` | 6 | Blocks are allocated in `makeTree`, `add` and `makeNested` (recursive enums built by helpers). Once recorded as a `strClone` holder/site conflation when it leaked 1; the cause is **not isolated** at 6. |
-| `test_100_reuse_token` | 6 | Nothing in `main` is released (reuse tokens and a collected cycle). |
-| `test_191_option_methods` | 5 | `concat` results through the `T?` and `Result` methods. |
-| `test_69_task_results` | 4 | A task's String result (`str_own` on the task side) and its struct. |
-| `binder_rewrap_probe` | 2 | `let h = parse(t); return errOf(h)` keeps `h`. |
-| `fixture_slice_bounds` | 2 | **Not a leak in a program that runs to the end**: it ends the process on a slice out of range on purpose, so no scope-exit drop runs. |
-| `range_direction_probe` | 1 | The same, on a zero `step`. |
-| `test_67_option_result` | 1 | One String allocated in `main`; not isolated. |
-| `binder_return_probe`, `option_methods_probe` | 1 each | A literal stored into a `String?` keeps what any other `String?` holds from being released; the probes store literals on purpose. |
-| `test_171_default_values` | 1 | `Outer.inner` holds heap `Inner`s and, elsewhere, a stack `Inner` in a stack `Outer`; the field's release cannot serve both, so it declines. |
-| `test_44_aif_region` | 1 | A pinned single leak, explained in `run_aif_verify_test`. |
+| `test_537_boxed_element_views` | 84 | Elements of a counted type shared with a global. |
+| `test_352_global_store_escapes`, `test_515_bare_global_containers` | 60, 25 | [A module-level value](#a-module-level-value-releases-nothing). |
+| `test_529_trait_object_ownership` | 59 | [A trait object's implementations are joined](#a-trait-objects-implementations-are-joined). |
+| `mixed_frame_heap_binding` (probe) | 50 | A binding that holds a frame value and heap values (P6). |
+| `test_536_reassigned_view_dies` | 38 | The shapes whose release must be declined. |
+| `test_269_struct_pass_through_escapes` | 9 | [The argument a pass-through function does not return](#the-argument-a-pass-through-function-does-not-return-is-leaked). |
+| `test_185_view_outlives_binding`, `test_186_view_pushed_directly`, `test_53_aif_views` | 8, 8, 7 | A view that outlives its base's binding keeps the base unreleased. |
+| `test_453_string_binding_aliased` | 8 | A reassigned binding something else may hold. |
+| 27 more | 6 or fewer each | |
 
-**Fixes these need**, by cause:
-
-- *View outliving its base* (185, 53): **copy-on-escape**,
-  materialising the view when it leaves the base's scope. For these fixtures the current behaviour is the
-  safe direction and is pinned in `run_aif_verify_test`;
-- *Holder-aware fields* (171, and the `strClone` shape of 127): the engine decides a field's
-  release per type, not per holder, so one type used two ways declines.
-- *One of two parameters returned* (269): a release guarded by pointer equality with the
-  result, in the scope-exit drop and in the overwrite release.
-- *A displaced field value, beyond the first assignment to a fresh local*: see [below](#assigning-a-struct-field-releases-the-value-it-replaces-only-where-no-view-can-be-live).
-- *Locals keyed by (function, name)*: see [Concurrency](#concurrency).
+The first group's fix is an owner for a global. *View outliving its base* needs **copy-on-escape**, materialising the
+view when it leaves the base's scope; for those fixtures the current behaviour is the safe direction and is pinned.
 
 ### A struct returned by a helper that wrapped its argument leaks one block
 
@@ -295,8 +318,7 @@ fn maybe(next: Chain, wrap: Bool) -> Chain {
 ```
 
 A value that a function makes a child of its own type belongs to the new parent, so the caller does not release it.
-The question is asked of the function, not of the path taken. 10 calls down the unstored path leak 20 blocks (10
-double frees before 2026-11-29, down the stored one).
+The question is asked of the function, not of the path taken. 10 calls down the unstored path leak 20 blocks (re-run 2026-12-05).
 
 ### A reassigned enum binding whose values are never read leaks them
 
@@ -307,7 +329,7 @@ fn pick(w: Int) -> E { if (w == 0) { return E.C0(A { n: 1 }) } return E.C1(A { n
 fn main() -> Int { let mut cur: E = E.C0(A { n: 9 })  for i in 0..<3 { cur = pick(i) }  return 0 }
 ```
 
-`--verify`: 3 allocated, 0 released (2026-12-04). The initial value is built on the frame and the later ones on the
+`--verify`: 3 allocated, 0 released (re-run 2026-12-05). The initial value is built on the frame and the later ones on the
 heap, so nothing releases what an assignment replaces; PIR's witnesses or storage agreement (P6) are what close it. A
 function value reassigned the same way releases all of them (2026-12-04).
 
@@ -422,10 +444,6 @@ scalar element release the temporary themselves once they have read it, which is
 and a loop condition, where nothing can be bound ahead (`__builtin_string_eq`, `generateMemberAccess`, `list_get`).
 What is left is never unsafe, only a leak:
 
-- The hoist needs `aif_owns_call_result_at_node` to prove the call's result owned, and that is a whole-program
-  fact. Adding an unrelated function that builds a `Vec<Int>` to a program loses it for `let n = make(i).name`
-  (100 of 151 allocations leaked in the probe), where the hand-written `let p = make(i); let n = p.name` stays
-  clean. `test_owned_temporary_scalars` is a file of its own for that reason.
 - A view of a temporary read in a place that is neither a statement head nor a comparison, a scalar field or a scalar
   element on the right of `and`/`or` -- a String passed on from there, say, or an enum payload -- is still a leaked
   temporary.
@@ -480,8 +498,8 @@ values' owners, so freeing one there would be a second free.
 
 ### A struct on the frame: some field shapes still leak
 
-**Not re-run.** A struct that does not outlive its function sits in a stack slot (T0) and
-releases what its fields were given. Still open:
+A struct that does not outlive its function sits in a stack slot (T0) and
+releases what its fields were given. Still open (the first two re-run 2026-12-05):
 
 - **A new struct stored through `inout` into a reference field** (2026-12-04, re-run). One block, 0 violations.
   Until that day it leaked only when the callee did not also bind the holder; it leaks either way now.
@@ -501,9 +519,6 @@ releases what its fields were given. Still open:
 
 - **A struct that owns memory, returned by a call and assigned into an embedded field** by a callee: the field
   takes a copy and the temporary is not released (one that owns nothing is, since 2026-12-04).
-- **A field value read out and returned or pushed.** `return bag.items` or
-  `keep.push(bag.items)` leaks the struct and the list: the value escapes through a field
-  read and nothing in the frame owns it afterwards.
 - **One function's use of a field changes every function's.** Field keys are per type, not per
   object, so `let before = bag.items` anywhere raises the escape of every value any `Bag` holds
   in `items`, and each function's temporaries there lose their owner.
@@ -554,7 +569,7 @@ is not):
 
 ### Struct fields that may hold a string literal are never released
 
-**Not re-run.** `Process()` defaults `program` to `""`, and a field a program ever stores a
+Re-run 2026-12-05 on a field defaulted to `""` and then replaced three times: 3 allocated, 0 released. `Process()` defaults `program` to `""`, and a field a program ever stores a
 literal into must not be freed (that was unsoundness, fixed at the cost of a leak). So
 `Process.program` never frees an owned name, nor does any such field. Promoting the literal at
 the store would reclaim it, but is not sound across a `.plib`: `Process()` is in
@@ -563,7 +578,7 @@ the store would reclaim it, but is not sound across a `.plib`: `Process()` is in
 
 ### A container that may be handed a string literal releases none of its elements
 
-**Not re-run.** `keep.push(optionOr(x, "fallback"))` may push the literal itself, and a
+Re-run 2026-12-05 (5 of 13 blocks leak over five pushes). `keep.push(optionOr(x, "fallback"))` may push the literal itself, and a
 teardown would free `.rodata`; `containerMayHoldUntracked` declines the element release,
 which leaks the owned ones. A literal written at the push is copied in and does not count, nor
 does a String view. Copying at the push whenever the pushed value may be untracked would close
@@ -661,7 +676,7 @@ oracle) and worth a look the next time either file is touched.
 
 ### A global struct or enum with no initializer is a null one
 
-Found 2026-12-03. `let mut p: P` or `let mut e: E` at module level compiles, and the global holds a
+Found 2026-12-03, re-run 2026-12-05. `let mut p: P` or `let mut e: E` at module level compiles, and the global holds a
 null pointer until something assigns it: `p.x = 4`, a `match` on `e` or `p.items.push(1)` stops the
 program. A local declared that way is refused until it is assigned. A global `Vec`, `HashMap` or
 `HashSet` is given its empty value before `main`, because a bare local of those types has it too. A
@@ -681,23 +696,24 @@ PIR generates no code in 0.3; what it offers and refuses is the developer docs' 
 
 ### The plan costs more to compile with than its budget
 
-On `src/main.psm`, the default build against `--pir=off`: 8.7% more instructions, 11.7% more wall time and 16.2% more peak
-memory (2026-11-28, median of 5). The budget is 5% of instructions; it ships over it by decision (`PIR_PLAN.md` §20.4).
-Building PIR for the whole program, then rebuilding 1,375 functions in the "may answer a view" fixed point, is most of it:
-the plan reads a small part of what is built (§20.5, item 1).
+On `src/main.psm`, the default build against `--pir=off`: 7.7% more instructions (79.78 G against 74.09 G) and 13% more
+wall time (3.91 s against 3.45 s), and a 15% larger peak memory footprint (2,026 MiB against 1,754 MiB), median of 5 at
+`1252e51`, 2026-12-04; not re-measured since P5. The budget is 5% of instructions; it ships over it by decision
+(`PIR_PLAN.md` §20.4). Building PIR for the whole program, then rebuilding the "may answer a view" fixed point, is most of
+it: the plan reads a small part of what is built (§20.5, "Compile cost").
 
 ### The plan leaves most of what PIR sees die
 
-Of 4,472 values in the compiler that PIR would end and today's code does not release (2026-11-28), the analysis answers "counted as
-shared" for 3,014 and "held" for 1,219: another holder may exist, and PIR cannot disprove it while AST nodes are held by raw pointer.
-The plan releases none of the compiler's values. Also left: a local allocation (not a call's result) returned under another name,
-and a field read off a temporary or a temporary `Vec` literal on the right of `and`/`or`.
+`--pir-coverage` on `src/main.psm`, 2026-12-05: of 11,150 allocations PIR would drop 6,069; today's code releases 1,096 of
+those and not 4,973. The plan releases 103 values at the end of an `and`/`or` arm, ends 65 bindings on the paths that do
+not return them and answers 337 reassigned locals. Most of the rest wait on another holder the analysis says may exist,
+which PIR cannot disprove while AST nodes are held by raw pointer. Also left: a local allocation (not a call's result)
+returned under another name, and a field read off a temporary or a temporary `Vec` literal on the right of `and`/`or`.
 
 ### PIR refuses closures called as values, trait objects, tasks, regions and functions that take an address
 
 A refused function is skipped by the plan, and a program that reaches one is `pir ineligible` under `--pir-run`.
-`--pir-coverage` names each. On 2026-11-28: 11 of 4,759 functions of the compiler (indirect calls) and 126 of 2,528 of the tests'
-own.
+`--pir-coverage` names each. On 2026-12-05: 12 of 5,415 functions of the compiler, all for indirect calls.
 
 ### The interpreter disagrees with the compiled program on `test_287_multi_statement_fill`
 
@@ -705,8 +721,8 @@ own.
 `FAIL: growth was not prepared`; the compiled program passes. Reproduced 2026-11-28 with the
 compiler at `1eee4fe`. The fixture's `growth` asks about the capacity a loop prepared ahead of its
 pushes, so the likely cause is that the interpreter does not model the preparation; not
-investigated. `tools/pir_differential.py` reports it as the one mismatch of 316 eligible
-programs, and the `verify`/`gate` check carries it in `PIR_KNOWN` (`tools/testkit/checks.py`),
+investigated. `tools/pir_differential.py` reports it as the one mismatch of 382 eligible
+programs (2026-12-05), and the `verify`/`gate` check carries it in `PIR_KNOWN` (`tools/testkit/checks.py`),
 which fails on any other disagreement and on this one going away.
 
 ## Codegen and performance
@@ -889,14 +905,6 @@ none of its loop facts, and the PIR builder refuses it.
 **The compiler still spells some of the library's vocabulary** (found 2026-11-22, after the lang items landed). The items the language needs (`Result`, `??`, tuples, `Eq`/`Ord`/`Iterator`/`Copy`/`Key`, `HashMap`/`HashSet`, `vecOf`, the print family, the asm/raw/port wrappers) are found by marker. Three tables of names are not: the method names of arrays and `Vec` that `src/sema/array.psm` and `src/sema/vec.psm` lower to library functions (`sort`, `contains`, `fold`, ...); the `__builtin_*` to wrapper hint text in `semaBuiltinSpelling` (`src/sema/vec.psm`), which names `std.math`, `std.mem`, `std.sys` and `std.platform`; and the `String` method names the compiler writes for `+`, `==` and `as String` (`concat`, `compare`, `equals`, `toString`, `slice`, `charAt`, `parseFloat`, `parseBool`). Reproducer: `grep -rnE 'std\.[a-z_.]+"' src lsp`. Moving or renaming one of these library functions breaks the compiler, which a lang item would not.
 
 
-**A payload matched out of a `Result` and assigned to a variable declared above the `match` is never released.**
-`let v: String`, then `match (q) { Result.Ok(a) => { v = a } ... }`, then `return v` (or `Result.Ok(v)`): 1 allocated,
-0 released under `--verify`. The same payload moved on inside the arm (`Result.Ok(a) => { return Result.Ok(a) }`) is balanced,
-and so is a match whose bindings are only read. The binding is a borrow of the scrutinee, and storing it into a variable that
-outlives the arm leaves neither the scrutinee nor `v` releasing it. `if`/`match` expressions (`let s = match (r) { Ok(v) => v ... }`)
-are exactly this shape, so an owned payload taken out that way and then handed on is affected; the `?` operator avoids it by
-nesting the rest of the block in the arm. Not fixed: it is the ownership of a pattern binding, which wants its own session.
-
 **A payload enum built both as a literal in an argument and by a function leaks the function's inner payload.**
 `name(Outer.Wrap(Inner.None))` (a stack literal) followed by `name(make(2))`, where `make` returns
 `Outer.Wrap(Inner.B("name".concat(...)))`, is `3 allocated, 1 released`: the release after the second call is `rt_free(%outer)`
@@ -987,7 +995,7 @@ unaffected (their columns are bytes; `../IDE_PROTOCOL.md`).
 by a property or the reverse. Calling a property as a plain function, `length(s)`, is allowed on
 purpose (`semaCheckPropertySpelling` checks only `x.f()` and `x.f`).
 
-**A function that always fails is not known to diverge.** `panic`, `unreachable` and `exit` end a
+**A function that always fails is not known to diverge** (re-run 2026-12-05). `panic`, `unreachable` and `exit` end a
 block for sema (`semaCallNeverReturns`), but
 
 ```

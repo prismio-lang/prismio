@@ -1,8 +1,11 @@
 # PIR: Prismio's middle IR, a layered hybrid
 
-**Status:** stages P0–P3 are built and ship in 0.3 (§20), and PIR is a stage of the compiler: its plan
-runs on every build, `aif` and `dump-ast` (`--pir=off` leaves it out, for comparisons). What 0.3
-measured is §20.4, and **where the next release cycle starts is §20.5**. The design was revised
+**Status (audited 2026-12-05 at `b3d6ba4`):** stages P0–P4 and the first two slices of P5 are built and ship in
+0.3 (§20). PIR is a stage of the compiler: its plan runs on every build, `aif` and `dump-ast` (`--pir=off` leaves
+it out, for comparisons). It covers 5,403 of the 5,415 functions of the compiler's own build (all 12 refusals are
+indirect calls), and its interpreter agrees with 382 programs of `tests/` and disagrees with one (`test_287`).
+§2–§19 are the design; what is built is §14 ("As built") and §20.1–§20.3b. What 0.3 measured is §20.4, and
+**what to do next is §20.5**. The design was revised
 2026-11-27: the first version (2026-11-22) proposed a pure affine RVSDG. This revision keeps its
 goals, its measured motivation and its migration discipline, and changes the structure: PIR is now
 **several representations layered on one node set**, each taken from the IR family that is best at
@@ -728,20 +731,23 @@ inline (a struct of plain data that nothing counts) is the exception: it keeps o
 a write changes that object, so a view of an element reads what is at its index now and an index past
 the end stops the run (SPEC §8.4, `pir/interp_views.psm`). That reverses P1's decision that a view
 holds the version it was read at. For everything stored by handle, each object has a content version
-and per-field versions, a view carries a pin (object, slot, version, the pinning node, and the pin it
-was read through), and a read through a pin whose place has since been written is a **hazard**: the
-view still reads what it was taken from, which is where the boxed layout differs from SPEC §8.4
-(KNOWN_ISSUES, "Element views"), reported after the run with both source positions. A fixed array is held by handle and
+and per-field versions, and a view carries a pin (object, slot, version, the pinning node, and the pin it
+was read through). A pin on a binding of a boxed struct element also carries the Vec and index, and is read
+again before a use once the Vec is written (§20.3b). Any other read through a pin whose place has since been
+written is a **hazard**, reported after the run with both source positions: the view still reads what it was
+taken from. For a `String` element, a slice or a field of a boxed element, and a view that crossed a call, that
+is where the compiled program still differs from SPEC §8.4 (KNOWN_ISSUES, "Element views"). A fixed array is held by handle and
 copied when stored or returned. Failures print the runtime's message and exit with its status.
 What it does not model ends the run with `pir ineligible: <what>` (status 125) when it is reached:
 foreign functions other than the console, `exit` and the argument vector, `std.sys.raw`'s
 compile-time intrinsics, uncovered functions, floats other than `F64`, integers wider than 64
 bits. An integer division by zero, `MIN / -1` and an over-wide shift answer what AArch64 answers.
-Every object keeps its allocation site and a state. The only drops built so far (P2) are of what a
-`take` leaves behind: a `take` empties its field, a `drop` marks the remainder `dropped`, and a
-read or write of either stops the run with both positions (status 126). With the plan (not `--pir=off`) the
-objects still `live` when the run ends are listed by site (nearly all of them, until P3 on places
-more drops); delegate and leak nodes do not exist yet. `tools/pir_differential.py` is the harness.
+Every object keeps its allocation site and a state. The plan's drops are of what a `take` leaves behind (P2,
+which empties the field and marks the remainder `dropped`), of a temporary at the end of an arm and a binding
+on the paths that do not return it (P3), and of the value an assignment replaces, at the store (P4) or at the end
+of the store's block (P5). A read or write of a dropped object stops the run with both positions (status 126).
+With the plan (not `--pir=off`) the objects still `live` when the run ends are listed by site; delegate and leak
+nodes do not exist yet. `tools/pir_differential.py` is the harness.
 
 What it is for:
 
@@ -919,8 +925,8 @@ whole suite is byte-identical except for measured fixes, each with a fixture. St
 | **P1** | the interpreter (§14) for P0's subset | every eligible test's output matches; the interpreter's leak list matches `--verify`'s on the ownership probes | nothing; it is the gate for every later stage |
 | **P2** | elaboration for P0's functions (A1–A3, A6), stage A plan | the first two §15 probes and `test_273` at 0 leaked; byte-identical elsewhere; the sanitizer gate clean | `irHoistBorrowedTemporaries`, `irFindBorrowedTemporary` for covered functions |
 | **P3** | `match`, `and`/`or`, `??`, `expect`; exits for `return` | the `and`/`or` temporary, `test_205` and the binder probes at 0 | `nodeReturnsAliasBeyondBare`, `E_held`/`ret_key` in codegen |
-| **P4** | loops; `break`, `continue`, labels; what an assignment replaces (§20.3a) | every loop in `tests/` builds and verifies | nothing before P9 (§20.3a) |
-| **P5** | places, state chains, view repair (A7, §6, §7.4) | `test_317`–`321`, `test_388`, `test_389` give the same verdicts or better; delays measured on `graph_churn` peak RSS | `overwritesMark`, `semaRemovalVerdict`, `columnsMark` |
+| **P4** | loops; `break`, `continue`, labels; what an assignment replaces (§20.3a) | every loop in `tests/` builds and verifies (**met**) | nothing before P9 (§20.3a) |
+| **P5** | places, state chains, view repair (A7, §6, §7.4); **two slices built** (§20.3b) | `test_317`–`321`, `test_388`, `test_389` give the same verdicts or better; delays measured on `graph_churn` peak RSS | `overwritesMark`, `semaRemovalVerdict`, `columnsMark` |
 | **P6** | signatures for every function; witnesses; `delegate` | PIR builds every function of the compiler; the IR fixpoint holds with the signatures in the plan; `test_269` at 0 | `chainRetainsAliasOf`, `chainAssignsAliasOf`, `irValueAliasesName` |
 | **P7** | AIF's constraints from PIR; the oracle reads `--emit-pir` | `tools/aif_differential.py` agrees on every default source | the AST walk in `src/aif/walk.psm` |
 | **P8** | the fact engine, one domain at a time | each domain reproduces its AST pass's marks byte for byte before that pass is deleted | `ranges`, `relations`, `nowrap`, `counters`, `contents`, `residues`, `strides`, `reductions`, `tiling`, as each lands |
@@ -1015,28 +1021,65 @@ Measured against `1252e51`: `tests/test_536` 63 -> 33 leaked blocks under `--ver
 cases), and a `let mut` String handed to a `let` and reassigned in a loop 4 -> 0. No other program of the ledger
 moves, and neither the compiler's own IR nor any program's under `--pir=off`.
 
-**P5, first slice (2026-12-05): the delay repair for locals.** A store that cannot end its old value where it stands,
-and after which nothing reads that value, another name for it or a view of it once the store's block has been left, ends
-it there: codegen puts it in a hidden binding of the block, so the ordinary scope drops release it, and the interpreter
-gets a `drop delay` before the block's exit. Declined: a bare `{ }` block (a scope to codegen, no region to PIR), a block
-left from a region further in after the store (the drop would need the value passed in), and a store where another of the
-value's names is a binding codegen releases. `tests/test_536` releases 59 more blocks, all it newly allocates, and 2 it
-leaked; no other program moves. Not yet: elements displaced by `v[i] = x`, which wait for views that resolve at each read.
-
-**P5, second slice (2026-12-05): boxed elements resolve at each read.** A binding of `v[i]` is tracked as an inline
-view is (`src/ir/views.psm`), refilled by the boxed element load; `list_set` and `list_swap` count as writes for it,
-which they do not for an inline element. The interpreter pins the Vec and index and reads again before a use once the
-Vec is written; a view handed to or back from a call keeps its object, as the compiled program does. 84 bindings of the
-compiler changed shape and two generations reach a fixed point. View hazards over `tests/` went from 29 site pairs in 8
-programs to 13 in 6, none of them a struct element. Hosted benchmarks: geomean 0.994 against baselines 0.998 apart,
-`graph_churn` within 1% with identical peak RSS. Sema refuses `v[j] = held`, so a followed binding cannot put one
-element in two slots. Left for P5: slices and fields of boxed elements, and views across calls.
-
 Left: a reassigned enum whose first value is on the frame and later ones on the heap (P6, witnesses).
+
+### 20.3b · P5: places and view repair, so far (2026-12-05)
+
+**First slice: the delay repair for locals.** A store that cannot end its old value where it stands, and after
+which nothing reads that value, another name for it or a view of it once the store's block has been left, ends it
+there: codegen puts it in a hidden binding of the block, so the ordinary scope drops release it, and the
+interpreter gets a `drop delay` before the block's exit. Declined: a bare `{ }` block (a scope to codegen, no
+region to PIR), a block left from a region further in after the store (the drop would need the value passed in),
+and a store where another of the value's names is a binding codegen releases. `tests/test_536` releases 59 more
+blocks, all it newly allocates, and 2 it leaked; no other program moves.
+
+**Second slice: boxed elements resolve at each read.** A binding of `v[i]` is tracked as an inline view is
+(`src/ir/views.psm`), refilled by the boxed element load; `list_set` and `list_swap` count as writes for it, which
+they do not for an inline element. The interpreter pins the Vec and index and reads again before a use once the
+Vec is written; a view handed to or back from a call keeps its object, as the compiled program does. Sema refuses
+`v[j] = held`, so a followed binding cannot put one element in two slots. A followed binding read past the end
+stops the program (`tests/test_538`).
+
+| Measure | Result |
+|---|---|
+| Bindings that changed shape | 84 in the `src/main.psm` build, 5 in the hosted benchmarks (all `for` binders in `graph_churn`), 25 in `tests/` |
+| Interpreter view hazards over `tests/` | 29 site pairs in 8 programs before, 13 in 6 after, none of them a struct element |
+| Two-generation fixpoint | holds |
+| Hosted benchmarks, baseline, new, baseline | geomean 0.994, the baselines 0.998 apart; `graph_churn` within 1%, identical peak RSS |
+| Noise floor (one compiler twice) | geomean 1.0002, 90% of 73 workloads within 2.4% |
+
+**Left in P5:**
+
+- elements displaced by `v[i] = x`: the delay repair for an `ELEM_SET`, in place of parking until the `Vec` dies;
+- slices of a boxed `Vec`, fields and binders read out of a boxed element, and `String` element views. Resolving
+  at each read covers the element binding only; what is read out of the old element needs the delay repair (§7.4),
+  which would also turn P4's "keep" from a leak into a drop;
+- views across calls (below). A counted element passed as an argument is a use-after-free until then
+  (`docs/KNOWN_ISSUES.md`, "A counted element passed as an argument is freed if the callee assigns it"), and
+  `--verify` cannot see it, so its fixtures go in `tools/sanitizer_smoke.py` and assert the value read;
+- the exit criterion of §20's table. The AST passes it names (`overwritesMark`, `semaRemovalVerdict`,
+  `columnsMark`) are all still there.
+
+**Design notes for views across calls** (constraints to meet, not decisions taken):
+
+- A function has one calling form, which every caller agrees on. Function values, `dyn` implementations,
+  closures, `spawn` targets, externs, exports and library code keep today's.
+- The new form is only needed for a parameter whose callee may write or move a `Vec` before the parameter's last
+  read: a summary over the call graph (`src/ir/columns.psm`'s "cannot reach a store" is the model).
+- It carries the `Vec`, the index and the offset, with a null handle meaning a plain value. Results stay copies,
+  and so does an argument of the function's return type.
+- No path may leave the counted-argument use-after-free: where the new form cannot be used, an indirect call
+  included, the caller copies or retains.
+- The interpreter changes in the same commit, and the fixpoint is read with `PRISMIO_OBJ_CACHE=0
+  PRISMIO_BUILD_CACHE=0`.
+- Count the parameters and call sites that take the new form before the benchmark A/B (baseline, new, baseline,
+  one session), and measure the form applied everywhere as the upper bound.
+- Done means the KNOWN_ISSUES reproducer is a case of `tests/test_537`, clean under AddressSanitizer, the entry
+  is deleted, and P4115 is unchanged.
 
 ### 20.4 · What 0.3 measured
 
-PIR in 0.3 is P0–P3: the builder and verifier, the interpreter (`--pir-run`) with its differential
+When this was measured (2026-11-28), PIR was P0–P3: the builder and verifier, the interpreter (`--pir-run`) with its differential
 (`tools/pir_differential.py`), the sanitizer gate, and the plan: `take` at last use and exit-edge
 drops, applied by default. The maintainer decided on 2026-11-28 to ship it on and accept its compile
 cost, above the +5% bar set for it: PIR is a stage of the compiler like the AST and LLVM IR, not an
@@ -1078,57 +1121,48 @@ The leak ledger is `python3 docs/pir_impact/audit.py --compiler <c> --out <file>
 ### 20.5 · Continuing: where to start
 
 P4–P8 ship with 0.3 (decided 2026-12-04; this section first assigned them to 0.4). P9 (emission) and P10
-(distribution) come later. Each stage is built in its
-own session on `main`, and its numbers are checked by someone other than its implementer: the ledger
-(`audit.py`, plan off and on), the interpreter differential, the AIF differential, the sanitizer gate,
-`prismio verify`, and the benchmark IR. **Take a fresh baseline with `audit.py` at the start of the
-cycle**: the 0.3 safety fixes moved 18 programs' IR after the numbers above. Benchmark A/Bs compare
-against the 0.3 tag, not `c6d7432`.
+(distribution) come later. Work goes on `main`, one writer at a time, and a stage's numbers are checked rather than
+taken from its report: the ledger (`audit.py`, plan off and on), the interpreter differential, the AIF
+differential, the sanitizer gate, `prismio verify`, and the benchmark IR. Benchmark A/Bs compare against the 0.3
+tag (`1252e51`), not `c6d7432`; the cycle's baseline was taken there on 2026-12-04.
 
 In order:
 
-1. **Bring the default under +5% compile instructions** over `--pir=off` (it ships at +8.7%; a
-   measured change, gated like any codegen change). The PIR build alone (138 ms) is over budget, so tuning the
-   passes cannot do it; build PIR for fewer functions:
-   - pick candidates from the AST (a field read of a local built here, a `let` of a call that a
-     `return` may carry, a call on the right of `and`/`or`) and build only those; "may answer a view"
-     then becomes a summary computed over the call graph from sema, which also removes the view
-     fixed point (71 ms);
-   - verify only the functions the plan changed (22 ms);
-   - free the PIR program before AIF and codegen (+235 MiB, probably most of the unattributed 65 ms);
-   - if that is not enough, build callees first so no caller is rebuilt.
-2. **P4, loops** (§20 table), then **P5, places and view repair**. P5 owns two divergences from
-   SPEC §8.4 that 0.3 left (`docs/KNOWN_ISSUES.md`, "Element views"): a boxed element still reads the
-   element a view was taken from, and a view crosses a call as a copy. The repair is one mechanism for
-   both storage kinds, with views passed through calls as `(handle, index)` (an ABI change: measure it
-   on the benchmarks before committing). A global `Vec` element held across a growth was unsound for
-   a second reason, fixed in the analysis on 2026-12-03: a module-level `let` had a location per
-   function, so a push in one never reached the Vec another assigned. P7's constraints from PIR have
-   to keep one location per global (`aifNameKey` in `src/aif/walk.psm`).
-   **Where P5 starts (2026-12-04).** The use-after-free is any counted element viewed across `v[i] = x`, local or
-   global (`docs/KNOWN_ISSUES.md`, "A counted element is freed under a view of it"); `--verify` cannot see it, so
-   its fixtures go in `tools/sanitizer_smoke.py` and assert the value read. Resolve-at-read covers the element
-   binding only: a field, slice or binder read out of the old element survives the store and needs the delay
-   repair (§7.4), which also turns P4's "keep" from a leak into a drop. The interpreter's hazards over `tests/`
-   are 29 site pairs in 8 programs: `test_142` and `test_144` (`std`'s sort holds its pivot, whose index nothing
-   writes until the last swap; the hazard is per place, not per index), `test_155`, `test_162`, `test_317`,
-   `test_321` (a field, not an element), `test_389` and `vec_element_replace_probe`. Those that assert the old
-   element pin what SPEC §8.4 rejects. Not yet measured: how many bindings in `src/` and the benchmarks become
-   tracked, which is the performance risk, and any of them that read an element after removing it, which would
-   become a bounds error in the compiler itself. Counted since (2026-12-05, every call taken as one that may move
-   a Vec): 84 distinct bindings in `src/main.psm`'s build, 5 in the hosted benchmarks, all `for` binders in
-   `graph_churn`, and 25 in `tests/`. Noise floor on the hosted benchmarks, same compiler twice: geomean 1.0002,
-   90% of 73 workloads within 2.4%, `graph_churn` within 1% with identical peak RSS (5.67, 4.17, 2.72, 7.19 MiB).
-
-3. **P6, signatures, witnesses and `delegate`.** It owns a use-after-free with no view in it: `shared.push(b.node)`
+1. **The rest of P5** (§20.3b): the delay repair for displaced elements, then slices and fields of boxed elements,
+   then views across calls as `(handle, index)`, an ABI change to measure on the benchmarks before committing. A
+   global `Vec` element held across a growth was unsound for a second reason, fixed in the analysis on 2026-12-03:
+   a module-level `let` had a location per function, so a push in one never reached the Vec another assigned. P7's
+   constraints from PIR have to keep one location per global (`aifNameKey` in `src/aif/walk.psm`).
+2. **P6, signatures, witnesses and `delegate`.** It owns a use-after-free with no view in it: `shared.push(b.node)`
    then `shared.clear()` frees the struct `b.node` still names, because the field is no counted holder (§7.6, §8.2;
    `docs/KNOWN_ISSUES.md`, "A field pushed into a `Vec`"). It unblocks the probes `factory_shared_once` and
    `mixed_frame_heap_binding`, `test_269`, `test_58`, `binder_rewrap_probe`, and the takes P2 refused
    because the base is passed to a call (a signature can say the call does not retain it). It is also
-   what lets the compiler's own code take part: 4,472 values PIR would release in `src/` are left
-   because AST nodes are held by raw pointer, which no mode shows.
-4. **P7, AIF on PIR**, retiring the AST walk; **P8, the fact engine**, one domain at a time, each
-   byte for byte against its AST pass before that pass is deleted.
+   what lets the compiler's own code take part: of the 6,069 allocations PIR would drop in `src/main.psm`'s build,
+   today's code does not release 4,973 (4,968 in the program; 2026-12-05), mostly because the analysis says another
+   holder may exist, which PIR cannot disprove while AST nodes are held by raw pointer.
+3. **P7, AIF on PIR**, retiring the AST walk.
+4. **P8, the fact engine**, one domain at a time, each byte for byte against its AST pass before that pass is
+   deleted.
+5. **Compile cost, last:** bring the default under +5% compile instructions over `--pir=off`. It shipped at +8.7%
+   (§20.4); at `1252e51` it is +7.7% (79.78 G against 74.09 G), with 13% more wall time (3.91 s against 3.45 s)
+   and a 15% larger peak memory footprint (2,026 MiB against 1,754 MiB), median of 5, 2026-12-04, not re-measured
+   since P5. A measured change, gated like any codegen change. In 0.3's profile the PIR build alone (138 ms) was
+   over budget, so tuning the passes cannot do it; build PIR for fewer functions:
+   - pick candidates from the AST (a field read of a local built here, a `let` of a call that a
+     `return` may carry, a call on the right of `and`/`or`, and since P4 and P5 an assignment to a local) and build
+     only those; "may answer a view" then becomes a summary computed over the call graph from sema, which also
+     removes the view fixed point (71 ms);
+   - verify only the functions the plan changed (22 ms);
+   - free the PIR program before AIF and codegen (+235 MiB, probably most of the unattributed 65 ms);
+   - if that is not enough, build callees first so no caller is rebuilt.
+
+   P6 onwards reads signatures for every function, so the candidate list has to be drawn again from what the stages
+   before this one ended up needing.
+
+Open and in no stage yet, both found by re-running KNOWN_ISSUES on 2026-12-05 and both older than this cycle: a
+payload matched out of a `Result` into an outer `String` is released twice, and a field moved out of an element
+view is read after it is freed (`docs/KNOWN_ISSUES.md`, "Memory safety"; the second needs a language decision).
 
 Decided in 0.3 and not to be reopened without a measurement:
 
