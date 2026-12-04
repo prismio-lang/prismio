@@ -150,8 +150,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   or takes a view of, is now released at each reassignment when PIR proves the other binding dead by the store
   (`tests/test_536`: 63 -> 33 leaked blocks under `--verify`, 0 violations). **Fixed a use-after-free**: reassigning a
   local released the old value under a field, element or `match` binder still read from it (`let label = node.label;
-  node = other()` printed another String's bytes); such a store now keeps the old value. Neither changes the compiler's
-  own IR or any program built with `--pir=off`.
+  node = other()` printed another String's bytes); such a store now keeps the old value. In a function PIR refuses, and
+  under `--pir=off`, a local that a view is read out of before an assignment releases none of its values.
 - **PIR stage P3, first slice: drops on exit edges (`docs/PIR_PLAN.md` §20.3).** Two shapes codegen alone leaks and PIR
   can prove (`src/pir/drops.psm`). An owned temporary on the right of `and`/`or` that an element is read off, or whose callee may hand
   it back, is released at the end of that arm (`words(i)[0].length`: 300 of 601 blocks leaked, now 0). A binding some `return` carries

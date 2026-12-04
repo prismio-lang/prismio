@@ -285,6 +285,11 @@ private fn chainAssignsUnowned(head: Ptr, name: String) -> Bool {
 // in nodeProducesOwnedValue.
 internal fn irOwningAccumulator(name: String) -> Bool {
     if (chainAssignsName(irFunctionBody, name) == false) { return false }
+    // Where PIR did not look (a function it refuses, --pir=off), a view read out of `name`
+    // and a later assignment are enough to keep every value: PIR is what tells which store
+    // the view outlives (pir.rebind).
+    if ((nodeIsNull(irFunctionDecl) or pirPlanCovers(irFunctionDecl) == false)
+            and chainReadsViewOf(irFunctionBody, name)) { return false }
     if (chainAssignsUnowned(irFunctionBody, name)) { return false }
     if (chainAssignsAliasOf(irFunctionBody, name)) { return false }
     if (chainOutlivesAssignment(irFunctionBody, name)) { return false }
@@ -293,6 +298,53 @@ internal fn irOwningAccumulator(name: String) -> Bool {
     // A workload body has no declaration to name it by.
     if (nodeIsNull(irFunctionDecl)) { return false }
     return aif_binding_value_held(functionSymbolName(ptr_to_node(irFunctionDecl)), name) == 0
+}
+
+// Whether `expr` reads a field, an element or a slice out of `name`, itself or through a call.
+private fn irValueViewsName(exprPtr: Ptr, name: String) -> Bool {
+    if (nodeIsNull(exprPtr)) { return false }
+    let e = ptr_to_node(exprPtr)
+    if (nodeHasType(e) and scalarInlineBytes(storageType(typeIrKey(nodeGetType(e)))) > 0) { return false }
+    if (e.kind == NodeKind.MEMBER_ACCESS_EXPR or e.kind == NodeKind.INDEX_EXPR or e.kind == NodeKind.SLICE_EXPR) {
+        if (nodeIsNull(e.child1)) { return false }
+        let base = ptr_to_node(e.child1)
+        if (base.kind == NodeKind.IDENTIFIER_EXPR) { return base.s1.equals(name) }
+        return irValueViewsName(e.child1, name)
+    }
+    if (e.kind == NodeKind.CALL_EXPR) {
+        let element = nodeExists(e.child1) and ptr_to_node(e.child1).s1.equals("list_get")
+        let mut p = e.child2
+        while (nodeExists(p)) {
+            let argument = ptr_to_node(p)
+            if (element and argument.kind == NodeKind.IDENTIFIER_EXPR and argument.s1.equals(name)) { return true }
+            if (irValueViewsName(p, name)) { return true }
+            p = argument.next
+        }
+    }
+    return false
+}
+
+private fn nodeReadsViewOf(n: ASTNode, name: String) -> Bool {
+    if (n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(name) == false) {
+        return irValueViewsName(n.child2, name) and chainAssignsName(n.next, name)
+    }
+    if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)) {
+        let target = ptr_to_node(n.child1)
+        if (target.kind == NodeKind.IDENTIFIER_EXPR and target.s1.equals(name)) { return false }
+        return irValueViewsName(n.child2, name)
+    }
+    // A payload binder is a view of the scrutinee for the length of its arm.
+    if (n.kind == NodeKind.MATCH_STATEMENT and nodeExists(n.child1)) {
+        let scrutinee = ptr_to_node(n.child1)
+        let reads = (scrutinee.kind == NodeKind.IDENTIFIER_EXPR and scrutinee.s1.equals(name))
+            or irValueViewsName(n.child1, name)
+        return reads and chainAssignsName(n.child2, name)
+    }
+    return false
+}
+
+private fn chainReadsViewOf(head: Ptr, name: String) -> Bool {
+    return astAnyChain(head, |n: ASTNode| nodeReadsViewOf(n, name))
 }
 
 // Whether `name` is ever given a string literal or a `+` result, at its declaration or after.

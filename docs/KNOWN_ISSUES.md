@@ -99,12 +99,6 @@ Run 2026-12-04 under AddressSanitizer. `shared.push(b.node)` followed by `shared
 still names; reading `b.node.name` afterwards reads freed memory. No view is held across anything: the field is not
 counted as a holder.
 
-### A field read out of a reassigned local, where PIR does not cover the function
-
-`let label = node.label; node = other()` released the old struct under `label`. Fixed with the PIR plan on
-(`../tests/test_536_reassigned_view_dies.psm`); a function PIR refuses ([PIR](#pir)), and a `--pir=off` build, still
-release it.
-
 ### A row borrowed from a `Vec` of `Vec`s survives the reassignment of the outer one
 
 ```prismio

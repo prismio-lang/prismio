@@ -919,7 +919,7 @@ whole suite is byte-identical except for measured fixes, each with a fixture. St
 | **P1** | the interpreter (§14) for P0's subset | every eligible test's output matches; the interpreter's leak list matches `--verify`'s on the ownership probes | nothing; it is the gate for every later stage |
 | **P2** | elaboration for P0's functions (A1–A3, A6), stage A plan | the first two §15 probes and `test_273` at 0 leaked; byte-identical elsewhere; the sanitizer gate clean | `irHoistBorrowedTemporaries`, `irFindBorrowedTemporary` for covered functions |
 | **P3** | `match`, `and`/`or`, `??`, `expect`; exits for `return` | the `and`/`or` temporary, `test_205` and the binder probes at 0 | `nodeReturnsAliasBeyondBare`, `E_held`/`ret_key` in codegen |
-| **P4** | loops; `break`, `continue`, labels | every loop in `tests/` builds and verifies | `ir_loop_drop_floor` for covered functions |
+| **P4** | loops; `break`, `continue`, labels; what an assignment replaces (§20.3a) | every loop in `tests/` builds and verifies | nothing before P9 (§20.3a) |
 | **P5** | places, state chains, view repair (A7, §6, §7.4) | `test_317`–`321`, `test_388`, `test_389` give the same verdicts or better; delays measured on `graph_churn` peak RSS | `overwritesMark`, `semaRemovalVerdict`, `columnsMark` |
 | **P6** | signatures for every function; witnesses; `delegate` | PIR builds every function of the compiler; the IR fixpoint holds with the signatures in the plan; `test_269` at 0 | `chainRetainsAliasOf`, `chainAssignsAliasOf`, `irValueAliasesName` |
 | **P7** | AIF's constraints from PIR; the oracle reads `--emit-pir` | `tools/aif_differential.py` agrees on every default source | the AST walk in `src/aif/walk.psm` |
@@ -1006,7 +1006,10 @@ and the spine after the store:
   interpreter ends the object at a `drop store`.
 - **A store keeps what it replaces** when a field, element or slice read out of the old value is read after it.
   This is a refusal codegen had no guard for: `let label = node.label; node = other()` released the struct under
-  `label` (use-after-free, with or without PIR, found by P4's own decline cases).
+  `label` (use-after-free, with or without PIR, found by P4's own decline cases). Where PIR did not look (a
+  function it refuses, and `--pir=off`), codegen now releases no value of a local that a view is read out of
+  before an assignment (`chainReadsViewOf`, `src/ir/expr.psm`); so `--pir=off` is no longer byte for byte what
+  the compiler emitted before PIR for such a function.
 
 Measured against `1252e51`: `tests/test_536` 63 -> 33 leaked blocks under `--verify` (the 33 are its decline
 cases), and a `let mut` String handed to a `let` and reassigned in a loop 4 -> 0. No other program of the ledger
@@ -1085,7 +1088,9 @@ In order:
    a second reason, fixed in the analysis on 2026-12-03: a module-level `let` had a location per
    function, so a push in one never reached the Vec another assigned. P7's constraints from PIR have
    to keep one location per global (`aifNameKey` in `src/aif/walk.psm`).
-3. **P6, signatures, witnesses and `delegate`.** It unblocks the probes `factory_shared_once` and
+3. **P6, signatures, witnesses and `delegate`.** It owns a use-after-free with no view in it: `shared.push(b.node)`
+   then `shared.clear()` frees the struct `b.node` still names, because the field is no counted holder (§7.6, §8.2;
+   `docs/KNOWN_ISSUES.md`, "A field pushed into a `Vec`"). It unblocks the probes `factory_shared_once` and
    `mixed_frame_heap_binding`, `test_269`, `test_58`, `binder_rewrap_probe`, and the takes P2 refused
    because the base is passed to a call (a signature can say the call does not retain it). It is also
    what lets the compiler's own code take part: 4,472 values PIR would release in `src/` are left

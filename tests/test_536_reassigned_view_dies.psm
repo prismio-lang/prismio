@@ -130,6 +130,19 @@ fn fieldViewOfTheOld() -> Bool {
     return label == text(11) and filler.length > 0 and node.id == 12
 }
 
+// The same shape in a function PIR refuses (`region`), which codegen has to answer alone.
+fn fieldViewWherePirDoesNotLook() -> Bool {
+    region scratch {
+        let n = 1
+        assert(n == 1, "n")
+    }
+    let mut node = named(13)
+    let label = node.label
+    node = named(14)
+    let filler = text(63)
+    return label == text(13) and filler.length > 0 and node.id == 14
+}
+
 @test
 fn releasesWhatNothingStillReads() {
     assert(diesBeforeTheStore() > 0, "before the store")
@@ -147,4 +160,5 @@ fn keepsWhatIsStillRead() {
     assert(storedOnOneArm(true), "storedOnOneArm")
     assert(storedOnOneArm(false), "storedOnOneArm, not taken")
     assert(fieldViewOfTheOld(), "fieldViewOfTheOld")
+    assert(fieldViewWherePirDoesNotLook(), "fieldViewWherePirDoesNotLook")
 }

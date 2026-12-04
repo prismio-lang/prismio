@@ -134,9 +134,26 @@ public fn pirPlanKeepsStore(store: Ptr) -> Bool {
 
 public fn pirPlanKeptStores() -> Int { return pirKeptStoreCount }
 
+// The functions PIR built, and so answered pir.rebind for. Codegen assumes the worst of the rest.
+private let mut pirCovered: HashMap<U64, Int>
+private let mut pirCoveredCount = 0
+
+public fn pirPlanCover(decl: Ptr) {
+    if (pirCoveredCount == 0) { pirCovered = HashMap<U64, Int>() }
+    pirCovered.set(addressOf(decl) as U64, 1)
+    pirCoveredCount = pirCoveredCount + 1
+}
+
+public fn pirPlanCovers(decl: Ptr) -> Bool {
+    if (pirCoveredCount == 0) { return false }
+    return pirCovered.contains(addressOf(decl) as U64)
+}
+
 public fn pirPlanReset() {
     pirReplaced = HashMap<String, Int>()
     pirReplacedCount = 0
+    pirCovered = HashMap<U64, Int>()
+    pirCoveredCount = 0
     pirKeptStores = HashMap<U64, Int>()
     pirKeptStoreCount = 0
     pirArmDrops = HashMap<U64, Int>()
