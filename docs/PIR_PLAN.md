@@ -1096,11 +1096,31 @@ hold stays at every call.
 | Interpreter | `test_287` is still the one mismatch; view hazards over `tests/` fall from 37 site pairs to 22, in the same 7 programs |
 | Compile cost, the compiler building itself | +0.7% instructions, +31 MiB (+1.5%) peak footprint, left for the compile-cost step (§20.5) |
 
+**Not built: the delay repair for displaced elements (measured 2026-12-05).** §7.4 delays a displaced element's
+drop past the last view of it, for views that stay in one function. Every `v[i] = x` of an owning value was
+classified by what `src/ir/overwrites.psm` says of it, with a temporary trace, one store per function and line:
+
+| Why the store releases at once or parks | Compiler (`src/main.psm`) | Hosted benchmarks | `tests/` |
+|---|---|---|---|
+| releases at once already | 1 | 2 | 19 |
+| parks: the container is a global, or reached through a parameter or `self` | 34 | 0 | 39 |
+| parks: a view of an element leaves the function's bindings | 8 | 0 | 9 |
+| parks: the `Vec`, or the struct holding it, was not made fresh here | 2 | 0 | 9 |
+| parks: a view is still live at the store, and nothing else is in the way | 0 | 0 | 3 |
+| total | 45 | 2 | 79 |
+
+The last parking row is the delay's whole reach: three stores in `tests/` (`test_317` lines 73 and 86, `test_411`
+line 126). In each the live view is a binding of a struct element, which since the second slice reads the index
+again, so the store could release at once with no delay at all; that needs the overwrite proof to agree with what
+codegen follows (`viewsDeclNeeds`, and a binding that may also hold a plain value does not), and was not done for
+three test stores. The other parks are about views that can live in another function. Not every store of the global-or-parameter
+row parks in the binary: a closed column (`src/ir/columns.psm`) releases some, which this count did not subtract.
+Field stores were not measured.
+
 **Left in P5:**
 
 - a counted element stored into a field or a global, or returned, which takes no count of it and is a
   use-after-free with no call holding it, older than PIR (P6, holders);
-- elements displaced by `v[i] = x`: the delay repair for an `ELEM_SET`, in place of parking until the `Vec` dies;
 - slices of a boxed `Vec`, fields and binders read out of a boxed element, and `String` element views. Resolving
   at each read covers the element binding and parameter only; what is read out of the old element needs the delay
   repair (§7.4), which would also turn P4's "keep" from a leak into a drop, and would let a counted element release
@@ -1162,12 +1182,14 @@ tag (`1252e51`), not `c6d7432`; the cycle's baseline was taken there on 2026-12-
 
 In order:
 
-1. **The rest of P5** (§20.3b): the delay repair for displaced elements, then slices and fields of boxed elements,
-   then inline elements across calls. A global
+1. **The rest of P5** (§20.3b): slices and fields of boxed elements and `String` element views (the §7.4 delay on
+   what is read out of an element), the field inside a counted element, then inline elements across calls. A global
    `Vec` element held across a growth was unsound for a second reason, fixed in the analysis on 2026-12-03: a
    module-level `let` had a location per function, so a push in one never reached the Vec another assigned. P7's
    constraints from PIR have to keep one location per global (`aifNameKey` in `src/aif/walk.psm`).
-2. **P6, signatures, witnesses and `delegate`.** It owns a use-after-free with no view in it: `shared.push(b.node)`
+2. **P6, signatures, witnesses and `delegate`.** It owns the stores into a global's `Vec`, or one reached through a
+   parameter, that park (§20.3b: 34 of the compiler's 45 element stores), which need to know what callers still
+   view. It owns a use-after-free with no view in it: `shared.push(b.node)`
    then `shared.clear()` frees the struct `b.node` still names, because the field is no counted holder (§7.6, §8.2;
    `docs/KNOWN_ISSUES.md`, "A field pushed into a `Vec`"). It unblocks the probes `factory_shared_once` and
    `mixed_frame_heap_binding`, `test_269`, `test_58`, `binder_rewrap_probe`, and the takes P2 refused
