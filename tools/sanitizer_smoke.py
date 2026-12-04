@@ -54,6 +54,9 @@ FIXTURES = [
     ("test_515_bare_global_containers.psm", False),
     ("test_517_list_literal_argument.psm", False),
     ("test_520_default_of_generic_argument.psm", False),
+    # A store that ends what it replaces: the shapes it must not take read the
+    # old value afterwards, which --verify does not see.
+    ("test_536_reassigned_view_dies.psm", False),
 ]
 
 

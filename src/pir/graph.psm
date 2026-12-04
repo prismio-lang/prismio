@@ -74,6 +74,19 @@ public const PIR_MAY_TRAP = 1
 // A call whose result may view what it was passed: every borrowed argument stays pinned.
 public const PIR_UNKNOWN_BASE = 2
 
+// The assignments to locals: for each, the value it replaces (-1 when the local held none),
+// the new one, the spine entry the store follows and the local's name; and the names
+// pir.rebind proved, whose every store may end what it replaces, or must not.
+public struct PirStores {
+    public old: Vec<Int>,
+    public new: Vec<Int>,
+    public after: Vec<Int>,
+    public name: Vec<String>,
+    public ast: Vec<Ptr>,
+    public ending: Vec<String>,
+    public pinned: Vec<Ptr>
+}
+
 public struct PirFunc {
     public name: String,
     public file: Int,
@@ -166,6 +179,8 @@ public struct PirFunc {
     public verDef: Vec<Int>,
     public verPrev: Vec<Int>,
 
+    public stores: PirStores,
+
     // The interning tables of the pure graph and of places.
     cons: HashMap<String, Int>,
     placeIds: HashMap<String, Int>
@@ -189,6 +204,7 @@ public fn pirFuncNew(name: String, file: Int, line: Int, library: Bool) -> PirFu
         regPortStart: [], regPortCount: [], regLabel: [], regValue: [], ports: [],
         returnTypes: [], returnMode: PirMode.COPY, hasResult: false,
         placeKind: [], placeType: [], placeName: [], verPlace: [], verDef: [], verPrev: [],
+        stores: PirStores { old: [], new: [], after: [], name: [], ast: [], ending: [], pinned: [] },
         cons: HashMap<String, Int>(),
         placeIds: HashMap<String, Int>()
     }

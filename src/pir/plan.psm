@@ -90,7 +90,55 @@ public fn pirPlanKeptSlot(returned: Ptr) -> String {
     return pirPathSlot.getOr(init, "".clone())
 }
 
+// The locals whose every store may end what it replaces, by function declaration and name
+// (pir.rebind).
+private let mut pirReplaced: HashMap<String, Int>
+private let mut pirReplacedCount = 0
+
+private fn pirReplacedKey(decl: Ptr, name: String) -> String {
+    return (addressOf(decl) as U64).toString().concat(":", name)
+}
+
+public fn pirPlanReplaced(decl: Ptr, name: String) {
+    if (pirReplacedCount == 0) { pirReplaced = HashMap<String, Int>() }
+    let key = pirReplacedKey(decl, name)
+    if (pirReplaced.contains(key.clone())) { return }
+    pirReplaced.insert(key, 1)
+    pirReplacedCount = pirReplacedCount + 1
+}
+
+public fn pirPlanEndsReplaced(decl: Ptr, name: String) -> Bool {
+    if (pirReplacedCount == 0) { return false }
+    return pirReplaced.contains(pirReplacedKey(decl, name))
+}
+
+public fn pirPlanReplacedNames() -> Int { return pirReplacedCount }
+
+// The stores that must keep what they replace: a field or element read out of it is still
+// read afterwards.
+private let mut pirKeptStores: HashMap<U64, Int>
+private let mut pirKeptStoreCount = 0
+
+public fn pirPlanKeepStore(store: Ptr) {
+    if (pirKeptStoreCount == 0) { pirKeptStores = HashMap<U64, Int>() }
+    let key = addressOf(store) as U64
+    if (pirKeptStores.contains(key)) { return }
+    pirKeptStores.insert(key, 1)
+    pirKeptStoreCount = pirKeptStoreCount + 1
+}
+
+public fn pirPlanKeepsStore(store: Ptr) -> Bool {
+    if (pirKeptStoreCount == 0) { return false }
+    return pirKeptStores.contains(addressOf(store) as U64)
+}
+
+public fn pirPlanKeptStores() -> Int { return pirKeptStoreCount }
+
 public fn pirPlanReset() {
+    pirReplaced = HashMap<String, Int>()
+    pirReplacedCount = 0
+    pirKeptStores = HashMap<U64, Int>()
+    pirKeptStoreCount = 0
     pirArmDrops = HashMap<U64, Int>()
     pirArmDropCount = 0
     pirPathMade = HashMap<U64, Int>()

@@ -475,6 +475,13 @@ private fn pirAssign(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode
         return
     }
     value = pirBind(program, f, s, value, s.declared[local], source)
+    let mut replaced = -1
+    if (s.live[local]) { replaced = s.values[local] }
+    f.stores.old.push(replaced)
+    f.stores.new.push(value)
+    f.stores.after.push(f.regTail[s.reg])
+    f.stores.name.push(s.names[local].clone())
+    f.stores.ast.push(node_to_ptr(stmt))
     s.values[local] = value
     s.live[local] = true
 }

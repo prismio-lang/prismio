@@ -990,6 +990,30 @@ allocation site behind it (nothing to release), and a container whose element re
 returned under another name (the engine's per-name `ret_key`), a field read off a temporary in an arm, and a temporary `Vec` literal
 in an arm.
 
+### 20.3a · P4: loops, and what a store replaces (2026-12-04)
+
+P4's build criterion was already met by the loop regions P0–P3 built: at `1252e51` no function of `tests/`
+or the compiler is refused for a loop shape, with 0 verifier findings. `ir_loop_drop_floor` stays, as the
+guards P2 and P3 name do: `--pir=off` and refused functions use it, and no PIR drop list replaces it before
+emission (P9).
+
+What P4 adds is a decision about assignments to locals (`pir/rebind.psm`), read from the loop's carried ports
+and the spine after the store:
+
+- **A store ends what it replaces** when the old value and every view of the local's values are unread after the
+  store, round loops, and no such view is stored, consumed or carried out of a region. Codegen's name-based guard
+  (a later `let` takes the value and an assignment follows) is answered by it; its other guards stand. The
+  interpreter ends the object at a `drop store`.
+- **A store keeps what it replaces** when a field, element or slice read out of the old value is read after it.
+  This is a refusal codegen had no guard for: `let label = node.label; node = other()` released the struct under
+  `label` (use-after-free, with or without PIR, found by P4's own decline cases).
+
+Measured against `1252e51`: `tests/test_536` 63 -> 33 leaked blocks under `--verify` (the 33 are its decline
+cases), and a `let mut` String handed to a `let` and reassigned in a loop 4 -> 0. No other program of the ledger
+moves, and neither the compiler's own IR nor any program's under `--pir=off`.
+
+Left: a reassigned enum whose first value is on the frame and later ones on the heap (P6, witnesses).
+
 ### 20.4 · What 0.3 measured
 
 PIR in 0.3 is P0–P3: the builder and verifier, the interpreter (`--pir-run`) with its differential
@@ -1031,9 +1055,10 @@ Bugs PIR surfaced, each reproduced outside PIR and fixed in 0.3:
 The leak ledger is `python3 docs/pir_impact/audit.py --compiler <c> --out <file>.json`, over
 `tests/` and `docs/pir_impact/probes/`.
 
-### 20.5 · Continuing in 0.4: where to start
+### 20.5 · Continuing: where to start
 
-0.4 carries P4–P8; P9 (emission) and P10 (distribution) are likely 0.5. Each stage is built in its
+P4–P8 ship with 0.3 (decided 2026-12-04; this section first assigned them to 0.4). P9 (emission) and P10
+(distribution) come later. Each stage is built in its
 own session on `main`, and its numbers are checked by someone other than its implementer: the ledger
 (`audit.py`, plan off and on), the interpreter differential, the AIF differential, the sanitizer gate,
 `prismio verify`, and the benchmark IR. **Take a fresh baseline with `audit.py` at the start of the

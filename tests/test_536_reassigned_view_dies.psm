@@ -1,0 +1,150 @@
+// A reassigned `String` whose other names for the value die before the assignment. Codegen refused the
+// release for any later binding given the value, so every value such an accumulator held leaked; PIR
+// answers that the view is dead at the store (docs/PIR_PLAN.md §20.5, pir.rebind).
+//
+// The second half is shapes the release must not take: the view outlives the assignment, is kept, or the
+// new value may be the old one. The last, a field read out of the replaced struct, codegen released under
+// the view until PIR refused that store. Each asserts what it reads after an allocation of the same size,
+// because `--verify` does not see a read of a freed block; tools/sanitizer_smoke.py runs this file too.
+
+import std.string
+
+fn text(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+// The released cases take their values from a producer of their own: the analysis answers per function, and a
+// value `text` makes is also kept in a `Vec` below. The same for the function that hands one back.
+fn peek(s: String) -> String { return s }
+fn fresh(n: Int) -> String { return "another string longer than twelve bytes ".concat(n.toString()) }
+fn same(s: String) -> String { return s }
+fn longer(s: String, n: Int) -> String { return s.concat(n.toString()) }
+
+fn diesBeforeTheStore() -> Int {
+    let mut cur = fresh(0)
+    let mut total = 0
+    for i in 0..<20 {
+        let seen = peek(cur)
+        total = total + seen.length
+        cur = fresh(i)
+    }
+    let last = cur.length
+    return total + last
+}
+
+fn diesInAnInnerBlock() -> Int {
+    let mut cur = fresh(0)
+    let mut total = 0
+    for i in 0..<20 {
+        if (i % 2 == 0) {
+            let seen = peek(cur)
+            total = total + seen.length
+            cur = fresh(i)
+        }
+    }
+    let last = cur.length
+    return total + last
+}
+
+fn usedAfterTheStore() -> Bool {
+    let mut cur = text(1)
+    let seen = same(cur)
+    cur = text(2)
+    let filler = text(3)
+    assert(filler.length > 0, "filler")
+    return seen == text(1) and cur == text(2)
+}
+
+fn readNextIteration() -> Bool {
+    let mut cur = text(0)
+    let mut last = text(100)
+    let mut good = true
+    for i in 1..<6 {
+        let held = same(cur)
+        cur = text(i)
+        let filler = text(50)
+        good = good and held == text(i - 1) and filler.length > 0
+        last = text(i)
+    }
+    return good and last == cur
+}
+
+fn keptInAVec() -> Bool {
+    let mut cur = text(1)
+    let mut kept: Vec<String> = []
+    for i in 2..<6 {
+        let seen = same(cur)
+        kept.push(seen)
+        cur = text(i)
+    }
+    return kept[0] == text(1) and kept[3] == text(4) and cur == text(5)
+}
+
+fn builtFromTheOld() -> Bool {
+    let mut cur = text(1)
+    for i in 0..<4 {
+        cur = same(cur)
+        cur = longer(cur, i)
+    }
+    return cur == text(1).concat("0123")
+}
+
+// A view taken before a loop and read inside it is read again after a store of an earlier iteration.
+fn outerViewReadInLoop() -> Bool {
+    let mut cur = text(7)
+    let first = same(cur)
+    let mut good = true
+    for i in 0..<5 {
+        let filler = text(60)
+        good = good and first == text(7) and filler.length > 0
+        cur = text(i)
+    }
+    return good and cur == text(4)
+}
+
+fn outerViewReadAfterLoop() -> Bool {
+    let mut cur = text(8)
+    let first = same(cur)
+    let mut i = 0
+    while (i < 3) {
+        cur = text(i)
+        i = i + 1
+    }
+    let filler = text(60)
+    return first == text(8) and filler.length > 0 and cur == text(2)
+}
+
+fn storedOnOneArm(pick: Bool) -> Bool {
+    let mut cur = text(9)
+    let seen = same(cur)
+    if (pick) { cur = text(10) }
+    let filler = text(61)
+    return seen == text(9) and filler.length > 0 and cur.length > 0
+}
+
+struct Named { label: String, id: Int }
+fn named(n: Int) -> Named { return Named { label: text(n), id: n } }
+
+fn fieldViewOfTheOld() -> Bool {
+    let mut node = named(11)
+    let label = node.label
+    node = named(12)
+    let filler = text(62)
+    return label == text(11) and filler.length > 0 and node.id == 12
+}
+
+@test
+fn releasesWhatNothingStillReads() {
+    assert(diesBeforeTheStore() > 0, "before the store")
+    assert(diesInAnInnerBlock() > 0, "inner block")
+}
+
+@test
+fn keepsWhatIsStillRead() {
+    assert(usedAfterTheStore(), "usedAfterTheStore")
+    assert(readNextIteration(), "readNextIteration")
+    assert(keptInAVec(), "keptInAVec")
+    assert(builtFromTheOld(), "builtFromTheOld")
+    assert(outerViewReadInLoop(), "outerViewReadInLoop")
+    assert(outerViewReadAfterLoop(), "outerViewReadAfterLoop")
+    assert(storedOnOneArm(true), "storedOnOneArm")
+    assert(storedOnOneArm(false), "storedOnOneArm, not taken")
+    assert(fieldViewOfTheOld(), "fieldViewOfTheOld")
+}

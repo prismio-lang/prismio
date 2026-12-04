@@ -122,7 +122,7 @@ private fn pirJoin(inout same: Vec<Vec<Int>>, a: Int, b: Int) {
     same[b].push(a)
 }
 
-private fn pirWithin(f: PirFunc, reg: Int, ancestor: Int) -> Bool {
+internal fn pirWithin(f: PirFunc, reg: Int, ancestor: Int) -> Bool {
     let mut r = reg
     while (r >= 0) {
         if (r == ancestor) { return true }

@@ -60,6 +60,8 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool) -> Bo
                 pirPlanOrigin(read, program.funcs[i].nodeAst[literal])
             }
         }
+        for name in program.funcs[i].stores.ending { pirPlanReplaced(program.sources[i], name) }
+        for store in program.funcs[i].stores.pinned { pirPlanKeepStore(store) }
         // Over the rewritten function the pass finds nothing new to take, only what it declines.
         if (report) { pirTakeAtLastUse(program, program.funcs[i], declined) }
     }
@@ -67,6 +69,9 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool) -> Bo
         println("pir plan: ".concat(pirPlanTakes().toString(), " read(s) take"))
         println("pir plan: ".concat(pirPlanArmDrops().toString(), " value(s) end in an `and`/`or` arm, ",
             pirPlanPathBindings().toString(), " binding(s) end on the paths that do not return them"))
+        println("pir plan: ".concat(pirPlanReplacedNames().toString(),
+            " reassigned local(s) end what each store replaces, ", pirPlanKeptStores().toString(),
+            " store(s) keep it for a view"))
         for i in 0..<declined.declined.length {
             println("    declined ".concat(declined.declined[i], "\t", declined.counts[i].toString()))
         }

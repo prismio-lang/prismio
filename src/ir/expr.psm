@@ -323,6 +323,8 @@ private fn chainGivesUnsitedValue(head: Ptr, name: String) -> Bool {
 private fn nodeOutlivesAssignment(n: ASTNode, name: String) -> Bool {
     if (n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(name) == false and nodeExists(n.child2)) {
         if (chainAssignsName(n.next, name) == false) { return false }
+        // The PIR plan proved that whatever took the value is dead at every store (pir.rebind).
+        if (nodeExists(irFunctionDecl) and pirPlanEndsReplaced(irFunctionDecl, name)) { return false }
         // `let cut = path.length` takes a number from it, not the String.
         if (nodeHasType(n) and scalarInlineBytes(storageType(typeIrKey(nodeGetType(n)))) > 0) { return false }
         return irValueAliasesName(n.child2, name, 0)

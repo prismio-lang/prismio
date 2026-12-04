@@ -739,7 +739,10 @@ private fn generateAssignment(stmt: ASTNode) {
         // expression shape, which then takes the ordinary immutable path.
         let mut consumedOld = false
         let mut val = ""
-        if (releasesOld and storeType.equals("struct:prismio.str")) {
+        // A field or element read out of the value this store replaces is read after it (pir.rebind),
+        // so that value is neither reused nor released.
+        let keepsOld = pirPlanKeepsStore(node_to_ptr(stmt))
+        if (releasesOld and keepsOld == false and storeType.equals("struct:prismio.str")) {
             val = generateStringReinitConcat(stmt.child2, varName, old)
             consumedOld = val.equals("") == false
         }
@@ -762,7 +765,7 @@ private fn generateAssignment(stmt: ASTNode) {
             ir_store_global(storeType, val, varName)
         } else {
             // A Vec some binding views an element of is kept when it is replaced.
-            if (releasesOld and consumedOld == false and viewsKeepsList(varName) == false) {
+            if (releasesOld and keepsOld == false and consumedOld == false and viewsKeepsList(varName) == false) {
                 generateDisplacedRelease(old, val, bindingDropKind(ptr_to_node(stmt.child2)),
                                          dropReleaseType(ir_get_var_slot(varName), varType))
             }

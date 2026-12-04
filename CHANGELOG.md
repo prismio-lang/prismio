@@ -71,7 +71,7 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   there and names the default. Measured 2026-11-28, `build src/main.psm -o x.ll`,
   default against `--pir=off`, median of 5: **8.7% more instructions** (62.90 G against 57.87 G), 11.7% more wall time (2.97 s
   against 2.66 s) and **16.2% more peak memory** (1,707 MiB against 1,470 MiB). That is over the 5% budget the default was
-  held to, and accepted; bringing it under is the first item of 0.4 (`docs/PIR_PLAN.md` §20.5). The compiler's own IR is
+  held to, and accepted; bringing it under is the last item of `docs/PIR_PLAN.md` §20.5. The compiler's own IR is
   identical with the plan on and off (it releases none of the compiler's values yet) and a fixpoint over two generations. Of
   `tests/` and `benchmarks/hosted/prismio/` five programs' IR moves, all fixtures of the plan (`test_205`, `test_273`,
   `test_399`, `test_406`, `test_407`); the benchmarks' IR is identical, and `--pir=off` emits what the compiler did before
@@ -146,6 +146,12 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   the message, and the declaration it is about) in place of substring lines; 155 `test_*.psm` fixtures are `@test`
   functions; nine tag fixtures became `test_450_tag_refusals.psm`. Each conversion was kept only after reporting the
   same diagnostics, or passing with the same output, `--verify` ledger and PIR result as before.
+- **PIR stage P4: what an assignment replaces (`docs/PIR_PLAN.md` §20.3a).** A `let mut` value that a later `let` takes,
+  or takes a view of, is now released at each reassignment when PIR proves the other binding dead by the store
+  (`tests/test_536`: 63 -> 33 leaked blocks under `--verify`, 0 violations). **Fixed a use-after-free**: reassigning a
+  local released the old value under a field, element or `match` binder still read from it (`let label = node.label;
+  node = other()` printed another String's bytes); such a store now keeps the old value. Neither changes the compiler's
+  own IR or any program built with `--pir=off`.
 - **PIR stage P3, first slice: drops on exit edges (`docs/PIR_PLAN.md` §20.3).** Two shapes codegen alone leaks and PIR
   can prove (`src/pir/drops.psm`). An owned temporary on the right of `and`/`or` that an element is read off, or whose callee may hand
   it back, is released at the end of that arm (`words(i)[0].length`: 300 of 601 blocks leaked, now 0). A binding some `return` carries

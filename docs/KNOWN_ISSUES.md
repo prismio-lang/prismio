@@ -66,6 +66,45 @@ assert the value, after allocating a block of the same size so the freed one is 
 instrumented loads (AddressSanitizer on the emitted IR); poisoning freed blocks changes the bytes read but reports
 nothing.
 
+### A counted element is freed under a view of it
+
+Run 2026-12-04 under AddressSanitizer. Where the analysis counts an element type (a `Vec` held in a global, or an
+element also pushed into another `Vec`), `let held = v[i]` takes no count, and `v[i] = x` releases the old element:
+`held` then reads freed memory. It happens in one function, across a call that assigns the global, and for an
+argument `v[i]` whose callee assigns it.
+
+```prismio
+import std.io
+import std.string
+struct N { id: Int, name: String }
+fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
+fn main() -> Int {
+    let mut v: Vec<N> = [mk(5)]
+    let mut other: Vec<N> = []
+    other.push(v[0])
+    other.clear()
+    let held = v[0]
+    v[0] = mk(9)
+    println(held.name)
+    return 0
+}
+```
+
+Growth, `removeAt`, `swapRemove`, `pop`, `clear`, `truncate` and `sortBy` of the same Vec were clean in the shapes
+tried. The fix is the view that resolves at each read ([Element views](#element-views), PIR P5).
+
+### A field pushed into a `Vec` is freed with the Vec's element
+
+Run 2026-12-04 under AddressSanitizer. `shared.push(b.node)` followed by `shared.clear()` frees the struct `b.node`
+still names; reading `b.node.name` afterwards reads freed memory. No view is held across anything: the field is not
+counted as a holder.
+
+### A field read out of a reassigned local, where PIR does not cover the function
+
+`let label = node.label; node = other()` released the old struct under `label`. Fixed with the PIR plan on
+(`../tests/test_536_reassigned_view_dies.psm`); a function PIR refuses ([PIR](#pir)), and a `--pir=off` build, still
+release it.
+
 ### A row borrowed from a `Vec` of `Vec`s survives the reassignment of the outer one
 
 ```prismio
@@ -108,12 +147,13 @@ at that index now. A `Vec` that stores its elements inline (a struct of plain da
 
 ### A Vec that stores its elements boxed keeps the element a view was taken from
 
-**Wrong by SPEC 8.4, safe.** Elements that own memory, and a type the analysis counts (an element
-stored in two places, a `Vec` held in a global), are held by handle. After `let held = v[0]`,
+**Wrong by SPEC 8.4.** Safe where the type is not counted; where it is, the view can read freed memory
+([Memory safety](#a-counted-element-is-freed-under-a-view-of-it)). Elements that own memory, and a type the analysis
+counts (an element stored in two places, a `Vec` held in a global), are held by handle. After `let held = v[0]`,
 `v[0] = x` leaves `held` reading the old element, which is parked until the `Vec` dies; the same
 program over an inline element reads `x`. Which of the two a type gets is the compiler's choice, so
 a program cannot rely on either. Making boxed elements resolve at the read is PIR's view-repair
-stage, planned for 0.4.
+stage (P5).
 
 ### A view crosses a call as a copy
 
@@ -122,7 +162,7 @@ element would cross a call the compiler passes a copy: a returned element, an ar
 the same call can change (another argument is an `inout` rooted at it, or it is a global), and an
 argument of the type the call returns, which the callee may hand back. The copy differs from the view
 only if the element is written after it crossed. An element passed `inout` to such a call cannot be a
-copy and is refused (P4115). Passing the Vec and index through calls is PIR 0.4 work.
+copy and is refused (P4115). Passing the Vec and index through calls is PIR P5 work.
 
 ### Only a plain struct is refused on its way out of a borrow
 
@@ -185,7 +225,7 @@ has decided each, and a slice that outlives its `Vec` is to be a compile error (
 |---|---|
 | [Element views](#element-views): a boxed element, a view across a call | places and view repair (P5), views passed as `(handle, index)` |
 | A field or element displaced while a view may be live; a container field that parks | delaying the displaced value's drop, §7.4 (P5) |
-| A reassigned binding that releases nothing (an enum or function value, a `let mut` String) | loops and carried ports (P4), witnesses (P6) |
+| A reassigned binding that releases nothing (an enum, or a binding another may still name) | witnesses (P6) |
 | The argument a pass-through function does not return; a result handed back and then stored | `settle`, signatures (P6) |
 | A literal on the right of `and`/`or`; a view of a binding kept past its block | arm drops (P3's remainder), *materialise* (P5) |
 | Per-type field keys, a struct literal bound ahead of a call, a counted owner's shared sites | field keys per object, §8.2 (P6/P7) |
@@ -266,8 +306,9 @@ fn pick(w: Int) -> E { if (w == 0) { return E.C0(A { n: 1 }) } return E.C1(A { n
 fn main() -> Int { let mut cur: E = E.C0(A { n: 9 })  for i in 0..<3 { cur = pick(i) }  return 0 }
 ```
 
-`--verify`: 3 allocated, 0 released (2026-11-29, also at `fbce756`). A function value reassigned the same way does the
-same.
+`--verify`: 3 allocated, 0 released (2026-12-04). The initial value is built on the frame and the later ones on the
+heap, so nothing releases what an assignment replaces; PIR's witnesses or storage agreement (P6) are what close it. A
+function value reassigned the same way releases all of them (2026-12-04).
 
 ### The argument a pass-through function does not return is leaked
 
@@ -473,8 +514,9 @@ releases what its fields were given. Still open:
   returned through a call, or, when it is given a literal or a `+` result, that may reach a field or a container.
   Its literals then stay static, but its `+` and call results have no owner: 8 blocks in
   `../tests/test_453_string_binding_aliased.psm`, 1 in `../tests/test_452_string_binding_held.psm` (2026-11-29).
-  The flow question joins every caller of a shared callee, so it can decline a binding nothing holds. Releasing
-  them takes per-value ownership at the store (a copy there, or a drop flag).
+  The flow question joins every caller of a shared callee, so it can decline a binding nothing holds. Where a later
+  `let` is what takes the value, the PIR plan now releases it when that binding is dead by every store (P4); the rest
+  take per-value ownership at the store (a copy there, or a drop flag).
 
 ### Library producers share one allocation site
 

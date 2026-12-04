@@ -1,0 +1,250 @@
+// Views of a value an assignment replaces (docs/PIR_PLAN.md §6.3, §7.3, P4).
+//
+// Codegen releases what `s = next` displaces where the binding owns every value it holds,
+// and refuses that whenever a later `let` takes the value or a view of it and an assignment
+// follows (src/ir/expr.psm, nodeOutlivesAssignment): by name, it cannot see that the other
+// binding is dead by then. PIR can. A name is answered when, for every assignment to a
+// local of that name, the replaced value and every view derived from any value of the
+// local are unused after the store, and no such view is stored, consumed or carried out of
+// a region. Each replaced value then gets a `DROP` at the store, which the interpreter runs
+// as its end; whether anything is released is still codegen's question.
+//
+// Anything short of that answers no, and codegen's guard stands.
+//
+// The other answer is a refusal codegen has no guard for. A field, element or slice read
+// out of the replaced value is a view of it, and codegen's walk follows calls and names,
+// not reads: `let label = node.label; node = named(2)` released the struct under `label`.
+// A store that such a view outlives keeps what it replaces (A5).
+
+import std.collections.vec
+import std.collections.map
+import std.string
+import ast.nodes
+import pir.graph
+import pir.builder
+import pir.take
+
+// Every value that names an object `root` may name, not passing through `without`.
+private fn pirObjectNames(f: PirFunc, same: Vec<Vec<Int>>, root: Int, without: Int) -> Vec<Bool> {
+    let mut member: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
+    let mut work: Vec<Int> = [root]
+    member[root] = true
+    let mut at = 0
+    while (at < work.length) {
+        let value = work[at]
+        at = at + 1
+        for i in 0..<same[value].length {
+            let other = same[value][i]
+            if (member[other] or other == without) { continue }
+            member[other] = true
+            work.push(other)
+        }
+    }
+    return member
+}
+
+// The views derived from `member`, through renames of them.
+private fn pirDerivedViews(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, member: Vec<Bool>) -> Vec<Bool> {
+    let mut derived: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
+    let mut work: Vec<Int> = []
+    for value in 0..<f.valDef.length {
+        if (member[value]) { work.push(value) }
+    }
+    let mut at = 0
+    while (at < work.length) {
+        let value = work[at]
+        at = at + 1
+        if (derived[value]) {
+            for i in 0..<same[value].length {
+                let other = same[value][i]
+                if (member[other] or derived[other]) { continue }
+                derived[other] = true
+                work.push(other)
+            }
+        }
+        let mut use = users.first[value]
+        while (use >= 0) {
+            let node = users.node[use]
+            use = users.next[use]
+            for i in 0..<f.resCount[node] {
+                let result = pirResultAt(f, node, i)
+                if (member[result] or derived[result]) { continue }
+                if (f.valMode[result] == PirMode.VIEW or f.valWitness[result]) {
+                    derived[result] = true
+                    work.push(result)
+                }
+            }
+        }
+    }
+    return derived
+}
+
+// Whether the region `r` gives `value` anew where control enters it.
+private fn pirPortOf(f: PirFunc, r: Int, value: Int) -> Bool {
+    for i in 0..<f.regPortCount[r] {
+        if (pirPortAt(f, r, i) == value) { return true }
+    }
+    return false
+}
+
+private fn pirResultOf(f: PirFunc, node: Int, value: Int) -> Bool {
+    for i in 0..<f.resCount[node] {
+        if (pirResultAt(f, node, i) == value) { return true }
+    }
+    return false
+}
+
+private fn pirNodeUses(f: PirFunc, node: Int, value: Int) -> Bool {
+    for i in 0..<f.opCount[node] {
+        if (pirOperandAt(f, node, i) == value) { return true }
+    }
+    return false
+}
+
+// Whether a use of `value` is reached from after `from`, round loops, before the value is
+// made again. Unlike pirNodesAfter (pir.take) a `next` is followed: what is asked of a view
+// made before the loop is whether any later iteration reads it.
+private fn pirReadLater(f: PirFunc, from: Int, value: Int) -> Bool {
+    let home = f.nodeRegion[from]
+    let mut seen: Vec<Bool> = Vec<Bool>.filled(f.op.length, false)
+    let mut work: Vec<Int> = []
+    if (f.nodeNext[from] >= 0) { work.push(f.nodeNext[from]) }
+    while (work.length > 0) {
+        let mut node = work[work.length - 1]
+        work.truncate(work.length - 1)
+        while (node >= 0 and seen[node] == false) {
+            seen[node] = true
+            if (pirNodeUses(f, node, value)) { return true }
+            if (node == f.valDef[value]) { break }
+            if (f.op[node] == PirOp.BRANCH or f.op[node] == PirOp.LOOP) {
+                let owned = f.nodeTarget[node]
+                if (f.op[node] == PirOp.LOOP) {
+                    if (pirPortOf(f, owned, value) == false) { work.push(f.regHead[owned]) }
+                } else {
+                    for r in (owned + 1)..<f.regKind.length {
+                        if (f.regParent[r] == owned and pirPortOf(f, r, value) == false) { work.push(f.regHead[r]) }
+                    }
+                }
+            } else if (f.op[node] == PirOp.EXIT) {
+                let port = f.nodePort[node]
+                let target = f.nodeTarget[node]
+                if ((port == PirPort.MERGE as Int or port == PirPort.BREAK as Int)
+                        and pirWithin(f, home, target)) {
+                    let owner = f.regNode[target]
+                    let next = f.nodeNext[owner]
+                    if (next >= 0 and pirResultOf(f, owner, value) == false) { work.push(next) }
+                } else if (port == PirPort.NEXT as Int and pirPortOf(f, target, value) == false) {
+                    work.push(f.regHead[target])
+                }
+            }
+            node = f.nodeNext[node]
+        }
+    }
+    return false
+}
+
+// Whether the store at `index` may end what it replaces.
+private fn pirStoreEnds(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, index: Int) -> Bool {
+    let old = f.stores.old[index]
+    let new = f.stores.new[index]
+    let tail = f.stores.after[index]
+    if (tail < 0 or old < 0 or old == new or f.valMode[old] != PirMode.OWN or f.valWitness[old]) { return false }
+    if (f.valMode[new] != PirMode.OWN or f.valWitness[new]) { return false }
+
+    let member = pirObjectNames(f, same, old, new)
+    // Something that consumes it moves it, and the store would release a moved value.
+    for value in 0..<f.valDef.length {
+        if (member[value] == false) { continue }
+        let mut use = users.first[value]
+        while (use >= 0) {
+            let op = f.op[users.node[use]]
+            if (f.operandUse[use] == PirUse.CONSUME and op != PirOp.EXIT and op != PirOp.BRANCH
+                    and op != PirOp.LOOP) {
+                return false
+            }
+            use = users.next[use]
+        }
+    }
+
+    let derived = pirDerivedViews(f, users, same, member)
+    if (derived[new]) { return false }
+    for value in 0..<f.valDef.length {
+        if (derived[value] == false and member[value] == false) { continue }
+        if (pirReadLater(f, tail, value)) { return false }
+        if (derived[value] == false) { continue }
+        let mut use = users.first[value]
+        while (use >= 0) {
+            let node = users.node[use]
+            let at = use - f.opStart[node]
+            use = users.next[use]
+            if (f.op[node] == PirOp.EXIT) { return false }
+            if (pirStores(f, node, at) or f.operandUse[f.opStart[node] + at] == PirUse.CONSUME) { return false }
+        }
+    }
+    return true
+}
+
+// The values read out of `member` by a field, element or slice read, and the views of those.
+private fn pirReadViews(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, member: Vec<Bool>) -> Vec<Bool> {
+    let mut read: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
+    for node in 0..<f.op.length {
+        let op = f.op[node]
+        if (op != PirOp.FIELD and op != PirOp.ELEM and op != PirOp.SLICE) { continue }
+        if (f.opCount[node] == 0 or member[pirOperandAt(f, node, 0)] == false) { continue }
+        for i in 0..<f.resCount[node] {
+            let result = pirResultAt(f, node, i)
+            if (f.valMode[result] == PirMode.VIEW or f.valWitness[result]) { read[result] = true }
+        }
+    }
+    let further = pirDerivedViews(f, users, same, read)
+    for value in 0..<f.valDef.length {
+        if (further[value] and member[value] == false) { read[value] = true }
+    }
+    return read
+}
+
+// Whether a view read out of what the store at `index` replaces is still read after it.
+private fn pirStorePinned(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, index: Int) -> Bool {
+    let old = f.stores.old[index]
+    let tail = f.stores.after[index]
+    if (tail < 0 or old < 0 or f.valMode[old] != PirMode.OWN or f.valWitness[old]) { return false }
+    let read = pirReadViews(f, users, same, pirObjectNames(f, same, old, f.stores.new[index]))
+    for value in 0..<f.valDef.length {
+        if (read[value] and pirReadLater(f, tail, value)) { return true }
+    }
+    return false
+}
+
+// Records the stores that must keep what they replace. Asked of every covered
+// function, a library's too: this only takes a release away.
+public fn pirPinReplaced(f: PirFunc) {
+    if (f.refusal.equals("") == false or f.stores.old.length == 0) { return }
+    let same = pirSameObject(f)
+    let users = pirUsersOf(f)
+    for i in 0..<f.stores.old.length {
+        if (pirStorePinned(f, users, same, i)) { f.stores.pinned.push(f.stores.ast[i]) }
+    }
+}
+
+// Adds the drops of every local whose stores all may end what they replace, and records the
+// names, which the plan hands codegen. A library function's code may not be this build's.
+public fn pirEndReplaced(program: PirProgram, f: PirFunc) {
+    if (f.refusal.equals("") == false or f.library or f.stores.old.length == 0) { return }
+    let refused = HashMap<String, Int>()
+    let same = pirSameObject(f)
+    let users = pirUsersOf(f)
+    for i in 0..<f.stores.old.length {
+        if (pirStoreEnds(f, users, same, i) == false) { refused.set(f.stores.name[i].clone(), 1) }
+    }
+    let done = HashMap<String, Int>()
+    for i in 0..<f.stores.old.length {
+        if (refused.contains(f.stores.name[i].clone())) { continue }
+        let drop = pirNodeNew(f, PirOp.DROP, "store", ptr_to_node(f.stores.ast[i]))
+        pirOperand(f, drop, f.stores.old[i], PirUse.CONSUME)
+        pirInsertAfter(f, f.stores.after[i], drop)
+        if (done.contains(f.stores.name[i].clone()) == false) {
+            done.insert(f.stores.name[i].clone(), 1)
+            f.stores.ending.push(f.stores.name[i].clone())
+        }
+    }
+}
