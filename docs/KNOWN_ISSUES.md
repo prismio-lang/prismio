@@ -66,32 +66,36 @@ assert the value, after allocating a block of the same size so the freed one is 
 instrumented loads (AddressSanitizer on the emitted IR); poisoning freed blocks changes the bytes read but reports
 nothing.
 
-### A counted element is freed under a view of it
+### A counted element passed as an argument is freed if the callee assigns it
 
-Run 2026-12-04 under AddressSanitizer. Where the analysis counts an element type (a `Vec` held in a global, or an
-element also pushed into another `Vec`), `let held = v[i]` takes no count, and `v[i] = x` releases the old element:
-`held` then reads freed memory. It happens in one function, across a call that assigns the global, and for an
-argument `v[i]` whose callee assigns it.
+Run 2026-12-05 under AddressSanitizer. Where the analysis counts an element type (a `Vec` held in a global, or an
+element also pushed into another `Vec`), an argument `g[0]` takes no count and does not follow the index: a callee that
+assigns `g[0]` frees what its parameter names. A binding in the same function follows the index and is clean
+([Element views](#element-views)); a parameter is PIR P5 work, views passed as `(handle, index)`.
 
 ```prismio
 import std.io
 import std.string
 struct N { id: Int, name: String }
 fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
+let mut g: Vec<N>
+fn fill() -> Vec<N> {
+    let mut v: Vec<N> = []
+    v.push(mk(5))
+    return v
+}
+fn read(n: N) {
+    g[0] = mk(9)
+    let filler = mk(1)
+    println(n.name)
+    println(filler.name)
+}
 fn main() -> Int {
-    let mut v: Vec<N> = [mk(5)]
-    let mut other: Vec<N> = []
-    other.push(v[0])
-    other.clear()
-    let held = v[0]
-    v[0] = mk(9)
-    println(held.name)
+    g = fill()
+    read(g[0])
     return 0
 }
 ```
-
-Growth, `removeAt`, `swapRemove`, `pop`, `clear`, `truncate` and `sortBy` of the same Vec were clean in the shapes
-tried. The fix is the view that resolves at each read ([Element views](#element-views), PIR P5).
 
 ### A field pushed into a `Vec` is freed with the Vec's element
 
@@ -139,19 +143,16 @@ stored in a struct field or a `Vec` is not. A `--verify` build stops the later a
 The rule is [SPEC 8.4](aif/spec/SPEC.md): a view of an element is the Vec and an index, and reads what is
 at that index now. A `Vec` that stores its elements inline (a struct of plain data) follows it since 0.3.
 
-### A Vec that stores its elements boxed keeps the element a view was taken from
+### A slice of a boxed `Vec`, and a field of a boxed element, keep what they were taken from
 
-**Wrong by SPEC 8.4.** Safe where the type is not counted; where it is, the view can read freed memory
-([Memory safety](#a-counted-element-is-freed-under-a-view-of-it)). Elements that own memory, and a type the analysis
-counts (an element stored in two places, a `Vec` held in a global), are held by handle. After `let held = v[0]`,
-`v[0] = x` leaves `held` reading the old element, which is parked until the `Vec` dies; the same
-program over an inline element reads `x`. Which of the two a type gets is the compiler's choice, so
-a program cannot rely on either. Making boxed elements resolve at the read is PIR's view-repair
-stage (P5).
+A binding of `v[i]` follows the index for both storage kinds. `v[a..<b][i]` of a `Vec` that stores its elements
+boxed, and a struct field read out of a boxed element (`v[i].inner`), still keep the pointer they read: after a store
+over the index they name the old element, which is parked until the `Vec` dies.
 
-### A view crosses a call as a copy
+### A view crosses a call as a copy, or as an address
 
-A parameter and a result carry an address, not a Vec and an index, so where a view of an inline
+A parameter and a result carry an address, not a Vec and an index, so a boxed element handed to a call keeps the
+element it was (see [Memory safety](#a-counted-element-passed-as-an-argument-is-freed-if-the-callee-assigns-it)), and where a view of an inline
 element would cross a call the compiler passes a copy: a returned element, an argument whose `Vec`
 the same call can change (another argument is an `inout` rooted at it, or it is a global), and an
 argument of the type the call returns, which the callee may hand back. The copy differs from the view
@@ -217,7 +218,7 @@ has decided each, and a slice that outlives its `Vec` is to be a compile error (
 
 | Entry | PIR mechanism |
 |---|---|
-| [Element views](#element-views): a boxed element, a view across a call | places and view repair (P5), views passed as `(handle, index)` |
+| [Element views](#element-views): a slice or field of a boxed element, a view across a call | places and view repair (P5), views passed as `(handle, index)` |
 | A field or element displaced while a view may be live; a container field that parks | delaying the displaced value's drop, §7.4 (P5) |
 | A reassigned binding that releases nothing (an enum, or a binding another may still name) | witnesses (P6) |
 | The argument a pass-through function does not return; a result handed back and then stored | `settle`, signatures (P6) |

@@ -7,12 +7,14 @@
 // what is at that index now, and an index past the end stops the program. The lookup is
 // the ordinary element read, so with nothing written in between LLVM keeps one load.
 //
+// A Vec that stores its elements boxed is read the same way: the binding looks up the
+// pointer at that index again, so a store over the index is seen and the element it
+// displaced is not read through the binding. A field read out of the old element is a
+// view of that element and not of the index (docs/KNOWN_ISSUES.md).
+//
 // **Only a binding that needs it.** One whose block does nothing after it but read and
 // write elements keeps the address it took, as before: nothing there can move the
 // storage or change the length (viewsHazard).
-//
-// Elements a Vec stores boxed are not views of storage that moves, and are untouched
-// (docs/KNOWN_ISSUES.md).
 
 import std.collections.vec
 import std.collections.map
@@ -23,12 +25,14 @@ import ir.bridge
 import symbols.bindings
 
 // What a view was taken from: the Vec's handle (`null` for a value that is no view), the
-// element, the view's byte offset into it, and the address it has now.
+// element, the view's byte offset into it, the address it has now, and whether the Vec
+// holds the element boxed.
 struct ViewOrigin {
     internal handle: String,
     internal index: String,
     internal offset: String,
-    internal address: String
+    internal address: String,
+    internal boxed: Bool
 }
 
 // The tracked bindings of the function being generated, by slot: the names of the slots
@@ -39,6 +43,8 @@ let mut viewHandles: Vec<String>
 let mut viewIndexes: Vec<String>
 let mut viewOffsets: Vec<String>
 let mut viewMixed: Vec<Bool>
+// 0 until the binding holds a view, then whether its Vec's elements are inline or boxed.
+let mut viewKinds: Vec<Int>
 let mut viewCount = 0
 let mut viewOpen = false
 
@@ -58,6 +64,7 @@ internal fn viewsReset(body: Ptr) {
     viewIndexes = []
     viewOffsets = []
     viewMixed = []
+    viewKinds = []
     viewedLists = "".clone()
     viewsCollectViewed(body)
 }
@@ -92,7 +99,7 @@ private fn viewsRootList(expr: ASTNode) -> String {
     if (expr.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(expr.child1)) {
         return viewsRootList(ptr_to_node(expr.child1))
     }
-    if (irElementViewStride(expr) == 0) { return "".clone() }
+    if (irElementViewStride(expr) == 0 and irIsBoxedElementView(expr) == false) { return "".clone() }
     let mut list = ptr_to_node(expr.child2)
     if (expr.kind == NodeKind.INDEX_EXPR) { list = ptr_to_node(expr.child1) }
     while (list.kind == NodeKind.SLICE_EXPR and nodeExists(list.child1)) {
@@ -102,16 +109,28 @@ private fn viewsRootList(expr: ASTNode) -> String {
     return "".clone()
 }
 
-// Whether `expr` is an address inside a Vec's inline storage: an element, a field of one
-// held inline, or a binding already tracked as either.
-internal fn viewsIsView(expr: ASTNode) -> Bool {
-    if (irElementViewStride(expr) > 0) { return true }
-    if (expr.kind == NodeKind.IDENTIFIER_EXPR) { return viewsSlotOf(expr.s1) >= 0 }
-    if (expr.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(expr.child1)) {
-        return irMemberIsInlineStruct(expr) and viewsIsView(ptr_to_node(expr.child1))
+const VIEW_NONE = 0
+const VIEW_INLINE = 1
+const VIEW_BOXED = 2
+
+// What `expr` is a view into: an element a Vec holds inline or a field of one held inline,
+// an element a Vec holds boxed, or a binding already tracked as either.
+private fn viewsKindOf(expr: ASTNode) -> Int {
+    if (irElementViewStride(expr) > 0) { return VIEW_INLINE }
+    if (irIsBoxedElementView(expr)) { return VIEW_BOXED }
+    if (expr.kind == NodeKind.IDENTIFIER_EXPR) {
+        let at = viewsSlotOf(expr.s1)
+        if (at >= 0) { return viewKinds[at] }
     }
-    return false
+    if (expr.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(expr.child1)) {
+        if (irMemberIsInlineStruct(expr) and viewsKindOf(ptr_to_node(expr.child1)) == VIEW_INLINE) {
+            return VIEW_INLINE
+        }
+    }
+    return VIEW_NONE
 }
+
+internal fn viewsIsView(expr: ASTNode) -> Bool { return viewsKindOf(expr) != VIEW_NONE }
 
 private fn viewsSlotOf(name: String) -> Int {
     if (ir_var_is_global(name) == 1 or ir_has_var_type(name) == 0) { return -1 }
@@ -123,7 +142,8 @@ private fn viewsSlotOf(name: String) -> Int {
 internal fn viewsDeclNeeds(stmt: ASTNode) -> Bool {
     let name = stmt.s1
     if (nodeExists(stmt.child2) and viewsIsView(ptr_to_node(stmt.child2))) {
-        return astAnyChain(stmt.next, |n: ASTNode| viewsHazard(n, name))
+        let boxed = viewsKindOf(ptr_to_node(stmt.child2)) == VIEW_BOXED
+        return astAnyChain(stmt.next, |n: ASTNode| viewsHazard(n, name, boxed))
     }
     // Declared with a value that is no view, and given one later.
     if (nodeHasType(stmt) == false or nodeGetType(stmt).kind != TypeKind.STRUCT) { return false }
@@ -136,7 +156,8 @@ private fn viewsStoresViewInto(n: ASTNode, name: String) -> Bool {
     }
     let target = ptr_to_node(n.child1)
     if (target.kind != NodeKind.IDENTIFIER_EXPR or target.s1.equals(name) == false) { return false }
-    return irElementViewStride(ptr_to_node(n.child2)) > 0 or viewsMayBeView(ptr_to_node(n.child2))
+    let value = ptr_to_node(n.child2)
+    return irElementViewStride(value) > 0 or irIsBoxedElementView(value) or viewsMayBeView(value)
 }
 
 // A value that may be a view when it is stored, asked before the bindings it names are
@@ -148,8 +169,8 @@ private fn viewsMayBeView(expr: ASTNode) -> Bool {
 // What may move a Vec's storage or shorten it, or take the view somewhere this does not
 // follow: any call but the few that only read and write elements, a store of the binding
 // into another, and a store over the binding itself.
-private fn viewsHazard(n: ASTNode, name: String) -> Bool {
-    if (n.kind == NodeKind.CALL_EXPR) { return viewsCallMayMove(n) }
+private fn viewsHazard(n: ASTNode, name: String, boxed: Bool) -> Bool {
+    if (n.kind == NodeKind.CALL_EXPR) { return viewsCallMayMove(n, boxed) }
     if (n.kind == NodeKind.SPAWN_EXPR) { return true }
     if (n.kind == NodeKind.VARIABLE_DECL or n.kind == NodeKind.ASSIGNMENT_STATEMENT) {
         if (nodeExists(n.child2)) {
@@ -164,13 +185,15 @@ private fn viewsHazard(n: ASTNode, name: String) -> Bool {
     return false
 }
 
-private fn viewsCallMayMove(call: ASTNode) -> Bool {
+private fn viewsCallMayMove(call: ASTNode, boxed: Bool) -> Bool {
     if (nodeIsNull(call.child1)) { return true }
     let callee = ptr_to_node(call.child1).s1
-    if (callee.equals("list_get") or callee.equals("list_len") or callee.equals("list_set")
-            or callee.equals("list_swap") or callee.startsWith("__builtin_")) {
+    if (callee.equals("list_get") or callee.equals("list_len") or callee.startsWith("__builtin_")) {
         return false
     }
+    // A store over an inline element writes where the view already points; over a boxed one
+    // it puts another pointer there.
+    if (callee.equals("list_set") or callee.equals("list_swap")) { return boxed }
     // Printing numbers, characters and Strings runs no code that can reach a Vec.
     if (callee.equals("print") or callee.equals("println")) {
         let mut p = call.child2
@@ -191,8 +214,8 @@ private fn viewsCallMayMove(call: ASTNode) -> Bool {
 
 // The value of `expr` with what it was taken from, generating it once.
 internal fn viewsGenerate(expr: ASTNode) -> ViewOrigin {
-    let stride = irElementViewStride(expr)
-    if (stride > 0) { return irGenerateElementView(expr) }
+    if (irElementViewStride(expr) > 0) { return irGenerateElementView(expr) }
+    if (irIsBoxedElementView(expr)) { return irGenerateBoxedElementView(expr) }
     if (expr.kind == NodeKind.IDENTIFIER_EXPR) {
         let at = viewsSlotOf(expr.s1)
         if (at >= 0) {
@@ -201,7 +224,8 @@ internal fn viewsGenerate(expr: ASTNode) -> ViewOrigin {
                 handle: ir_get_temp_name(ir_load("ptr", viewHandles[at])),
                 index: ir_get_temp_name(ir_load("i32", viewIndexes[at])),
                 offset: ir_get_temp_name(ir_load("i32", viewOffsets[at])),
-                address: address
+                address: address,
+                boxed: viewKinds[at] == VIEW_BOXED
             }
         }
     }
@@ -213,10 +237,11 @@ internal fn viewsGenerate(expr: ASTNode) -> ViewOrigin {
         let past = ir_get_temp_name(ir_sub("i32", to, from))
         let offset = ir_get_temp_name(ir_add("i32", base.offset, past))
         return ViewOrigin { handle: base.handle.clone(), index: base.index.clone(), offset: offset,
-                            address: address.clone() }
+                            address: address.clone(), boxed: false }
     }
     let value = generateExpression(expr)
-    return ViewOrigin { handle: "null".clone(), index: "0".clone(), offset: "0".clone(), address: value }
+    return ViewOrigin { handle: "null".clone(), index: "0".clone(), offset: "0".clone(), address: value,
+                        boxed: false }
 }
 
 // Makes the binding in `slot`, declared with `init` (null for none), a tracked one, and
@@ -224,9 +249,11 @@ internal fn viewsGenerate(expr: ASTNode) -> ViewOrigin {
 internal fn viewsDeclare(slot: String, init: Ptr) -> String {
     let mut isView = false
     let mut origin = ViewOrigin { handle: "null".clone(), index: "0".clone(), offset: "0".clone(),
-                                  address: "null".clone() }
+                                  address: "null".clone(), boxed: false }
+    let mut kind = VIEW_NONE
     if (nodeExists(init)) {
-        isView = viewsIsView(ptr_to_node(init))
+        kind = viewsKindOf(ptr_to_node(init))
+        isView = kind != VIEW_NONE
         origin = viewsGenerate(ptr_to_node(init))
     }
     let at = viewHandles.length
@@ -247,6 +274,7 @@ internal fn viewsDeclare(slot: String, init: Ptr) -> String {
     viewIndexes.push(indexSlot)
     viewOffsets.push(offsetSlot)
     viewMixed.push(isView == false)
+    viewKinds.push(kind)
     viewsStoreOrigin(at, origin)
     viewOfSlot.set(slot.clone(), at)
     return origin.address.clone()
@@ -266,8 +294,17 @@ internal fn viewsTracks(name: String) -> Bool {
 // The value a store into the tracked binding `name` puts there, its origin recorded.
 internal fn viewsAssign(name: String, value: ASTNode) -> String {
     let at = viewsSlotOf(name)
-    if (viewsIsView(value) == false) { viewMixed.set(at, true) }
-    let origin = viewsGenerate(value)
+    let kind = viewsKindOf(value)
+    if (viewKinds[at] == VIEW_NONE) { viewKinds.set(at, kind) }
+    // One binding reads its element one way. A view of the other kind is stored as a plain
+    // value, which keeps the address it has.
+    let followed = kind != VIEW_NONE and kind == viewKinds[at]
+    if (followed == false) { viewMixed.set(at, true) }
+    let mut origin = viewsGenerate(value)
+    if (followed == false) {
+        origin = ViewOrigin { handle: "null".clone(), index: "0".clone(), offset: "0".clone(),
+                              address: origin.address.clone(), boxed: false }
+    }
     viewsStoreOrigin(at, origin)
     return origin.address.clone()
 }
@@ -288,14 +325,18 @@ internal fn viewsRefresh(name: String) {
         ir_label_numbered(resolve)
     }
     let index = ir_get_temp_name(ir_load("i32", viewIndexes[at]))
-    ir_call_begin()
-    ir_call_arg("ptr", handle)
-    ir_call_arg("i32", index)
-    let element = ir_get_temp_name(ir_call_end("ptr", "list_get_inline"))
-    let offset = ir_get_temp_name(ir_load("i32", viewOffsets[at]))
-    // Kind 2, `byteOffset` (ir_ptr_op).
-    let address = ir_get_temp_name(ir_ptr_op(2, "i8", element, offset, ""))
-    ir_store("ptr", address, slot)
+    if (viewKinds[at] == VIEW_BOXED) {
+        ir_store("ptr", ir_get_temp_name(ir_list_boxed_elem(handle, index)), slot)
+    } else {
+        ir_call_begin()
+        ir_call_arg("ptr", handle)
+        ir_call_arg("i32", index)
+        let element = ir_get_temp_name(ir_call_end("ptr", "list_get_inline"))
+        let offset = ir_get_temp_name(ir_load("i32", viewOffsets[at]))
+        // Kind 2, `byteOffset` (ir_ptr_op).
+        let address = ir_get_temp_name(ir_ptr_op(2, "i8", element, offset, ""))
+        ir_store("ptr", address, slot)
+    }
     if (viewMixed[at]) {
         ir_br_numbered(done)
         ir_label_numbered(done)

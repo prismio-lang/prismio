@@ -47,13 +47,17 @@ public struct PirObject {
 
 // A pin is what a view was read from: an object's contents (`slot` -1), one of its fields,
 // or a global (`object` -1, `slot` the global), at one version. `parent` is the pin of the
-// view it was read through, which stales it too. Pin 0 is no pin.
+// view it was read through, which stales it too. `element` is the index, for a view of an
+// element a Vec holds boxed, which is read again once stale; -1 otherwise. Pin 0 is no pin.
 public struct PirPins {
     public object: Vec<Int>,
     public slot: Vec<Int>,
     public version: Vec<Int>,
     public site: Vec<Int>,
-    public parent: Vec<Int>
+    public parent: Vec<Int>,
+    public element: Vec<Int>,
+    // For such a view, the pin it has once it is handed to another function; 0 until asked.
+    public held: Vec<Int>
 }
 
 public struct PirHeap {
@@ -78,7 +82,7 @@ public fn pirHeapNew() -> PirHeap {
         objects: [],
         globals: [],
         globalVersions: [],
-        pins: PirPins { object: [0], slot: [0], version: [0], site: [0], parent: [0] },
+        pins: PirPins { object: [0], slot: [0], version: [0], site: [0], parent: [0], element: [-1], held: [0] },
         hazardIds: HashMap<I64, Int>(),
         hazardPin: [], hazardRead: [], hazardCount: [],
         ends: 0,
@@ -177,9 +181,31 @@ public fn pirBumpContents(heap: PirHeap, object: Int) {
 // A pin on the current version. `last` is the pin this site made before, reused when
 // nothing about it differs, so a loop over a container makes one.
 public fn pirPinNew(heap: PirHeap, object: Int, slot: Int, site: Int, parent: Int, last: Int) -> Int {
-    let version = pirPinVersion(heap, object, slot)
+    return pirPinMake(heap, object, slot, -1, pirPinVersion(heap, object, slot), site, parent, last)
+}
+
+// A pin on the view of element `index` of the boxed Vec `object`, as it is now.
+public fn pirPinElement(heap: PirHeap, object: Int, index: Int, site: Int, parent: Int, last: Int) -> Int {
+    return pirPinMake(heap, object, -1, index, pirPinVersion(heap, object, -1), site, parent, last)
+}
+
+// `pin` as a parameter or a result has it: another function holds the element it was handed,
+// so it does not follow the index.
+public fn pirPinHeld(heap: PirHeap, pin: Int) -> Int {
+    if (pin == 0 or heap.pins.element[pin] < 0) { return pin }
+    if (heap.pins.held[pin] == 0) {
+        let made = pirPinMake(heap, heap.pins.object[pin], -1, -1, heap.pins.version[pin], heap.pins.site[pin],
+            heap.pins.parent[pin], 0)
+        heap.pins.held[pin] = made
+    }
+    return heap.pins.held[pin]
+}
+
+private fn pirPinMake(heap: PirHeap, object: Int, slot: Int, element: Int, version: Int, site: Int, parent: Int,
+        last: Int) -> Int {
     if (last != 0 and heap.pins.object[last] == object and heap.pins.slot[last] == slot
-            and heap.pins.version[last] == version and heap.pins.parent[last] == parent) {
+            and heap.pins.version[last] == version and heap.pins.parent[last] == parent
+            and heap.pins.element[last] == element) {
         return last
     }
     let id = heap.pins.object.length
@@ -188,6 +214,8 @@ public fn pirPinNew(heap: PirHeap, object: Int, slot: Int, site: Int, parent: In
     heap.pins.version.push(version)
     heap.pins.site.push(site)
     heap.pins.parent.push(parent)
+    heap.pins.element.push(element)
+    heap.pins.held.push(0)
     return id
 }
 

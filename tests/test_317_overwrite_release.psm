@@ -1,7 +1,8 @@
 // `v[k] = x` releases the element it displaces at once when no view of an element
 // can be live there (src/ir/overwrites.psm), and parks it with the Vec otherwise.
 // The first three functions must release now; every other one holds a view across
-// its store in a different way and must park. A wrong release is a read of freed
+// its store in a different way and must park. A view is the Vec and an index
+// (SPEC 8.4), so what one reads after the store is the element now at that index. A wrong release is a read of freed
 // memory: `--verify` reports it as a violation (the `aif_verify` harness test builds
 // this file so), and the `overwrite_release` harness test reads which setter each
 // function calls. Each answer is also checked here.
@@ -62,7 +63,7 @@ fn replaceThenRead(steps: Int) -> Int {
     return total
 }
 
-// The view is read after the store: parks.
+// The view is read after the store, and reads the new element: parks.
 fn readAfterReplace(steps: Int) -> Int {
     let mut slots: Vec<Node> = []
     for i in 0..<4 { slots.push(make(i)) }
@@ -120,7 +121,8 @@ fn copyEdges(n: Node) -> Vec<Int> {
     return out
 }
 
-// A Vec the function was handed: the caller may hold a view of it. Parks.
+// A Vec the function was handed: the caller may hold a view of it. Parks. The caller's
+// view reads what the call left at its index.
 fn replaceInBorrowed(inout slots: Vec<Node>, step: Int) {
     slots[step % 4] = make(step)
 }
@@ -140,10 +142,10 @@ fn main() -> Int {
     if (readThenReplace(steps) != 675) { return 1 }
     if (lendThenReplace(steps) != 792) { return 2 }
     if (replaceThenRead(steps) != 672) { return 3 }
-    if (readAfterReplace(steps) != 8552) { return 4 }
-    if (replaceWhileIterating() != 16) { return 5 }
-    if (keptOutside(steps) != 70) { return 6 }
+    if (readAfterReplace(steps) != 9640) { return 4 }
+    if (replaceWhileIterating() != 416) { return 5 }
+    if (keptOutside(steps) != 78) { return 6 }
     if (rebuiltFromOld(steps) != 13) { return 7 }
-    if (borrowedCaller(steps) != 4) { return 8 }
+    if (borrowedCaller(steps) != 76) { return 8 }
     return 0
 }

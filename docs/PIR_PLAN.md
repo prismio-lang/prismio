@@ -1023,6 +1023,15 @@ left from a region further in after the store (the drop would need the value pas
 value's names is a binding codegen releases. `tests/test_536` releases 59 more blocks, all it newly allocates, and 2 it
 leaked; no other program moves. Not yet: elements displaced by `v[i] = x`, which wait for views that resolve at each read.
 
+**P5, second slice (2026-12-05): boxed elements resolve at each read.** A binding of `v[i]` is tracked as an inline
+view is (`src/ir/views.psm`), refilled by the boxed element load; `list_set` and `list_swap` count as writes for it,
+which they do not for an inline element. The interpreter pins the Vec and index and reads again before a use once the
+Vec is written; a view handed to or back from a call keeps its object, as the compiled program does. 84 bindings of the
+compiler changed shape and two generations reach a fixed point. View hazards over `tests/` went from 29 site pairs in 8
+programs to 13 in 6, none of them a struct element. Hosted benchmarks: geomean 0.994 against baselines 0.998 apart,
+`graph_churn` within 1% with identical peak RSS. Sema refuses `v[j] = held`, so a followed binding cannot put one
+element in two slots. Left for P5: slices and fields of boxed elements, and views across calls.
+
 Left: a reassigned enum whose first value is on the frame and later ones on the heap (P6, witnesses).
 
 ### 20.4 · What 0.3 measured

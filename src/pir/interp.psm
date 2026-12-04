@@ -156,6 +156,7 @@ private fn pirExecute(program: PirProgram, shapes: PirShapes, heap: PirHeap, tab
                 }
             }
             PirStep.CALL => {
+                if (pirRefreshElements(shapes, heap, m, program.funcs[func], base, node)) { break }
                 if (heap.ends > 0 and pirUsesEnded(program, shapes, heap, m, program.funcs[func], base, node)) {
                     break
                 }
@@ -174,7 +175,7 @@ private fn pirExecute(program: PirProgram, shapes: PirShapes, heap: PirHeap, tab
                     let argument = base + pirOperandAt(program.funcs[func], node, i)
                     let port = inner + pirPortAt(program.funcs[x], 0, i)
                     m.regs[port] = m.regs[argument]
-                    m.pins[port] = m.pins[argument]
+                    m.pins[port] = pirPinHeld(heap, m.pins[argument])
                 }
                 m.frameFunc.push(func)
                 m.frameStep.push(step + 1)
@@ -186,6 +187,7 @@ private fn pirExecute(program: PirProgram, shapes: PirShapes, heap: PirHeap, tab
                 step = 0
             }
             PirStep.RETURN => {
+                if (pirRefreshElements(shapes, heap, m, program.funcs[func], base, node)) { break }
                 if (heap.ends > 0 and pirUsesEnded(program, shapes, heap, m, program.funcs[func], base, node)) {
                     break
                 }
@@ -198,7 +200,7 @@ private fn pirExecute(program: PirProgram, shapes: PirShapes, heap: PirHeap, tab
                     // A fixed array leaves by value.
                     value = pirStored(program, shapes, heap, program.funcs[func].returnTypes[0], m.regs[base + result],
                         m.siteBase[func] + node)
-                    pin = m.pins[base + result]
+                    pin = pirPinHeld(heap, m.pins[base + result])
                     answered = true
                 }
                 m.regs.truncate(base)

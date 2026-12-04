@@ -3092,6 +3092,24 @@ private fn irIsStructElement(container: ASTNode) -> Bool {
     return isStructTypeKey(key) and isValueStructKey(key) == false and optIsWide(key) == false
 }
 
+// Whether `expr` reads `v[i]` of a struct the Vec stores boxed: the read answers the
+// element's own pointer, which another store over the index replaces (ir/views.psm).
+internal fn irIsBoxedElementView(expr: ASTNode) -> Bool {
+    if (expr.kind != NodeKind.CALL_EXPR or nodeIsNull(expr.child1)) { return false }
+    if (isStaticBoxedListGet(expr, ptr_to_node(expr.child1).s1) == false) { return false }
+    let list = ptr_to_node(expr.child2)
+    return list.kind != NodeKind.CALL_EXPR and irIsStructElement(list)
+}
+
+// The element read of `expr` (irIsBoxedElementView), with the Vec and index it used.
+internal fn irGenerateBoxedElementView(expr: ASTNode) -> ViewOrigin {
+    let listNode = ptr_to_node(expr.child2)
+    let handle = generateExpression(listNode)
+    let index = generateExpression(ptr_to_node(listNode.next))
+    let address = ir_get_temp_name(ir_list_boxed_elem(handle, index))
+    return ViewOrigin { handle: handle, index: index, offset: "0".clone(), address: address, boxed: true }
+}
+
 // The element read of `expr` (irElementViewStride), with the Vec and index it used.
 internal fn irGenerateElementView(expr: ASTNode) -> ViewOrigin {
     if (expr.kind == NodeKind.INDEX_EXPR) {
@@ -3107,7 +3125,8 @@ internal fn irGenerateElementView(expr: ASTNode) -> ViewOrigin {
         ir_call_arg("i32", index)
         let address = ir_get_temp_name(ir_call_end("ptr", "list_slice_get_inline"))
         let absolute = ir_get_temp_name(ir_add("i32", offset, index))
-        return ViewOrigin { handle: handle, index: absolute, offset: "0".clone(), address: address }
+        return ViewOrigin { handle: handle, index: absolute, offset: "0".clone(), address: address,
+                            boxed: false }
     }
     let listNode = ptr_to_node(expr.child2)
     let handle = generateExpression(listNode)
@@ -3116,7 +3135,7 @@ internal fn irGenerateElementView(expr: ASTNode) -> ViewOrigin {
     ir_call_arg("ptr", handle)
     ir_call_arg("i32", index)
     let address = ir_get_temp_name(ir_call_end("ptr", "list_get_inline"))
-    return ViewOrigin { handle: handle, index: index, offset: "0".clone(), address: address }
+    return ViewOrigin { handle: handle, index: index, offset: "0".clone(), address: address, boxed: false }
 }
 
 // Whether `expr` reads a struct field held inline in its struct, whose value is its address.

@@ -147,6 +147,15 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   functions; nine tag fixtures became `test_450_tag_refusals.psm`. Each conversion was kept only after reporting the
   same diagnostics, or passing with the same output, `--verify` ledger and PIR result as before.
 - `tools/lint.py` passes again: each slice-lifetime code (`P4129`-`P4131`) is raised through one function.
+- **A view of a `Vec` element reads what is at its index now, however the `Vec` stores it (SPEC §8.4).** A binding of
+  `v[i]` where elements are boxed (structs that own memory, and types the analysis counts) kept the pointer it had read;
+  it is now the `Vec` and the index, read again at each use, as an inline element already was. **Behaviour change:**
+  after `let held = v[0]` and `v[0] = x`, `held` reads `x`; after a removal it reads what moved into the index, and an
+  index past the end stops the program. **Fixes a use-after-free** where the element type was counted. A field or
+  slice of a boxed element, and an element passed to a call, still keep what they were taken from
+  (`docs/KNOWN_ISSUES.md`). Hosted benchmarks unchanged within noise (geomean 0.994 against two baseline runs at
+  0.998 of each other; `graph_churn`, the one affected, same time and peak memory). `tests/test_537`; `test_317` and
+  `vec_element_replace_probe` now expect the new element.
 - **PIR stage P5, first slice: a replaced value that is still read ends with its block.** Where a reassigned local's old
   value, or a view of it, is read later in the block that holds the assignment and nowhere past it, it is released when
   that block is left, instead of never (`tests/test_536`: its two new cases and `fieldViewOfTheOld` release every block;

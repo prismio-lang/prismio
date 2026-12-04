@@ -1,0 +1,99 @@
+// SPEC 8.4 for a Vec that stores its elements boxed: a binding that views an element is the Vec and
+// the index, read again at each use, so a store over the index or a removal before it is seen.
+// Before, the binding kept the pointer, and where the analysis counted the element type the store
+// freed the element under it. Each case allocates after the write and asserts what it reads, because
+// `--verify` does not see a read of a freed block; tools/sanitizer_smoke.py runs this file too.
+
+import std.string
+
+struct Node { id: Int, name: String, kids: Vec<Int> }
+
+fn text(n: Int) -> String { return "a node name past twelve bytes ".concat(n.toString()) }
+fn node(n: Int) -> Node { return Node { id: n, name: text(n), kids: [n] } }
+
+let mut held: Vec<Node>
+
+fn nodes(from: Int, count: Int) -> Vec<Node> {
+    let mut v: Vec<Node> = []
+    for i in 0..<count { v.push(node(from + i)) }
+    return v
+}
+
+fn replaceHeld(n: Int) { held[0] = node(n) }
+
+// The element type is counted: it is also pushed into a second Vec.
+fn countedElement() -> Bool {
+    let mut v = nodes(5, 1)
+    let mut other: Vec<Node> = []
+    other.push(v[0])
+    other.clear()
+    let first = v[0]
+    v[0] = node(9)
+    let filler = text(1)
+    return first.name == text(9) and first.id == 9 and filler.length > 0
+}
+
+fn inAGlobal() -> Bool {
+    held = nodes(1, 2)
+    let first = held[0]
+    held[0] = node(3)
+    let filler = text(70)
+    return first.name == text(3) and filler.length > 0
+}
+
+fn assignedByACallee() -> Bool {
+    held = nodes(10, 1)
+    let first = held[0]
+    replaceHeld(11)
+    let filler = text(71)
+    return first.name == text(11) and filler.length > 0
+}
+
+fn afterAClearAndPush() -> Bool {
+    let mut v = nodes(20, 3)
+    let first = v[0]
+    v.clear()
+    v.push(node(21))
+    let filler = text(72)
+    return first.name == text(21) and filler.length > 0
+}
+
+fn afterASwap() -> Bool {
+    let mut v = nodes(30, 2)
+    let first = v[0]
+    v.swap(0, 1)
+    return first.id == 31
+}
+
+fn keptInAVariable() -> Bool {
+    let mut v = nodes(40, 2)
+    let mut last = v[0]
+    for i in 0..<4 {
+        last = v[i % 2]
+        v[i % 2] = node(50 + i)
+    }
+    return last.id == 53 and last.name == text(53)
+}
+
+fn whileIterating() -> Bool {
+    let mut v = nodes(60, 2)
+    let mut seen = 0
+    let mut k = 0
+    for item in v {
+        v[k] = node(80 + k)
+        seen = seen + item.id
+        k = k + 1
+    }
+    return seen == 80 + 81
+}
+
+@test
+fn aViewReadsWhatIsAtItsIndex() {
+    assert(countedElement(), "countedElement")
+    assert(inAGlobal(), "inAGlobal")
+    assert(assignedByACallee(), "assignedByACallee")
+    assert(afterAClearAndPush(), "afterAClearAndPush")
+    assert(afterASwap(), "afterASwap")
+    assert(keptInAVariable(), "keptInAVariable")
+    assert(whileIterating(), "whileIterating")
+}

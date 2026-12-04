@@ -5,7 +5,8 @@
 // Vec<String> holding nothing else was never told it owned its elements; and
 // `v[i] = x` stored over the element without keeping it anywhere. The displaced
 // element is now parked and released with the list -- which is what makes the
-// view below safe: releasing it at the store would free what `before` reads.
+// String view below safe: releasing it at the store would free what `before` reads.
+// A view of a struct element is the Vec and an index (SPEC 8.4) and reads the new one.
 
 import std.io
 import std.string
@@ -39,7 +40,7 @@ fn main() -> Int {
     owners.push(named("second"))
     let kept = owners[0]
     owners.set(0, named("third"))
-    if (kept.label.startsWith("first") == false) { return fail("struct view") }
+    if (kept.label.startsWith("third") == false) { return fail("struct view") }
     if (owners[0].label.startsWith("third") == false) { return fail("struct set") }
 
     println("PASS")

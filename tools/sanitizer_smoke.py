@@ -57,6 +57,7 @@ FIXTURES = [
     # A store that ends what it replaces: the shapes it must not take read the
     # old value afterwards, which --verify does not see.
     ("test_536_reassigned_view_dies.psm", False),
+    ("test_537_boxed_element_views.psm", False),
 ]
 
 
