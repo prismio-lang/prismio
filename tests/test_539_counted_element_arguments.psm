@@ -1,7 +1,8 @@
 // An argument that views an element of a counted Vec is held for the call. A parameter has no count of its own,
 // so a callee that took the element out of the Vec freed what its parameter named. Each case writes, allocates and
 // then asserts what the parameter reads, because `--verify` does not see a read of a freed block;
-// tools/sanitizer_smoke.py runs this file too.
+// tools/sanitizer_smoke.py runs this file too. Calls the interpreter does not model are in
+// test_540_counted_element_indirect_calls.psm.
 //
 // The parameter still names the element it was passed (SPEC 8.4 makes it the Vec and the index;
 // docs/KNOWN_ISSUES.md, "A view crosses a call as a copy, or as an address").
@@ -55,19 +56,6 @@ fn handsBack(n: Node) -> Node {
     return n
 }
 
-trait Writer { fn write(self, n: Node) -> Bool }
-struct Held { slot: Int }
-impl Writer for Held {
-    fn write(self, n: Node) -> Bool {
-        held[self.slot] = node(9)
-        return reads(n, 5)
-    }
-}
-
-fn through(writer: dyn Writer) -> Bool { return writer.write(held[0]) }
-
-fn throughValue(write: fn(Node) -> Bool) -> Bool { return write(held[0]) }
-
 // The callee keeps what it was passed, in a field or a global that takes no count of it.
 struct Box { item: Node }
 let mut slot: Node
@@ -78,6 +66,12 @@ fn wraps(n: Node) -> Box {
 }
 
 fn stashes(n: Node) { slot = n }
+
+fn nameOf(n: Node) -> String {
+    held[0] = node(9)
+    return n.name
+}
+
 
 let mut rows: Vec<Vec<Node>>
 
@@ -132,18 +126,6 @@ fn anElementHandedBack() {
 }
 
 @test
-fn anElementPassedThroughATraitObject() {
-    held = counted(5, 2)
-    assert(through(Held { slot: 0 }), "a trait object's method")
-}
-
-@test
-fn anElementPassedThroughAFunctionValue() {
-    held = counted(5, 2)
-    assert(throughValue(|n: Node| replaceHeld(n)), "a function value")
-}
-
-@test
 fn anElementTheCalleeKeeps() {
     held = counted(5, 2)
     let box = wraps(held[0])
@@ -152,4 +134,12 @@ fn anElementTheCalleeKeeps() {
     stashes(held[0])
     held[0] = node(9)
     assert(reads(slot, 5), "kept in a global, and the Vec stored over after the call")
+}
+
+@test
+fn aViewOfTheElementHandedBack() {
+    held = counted(5, 2)
+    let name = nameOf(held[0])
+    let filler = node(900)
+    assert(name.equals(text(5)) and filler.id == 900, "a field handed back")
 }

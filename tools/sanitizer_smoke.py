@@ -59,6 +59,7 @@ FIXTURES = [
     ("test_536_reassigned_view_dies.psm", False),
     ("test_537_boxed_element_views.psm", False),
     ("test_539_counted_element_arguments.psm", False),
+    ("test_540_counted_element_indirect_calls.psm", False),
 ]
 
 

@@ -4963,11 +4963,19 @@ private fn generateSpawn(expr: ASTNode) -> String {
     // in a loop body is dropped once per iteration, which is what g9's four
     // spawns per frame need.
     let spawnJoined = expr.i1 == 1
+    // An element of a counted Vec the task is passed is held and never let go of: the task
+    // may read it after any statement here has stored over the index.
+    let holds = ArgumentHolds { elements: [], modes: [] }
     let mut argPtr = call.child2
     let mut emitted = 0
     while (nodeExists(argPtr)) {
         let argNode = ptr_to_node(argPtr)
-        let argVal = generateExpression(argNode)
+        let mut argVal = ""
+        if (irArgumentViewsCounted(argNode)) {
+            argVal = irGenerateHeldArgument(argNode, true, holds)
+        } else {
+            argVal = generateExpression(argNode)
+        }
         let argStore = storageType(getExprType(argNode))
         if (taskSlotIsScalar(argStore)) {
             // A scalar owns nothing, so it needs no release and no slot of its own: its
@@ -6417,11 +6425,18 @@ private fn irFieldWithin(argument: ASTNode, root: ASTNode, address: String) -> S
     return irInlineFieldAddress(argument, base)
 }
 
-// The value of `argument` (irArgumentViewsCounted), argument `index` of `call`, holding the
-// element it views. Where the analysis says the callee may keep what it is passed -- in a
-// field or a global, which take no count of it -- the hold is never let go of.
-private fn irGenerateHeldArgument(call: ASTNode, index: Int, argument: ASTNode, holds: ArgumentHolds) -> String {
-    let kept = aif_call_arg_escapes(node_to_ptr(call), index) == 1
+// Whether a call of `symbol` may hand back part of what it was passed: a view into a
+// parameter, in a result that can carry one. An unknown function may.
+private fn irCallMayReturnView(call: ASTNode, symbol: String) -> Bool {
+    let result = storageType(getExprType(call))
+    if (result.equals("ptr") == false and result.equals("struct:prismio.str") == false) { return false }
+    return aif_fn_lookup(symbol) < 0 or aif_fn_may_return_view_of_param(symbol) == 1
+}
+
+// The value of `argument` (irArgumentViewsCounted), holding the element it views. A hold
+// that is `kept` is never let go of: what was passed it may keep it past the call, in a
+// field or a global that takes no count of it, or read it after the statement ends.
+private fn irGenerateHeldArgument(argument: ASTNode, kept: Bool, holds: ArgumentHolds) -> String {
     let root = irCountedViewRoot(argument)
     let mut origin: ViewOrigin
     if (irIsHeldElementRead(root)) {
@@ -6658,6 +6673,8 @@ private fn generateCall(expr: ASTNode) -> String {
     // choice below can tell a scalar from a struct without re-deriving it.
     let mut elemStoreKey = ""
     let holds = ArgumentHolds { elements: [], modes: [] }
+    let mut calledSymbol = funcName.clone()
+    if (expr.s2.equals("") == false) { calledSymbol = expr.s2.clone() }
     // The pointer a pointer-path send handed the channel, which is the message
     // it releases if the channel was closed (generateUndeliveredRelease).
     let mut sentMessage = ""
@@ -6697,7 +6714,9 @@ private fn generateCall(expr: ASTNode) -> String {
         let held = isForeign == false and irArgumentViewsCounted(argNode)
         let mut argVal = ""
         if (held) {
-            argVal = irGenerateHeldArgument(expr, argIndex, argNode, holds)
+            let kept = aif_call_arg_escapes(node_to_ptr(expr), argIndex) == 1
+                or irCallMayReturnView(expr, calledSymbol)
+            argVal = irGenerateHeldArgument(argNode, kept, holds)
         } else {
             argVal = generateExpression(argNode)
         }
@@ -7268,7 +7287,10 @@ private fn generateDynCall(e: ASTNode) -> String {
         let mut argStore = storageType(getExprType(argNode))
         let mut argVal = ""
         if (irArgumentViewsCounted(argNode)) {
-            argVal = irGenerateHeldArgument(e, position + 1, argNode, holds)
+            let dispatcher = vtableDispatchName(vtableCallTrait(e), e.i1)
+            let kept = aif_call_arg_escapes(node_to_ptr(e), position + 1) == 1
+                or irCallMayReturnView(e, dispatcher)
+            argVal = irGenerateHeldArgument(argNode, kept, holds)
         } else {
             argVal = generateExpression(argNode)
         }

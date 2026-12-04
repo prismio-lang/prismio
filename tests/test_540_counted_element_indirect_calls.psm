@@ -1,0 +1,79 @@
+// A counted element passed to a call that goes through a table or a function value, and to a task: held as a
+// direct call holds it (test_539_counted_element_arguments.psm). `--pir-run` refuses these functions, which is
+// why they are apart. tools/sanitizer_smoke.py runs this file too.
+
+import std.string
+
+struct Node { id: Int, name: String }
+
+fn text(n: Int) -> String { return "a node name past twelve bytes ".concat(n.toString()) }
+fn node(n: Int) -> Node { return Node { id: n, name: text(n) } }
+
+let mut held: Vec<Node>
+
+fn counted(from: Int, count: Int) -> Vec<Node> {
+    let mut other: Vec<Node> = []
+    let mut v: Vec<Node> = []
+    for i in 0..<count {
+        v.push(node(from + i))
+        other.push(v[i])
+    }
+    return v
+}
+
+fn reads(n: Node, id: Int) -> Bool {
+    let filler = node(900)
+    return n.id == id and n.name.equals(text(id)) and filler.id == 900
+}
+
+fn replaceHeld(n: Node) -> Bool {
+    held[0] = node(9)
+    return reads(n, 5)
+}
+
+trait Writer { fn write(self, n: Node) -> Bool }
+struct Held { slot: Int }
+impl Writer for Held {
+    fn write(self, n: Node) -> Bool {
+        held[self.slot] = node(9)
+        return reads(n, 5)
+    }
+}
+
+fn through(writer: dyn Writer) -> Bool { return writer.write(held[0]) }
+
+fn throughValue(write: fn(Node) -> Bool) -> Bool { return write(held[0]) }
+
+// The task reads after a pause long enough for the parent to have stored over the index.
+fn replaceHeldLater(n: Node) -> Bool {
+    let mut spun = 0
+    for i in 0..<2000000 { spun = spun + (i % 3) }
+    return spun > 0 and reads(n, 5)
+}
+
+@test
+fn anElementPassedThroughATraitObject() {
+    held = counted(5, 2)
+    assert(through(Held { slot: 0 }), "a trait object's method")
+}
+
+@test
+fn anElementPassedThroughAFunctionValue() {
+    held = counted(5, 2)
+    assert(throughValue(|n: Node| replaceHeld(n)), "a function value")
+}
+
+@test
+fn anElementPassedToATask() {
+    held = counted(5, 2)
+    let mut seen = false
+    scope {
+        let task = spawn replaceHeldLater(held[0])
+        held[0] = node(9)
+        // Takes the freed block on this thread, were it freed.
+        let after = node(700)
+        seen = join task
+        assert(after.id == 700, "the new node")
+    }
+    assert(seen, "a task reads the element it was passed")
+}

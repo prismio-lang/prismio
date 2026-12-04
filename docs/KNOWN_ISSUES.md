@@ -116,11 +116,13 @@ fn main() -> Int {
 }
 ```
 
-### A counted element stored in a field or a global is freed under it
+### A counted element stored or returned is freed under what keeps it
 
 Run 2026-12-05 under AddressSanitizer: heap-use-after-free, and the plain build segfaults, at `1252e51` too. A struct
-field or a module-level value takes no count of an element stored into it, so the next store over the index frees it.
-No call is involved; `let b = Box { item: g[0] }` is the same.
+field, a module-level value or a function's result takes no count of an element put into it, so the next store over the
+index frees it. Besides the program below: `let b = Box { item: g[0] }`; a module-level `N?` assigned `g[0]`; and
+`fn first() -> N { return g[0] }`, or the same over a parameter, with the result read after `g[0] = x`. A call holds an
+element it is *passed* (`PIR_PLAN.md` §20.3b); none of these passes it.
 
 ```prismio
 import std.io
@@ -143,32 +145,6 @@ fn main() -> Int {
     let filler = mk(1)
     println(slot.name)
     println(filler.name)
-    return 0
-}
-```
-
-### A counted element passed to a spawned task is freed if the Vec is written before the join
-
-Run 2026-12-05 under AddressSanitizer: heap-use-after-free in the task. A call holds a counted element it is passed
-(`PIR_PLAN.md` §20.3b); a `spawn` does not, since the task outlives the statement that started it.
-
-```prismio
-import std.io
-import std.string
-struct N { id: Int, name: String }
-fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
-let mut g: Vec<N>
-fn counted() -> Vec<N> {
-    let mut other: Vec<N> = []
-    let mut v: Vec<N> = []
-    v.push(mk(5))
-    other.push(v[0])
-    return v
-}
-fn read(n: N) -> Int { let filler = mk(1)  println(n.name)  println(filler.name)  return 0 }
-fn main() -> Int {
-    g = counted()
-    scope { let t = spawn read(g[0])  g[0] = mk(9)  let k = join t }
     return 0
 }
 ```
@@ -280,17 +256,17 @@ rounds of an element pushed into a second `Vec` read `600 allocated, 500 release
 
 ### A counted element a call may keep stays counted
 
-Run 2026-12-05. A call holds a counted element it is passed, and never lets go where the callee hands the element
-back, or the analysis says it may keep it (a field, a global, a container, or handed back through another function):
-one struct per such call is never released (`tests/test_539_counted_element_arguments.psm`).
+Run 2026-12-05. A call holds a counted element it is passed, and never lets go where the callee hands the element or a
+view into it back, where the analysis says it may keep it (a field, a global, a container, or handed back through
+another function), or where the call starts a task: one struct per such call is never released
+(`tests/test_539_counted_element_arguments.psm`, `tests/test_540_counted_element_indirect_calls.psm`).
 
 ### Which of these PIR takes
 
 Most of what is open here is ownership that the analysis decides per name, per type or per function and that
 [`PIR_PLAN.md`](PIR_PLAN.md) decides per value and per path. Fix these there (§20.5), not with another special
 case in `src/aifcore/` or codegen. The stage is the plan's; a row with two names both. Of the
-[memory safety](#memory-safety) entries, the spawned task's argument is P5's, the pushed field and the stored element
-P6's; the rest are
+[memory safety](#memory-safety) entries, the pushed field and the stored or returned element are P6's; the rest are
 [`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md)'s or undecided, and a slice that outlives its `Vec` is to be a
 compile error (§3.3), not a repaired view.
 
@@ -311,7 +287,7 @@ compile error (§3.3), not a repaired view.
 
 ### What the test suite still leaks
 
-`python3 docs/pir_impact/audit.py`, 2026-12-05: **5,515 leaked blocks in 44 programs, 0 violations**.
+`python3 docs/pir_impact/audit.py`, 2026-12-05: **5,540 leaked blocks in 45 programs, 0 violations**.
 
 | Program | Leaked | Cause |
 |---|---|---|
@@ -320,12 +296,13 @@ compile error (§3.3), not a repaired view.
 | `factory_shared_once` (probe) | 200 | One shared element makes a whole factory leak (P6). |
 | `test_407_drops_declined` | 146 | The shapes the PIR plan must decline (pinned). |
 | `test_58_region_serves` | 100 | Values that escape their `region` fall back to the heap and are not released (pinned). |
-| `test_539_counted_element_arguments` | 116 | Counted elements shared with a global, and the two entries on counted elements above. |
+| `test_539_counted_element_arguments` | 107 | Counted elements shared with a global, and the two entries on counted elements above. |
 | `test_537_boxed_element_views` | 84 | Elements of a counted type shared with a global. |
 | `test_352_global_store_escapes`, `test_515_bare_global_containers` | 60, 25 | [A module-level value](#a-module-level-value-releases-nothing). |
 | `test_529_trait_object_ownership` | 59 | [A trait object's implementations are joined](#a-trait-objects-implementations-are-joined). |
 | `mixed_frame_heap_binding` (probe) | 50 | A binding that holds a frame value and heap values (P6). |
 | `test_536_reassigned_view_dies` | 38 | The shapes whose release must be declined. |
+| `test_540_counted_element_indirect_calls` | 34 | The same, through a trait object, a function value and a task. |
 | `test_269_struct_pass_through_escapes` | 9 | [The argument a pass-through function does not return](#the-argument-a-pass-through-function-does-not-return-is-leaked). |
 | `test_185_view_outlives_binding`, `test_186_view_pushed_directly`, `test_53_aif_views` | 8, 8, 7 | A view that outlives its base's binding keeps the base unreleased. |
 | `test_453_string_binding_aliased` | 8 | A reassigned binding something else may hold. |
@@ -936,6 +913,23 @@ lost to the analysis; the gap is the library surface.
 ---
 
 ## Language surface
+
+### A closure bound to a local that captures a struct's field crashes the compiler
+
+Run 2026-12-05, the same at `1252e51`: `internal backend error: negative struct field index ()`. Capturing an `Int`
+builds.
+
+```prismio
+import std.io
+import std.string
+struct N { id: Int, name: String }
+fn main() -> Int {
+    let x = N { id: 1, name: "a node name past twelve bytes".concat("!") }
+    let f = |k: Int| k + x.name.length
+    println(f(0).toString())
+    return 0
+}
+```
 
 **A pointer made with `&` is not borrow-checked.** The compiler refuses a pointer that plainly leaves its variable's
 frame or block (`../src/sema/references.psm`), and does not follow one into a function that keeps it, or see that a
