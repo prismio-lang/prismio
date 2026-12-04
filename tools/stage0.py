@@ -54,7 +54,7 @@ HEADER = """\
 ;
 ; A new platform has no prismio binary to compile src/main.psm with, and this is the
 ; smallest artifact that breaks that cycle. It is not in git: bootstrap/zstage.json pins
-; it by SHA-256 (docs/STAGE0_PLAN.md).
+; it by SHA-256 (tools/stage0_store.py).
 ;
 ; Deliberately carries no 'target triple' or 'target datalayout' line, so clang
 ; targets whatever host it runs on. That is safe here because the IR is entirely

@@ -49,7 +49,7 @@ build/
 .prismio-*
 
 # The bootstrap seed is never in git: bootstrap/zstage.json pins it by hash and the bytes
-# live on mirrors (docs/STAGE0_PLAN.md). `*.ll` above covers the IR; this the packed form.
+# live on mirrors (tools/stage0_store.py). `*.ll` above covers the IR; this the packed form.
 bootstrap/*.ll.xz
 bootstrap/*.tmp
 

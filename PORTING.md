@@ -8,7 +8,7 @@ The way out is the seed: LLVM IR for the compiler, generated on a machine that
 already had one. `clang` turns it into a native object for whatever host it runs on,
 and from there the compiler builds itself. The seed is not in git:
 `bootstrap/zstage.json` pins it by SHA-256, and `python3 tools/bootstrap.py --seed`
-downloads it, checks it and caches it ([docs/STAGE0_PLAN.md](docs/STAGE0_PLAN.md)).
+downloads it, checks it and caches it ([tools/stage0_store.py](tools/stage0_store.py)).
 
 ## What you need
 

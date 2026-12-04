@@ -31,7 +31,7 @@ git status --short                   # only the intended files; no stray .prismi
 ```
 
 The **seed** is what a new machine builds the compiler from. Git holds only its pin,
-`bootstrap/zstage.json` ([docs/STAGE0_PLAN.md](docs/STAGE0_PLAN.md)). The gate builds from it
+`bootstrap/zstage.json` ([tools/stage0_store.py](tools/stage0_store.py)). The gate builds from it
 (`seed`) and asks every mirror for it (`stage0_published`), so a commit is releasable only
 while the pinned seed can still build `src/` and is published. A release needs no cut of its
 own. When `src/` has started to use something the pin cannot build, cut and publish first,

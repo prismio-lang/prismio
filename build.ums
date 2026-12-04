@@ -149,7 +149,7 @@ commands {
     // A stage0 is a seed: cut, publish, inspect. `prismio seed` alone cuts from build/gen2
     // (run `prismio bootstrap` first) and repins bootstrap/zstage.json; `publish` uploads the
     // pin to its mirrors; `status`, `verify` and `fetch`. The seed itself is never in git
-    // (docs/STAGE0_PLAN.md).
+    // (tools/stage0_store.py).
     command("seed") {
         description = "Cut, publish or inspect the pinned stage0: prismio seed [cut|publish|status|verify|fetch]"
         run("tools/stage0.py", "--compiler", "build/gen2", args)

@@ -82,7 +82,7 @@ jobs:
 
 
       # The seed is not in git: bootstrap/zstage.json pins it by SHA-256 and the bootstrap
-      # downloads it into a cache (docs/STAGE0_PLAN.md). The cache is moved under the
+      # downloads it into a cache (tools/stage0_store.py). The cache is moved under the
       # runner's temp directory so that one path serves all three systems.
       - name: Name the seed cache
         shell: bash

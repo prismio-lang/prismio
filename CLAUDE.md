@@ -28,7 +28,7 @@ cut from, and the mirrors that serve `<hash>.ll.xz` (R2 at `bootstrap.prismio.or
 `seeds` release of `prismio-lang/prismio-bootstrap`). The bytes are cached per user in
 `~/.cache/prismio/stage0/` (`PRISMIO_CACHE_DIR` overrides). **The seed is never committed or
 pushed to git** (`.gitignore` covers `*.ll`; never force one in). Commit by naming paths, never
-`git add -A` / `git commit -a`. Design: [docs/STAGE0_PLAN.md](docs/STAGE0_PLAN.md).
+`git add -A` / `git commit -a`. Mirrors and cache: the docstring of `tools/stage0_store.py`.
 
 When `src/` wants something the pinned seed does not understand:
 

@@ -71,7 +71,7 @@ A failed probe shows only that the spelling tried was refused: re-run it before 
   in 0.3.0.
 - **Dogfooding.** `src/` can now use what 0.3.0 added (named arguments, narrowing, `match` on optionals, inferred closure
   parameters), because the seed parses it.
-- `BUDGET_PLAN.md`, `REGISTRY_PLAN.md` and `STAGE0_PLAN.md` are scheduled in their own files; PIR resumes from `PIR_PLAN.md` §20.5.
+- `BUDGET_PLAN.md` and `REGISTRY_PLAN.md` are scheduled in their own files; PIR resumes from `PIR_PLAN.md` §20.5.
 - **A helper that wraps its argument in a struct it returns leaks one block** (not unsound; `KNOWN_ISSUES.md`). Needs a new
   ownership rule in AIF reconciled with the existing owners.
 - Not yet in 0.3.0's features: operator `Output` types, `@derive` on enums and generics and the `Default`/`Key` derives, checked

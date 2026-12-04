@@ -12,7 +12,9 @@ The cache is `~/.cache/prismio/stage0/` (`%LOCALAPPDATA%\\prismio\\stage0` on Wi
 Publishing (`publish`) knows three kinds of mirror: the R2 bucket behind
 `bootstrap.prismio.org` (stdlib SigV4; `PRISMIO_STAGE0_R2_ACCOUNT`, `_ACCESS_KEY`,
 `_SECRET`), a GitHub release's download URL (`gh release upload`), and a `file://` directory.
-Nothing published is ever overwritten. The design is docs/STAGE0_PLAN.md.
+Nothing published is ever overwritten.
+
+The R2 domain must accept TLS 1.2: the macOS system Python (3.9, LibreSSL) has no TLS 1.3.
 """
 import datetime
 import hashlib

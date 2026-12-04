@@ -18,6 +18,7 @@ fn main() {
     let a: Int? = 3
     let b: Int? = 3
 
+    let c: String = ""
 
     if a ?? 3 == b ?? 2 {
         println(true)
