@@ -335,6 +335,10 @@ public fn ir_binding_owns_slot(name: String) -> Int {
     return flagOf(name, BINDING_OWNS_SLOT, 0)
 }
 
+public fn ir_binding_is_droppable(name: String) -> Int {
+    return flagOf(name, BINDING_DROPPABLE, 0)
+}
+
 public fn ir_mark_owns_slot(name: String) {
     flagOn(name, BINDING_OWNS_SLOT)
 }

@@ -1954,7 +1954,8 @@ private fn anotherHolderOwns(names: String) -> Bool {
     while (rest.length > 0) {
         let at = rest.indexOf("|")
         let name = rest.substring(0, at)
-        if (ir_has_var_type(name) == 1 and ir_var_is_global(name) == 0 and ir_binding_owns_slot(name) == 1) {
+        if (ir_has_var_type(name) == 1 and ir_var_is_global(name) == 0
+                and (ir_binding_owns_slot(name) == 1 or ir_binding_is_droppable(name) == 1)) {
             return true
         }
         rest = rest.substring(at + 1, rest.length - at - 1)

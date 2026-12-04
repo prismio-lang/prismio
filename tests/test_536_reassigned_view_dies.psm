@@ -73,6 +73,19 @@ fn fieldReadLaterInTheBlock() -> Int {
     return total + last
 }
 
+// A rename moves the value, so the store replaces nothing and the new name is its one owner.
+fn renamedBeforeTheStore(pick: Bool) -> Bool {
+    let mut cur = fresh(20)
+    let mut good = true
+    if (pick) {
+        let held = cur
+        cur = fresh(21)
+        let filler = fresh(22)
+        good = held == fresh(20) and filler.length > 0
+    }
+    return good and cur.length > 0
+}
+
 fn usedAfterTheStore() -> Bool {
     let mut cur = text(1)
     let seen = same(cur)
@@ -184,6 +197,8 @@ fn releasesWhatNothingStillReads() {
 
 @test
 fn keepsWhatIsStillRead() {
+    assert(renamedBeforeTheStore(true), "renamedBeforeTheStore")
+    assert(renamedBeforeTheStore(false), "renamedBeforeTheStore, not taken")
     assert(usedAfterTheStore(), "usedAfterTheStore")
     assert(readNextIteration(), "readNextIteration")
     assert(keptInAVec(), "keptInAVec")
