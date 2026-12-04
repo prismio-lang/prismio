@@ -94,11 +94,11 @@ def lay_out_toolchain(compiler: Path, installed: Path, out: Path, args) -> None:
     the checkout's own `toolchain-layout` target, which compiles the runtime from source, so it
     needs no installed runtime -- and `installed` compiles what goes into the package."""
     env = hosted_env()
-    built = subprocess.run([str(compiler), "build", "toolchain-layout"], cwd=str(REPO), env=env,
+    built = subprocess.run([str(compiler), "build", "--release", "toolchain-layout"], cwd=str(REPO), env=env,
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
     if built.returncode != 0:
         die("could not build tools/toolchain_layout.psm:\n" + (built.stdout + built.stderr)[-3000:])
-    tool = REPO / ".prismio" / "build" / "debug" / ("toolchain-layout.exe" if WINDOWS else "toolchain-layout")
+    tool = REPO / ".prismio" / "build" / "release" / ("toolchain-layout.exe" if WINDOWS else "toolchain-layout")
     command = [str(tool), "--compiler", str(installed), "--out", str(out)]
     for triple in args.target:
         command += ["--target", triple]

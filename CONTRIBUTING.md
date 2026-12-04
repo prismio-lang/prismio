@@ -142,7 +142,7 @@ checkout is a Prismio project and `build.ums` declares its commands:
 
 | Command | What it does |
 |---|---|
-| `prismio build [--release]` | builds the compiler: the debug profile (`.prismio/build/debug/prismio`) that `suite`, `verify` and `gate` test, or with `--release` the project host (`.prismio/build/release/prismio`) that runs every command |
+| `prismio build` | builds the compiler: the release profile, whose output is the project host (`.prismio/build/release/prismio`) that runs every command and that `suite`, `verify` and `gate` test. A target whose inputs are unchanged is not built again. `--profile debug` builds an -O1 compiler with debug info and overflow checks into `.prismio/build/debug/` |
 | `prismio suite` | the test suite, for the fast loop |
 | `prismio verify` | suite, source lists, externs, AIF differential |
 | `prismio gate` | lint, then the whole release gate on a packaged candidate |

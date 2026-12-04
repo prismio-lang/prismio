@@ -22,6 +22,7 @@ import project.ums_cli
 import project.commands
 import std.fs
 import common.native
+import project.fresh
 import common.diag_codes
 
 private fn checkUmsCompilerCandidate(candidate: String) -> Int {
@@ -105,7 +106,17 @@ public fn buildUmsHostTarget(workspace: UmsWorkspace, target: UmsTarget,
         return 1
     }
 
+    // A host the launcher would not run is built whatever the record says: building is what
+    // records it as built here.
+    let trusted = replacesSelf or compiler_host_stamp_matches(target.outputPath) == 1
+    if (targetIsFresh(workspace, target, trusted)) {
+        diag_result("Up to date ", "Fresh", target.outputPath, "")
+        return runUmsAfterSteps(workspace, target, target.outputPath)
+    }
+    // Describes the candidate; promoting it is a rename, which keeps its identity.
+    let record = recordBegin(workspace, target)
     let built = compileSource(target.sourcePath, candidate.clone(), options)
+    recordEnd(record, built == 0, candidate)
     if (built != 0) {
         deleteFile(candidate)
         diag_error_code(DIAG_PROJECT_CANDIDATE_NOT_BUILT, "the compiler candidate did not build; the active local compiler was kept")
@@ -178,6 +189,28 @@ private fn repairUmsProjectHost() -> Int {
     return buildUmsHostTargetIn(releaseWorkspace)
 }
 
+// The command that builds the configured host here, and so trusts it. Which
+// profile writes the host is a fact about the manifest, so it is looked up rather
+// than assumed: with the host under `release`, "run `prismio build`" sent the
+// reader to a build that left the host, and the warning, as they were.
+private fn umsHostBuildCommand() -> String {
+    // "" is the manifest's default profile, the one `prismio build` builds.
+    if (umsProfileBuildsHost("")) { return "prismio build" }
+    if (umsProfileBuildsHost("release")) { return "prismio build --release" }
+    return "building the profile that writes it"
+}
+
+private fn umsProfileBuildsHost(profile: String) -> Bool {
+    let workspace = umsLoadProject(".", profile.clone())
+    if (workspace.valid == false) { return false }
+    let mut index = 0
+    while (index < workspace.targetCount()) {
+        if (isUmsHostTarget(workspace, workspace.target(index))) { return true }
+        index = index + 1
+    }
+    return false
+}
+
 // Returns -1 when the current compiler should process the command itself.
 // Otherwise the return value is the hosted command's result and `main` returns
 // it immediately; a failed hosted command is never replayed under stage 0.
@@ -212,9 +245,9 @@ public fn dispatchToUmsHost() -> Int {
     // host this machine built.
     if (compiler_host_stamp_matches(host) == 0) {
         if (cliWantsMachineOutput() == false) {
-            diag_warning_code(DIAG_PROJECT_HOST_BUILT_ELSEWHERE, "the project compiler was not built on this machine, so it will not be run")
+            diag_warning_code(DIAG_PROJECT_HOST_BUILT_ELSEWHERE, "the project compiler is not the one this machine last built, so it will not be run")
             diag_note(host)
-            diag_note("`prismio build` builds it here; until then the global compiler serves this project")
+            diag_note("`".concat(umsHostBuildCommand(), "` builds it here; until then the global compiler serves this project"))
         }
         announceToolchain("global", currentPath)
         return -1

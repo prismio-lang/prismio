@@ -80,6 +80,13 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **`prismio build` and `run` skip a target whose inputs are unchanged** (`src/project/fresh.psm`). Beside each
+  output, `<output>.inputs` records the compiler's bytes, `build.ums`, the profile, the steering environment, every
+  source and module read (and the paths looked for and missing), native sources and headers, response files, link
+  inputs and the output. Anything it cannot vouch for means build; a build that warned leaves no record.
+  `PRISMIO_BUILD_CACHE=0` turns it off, `PRISMIO_BUILD_CACHE_TRACE=1` gives each reason. A no-change `prismio build`
+  in this checkout takes about 0.2 s (about 20 s before). After a compiler source change the next two builds both
+  compile: the second one because the compiler itself changed.
 - **Function types.** `fn(A) -> R` and `fn(A)`: a closure or a named function as a value, in a field, a `Vec` or a
   return, composed and called (`f(x)`, `holder.field(x)`, `ops[1](x)`). Compiled by defunctionalization into a payload
   enum per signature, so ownership and release are the enum's. A closure capturing a borrowed value is refused.
@@ -416,6 +423,18 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Each profile of this repository is a toolchain of its own.** `debug` and `release` laid their runtime and
+  standard library into one shared `.prismio/build/{lib,stdlib}`, so switching profiles rebuilt all of it (about 6 s
+  each way; 0.2 s now with nothing changed). They are in the profile's directory. A compiler now looks for `lib/` and
+  `stdlib/` in its own directory first and one level up second, and `toolchain_layout` without `--out` writes beside
+  the compiler it was given.
+- A project's later targets inherited the earlier ones' state: they merged every library the earlier ones had
+  imported, and their LLVM types were renamed (`prismio.str.25`), so a target's binary depended on what had been
+  built before it.
+- **A debug build of a large project failed** with `generated module failed verification` (`-g`, more than 256 source
+  files read in one process).
+- This repository's `build.ums` builds `release` by default, the output every command runs, and its `debug` profile
+  is -O1 with debug info and overflow checks; both had built the same -O3 compiler.
 - **A struct stored through a slice index was freed from the stack.** `view[i] = Point { .. }` placed the struct in
   the frame and the `Vec` released that address: a `--verify` violation, and an abort in a release build. It is held
   by the collection the slice views now (test_535).
@@ -426,6 +445,17 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   5,021, with 0 violations, and the compiler compiling itself allocates and leaks as before. One shape got worse: a
   new struct stored through `inout` into a reference field now leaks even when the callee also binds the holder.
 - **A struct a call returned, assigned into an embedded field inside a callee, leaked** when it owns no memory.
+- **The compiler's own build lowers machine code in parallel again.** A module holding any LLVM alias was emitted
+  whole, and `export fn` makes one, so the compiler (and any program with an `export fn`) ran its backend on one
+  thread. Aliases now follow their function into its codegen partition. Compiling the `prismio` target: IR pipeline
+  and machine code 9.0 + 9.0 s before, 6.3 + 3.2 s after; a whole `prismio build` about 26-33 s before and about
+  20 s after, on a 10-core M5 MacBook Air. The compiler built this way compiles `src/main.psm` to IR in the same time
+  (median CPU 6.65 s before, 6.71 s after, interleaved on a loaded machine).
+- A project host stayed untrusted (`P1077`) when macOS gave its volume another device number with the file
+  unchanged. The number is still recorded and no longer compared, off Windows.
+- `P1077`'s note told you to run `prismio build` even where the host is the `release` output, which that command
+  does not write. It names the command that does, and the warning says what it knows: the file is not the one this
+  machine last built.
 - **A closure that indexed a captured `Slice` or array inside a larger expression produced invalid IR.**
 - **A global array of structs passed to a `[S]` parameter crashed** (`SIGBUS`): the table holds the structs, and the
   callee read pointers.

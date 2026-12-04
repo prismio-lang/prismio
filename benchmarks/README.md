@@ -99,7 +99,7 @@ this arm should build a node per expression like the other two.
 and branch tag, to show which of them moves anything (`docs/TAG_PLAN.md`):
 
 ```bash
-.prismio/build/debug/prismio build benchmarks/tags/hints.psm -o /tmp/hints && /tmp/hints
+.prismio/build/release/prismio build benchmarks/tags/hints.psm -o /tmp/hints && /tmp/hints
 ```
 
 ## What each benchmark is for
@@ -166,7 +166,7 @@ Numbers (Apple M-series, 9 runs): `binary_codec` 1.00× C++ and Rust,
 prismio bench
 ```
 
-This uses `.prismio/build/debug/prismio`, defaults to the medium size and five
+This uses `.prismio/build/release/prismio`, defaults to the medium size and five
 runs, and automatically uses Homebrew LLVM when it is installed. It runs **both
 suites**; the freestanding one is skipped, with a note, when its tools (`qemu-system-aarch64`,
 a working `ld.lld`, `rustc` with `rust-src`) are not installed. Runner options
@@ -234,7 +234,7 @@ and toolchains each run, and a probe that finds nothing leaves its key out.
 | `artifacts` | Repo-relative paths of the report and the raw data. |
 
 `environment.toolchains.prismio.profile` is worth reading before a compile-time
-comparison: `prismio bench` measures the compiler built into `.prismio/build/debug/`,
+comparison: `prismio bench` measures the compiler built into `.prismio/build/release/`,
 so the Prismio compile time is a debug build's.
 
 Use `prismio bench --open` to open the completed report automatically. The
@@ -263,7 +263,7 @@ that links. A run that fell back says so on stderr, and `build_commands` records
 command either way. Without LTO the C++ arm can only be slower, never faster.
 
 **The compiler must be newer than its sources.** `prismio bench` measures
-`.prismio/build/debug/prismio`, which is whatever was last promoted there. If
+`.prismio/build/release/prismio`, which is whatever was last promoted there. If
 `src/`, `std/` or `runtime/` has been edited since, the bench refuses to run
 (`--allow-stale-compiler` overrides) rather than describe the compiler from before
 the edit. The check applies to the project's own compiler only, and the report

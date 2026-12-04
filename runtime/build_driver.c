@@ -512,7 +512,7 @@ static int write_text_file(const char* path, const char* content) {
 // binary. Also accepts lib/ sitting directly beside the executable, which is what a
 // plain unpacked build tree looks like.
 static int find_in_lib_dir(char* out, int out_size, const char* filename) {
-    static const char* relative_dirs[] = { "..", ".", NULL };
+    static const char* relative_dirs[] = { ".", "..", NULL };
 
     char* compiler_dir = prismio_executable_directory();
     if (!compiler_dir) {
@@ -833,6 +833,18 @@ char* compiler_plib_error(void) {
     return copy;
 }
 
+// Forgets every compiled module imported so far. One process builds every target of a
+// project, and a target merged the libraries of the ones before it.
+void compiler_plib_reset(void) {
+    for (int i = 0; i < prismio_plib_count; i++) {
+        tmp_free(prismio_plibs[i].module);
+        tmp_free(prismio_plibs[i].path);
+        tmp_free(prismio_plibs[i].sections);
+        memset(&prismio_plibs[i], 0, sizeof(prismio_plibs[i]));
+    }
+    prismio_plib_count = 0;
+}
+
 int compiler_plib_module_registered(const char* module) {
     for (int i = 0; i < prismio_plib_count; i++) {
         if (strcmp(prismio_plibs[i].module, module) == 0) return 1;
@@ -853,7 +865,7 @@ static int is_runtime_variant(const char* name, int verify) {
 // installation rather than a module that does not exist. Returns how many, or 0 having
 // reported what is missing.
 static int find_runtime_bitcode(char paths[][1024], int verify) {
-    static const char* relative_dirs[] = { "..", ".", NULL };
+    static const char* relative_dirs[] = { ".", "..", NULL };
     char relative[512];
     if (ir_target_is_explicit()) {
         snprintf(relative, sizeof(relative), "lib/runtime/%s", ir_target_triple());
@@ -1000,6 +1012,34 @@ static char* compiler_temp_obj_path(const char* exe_file, const char* role) {
 // Hash of the sources that make up the runtime bitcode modules, in table order. Returns a malloc'd
 // 16-digit hex string, or an empty string when the sources are not on disk (a
 // normal installed toolchain, where there is nothing to compare against).
+static char* seam_string(const char* text) {
+    size_t n = strlen(text) + 1;
+    char* copy = (char*)rt_base_alloc(n);
+    memcpy(copy, text, n);
+    return copy;
+}
+
+// `compiler_record_inputs`: the list a project build's record is made from
+// (src/project/fresh.psm), one `<kind> <path>` line per thing the driver reads.
+static char* g_input_list = NULL;
+
+void compiler_record_inputs(const char* list) {
+    tmp_free(g_input_list);
+    g_input_list = NULL;
+    if (!list || !list[0]) return;
+    size_t n = strlen(list) + 1;
+    g_input_list = (char*)malloc(n);
+    if (g_input_list) memcpy(g_input_list, list, n);
+}
+
+static void record_input(const char* kind, const char* path) {
+    if (!g_input_list) return;
+    FILE* file = fopen(g_input_list, "ab");
+    if (!file) return;
+    fprintf(file, "%s %s\n", kind, path);
+    fclose(file);
+}
+
 char* compiler_runtime_source_hash(void) {
     unsigned long long hash = PRISMIO_FNV_OFFSET;
     char path[1024];
@@ -1012,6 +1052,7 @@ char* compiler_runtime_source_hash(void) {
             return empty;
         }
 
+        record_input("file", path);
         char* text = read_file(path);
         if (!text) {
             char* empty = (char*)rt_base_alloc(1);
@@ -1045,6 +1086,7 @@ char* compiler_installed_runtime_hash(void) {
         return empty;
     }
 
+    record_input("file", path);
     char* text = read_file(path);
     if (!text) {
         char* empty = (char*)rt_base_alloc(1);
@@ -2585,12 +2627,17 @@ void compiler_set_link_key(const char* path) {
     if (g_link_key_path) memcpy(g_link_key_path, path, n);
 }
 
+static char* object_cache_dir(void);
+static char* g_export_rsp;
+
 typedef struct {
     unsigned long long hash;
     const char* program_obj;
     const char* exe_file;
     LinkArgs search;
     LinkArgs libraries;
+    // Note each file for the build record instead of hashing it.
+    int record;
 } LinkKey;
 
 static void link_key_text(LinkKey* key, const char* text) {
@@ -2602,6 +2649,16 @@ static void link_key_text(LinkKey* key, const char* text) {
 static int link_key_file(LinkKey* key, const char* path) {
     struct stat st;
     if (stat(path, &st) != 0 || (st.st_mode & S_IFMT) != S_IFREG) return 0;
+    if (key->record) {
+        // The cache's objects are derived from sources already listed, and the
+        // export list is written and removed by this link.
+        char* cache = object_cache_dir();
+        int derived = strncmp(path, cache, strlen(cache)) == 0
+            || (g_export_rsp && strcmp(path, g_export_rsp) == 0);
+        rt_free(cache);
+        if (!derived) record_input("file", path);
+        return 1;
+    }
     FILE* file = fopen(path, "rb");
     if (!file) return 0;
     unsigned char buffer[16384];
@@ -2623,6 +2680,15 @@ static void link_key_line(LinkKey* key, const char* line, int depth);
 // One word of the link: its text, or -- where it names a file -- the file's bytes, since a
 // temporary's path is not part of what is linked.
 static void link_key_word(LinkKey* key, const char* word, int depth) {
+    if (key->record) {
+        // This build's own temporaries.
+        if (strcmp(word, key->exe_file) == 0 || strcmp(word, key->program_obj) == 0) return;
+        for (int p = 1; p <= g_link_partitions; p++) {
+            char path[1200];
+            ir_partition_object_path(key->program_obj, p, path, sizeof(path));
+            if (strcmp(word, path) == 0) return;
+        }
+    }
     if (strcmp(word, key->exe_file) == 0) {
         link_key_text(key, "<output>");
         return;
@@ -2644,6 +2710,7 @@ static void link_key_word(LinkKey* key, const char* word, int depth) {
     if (word[0] == '@' && depth == 0) {
         char* text = read_file(word + 1);
         if (text) {
+            if (key->record) link_key_file(key, word + 1);
             link_key_text(key, "<response>");
             link_key_line(key, text, 1);
             rt_free(text);
@@ -2675,6 +2742,7 @@ static void link_key_word(LinkKey* key, const char* word, int depth) {
     if (stat(word, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
             && host_identity(word, identity, sizeof(identity))) {
         link_key_text(key, identity);
+        if (key->record) record_input("file", word);
     }
 }
 
@@ -2709,7 +2777,10 @@ static void link_key_line(LinkKey* key, const char* line, int depth) {
 // The linker itself: the driver the command starts, and what selects the toolchain behind it.
 static void link_key_linker(LinkKey* key, const char* driver) {
     char identity[160];
-    if (host_identity(driver, identity, sizeof(identity))) link_key_text(key, identity);
+    if (host_identity(driver, identity, sizeof(identity))) {
+        link_key_text(key, identity);
+        if (key->record) record_input("file", driver);
+    }
 #ifndef _WIN32
     const char* search = getenv("PATH");
     while (!strchr(driver, '/') && search && *search) {
@@ -2720,11 +2791,15 @@ static void link_key_linker(LinkKey* key, const char* driver) {
         if (access(candidate, X_OK) == 0) {
             link_key_text(key, candidate);
             if (host_identity(candidate, identity, sizeof(identity))) link_key_text(key, identity);
+            if (key->record) record_input("file", candidate);
             break;
         }
         search = end ? end + 1 : NULL;
     }
-    if (host_identity("/var/db/xcode_select_link", identity, sizeof(identity))) link_key_text(key, identity);
+    if (host_identity("/var/db/xcode_select_link", identity, sizeof(identity))) {
+        link_key_text(key, identity);
+        if (key->record) record_input("file", "/var/db/xcode_select_link");
+    }
 #endif
     const char* steering[] = {"DEVELOPER_DIR", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "PRISMIO_CC", "LIB"};
     for (size_t i = 0; i < sizeof(steering) / sizeof(steering[0]); i++) {
@@ -2734,35 +2809,51 @@ static void link_key_linker(LinkKey* key, const char* driver) {
     }
 }
 
+// Everything one link command reads, walked into `key`.
+static void walk_link(LinkKey* key, const char* command) {
+    link_key_text(key, "prismio-link-key 1");
+    link_key_text(key, ir_target_is_explicit() ? ir_target_triple() : "host");
+    link_key_line(key, command, 0);
+    link_key_linker(key, link_driver_command());
+    // A library named with -l is a file the linker will read from one of the -L directories.
+    const char* shapes[] = {"%s/lib%s.a", "%s/lib%s.dylib", "%s/lib%s.so", "%s/lib%s.tbd", "%s/%s.lib"};
+    for (int l = 0; l < key->libraries.count; l++) {
+        for (int d = 0; d < key->search.count; d++) {
+            for (size_t s = 0; s < sizeof(shapes) / sizeof(shapes[0]); s++) {
+                char path[4096];
+                snprintf(path, sizeof(path), shapes[s], key->search.items[d], key->libraries.items[l]);
+                if (!link_key_file(key, path) && key->record) record_input("absent", path);
+            }
+        }
+    }
+    link_args_free(&key->search);
+    link_args_free(&key->libraries);
+}
+
 static int write_link_key(const char* command, const char* program_obj, const char* exe_file) {
     LinkKey key = {0};
     key.hash = PRISMIO_FNV_OFFSET;
     key.program_obj = program_obj;
     key.exe_file = exe_file;
-    link_key_text(&key, "prismio-link-key 1");
-    link_key_text(&key, ir_target_is_explicit() ? ir_target_triple() : "host");
-    link_key_line(&key, command, 0);
-    link_key_linker(&key, link_driver_command());
-    // A library named with -l is a file the linker will read from one of the -L directories.
-    const char* shapes[] = {"%s/lib%s.a", "%s/lib%s.dylib", "%s/lib%s.so", "%s/lib%s.tbd", "%s/%s.lib"};
-    for (int l = 0; l < key.libraries.count; l++) {
-        for (int d = 0; d < key.search.count; d++) {
-            for (size_t s = 0; s < sizeof(shapes) / sizeof(shapes[0]); s++) {
-                char path[4096];
-                snprintf(path, sizeof(path), shapes[s], key.search.items[d], key.libraries.items[l]);
-                link_key_file(&key, path);
-            }
-        }
-    }
-    link_args_free(&key.search);
-    link_args_free(&key.libraries);
+    walk_link(&key, command);
     char text[64];
     snprintf(text, sizeof(text), "%016llx\n", key.hash);
     return write_text_file(g_link_key_path, text);
 }
 
+static void record_link_inputs(const char* command, const char* program_obj, const char* exe_file) {
+    if (!g_input_list) return;
+    LinkKey key = {0};
+    key.hash = PRISMIO_FNV_OFFSET;
+    key.program_obj = program_obj;
+    key.exe_file = exe_file;
+    key.record = 1;
+    walk_link(&key, command);
+}
+
 static int link_program_object(const char* program_obj, const char* exe_file) {
     char* command = driver_link_command(program_obj, exe_file);
+    record_link_inputs(command, program_obj, exe_file);
     if (g_link_key_path && write_link_key(command, program_obj, exe_file) != 0) {
         fprintf(stderr, "ERROR: cannot write the link key to %s\n", g_link_key_path);
         tmp_free(command);
@@ -2934,6 +3025,13 @@ static char* merge_libraries_into_program(const char* ir_file,
     for (int i = 0; i < runtime_count; i++) {
         modules[prismio_plib_count + i] = runtime[i];
         modes[prismio_plib_count + i] = 0;
+        record_input("file", runtime[i]);
+    }
+    if (runtime_count > 0) {
+        // A module added beside them changes the directory.
+        char* directory = get_directory(runtime[0]);
+        record_input("file", directory);
+        rt_free(directory);
     }
     if (fs_runtime) {
         modules[prismio_plib_count + runtime_count] = fs_runtime;
@@ -3049,6 +3147,113 @@ static unsigned long long file_content_hash(const char* path, int* ok) {
     *ok = ferror(file) == 0;
     fclose(file);
     return hash;
+}
+
+static char* hex_string(unsigned long long value) {
+    char text[24];
+    snprintf(text, sizeof(text), "%016llx", value);
+    return seam_string(text);
+}
+
+// The last answer is kept with the identity it was read at: a project build asks about
+// the compiler itself, tens of megabytes, once or twice for every target.
+char* compiler_content_hash(const char* path) {
+    static char last_key[1400];
+    static unsigned long long last_hash;
+    struct stat st;
+    char key[1400];
+    key[0] = '\0';
+    if (stat(path, &st) == 0) {
+#if defined(__APPLE__)
+        long long nanoseconds = (long long)st.st_mtimespec.tv_nsec;
+#elif defined(_WIN32)
+        long long nanoseconds = 0;
+#else
+        long long nanoseconds = (long long)st.st_mtim.tv_nsec;
+#endif
+        snprintf(key, sizeof(key), "%llu %lld %lld %lld %s", (unsigned long long)st.st_ino,
+                 (long long)st.st_size, (long long)st.st_mtime, nanoseconds, path);
+    }
+    if (key[0] && st.st_size > (1 << 20) && strcmp(key, last_key) == 0) {
+        return hex_string(last_hash);
+    }
+    int ok = 1;
+    unsigned long long hash = file_content_hash(path, &ok);
+    if (!ok) return seam_string("");
+    if (key[0] && st.st_size > (1 << 20)) {
+        snprintf(last_key, sizeof(last_key), "%s", key);
+        last_hash = hash;
+    }
+    return hex_string(hash);
+}
+
+char* compiler_text_hash(const char* text) {
+    return hex_string(fnv1a_bytes(PRISMIO_FNV_OFFSET, (const unsigned char*)text));
+}
+
+// Every `PRISMIO_` variable except the ones that only report, and the others that
+// steer clang and the linker. Unknown names are in: a variable this list has never
+// heard of may change what is built. Order-independent, as the environment is.
+char* compiler_environment_hash(void) {
+#ifdef _WIN32
+    char** variables = _environ;
+#else
+    extern char** environ;
+    char** variables = environ;
+#endif
+    static const char* reporting[] = {
+        "PRISMIO_BUILD_TRACE=", "PRISMIO_BUILD_CACHE_TRACE=", "PRISMIO_OBJ_CACHE_TRACE=",
+        "PRISMIO_TOOLCHAIN_CACHE", "PRISMIO_INTERNAL_HOSTED=", "PRISMIO_TEST_",
+    };
+    static const char* steering[] = {
+        "DEVELOPER_DIR=", "SDKROOT=", "MACOSX_DEPLOYMENT_TARGET=", "CC=", "LIB=", "INCLUDE=",
+    };
+    unsigned long long sum = 0;
+    for (char** item = variables; item && *item; item++) {
+        int counted = strncmp(*item, "PRISMIO_", 8) == 0;
+        for (size_t i = 0; counted && i < sizeof(reporting) / sizeof(reporting[0]); i++) {
+            if (strncmp(*item, reporting[i], strlen(reporting[i])) == 0) counted = 0;
+        }
+        for (size_t i = 0; i < sizeof(steering) / sizeof(steering[0]); i++) {
+            if (strncmp(*item, steering[i], strlen(steering[i])) == 0) counted = 1;
+        }
+        if (counted) sum += fnv1a_bytes(PRISMIO_FNV_OFFSET, (const unsigned char*)*item);
+    }
+    return hex_string(sum);
+}
+
+// A program a build runs, noted by the file it resolves to.
+static void record_program(const char* command) {
+    char name[1200];
+    const char* start = command[0] == '"' || command[0] == '\'' ? command + 1 : command;
+    snprintf(name, sizeof(name), "%s", start);
+    char* end = strchr(name, command == start ? ' ' : command[0]);
+    if (end) *end = '\0';
+    if (strchr(name, '/') || strchr(name, '\\')) {
+        record_input("file", name);
+        return;
+    }
+    const char* search = getenv("PATH");
+    while (search && *search) {
+#ifdef _WIN32
+        const char separator = ';';
+        const char* suffix = ".exe";
+#else
+        const char separator = ':';
+        const char* suffix = "";
+#endif
+        const char* stop = strchr(search, separator);
+        size_t length = stop ? (size_t)(stop - search) : strlen(search);
+        char candidate[4096];
+        snprintf(candidate, sizeof(candidate), "%.*s/%s%s", (int)length, search, name, suffix);
+        struct stat st;
+        if (stat(candidate, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG) {
+            record_input("file", candidate);
+            return;
+        }
+        search = stop ? stop + 1 : NULL;
+    }
+    record_input("unknown", name);
 }
 
 // The cache entry for one native source, or NULL when the source cannot be read
@@ -3263,6 +3468,29 @@ static char* native_compile_flags(void) {
 // Compiles one native source with `flags`, through the object cache. `*object` is
 // what was produced and `*cached` whether it now lives in the cache (and must not
 // be deleted after the link). Answers 0 on success.
+// What an object in the cache was compiled from: its recorded headers and source,
+// the response files its flags name, and the compiler. An object outside the cache
+// has no such list, so the build it is part of cannot be recorded.
+static void record_native_inputs(const char* entry, int cached) {
+    if (!g_input_list) return;
+    char* deps = cached ? native_deps_path(entry) : NULL;
+    FILE* file = deps ? fopen(deps, "rb") : NULL;
+    tmp_free(deps);
+    if (!file) {
+        record_input("unknown", "native");
+        return;
+    }
+    char line[4200];
+    while (fgets(line, sizeof(line), file)) {
+        size_t n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = '\0';
+        if (n >= 18) record_input("file", line + 17);
+    }
+    fclose(file);
+    for (int i = 0; i < g_native_flag_file_count; i++) record_input("file", g_native_flag_files[i]);
+    record_program(native_clang_command());
+}
+
 static int compile_native_source(const char* source, const char* flags, int index,
                                  const char* exe_file, char** object, int* cached) {
     char* role = path_without_extension(path_file_name(source));
@@ -3275,6 +3503,7 @@ static int compile_native_source(const char* source, const char* flags, int inde
             if (object_cache_trace()) fprintf(stderr, "[objcache hit] %s\n", role);
             *object = entry;
             *cached = 1;
+            record_native_inputs(entry, 1);
             tmp_free(role);
             return 0;
         }
@@ -3317,6 +3546,7 @@ static int compile_native_source(const char* source, const char* flags, int inde
         *cached = 1;
     }
     *object = out;
+    if (result == 0) record_native_inputs(out, *cached);
     if (dep) { delete_file(dep); tmp_free(dep); }
     rt_free(q_dep);
     rt_free(q_src);
@@ -3850,7 +4080,13 @@ int compiler_build_executable(const char* ir_file, const char* exe_file) {
     // Before the object goes away, and only while it is still there to walk. See
     // g_debug_info: on Mach-O the executable carries a debug map, not DWARF, and
     // the DWARF it points at is in the object file the next line deletes.
-    if (result == 0 && g_debug_info && target_is_mach_o()) write_dsym(exe_file);
+    if (result == 0 && g_debug_info && target_is_mach_o()) {
+        write_dsym(exe_file);
+        char dwarf[2048];
+        snprintf(dwarf, sizeof(dwarf), "%s.dSYM/Contents/Resources/DWARF/%s", exe_file,
+                 path_file_name(exe_file));
+        record_input("made", dwarf);
+    }
 
     for (int i = 0; i < native_count && objects; i++) {
         if (objects[i] && !cached[i]) delete_file(objects[i]);
@@ -4398,9 +4634,10 @@ int compiler_promote_executable(const char* candidate_file, const char* active_f
 // index on Windows), size and modification time to the nanosecond. A clone
 // cannot bring a matching stamp, because the inode and the mtime are assigned
 // when the checkout writes the file, and a host that is replaced or edited
-// after promotion stops matching. Hashing the binary would say the same thing
-// about content and cost a second per command on a 130 MB compiler; identity is
-// a stat.
+// after promotion stops matching. **The device number is written and, off
+// Windows, not compared** (host_stamp_fields): it names a mount rather than a
+// file. macOS has given one volume another number with the file unchanged, and
+// a host built here then read as one that was not.
 static int host_identity(const char* path, char* out, size_t size) {
 #ifdef _WIN32
     HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE |
@@ -4432,6 +4669,36 @@ static int host_identity(const char* path, char* out, size_t size) {
 #endif
 }
 
+// The build cache's view of a project build (src/project/fresh.psm).
+
+// A file or directory's identity without its bytes, "" when it cannot be had. The
+// device number is left out, as the host stamp leaves it out of its comparison.
+char* compiler_file_stamp(const char* path) {
+    char identity[256];
+    if (!host_identity(path, identity, sizeof(identity))) return seam_string("");
+#ifdef _WIN32
+    return seam_string(identity);
+#else
+    const char* after_device = strchr(identity, ' ');
+    return seam_string(after_device ? after_device + 1 : "");
+#endif
+}
+
+// Whether `path` was modified after `than` was, or either cannot be asked.
+int compiler_file_newer(const char* path, const char* than) {
+    struct stat a, b;
+    if (stat(path, &a) != 0 || stat(than, &b) != 0) return 1;
+#if defined(__APPLE__)
+    if (a.st_mtime != b.st_mtime) return a.st_mtime > b.st_mtime;
+    return a.st_mtimespec.tv_nsec > b.st_mtimespec.tv_nsec;
+#elif defined(_WIN32)
+    return a.st_mtime >= b.st_mtime;
+#else
+    if (a.st_mtime != b.st_mtime) return a.st_mtime > b.st_mtime;
+    return a.st_mtim.tv_nsec > b.st_mtim.tv_nsec;
+#endif
+}
+
 static char* host_stamp_path(const char* host) {
     size_t n = strlen(host) + sizeof(".trusted");
     char* path = (char*)malloc(n);
@@ -4440,6 +4707,18 @@ static char* host_stamp_path(const char* host) {
 }
 
 #define HOST_STAMP_HEADER "prismio-host-stamp 1\n"
+
+// The part of a stamp that has to match, or NULL for text that is not one. The
+// format keeps the device number, so an older launcher still reads a new stamp.
+static const char* host_stamp_fields(const char* stamp) {
+    size_t header = sizeof(HOST_STAMP_HEADER) - 1;
+    if (strncmp(stamp, HOST_STAMP_HEADER, header) != 0) return NULL;
+#ifdef _WIN32
+    return stamp + header;
+#else
+    return strchr(stamp + header, ' ');
+#endif
+}
 
 int compiler_host_stamp_write(const char* host) {
     char identity[256];
@@ -4468,7 +4747,9 @@ int compiler_host_stamp_matches(const char* host) {
     size_t n = fread(recorded, 1, sizeof(recorded) - 1, file);
     fclose(file);
     recorded[n] = '\0';
-    return strcmp(recorded, expected) == 0;
+    const char* was = host_stamp_fields(recorded);
+    const char* is = host_stamp_fields(expected);
+    return was && is && strcmp(was, is) == 0;
 }
 
 // Removing a directory tree, for `clean`

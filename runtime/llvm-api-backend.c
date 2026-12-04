@@ -6896,14 +6896,17 @@ int ir_enum_repr_unsigned_cstr(const char *enum_name);
 #define PRISMIO_DW_ATE_signed_char 0x06
 #define PRISMIO_DW_TAG_structure_type 0x13
 
-#define MAX_DI_FILES 256
 #define MAX_DI_SCOPES 64
 #define MAX_DI_TYPES 512
 #define MAX_DI_SCOPE_FILES 128
 
 static LLVMDIBuilderRef g_di;
 static LLVMMetadataRef g_di_cu;
-static LLVMMetadataRef g_di_files[MAX_DI_FILES];
+// One DIFile per frontend file id, grown on demand: the ids count every file this
+// process has read, so a project's later targets start past its earlier ones'. A
+// fixed 256 left them with a line and no file, which the verifier rejects.
+static LLVMMetadataRef *g_di_files;
+static int g_di_file_capacity;
 static LLVMTargetDataRef g_di_layout;
 static LLVMMetadataRef g_di_empty_expr;
 static char g_di_dir[1024];
@@ -7041,8 +7044,18 @@ void ir_debug_signature_param(const char *key, const char *name) {
 
 static LLVMMetadataRef di_file(int file_id) {
     if (!g_di) return NULL;
-    if (file_id < 0 || file_id >= MAX_DI_FILES) return NULL;
-    if (file_id >= diag_file_count()) return NULL;
+    if (file_id < 0 || file_id >= diag_file_count()) return NULL;
+    if (file_id >= g_di_file_capacity) {
+        int capacity = diag_file_count() + 64;
+        LLVMMetadataRef *grown = (LLVMMetadataRef *)calloc((size_t)capacity, sizeof(*grown));
+        if (!grown) backend_fail("-g: out of memory", NULL);
+        if (g_di_file_capacity) {
+            memcpy(grown, g_di_files, (size_t)g_di_file_capacity * sizeof(*grown));
+        }
+        tmp_free(g_di_files);
+        g_di_files = grown;
+        g_di_file_capacity = capacity;
+    }
     if (g_di_files[file_id]) return g_di_files[file_id];
 
     const char *path = diag_file_path_cstr(file_id);
@@ -7604,7 +7617,9 @@ void ir_debug_begin(const char *producer, const char *main_path, int is_optimize
     if (!g_module) backend_fail("-g: no module to attach debug info to", NULL);
     if (g_di) return;
 
-    memset(g_di_files, 0, sizeof(g_di_files));
+    if (g_di_file_capacity) {
+        memset(g_di_files, 0, (size_t)g_di_file_capacity * sizeof(*g_di_files));
+    }
     g_di_type_count = 0;
     g_di_scope_file_count = 0;
     g_di_struct_site_count = 0;
@@ -9672,6 +9687,25 @@ static int is_local_linkage(LLVMLinkage linkage) {
     return linkage == LLVMInternalLinkage || linkage == LLVMPrivateLinkage;
 }
 
+// Whether every alias can follow its function into a partition: a visible alias of
+// a function defined here, which is what `export fn` makes. The others that see the
+// symbol get a declaration (declare_foreign_aliases). Any other shape keeps the
+// module whole. **One alias used to keep the whole module whole**, so the compiler,
+// whose runtime calls back into it through `export fn`, lowered on one thread:
+// 18 s of its build, against 5 s split.
+static int aliases_partitionable(LLVMModuleRef m) {
+    for (LLVMValueRef a = LLVMGetFirstGlobalAlias(m); a; a = LLVMGetNextGlobalAlias(a)) {
+#ifdef PRISMIO_LLVM_BRIDGE
+        LLVMValueRef target = LLVMAliasGetAliasee(a);
+        if (!LLVMIsAFunction(target) || LLVMIsDeclaration(target)) return 0;
+        if (is_local_linkage(LLVMGetLinkage(a))) return 0;
+#else
+        return 0;
+#endif
+    }
+    return 1;
+}
+
 // How many partitions this module is worth, or 1 to emit it as it is.
 //
 // **A -g or -O0 build is partitioned too.** Each partition keeps the compile
@@ -9682,7 +9716,7 @@ static int is_local_linkage(LLVMLinkage linkage) {
 // 561 ms of 2.23 s emitting on one thread.
 static int codegen_partition_count(LLVMModuleRef m, int opt_level) {
     (void)opt_level;
-    if (LLVMGetFirstGlobalAlias(m) || LLVMGetFirstGlobalIFunc(m)) return 1;
+    if (LLVMGetFirstGlobalIFunc(m) || !aliases_partitionable(m)) return 1;
     size_t asm_len = 0;
     LLVMGetModuleInlineAsm(m, &asm_len);
     if (asm_len) return 1;
@@ -9900,6 +9934,22 @@ static int run_pipeline_half(LLVMModuleRef m, LLVMTargetMachineRef tm, const cha
 }
 #endif
 
+#ifdef PRISMIO_LLVM_BRIDGE
+// Run while the functions still carry their partition, and before the module is
+// verified, optimised or lowered: an alias of a body another partition owns is not
+// valid IR there.
+static void declare_foreign_aliases(LLVMModuleRef m, int partition) {
+    LLVMValueRef a = LLVMGetFirstGlobalAlias(m);
+    while (a) {
+        LLVMValueRef next = LLVMGetNextGlobalAlias(a);
+        if (function_partition(LLVMAliasGetAliasee(a)) != partition) {
+            prismio_llvm_alias_to_declaration(a);
+        }
+        a = next;
+    }
+}
+#endif
+
 static int emit_one_partition(PartitionJob *job) {
     LLVMContextRef ctx = LLVMContextCreate();
     LLVMMemoryBufferRef buf = LLVMCreateMemoryBufferWithMemoryRange(
@@ -9934,6 +9984,7 @@ static int emit_one_partition(PartitionJob *job) {
             return 1;
         }
     }
+    declare_foreign_aliases(m, job->partition);
 #else
     if (LLVMParseBitcodeInContext2(ctx, buf, &m) != 0) {
         snprintf(job->error, sizeof(job->error), "could not re-read the optimised module");

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the distributable artifacts for a release, and their checksums.
 
-    python tools/release.py --build-with .prismio/build/debug/prismio --out dist/release
+    python tools/release.py --build-with .prismio/build/release/prismio --out dist/release
     python tools/release.py --compiler build/v0.1-rc --version 0.1.0 --out dist/release
 
 **`--build-with` ships this checkout, not a binary that happens to be lying
@@ -212,6 +212,8 @@ def build_release_compiler(host: Path) -> Path:
     # stale candidate is cleared first, and the fresh one, when there is one, is what ships.
     staged = Path(str(compiler) + ".next")
     staged.unlink(missing_ok=True)
+    # A release is built, never found up to date.
+    os.environ["PRISMIO_BUILD_CACHE"] = "0"
     built = run([host, "build", "--release"])
     if built.returncode != 0:
         die("`build --release` failed:\n" + (built.stdout + built.stderr).strip(),

@@ -11,13 +11,23 @@ project {
     authors = ["Saksham Jaiswal"]
 }
 
-// `.prismio/build/debug/prismio` is the compiler every command in this checkout
-// runs, so the debug profile builds it at full optimization and without debug
-// info or overflow checks, which would make it a different, slower compiler.
-// Set `debugInfo` or `overflowChecks` to true, and `optimization` to none, to
-// step through the compiler in a debugger.
+// `prismio build` builds `release`: that output is the project host, the compiler
+// every command in this checkout runs, and the one `suite`, `verify` and `gate`
+// test. `debug` is for stepping through the compiler: -O1 (what `optimization = none`
+// means, docs/UMS_PLAN.md §1.2) with debug info and overflow checks, written to
+// `.prismio/build/debug/`.
+build {
+    defaultProfile = "release"
+}
+
 profiles {
     debug {
+        optimization = none
+        debugInfo = true
+        overflowChecks = true
+    }
+
+    release {
         optimization = performance
         debugInfo = false
         overflowChecks = false
@@ -84,10 +94,10 @@ targets {
             responseFile("third_party/llvm-link.rsp")
         }
         // The rest of the toolchain beside the compiler just built, built by it: `std.*` resolves
-        // from `.prismio/build/stdlib/`, so a std/ or runtime/ edit reaches the next program this
-        // checkout builds. A debug and a release build share the directory; the last one wins.
+        // from the `stdlib/` in the profile's own directory, so a std/ or runtime/ edit reaches the
+        // next program this checkout builds, and one profile never rewrites another's.
         after {
-            run("toolchain-layout", "--compiler", output, "--out", ".prismio/build")
+            run("toolchain-layout", "--compiler", output)
         }
     }
 }
@@ -116,7 +126,7 @@ commands {
     }
 
     // The project host, which `prismio build` leaves as a complete toolchain:
-    // `.prismio/build/lib/runtime/*.bc` and `.prismio/build/stdlib/*.plib` are
+    // `.prismio/build/release/lib/runtime/*.bc` and `.prismio/build/release/stdlib/*.plib` are
     // built beside it by the `after` step, with the tool `release` packages with.
     // So this measures the working tree, including uncommitted `std/` and
     // `runtime/` changes, with no packaging step in front of it.
@@ -130,8 +140,7 @@ commands {
     // cached; else a compiler already here (a promoted project host, an installed `prismio`) is
     // tried and accepted only if gen1 and gen2 reach a fixed point; only then is the seed
     // downloaded. `--seed` means the pin and nothing else, `--promote` also installs gen2 as
-    // this checkout's local toolchain (`.prismio/build/release/prismio` and the debug
-    // compiler), the way to take a src/ change the old host cannot build; `--keep`, `--out`.
+    // this checkout's local toolchain (`.prismio/build/release/prismio`), the way to take a src/ change the old host cannot build; `--keep`, `--out`.
     command("bootstrap") {
         description = "Build the compiler, gen0 to gen2, from a compiler on this machine or the pinned seed"
         run("tools/bootstrap_chain.py", args)
@@ -165,7 +174,7 @@ commands {
         run(
             "tools/package.py",
             "--compiler",
-            ".prismio/build/debug/prismio",
+            ".prismio/build/release/prismio",
             "--out",
             "dist/Prismio",
         )
@@ -178,7 +187,7 @@ commands {
     // is taken from the result cache.
     command("verify") {
         description = "The full acceptance gate: every test on a package, lists, externs, differentials, corpus"
-        run("tools/run_suite.py", "verify", "--compiler", ".prismio/build/debug/prismio", args)
+        run("tools/run_suite.py", "verify", "--compiler", ".prismio/build/release/prismio", args)
     }
 
     // The pre-push check, the `gate` profile: lint, then a packaged candidate against every
@@ -187,6 +196,6 @@ commands {
     // --verify sweep, the JIT, the cross target and packaging.
     command("gate") {
         description = "Pre-push gate: lint, then the gate profile on a packaged candidate"
-        run("tools/gate.py", "--compiler", ".prismio/build/debug/prismio", args)
+        run("tools/gate.py", "--compiler", ".prismio/build/release/prismio", args)
     }
 }

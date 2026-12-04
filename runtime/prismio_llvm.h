@@ -110,6 +110,9 @@ extern "C" {
 int prismio_llvm_materialize(LLVMValueRef function, char** error);
 // Turns a function of a lazily loaded module into a declaration, unread.
 void prismio_llvm_drop_body(LLVMValueRef function);
+// Replace an alias with a declaration of the same name, for a codegen partition
+// that does not emit the function it names.
+void prismio_llvm_alias_to_declaration(LLVMValueRef alias);
 // Prismio's passes inside LLVM's pipeline (llvm_bridge.cpp), one bit each.
 // HOT_LOOP_UNROLL: hot innermost loops LoopVectorize left alone unroll partially.
 #define PRISMIO_POLICY_HOT_LOOP_UNROLL 1

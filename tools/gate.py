@@ -2,7 +2,7 @@
 """The pre-push gate, in one command: the `gate` profile of the test engine.
 
     prismio gate
-    python3 tools/gate.py --compiler .prismio/build/debug/prismio
+    python3 tools/gate.py --compiler .prismio/build/release/prismio
 
 Lint, then the compiler packaged the way RELEASE.md says (a bare generation has no
 `lib/runtime/*.bc`; on macOS the package also carries `x86_64-apple-macos` and its SDK

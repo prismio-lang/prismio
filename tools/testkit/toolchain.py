@@ -5,7 +5,8 @@ to build.ums's project host, which silently tests another compiler than the one 
 process running `prismio suite` is holding the compiler it was built as; and the cache and
 cold-build tests assert what a build recompiles, which a compiler already running in this
 process tree perturbs. What is copied is the *toolchain*, not the binary: a compiler is a
-layout (`bin/`, `lib/runtime/*.bc`, `stdlib/`), and a lone copy builds nothing.
+layout (`lib/runtime/*.bc` and `stdlib/` beside the compiler, or one level above its `bin/`), and a
+lone copy builds nothing.
 
 The copy lives in a numbered slot under `.prismio/test-cache/`, not in a fresh temporary
 directory. Emitted IR names standard-library files by path, so a copy at a new path every run
@@ -22,7 +23,7 @@ from testkit.paths import CACHE_DIR, EXE, REPO, shown
 
 # The project host first, because it is the compiler the working tree just built.
 DEFAULT_CANDIDATES = (
-    REPO / ".prismio" / "build" / "debug" / f"prismio{EXE}",
+    REPO / ".prismio" / "build" / "release" / f"prismio{EXE}",
     REPO / "dist" / "Prismio" / "bin" / f"prismio{EXE}",
 )
 
@@ -72,7 +73,11 @@ class Copy:
 
     def __init__(self, source: Path):
         self.source = Path(source).resolve()
-        toolchain = self.source.parent.parent
+        # Where the compiler itself looks (libraryRoot): its own directory, as in a
+        # project's profile, else one level up, as in a package.
+        toolchain = self.source.parent
+        if not (toolchain / "stdlib").is_dir():
+            toolchain = toolchain.parent
         missing = [d for d in ("lib", "stdlib") if not (toolchain / d).is_dir()]
         if missing:
             raise ToolchainError(

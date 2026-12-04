@@ -23,6 +23,7 @@ import ums.targets.target
 import ums.dependency.resolve
 import common.target
 import project.host
+import project.fresh
 import project.commands
 import project.commands
 import std.fs
@@ -313,8 +314,16 @@ public fn buildUmsTarget(workspace: UmsWorkspace, target: UmsTarget) -> Int {
     if (isUmsHostTarget(workspace, target)) {
         return buildUmsHostTarget(workspace, target, options)
     }
-    let built = compileSource(target.sourcePath, target.outputPath, options)
-    if (built != 0) { return built }
+    // `after` steps run either way: they decide for themselves what they have to redo, from
+    // inputs this target's record does not name.
+    if (targetIsFresh(workspace, target, true)) {
+        diag_result("Up to date ", "Fresh", target.outputPath, "")
+    } else {
+        let record = recordBegin(workspace, target)
+        let built = compileSource(target.sourcePath, target.outputPath, options)
+        recordEnd(record, built == 0, target.outputPath)
+        if (built != 0) { return built }
+    }
     return runUmsAfterSteps(workspace, target, target.outputPath)
 }
 
@@ -618,10 +627,9 @@ private fn buildUmsTestTarget(workspace: UmsWorkspace, target: UmsTarget) -> Boo
 // all -- not a list of the planned targets, which is what it used to delete,
 // leaving every `.psm` tool a command had built.
 //
-// When the project's own compiler lives in this profile, its runtime and
-// standard library beside the profile directories go with it: they are the rest
-// of that toolchain, and useless without it. A hosted `clean` is that compiler,
-// so its binary stays for the launcher to delete once this process has exited.
+// A compiler that lives in the profile keeps its runtime and standard library in
+// the same directory, so they go with it. A hosted `clean` is that compiler, so
+// its binary stays for the launcher to delete once this process has exited.
 //
 // The lockfile is deliberately left alone. It records what was resolved, not
 // what was built, and `cargo clean` does not remove `Cargo.lock` either.
@@ -638,19 +646,6 @@ public fn cleanUmsProject(requested: String) -> Int {
             return 1
         }
         removed.push(profileRoot.clone())
-    }
-
-    let host = workspace.project.toolchain.host
-    if (host.length > 0 and
-        directoryOf(umsHostExecutable(workspace.project.root, host)).equals(profileRoot)) {
-        let toolchainLib = joinPath(workspace.plan.artifactRoot, "lib")
-        let toolchainStd = joinPath(workspace.plan.artifactRoot, "stdlib")
-        if (directoryExists(toolchainLib) and compiler_remove_tree(toolchainLib) == 0) {
-            removed.push(toolchainLib)
-        }
-        if (directoryExists(toolchainStd) and compiler_remove_tree(toolchainStd) == 0) {
-            removed.push(toolchainStd)
-        }
     }
 
     if (removed.length == 0) {

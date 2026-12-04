@@ -26,6 +26,7 @@
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/InstIterator.h>
 #include <llvm/IR/Function.h>
+#include <llvm/IR/GlobalAlias.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/IntrinsicInst.h>
 #include <llvm/IR/Module.h>
@@ -84,6 +85,25 @@ extern "C" LLVMMemoryBufferRef prismio_llvm_write_bitcode(LLVMModuleRef module) 
 
 extern "C" void prismio_llvm_drop_body(LLVMValueRef function) {
     llvm::unwrap<llvm::Function>(function)->deleteBody();
+}
+
+// An alias whose function another codegen partition emits. An alias may only name a
+// definition, so here it becomes a declaration of its own symbol, which the owning
+// partition's alias satisfies at link time. The C API cannot delete an alias.
+extern "C" void prismio_llvm_alias_to_declaration(LLVMValueRef value) {
+    auto *alias = llvm::unwrap<llvm::GlobalAlias>(value);
+    if (!alias->use_empty()) {
+        auto *target = llvm::cast<llvm::Function>(alias->getAliaseeObject());
+        auto *declaration = llvm::Function::Create(
+            target->getFunctionType(), llvm::GlobalValue::ExternalLinkage,
+            target->getAddressSpace(), "", alias->getParent());
+        declaration->setCallingConv(target->getCallingConv());
+        declaration->setAttributes(target->getAttributes());
+        declaration->setVisibility(alias->getVisibility());
+        alias->replaceAllUsesWith(declaration);
+        declaration->takeName(alias);
+    }
+    alias->eraseFromParent();
 }
 
 // Prismio's own passes, run inside LLVM's pipeline at an extension point rather

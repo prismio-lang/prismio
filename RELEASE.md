@@ -12,7 +12,7 @@ that is tagged, never from an earlier one.
 
 | Command | What it is for |
 |---|---|
-| `prismio build` | builds the compiler this checkout runs (`.prismio/build/debug/prismio`) |
+| `prismio build` | builds the compiler this checkout runs (`.prismio/build/release/prismio`) |
 | `prismio suite` | the test suite, for the fast loop |
 | `prismio verify` | suite, source lists, externs, AIF differential |
 | `prismio gate` | the pre-push gate: lint, then the release gate on a packaged candidate |

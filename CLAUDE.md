@@ -84,7 +84,8 @@ fails a generation later with nothing pointing at the cause:
 ## Commands
 
 Everything is a project command from `build.ums`, run from the checkout:
-`prismio build` (the compiler this checkout runs, `.prismio/build/debug/prismio`),
+`prismio build` (the compiler this checkout runs, `.prismio/build/release/prismio`; `release` is the
+default profile, `--profile debug` an -O1 one with debug info, to step through),
 `prismio suite [profile]` (the test engine, below), `prismio verify` (the `verify` profile:
 every test on a package, lists, externs, both differentials, corpus), `prismio gate` (the `gate`
 profile: lint, then a packaged candidate through every test and the self-hosting checks;

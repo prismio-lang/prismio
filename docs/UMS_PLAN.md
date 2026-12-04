@@ -74,7 +74,7 @@ profiles {
   `profiles` block builds as today.
 - **`defaultProfile`** (string, because it names a user's profile) is the profile `prismio build`
   uses with no flag. Default `"debug"`. It must name a declared or built-in profile (`UMS2710`).
-  This repository keeps `debug`: every command here runs `.prismio/build/debug/prismio`.
+  This repository names `release`: its output is the project host every command here runs.
 - **`inherits = "<profile>"`** copies every setting of that profile, then applies this block's.
   One level or a chain; a cycle is `UMS2711`, an unknown name `UMS2712`. A profile without
   `inherits` starts from the `debug` defaults if its name is `debug`, from `release` if it is

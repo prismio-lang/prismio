@@ -105,6 +105,8 @@ public extern fn compiler_temp_path_for(sourcePath: String, suffix: String) -> S
 // load. `compiler_publish_file` is how the one artifact that *is* supposed to
 // have a predictable name gets there afterwards.
 public extern fn compiler_temp_private_path(sourcePath: String, suffix: String) -> String produce(rt_free)
+// Forgets the compiled modules of an earlier compilation in this process.
+public extern fn compiler_plib_reset()
 public extern fn compiler_plib_module_registered(module: String borrow) -> Int
 // Whether a program is on PATH; see runtime/build_driver.c.
 public extern fn compiler_program_on_path(name: String borrow) -> Int
@@ -120,6 +122,16 @@ public extern fn compiler_forward_cli(host: String borrow) -> Int
 // file at `host` is still the one it was written for. See runtime/build_driver.c.
 public extern fn compiler_host_stamp_matches(host: String borrow) -> Int
 public extern fn compiler_host_stamp_write(host: String borrow) -> Int
+// What the build cache compares (project/fresh.psm): a file's bytes, a text and the build's
+// environment as hashes, a file's identity without its bytes, and whether one was modified after
+// another. "" for a file that cannot be read.
+public extern fn compiler_content_hash(path: String borrow) -> String produce(rt_free)
+public extern fn compiler_text_hash(text: String borrow) -> String produce(rt_free)
+public extern fn compiler_environment_hash() -> String produce(rt_free)
+public extern fn compiler_file_stamp(path: String borrow) -> String produce(rt_free)
+public extern fn compiler_file_newer(path: String borrow, than: String borrow) -> Int
+// Appends a `file <path>` line to `list` for everything the driver reads while building; "" stops.
+public extern fn compiler_record_inputs(list: String borrow)
 public extern fn compiler_promote_executable(candidateFile: String borrow,
                                       activeFile: String borrow) -> Int
 public extern fn compiler_is_current_executable(path: String borrow) -> Int

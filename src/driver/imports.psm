@@ -998,17 +998,18 @@ private fn mergeModuleImports(merged: ASTNode, module: ASTNode, baseDir: String,
 }
 
 // The library that ships with the running compiler: the `stdlib/` beside it, found as its runtime
-// bitcode is -- one level up (an install, and a project's `.prismio/build/`, keep `bin/` or a profile
-// directory beside `stdlib/`), else in the compiler's own directory (a bare generation, whose
-// directory holds a source copy). It holds `.plib`s, or source that is compiled with the program.
-// There is no setting that points anywhere else: a different library is a different compiler. "" when
-// there is none.
+// bitcode is -- in the compiler's own directory (a project's profile directory, which is a
+// toolchain of its own, or a bare generation, whose directory holds a source copy), else one
+// level up (an install, which keeps `bin/` beside `stdlib/`). The nearer one first: a profile
+// never reads what an enclosing directory happens to hold. It holds `.plib`s, or source that is
+// compiled with the program. There is no setting that points anywhere else: a different library
+// is a different compiler. "" when there is none.
 public fn libraryRoot() -> String {
     let beside = executableDirectory()
-    let installed = joinPath(directoryOf(beside), "stdlib")
-    if (probeDirectory(installed)) { return installed }
     let local = joinPath(beside, "stdlib")
     if (probeDirectory(local)) { return local }
+    let installed = joinPath(directoryOf(beside), "stdlib")
+    if (probeDirectory(installed)) { return installed }
     return "".clone()
 }
 

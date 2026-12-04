@@ -449,6 +449,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     tagsReset()
     expectReset()
     fnAttrsReset()
+    compiler_plib_reset()
     let rootFile = diag_add_file(path, content)
     if (libraryEmissionModule().equals("") == false) { markEntryModule(rootFile, libraryEmissionModule()) }
     diag_progress("parsing")
@@ -560,6 +561,8 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
         }
     }
 
+    // A measured profile comes from running the program, which no list of files can vouch for.
+    if (profilePath.length > 0) { depsNote("unknown", "workload") }
     let aifConverged = aifRunProfiled(mergedAst, true, false, aif_rounds, profilePath)
     discardWorkloadProfile(profilePath)
 
@@ -611,7 +614,10 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
         }
     }
 
-    ir_reset()
+    // A context of its own: a process that builds several targets then writes for each the module
+    // a build of it alone writes (`prismio.str`, not `prismio.str.25`), so a target left out because
+    // it is up to date changes no other target's bytes.
+    ir_renew_context()
 
     // SPEC 7.3's verify mode is a name swap through the allocator seam and
     // nothing else -- codegen is identical to a release build. The shims live in

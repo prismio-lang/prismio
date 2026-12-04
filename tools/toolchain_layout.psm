@@ -2,7 +2,7 @@
 // standard library precompiled -- what lives under `<out>/lib` and `<out>/stdlib`. The one place that
 // says what a Prismio toolchain carries; the compiler binary knows none of it.
 //
-//     toolchain_layout --compiler <prismio> --out <dir> [--target <triple>]...
+//     toolchain_layout --compiler <prismio> [--out <dir>] [--target <triple>]...
 //                      [--sysroot <triple>=<path>]... [--freestanding-target <triple>]...
 //
 // Run from the checkout root: this checkout's build runs it (build.ums, the compiler targets' `after`
@@ -451,13 +451,13 @@ fn parseArguments() -> Layout? {
         else { return none }
         at = at + 2
     }
-    if (at != process.args.count or layout.compiler.equals("") or layout.out.equals("")) { return none }
+    if (at != process.args.count or layout.compiler.equals("")) { return none }
     return layout
 }
 
 fn main() -> Int {
     let layout = parseArguments() else {
-        return fail("usage: toolchain_layout --compiler <prismio> --out <dir> [--target <triple>]... "
+        return fail("usage: toolchain_layout --compiler <prismio> [--out <dir>] [--target <triple>]... "
             .concat("[--sysroot <triple>=<path>]... [--freestanding-target <triple>]..."))
     }
     layout.root = realPath(currentDirectory()) ?? currentDirectory()
@@ -466,6 +466,9 @@ fn main() -> Int {
         return fail("run from a Prismio checkout: no std/ and runtime/ in ".concat(layout.root))
     }
     layout.compiler = absolute(layout.root, layout.compiler)
+    // With no `--out`, the toolchain is laid out beside the compiler, which is how a profile
+    // directory is a toolchain of its own.
+    if (layout.out.equals("")) { layout.out = directoryOf(layout.compiler) }
     layout.out = absolute(layout.root, layout.out)
     // The compiler named is the one that answers, not whatever host its project pins: a binary
     // called `prismio` otherwise forwards the command.

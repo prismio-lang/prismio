@@ -301,20 +301,19 @@ def promote(repo: Path, generation: Path) -> None:
     **By running its own `build --release`, not by copying the binary.** The project host
     is trusted by a stamp beside it (prismio.trusted) and is paired with the `lib/` and
     `stdlib/` built next to it, so a copied executable is refused as untrusted; asking the
-    generation to build the project makes it write all of them and promote itself. `build`
-    after it refreshes the debug compiler (`.prismio/build/debug/prismio`) that
-    `prismio build`, `suite` and `verify` run. Needs the tree to be one this generation can
-    build, which a generation bootstrapped from it is."""
+    generation to build the project makes it write all of them and promote itself. Needs the
+    tree to be one this generation can build, which a generation bootstrapped from it is."""
     env = dict(os.environ)
     env.pop("MACOSX_DEPLOYMENT_TARGET", None)
     if CALLER_DEPLOYMENT_TARGET is not None:
         env["MACOSX_DEPLOYMENT_TARGET"] = CALLER_DEPLOYMENT_TARGET
-    for what, argv in (("build --release", ["build", "--release"]), ("build", ["build"])):
-        step(f"promote: {what}")
-        result = subprocess.run([str(generation), *argv], cwd=repo, env=env, capture_output=True,
-                                text=True, encoding="utf-8", errors="replace")
-        if result.returncode != 0:
-            die(f"promote: {what}", (result.stdout or "") + (result.stderr or ""))
+    # Promoting is building: a record left by an earlier build does not stand for it.
+    env["PRISMIO_BUILD_CACHE"] = "0"
+    step("promote: build --release")
+    result = subprocess.run([str(generation), "build", "--release"], cwd=repo, env=env,
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode != 0:
+        die("promote: build --release", (result.stdout or "") + (result.stderr or ""))
     host = repo / ".prismio" / "build" / "release" / f"prismio{EXE}"
     print(f"{GREEN}Promoted {generation.name} to {host}{RESET}")
 

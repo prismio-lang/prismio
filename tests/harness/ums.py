@@ -188,6 +188,134 @@ targets {{
     return True
 
 
+# No `reads`, so never cached: it runs the programs it builds, whose reads `--audit` cannot see.
+@harness_test(suite="ums", resources={"cpu": 2, "mem": 800, "objcache": EXCLUSIVE})
+def run_ums_build_cache_test():
+    """An unchanged project target is not built again, and every class of input rebuilds it
+    (src/project/fresh.psm). Each case asserts the reason the build gave, so a target that is
+    always rebuilt cannot pass."""
+    print(f"\n{BLUE}--- Running ums_build_cache ---{RESET}")
+    problems = []
+    exe_suffix = ".exe" if os.name == "nt" else ""
+
+    with tempfile.TemporaryDirectory(prefix="prismio-ums-fresh-") as temp_dir:
+        project = Path(temp_dir) / "app"
+        env = dict(os.environ)
+        for name in ("PRISMIO_INTERNAL_HOSTED", "PRISMIO_BUILD_CACHE", "PRISMIO_PRUNE"):
+            env.pop(name, None)
+        env["PRISMIO_OBJ_CACHE_DIR"] = str(Path(temp_dir) / "objcache")
+        env["PRISMIO_BUILD_CACHE_TRACE"] = "1"
+
+        def put(relative, text):
+            path = project / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+        put("src/main.psm",
+            "import std.io\nimport std.string\nimport util.*\n"
+            "extern fn native_answer() -> Int\n\n"
+            "fn main() -> Int {\n    println((native_answer() + offset()).toString())\n    return 0\n}\n")
+        put("src/util/offset.psm", "public fn offset() -> Int { return 1 }\n")
+        put("csrc/include/answer.h", "#define BASE 40\n")
+        put("csrc/answer.c", '#include "answer.h"\nint native_answer(void) { return BASE + BONUS; }\n')
+        put("csrc/flags.rsp", "-DBONUS=2\n")
+        put("tools/after.py", "open('after.log', 'a').write('ran\\n')\n")
+        manifest = (
+            'project {\n    name = "app"\n    version = "1.0.0"\n    prismio = "0.1"\n}\n'
+            'targets {\n    executable("app") {\n        entry = "src/main.psm"\n'
+            '        native {\n            source("csrc/answer.c")\n            include("csrc/include")\n'
+            '            responseFile("csrc/flags.rsp")\n        }\n'
+            '        after {\n            run("tools/after.py")\n        }\n    }\n}\n')
+        put("build.ums", manifest)
+        output = project / ".prismio" / "build" / "debug" / f"app{exe_suffix}"
+        record = Path(f"{output}.inputs")
+
+        def build(extra=None):
+            return subprocess.run([str(PRISMIO_EXE), "build"], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", cwd=str(project),
+                                  env=dict(env, **(extra or {})))
+
+        def expect(what, reason, prints=None, extra=None):
+            result = build(extra)
+            wanted = f"[build cache] app: {reason}"
+            if result.returncode != 0 or wanted not in result.stderr:
+                problems.append(f"{what}: expected `{wanted}`, status {result.returncode}: "
+                                f"{(result.stderr or '')[-600:]}")
+                return
+            if prints is not None:
+                ran = subprocess.run([str(output)], capture_output=True, text=True)
+                if ran.stdout.strip() != prints:
+                    problems.append(f"{what}: the program printed {ran.stdout!r}, not {prints}")
+
+        expect("a first build", "stale, no record", "43")
+        expect("an unchanged project", "fresh", "43")
+        if (project / "after.log").read_text().count("ran") != 2:
+            problems.append("an `after` step did not run beside a target that was up to date")
+
+        # A path import resolution looked for and did not find: creating it changes which
+        # file an `import` names, so it has to build again.
+        sought = [Path(line.split("\t")[2]) for line in record.read_text(encoding="utf-8").split("\n")
+                  if line.startswith("absent\t")]
+        shadow = next((p for p in sought
+                       if p.suffix == ".psm" and project.resolve() in p.resolve().parents), None)
+        if shadow is None:
+            problems.append(f"the record names no missing module inside the project: {sought[:4]}")
+        else:
+            shadow.parent.mkdir(parents=True, exist_ok=True)
+            shadow.write_text("public fn shadow() -> Int { return 0 }\n", encoding="utf-8")
+            result = build()
+            if "[build cache] app: stale, changed: absent" not in result.stderr:
+                problems.append("creating a module an import had looked for did not rebuild: "
+                                f"{(result.stderr or '')[-400:]}")
+            shadow.unlink()
+            build()
+
+        put("src/util/offset.psm", "public fn offset() -> Int { return 2 }\n")
+        expect("an edited module", "stale, changed: source", "44")
+        put("src/util/extra.psm", "public fn extra() -> Int { return 0 }\n")
+        expect("a module added to an imported directory", "stale, changed: dir", "44")
+        put("csrc/answer.c", '#include "answer.h"\nint native_answer(void) { return BASE + BONUS + 1; }\n')
+        expect("an edited native source", "stale, changed: file", "45")
+        put("csrc/include/answer.h", "#define BASE 100\n")
+        expect("an edited header", "stale, changed: file", "105")
+        put("csrc/flags.rsp", "-DBONUS=3\n")
+        expect("an edited response file", "stale, changed: file", "106")
+        put("build.ums", manifest + "// edited\n")
+        expect("an edited manifest", "stale, the compiler, build.ums", "106")
+        expect("an unchanged project again", "fresh")
+        expect("a variable that steers codegen", "stale, the compiler, build.ums",
+               extra={"PRISMIO_PRUNE": "0"})
+        expect("the variable gone", "stale, the compiler, build.ums")
+        output.unlink()
+        expect("a deleted output", "stale, the output is missing", "106")
+
+        # Another compiler's record, as one left by a different build of it would be.
+        lines = record.read_text(encoding="utf-8").split("\n")
+        lines[1] = "compiler 0000000000000000"
+        record.write_text("\n".join(lines), encoding="utf-8")
+        expect("a record from another compiler", "stale, the compiler, build.ums")
+
+        record.write_text(record.read_text(encoding="utf-8") + "nonsense\n", encoding="utf-8")
+        expect("an unreadable record", "stale, the record is not readable")
+
+        off = build({"PRISMIO_BUILD_CACHE": "0"})
+        if off.returncode != 0 or "Built " not in off.stdout:
+            problems.append("PRISMIO_BUILD_CACHE=0 did not build")
+
+        put("src/util/offset.psm",
+            "@deprecated\nfn old() -> Int { return 2 }\npublic fn offset() -> Int { return old() }\n")
+        # The build with the cache off left no record behind.
+        expect("an edit that warns", "not recorded, the build warned")
+        expect("a build that warned", "stale, no record")
+
+    if problems:
+        for problem in problems:
+            print(f"{RED}[FAIL] ums_build_cache: {problem}{RESET}")
+        return False
+    print(f"{GREEN}[PASS] ums_build_cache: unchanged targets are skipped, every input rebuilds{RESET}")
+    return True
+
+
 @harness_test(suite="ums", resources={"cpu": 2, "mem": 800, "objcache": EXCLUSIVE})
 def run_ums_project_test():
     """What a project's user sees: `run`, `test`, `clean`, commands, native code.
@@ -279,7 +407,10 @@ def run_ums_project_test():
         edited = prismio("run")
         if "[objcache miss] answer" not in edited.stderr or "102" not in edited.stdout:
             problems.append("editing a header a native source includes did not rebuild it")
+        # With the build cache off: an unchanged target is not built at all otherwise.
+        env["PRISMIO_BUILD_CACHE"] = "0"
         again = prismio("run")
+        del env["PRISMIO_BUILD_CACHE"]
         if "[objcache hit] answer" not in again.stderr:
             problems.append("an unchanged native source was not served from the cache")
 
@@ -608,7 +739,7 @@ def run_ums_host_bootstrap_test():
         # Each reads the library of its own toolchain, so the paths its failure messages
         # name -- and the names and lengths of those strings -- are the only differences allowed.
         libraries = (Path(PRISMIO_EXE).resolve().parent.parent / "stdlib",
-                     root / ".prismio" / "build" / "stdlib")
+                     root / ".prismio" / "build" / HOST_PROFILE / "stdlib")
         if (not ours.is_file() or not theirs.is_file()
                 or without_library_paths(ours, libraries) != without_library_paths(theirs, libraries)):
             print(f"{RED}[FAIL] ums: the compiler build.ums produces does not emit "
@@ -620,7 +751,7 @@ def run_ums_host_bootstrap_test():
     # `lib/runtime` is looked for beside the executable. So the host
     # build produces the rest of the toolchain, and `.prismio/build` is a
     # prefix with the profile directory as its `bin`.
-    build_root = root / ".prismio" / "build"
+    build_root = root / ".prismio" / "build" / HOST_PROFILE
     local_runtime = build_root / "lib" / "runtime"
     local_stdlib = build_root / "stdlib"
     expected_runtime = {"lang_runtime.bc", "lang_runtime.verify.bc",
@@ -664,7 +795,7 @@ def run_ums_host_toolchain_test():
             print(f"{RED}[FAIL] ums: the {stage} build of the project host failed{RESET}")
             show_run(built)
             return False
-    build_root = root / ".prismio" / "build"
+    build_root = root / ".prismio" / "build" / HOST_PROFILE
     local_runtime = build_root / "lib" / "runtime"
     local_stdlib = build_root / "stdlib"
     std_sources = {p.relative_to(root / "std").with_suffix("").as_posix()
@@ -764,7 +895,7 @@ def run_ums_host_repair_test():
             print(f"{RED}[FAIL] ums: the {stage} build of the project host failed{RESET}")
             show_run(built)
             return False
-    build_root = root / ".prismio" / "build"
+    build_root = root / ".prismio" / "build" / HOST_PROFILE
     local_runtime = build_root / "lib" / "runtime"
     local_stdlib = build_root / "stdlib"
     std_sources = {p.relative_to(root / "std").with_suffix("").as_posix()
@@ -915,6 +1046,35 @@ def run_ums_host_trust_test():
         show_run(untrusted)
         return False
 
+    # The note names the command that writes the host, which depends on the manifest.
+    manifest_text = (PROJECT_ROOT / "build.ums").read_text(encoding="utf-8")
+    default = re.search(r'defaultProfile\s*=\s*"([^"]+)"', manifest_text)
+    by_default = (default.group(1) if default else "debug") == HOST_PROFILE
+    rebuild = " ".join(["prismio build", *([] if by_default else HOST_FLAGS)])
+    if f"`{rebuild}` builds it here" not in untrusted.stderr:
+        print(f"{RED}[FAIL] ums: the untrusted-host note does not name `{rebuild}`{RESET}")
+        show_run(untrusted)
+        return False
+
+    # The device number names a mount, not the file: macOS can give a volume another
+    # one, and a host promoted before that is still this machine's.
+    if os.name != "nt":
+        trust_host(compiler_artifact)
+        stamp = Path(f"{compiler_artifact}.trusted")
+        header, identity = stamp.read_text(encoding="ascii").splitlines()
+        device, rest = identity.split(" ", 1)
+        stamp.write_bytes(f"{header}\n{int(device) + 2} {rest}\n".encode("ascii"))
+        rebooted = subprocess.run(
+            [str(launcher), "--version"], capture_output=True, text=True, encoding="utf-8",
+            errors="replace", cwd=str(root), env=launcher_env,
+        )
+        if not marker.exists() or "P1077" in rebooted.stderr:
+            print(f"{RED}[FAIL] ums: a new device number made a promoted host untrusted{RESET}")
+            show_run(rebooted)
+            return False
+        marker.unlink()
+        stamp.unlink()
+
     # `clean` is the one command exempt from the repair. It removes this
     # project's artifacts and then the launcher removes the host itself,
     # so rebuilding the binary about to be deleted is work thrown away.
@@ -929,6 +1089,12 @@ def run_ums_host_trust_test():
             or compiler_artifact.exists()):
         print(f"{RED}[FAIL] ums: `clean` rebuilt the host it was about to "
               f"delete{RESET}")
+        print(stale_clean_output)
+        return False
+
+    if not compiler_artifact.parent.is_dir():
+        print(f"{RED}[FAIL] ums: `clean` through a stand-in host removed the profile directory, "
+              f"so the global compiler served it{RESET}")
         print(stale_clean_output)
         return False
 

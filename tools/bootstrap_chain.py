@@ -84,9 +84,18 @@ def stamp_matches(binary: Path) -> bool:
     if WINDOWS:
         return False
     try:
-        return Path(f"{binary}.trusted").read_text(encoding="utf-8") == stamp_text(binary)
+        recorded = Path(f"{binary}.trusted").read_text(encoding="utf-8")
+        return stamp_fields(recorded) == stamp_fields(stamp_text(binary))
     except (OSError, UnicodeDecodeError):
         return False
+
+
+def stamp_fields(stamp: str) -> str:
+    """The part of a stamp that has to match: all but the device number, which macOS can
+    change under an unchanged file. None for text that is not a stamp."""
+    if not stamp.startswith(STAMP_HEADER):
+        return None
+    return stamp[len(STAMP_HEADER):].partition(" ")[2]
 
 
 def write_stamp(binary: Path) -> None:

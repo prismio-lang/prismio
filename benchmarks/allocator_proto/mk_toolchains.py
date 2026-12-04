@@ -3,7 +3,7 @@
 
     python3 benchmarks/allocator_proto/mk_toolchains.py <scratch-dir>
 
-Each `<scratch>/tcN/` is a copy of the project toolchain (`.prismio/build`) whose
+Each `<scratch>/tcN/` is a copy of the project toolchain (`.prismio/build/release`) whose
 `lib/runtime/lang_runtime.bc` is rebuilt from the working tree with different flags:
 
     tc0  the runtime as it ships: the slab on 64-bit POSIX
@@ -15,7 +15,7 @@ default; their numbers are in docs/ALLOCATOR_PLAN.md and their code in Git histo
 
     python3 benchmarks/allocator_proto/mk_toolchains.py <scratch-dir> [--compiler PATH] [--only 2,6]
 
-`bin/pgen` is the project's debug compiler unless `--compiler` names another (a bare
+`bin/pgen` is the project's compiler unless `--compiler` names another (a bare
 generation from tools/bootstrap.py, say one built with the slab as its default); it is
 not named `prismio`, so it is not a launcher. Run it with PRISMIO_INTERNAL_HOSTED=1, from a directory outside the checkout
 unless the runtime.hash written here matches the sources (it does, until runtime/ changes).
@@ -24,10 +24,10 @@ import argparse, os, shutil, subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
-build = REPO / ".prismio" / "build"
+build = REPO / ".prismio" / "build" / "release"
 parser = argparse.ArgumentParser()
 parser.add_argument("scratch")
-parser.add_argument("--compiler", default=str(build / "debug" / "prismio"))
+parser.add_argument("--compiler", default=str(build / "prismio"))
 parser.add_argument("--only", help="comma-separated toolchain numbers")
 cli = parser.parse_args()
 scratch = Path(cli.scratch).resolve()

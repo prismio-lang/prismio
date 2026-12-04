@@ -1,0 +1,222 @@
+// Whether a project target is already built: what one build read, written beside its output, and
+// compared before the next.
+//
+// The rule is that a stale skip is worse than a slow build. A record is written only after a build
+// that succeeded without warnings and whose inputs all still predate its start, and anything in it
+// that cannot be read, or that this file does not understand, means build again.
+//
+// What a record holds:
+//
+//     compiler <hash>      the bytes of the compiler that built it
+//     config <hash> ...    build.ums, the profile and the target
+//     environment <hash>   every variable that steers a build
+//     output <stamp>       the file it produced
+//     <kind> <state> <path>    one per input: `source` and `plib` by content, `dir` by the modules
+//                              it lists, `absent` while the path stays missing, `file` by size,
+//                              modification time and inode, `made` for a second output
+//
+// The compiler notes the `source`, `plib`, `dir` and `absent` lines as it reads
+// (common/build_deps.psm), and the driver notes `file` lines for the native sources, their headers,
+// the runtime it merges and everything it hands the linker (compiler_record_inputs).
+
+import std.io
+import std.string
+import std.fs
+import std.process
+import std.collections.vec
+import common.build_deps
+import common.diagnostics
+import common.native
+import ums.model.workspace
+import ums.targets.target
+
+private let RECORD_HEADER = "prismio-build-inputs 1"
+
+// One build of one target, between recordBegin and recordEnd.
+public struct BuildRecord {
+    name: String,
+    path: String,
+    header: String,
+    warningsBefore: Int,
+    enabled: Bool
+}
+
+// `PRISMIO_BUILD_CACHE=0` builds every target. A project with dependencies is always built: what
+// their manifests change is not yet in the record.
+private fn cacheEnabled(workspace: UmsWorkspace) -> Bool {
+    if ((process.env("PRISMIO_BUILD_CACHE") ?? "").equals("0")) { return false }
+    return workspace.project.dependencies.length == 0
+}
+
+private fn recordPath(output: String) -> String {
+    return output.concat(".inputs")
+}
+
+// The lines every input list sits under. "" when one of them cannot be established.
+private fn recordHeader(workspace: UmsWorkspace, target: UmsTarget) -> String {
+    let compiler = compiler_content_hash(executablePath())
+    let manifest = compiler_content_hash(workspace.project.manifestPath)
+    if (compiler.length == 0 or manifest.length == 0) { return "" }
+    let mut out = RECORD_HEADER.concat("\ncompiler ", compiler)
+    out = out.concat("\nconfig ", manifest, " ", workspace.project.build.profile, " ", target.name)
+    return out.concat("\nenvironment ", compiler_environment_hash(), "\n")
+}
+
+private fn listingState(directory: String) -> String {
+    // Listed and not there: that answer holds until the directory appears.
+    if (directoryExists(directory) == false) { return "-".clone() }
+    let mut modules = ""
+    let names = listDirectory(directory)
+    for i in 0..<names.length {
+        if (names[i].endsWith(".psm") or names[i].endsWith(".plib")) {
+            modules = modules.concat(names[i], "/")
+        }
+    }
+    return compiler_text_hash(modules)
+}
+
+// What `kind` says about `path` now. "" when it cannot be established, which never matches.
+private fn inputState(kind: String, path: String) -> String {
+    if (kind.equals("source") or kind.equals("plib")) { return compiler_content_hash(path) }
+    if (kind.equals("dir")) { return listingState(path) }
+    if (kind.equals("absent")) {
+        if (compiler_file_stamp(path).length == 0) { return "-".clone() }
+        return "".clone()
+    }
+    if (kind.equals("file") or kind.equals("made")) { return compiler_file_stamp(path) }
+    return "".clone()
+}
+
+// Why `output` has to be built again, or "" when it is what this build would produce.
+private fn staleBecause(path: String, header: String, output: String) -> String {
+    if (fileExists(path) == false) { return "no record of an earlier build".clone() }
+    let recorded = readFile(path)
+    if (recorded.startsWith(header) == false) {
+        return "the compiler, build.ums, the profile or the environment changed".clone()
+    }
+    let lines = recorded.substring(header.length, recorded.length - header.length).split("\n")
+    let built = compiler_file_stamp(output)
+    if (built.length == 0 or lines.length == 0 or lines[0].equals("output\t".concat(built)) == false) {
+        return "the output is missing or changed: ".concat(output)
+    }
+    for i in 1..<lines.length {
+        if (lines[i].length == 0) { continue }
+        let fields = lines[i].split("\t")
+        if (fields.length != 3) { return "the record is not readable".clone() }
+        let now = inputState(fields[0], fields[2])
+        if (now.length == 0 or now.equals(fields[1]) == false) {
+            return "changed: ".concat(fields[0], " ", fields[2])
+        }
+    }
+    return "".clone()
+}
+
+private fn traced(name: String, verdict: String) {
+    if ((process.env("PRISMIO_BUILD_CACHE_TRACE") ?? "").equals("1")) {
+        eprintln("[build cache] ".concat(name, ": ", verdict))
+    }
+}
+
+// Why a build leaves no record.
+private fn unrecorded(record: BuildRecord, reason: String) {
+    traced(record.name, "not recorded, ".concat(reason))
+}
+
+// Whether `target` needs no build: `trusted` is false for a project host this machine would not
+// run, which has to be built to be recorded as built here.
+public fn targetIsFresh(workspace: UmsWorkspace, target: UmsTarget, trusted: Bool) -> Bool {
+    if (cacheEnabled(workspace) == false) { return false }
+    if (trusted == false) {
+        traced(target.name, "stale, the host is not recorded as built here")
+        return false
+    }
+    let header = recordHeader(workspace, target)
+    if (header.length == 0) { return false }
+    let reason = staleBecause(recordPath(target.outputPath), header, target.outputPath)
+    if (reason.length > 0) {
+        traced(target.name, "stale, ".concat(reason))
+        return false
+    }
+    traced(target.name, "fresh")
+    return true
+}
+
+// Starts noting what a build of `target` reads. The old record goes first, so a build that fails
+// or is interrupted leaves none.
+public fn recordBegin(workspace: UmsWorkspace, target: UmsTarget) -> BuildRecord {
+    let path = recordPath(target.outputPath)
+    if (fileExists(path)) { deleteFile(path) }
+    let enabled = cacheEnabled(workspace)
+    let mut header = ""
+    if (enabled) { header = recordHeader(workspace, target) }
+    let record = BuildRecord {
+        name: target.name.clone(),
+        path: path,
+        header: header,
+        warningsBefore: diag_warning_count(),
+        enabled: false
+    }
+    if (record.header.length == 0) { return record }
+    makeDirectory(directoryOf(record.path))
+    // Written now: an input modified after this file was cannot be vouched for.
+    if (writeFile(record.path.concat(".started"), "") == false) { return record }
+    depsStart(record.path.concat(".reading"))
+    compiler_record_inputs(record.path.concat(".reading"))
+    record.enabled = true
+    return record
+}
+
+// The input list for what was noted, or "" when any of it cannot be vouched for.
+private fn inputLines(record: BuildRecord) -> String {
+    let started = record.path.concat(".started")
+    let mut noted = readFile(record.path.concat(".reading")).split("\n")
+    noted.sort()
+    let mut out = ""
+    let mut previous = ""
+    for i in 0..<noted.length {
+        if (noted[i].length == 0 or noted[i].equals(previous)) { continue }
+        previous = noted[i].clone()
+        let space = noted[i].indexOf(" ")
+        if (space < 1) {
+            unrecorded(record, "an unreadable note: ".concat(noted[i]))
+            return "".clone()
+        }
+        let kind = noted[i].substring(0, space)
+        let path = noted[i].substring(space + 1, noted[i].length - space - 1)
+        let state = inputState(kind, path)
+        if (state.length == 0 or path.contains("\t")) {
+            unrecorded(record, "cannot vouch for ".concat(noted[i]))
+            return "".clone()
+        }
+        if ((kind.equals("source") or kind.equals("plib") or kind.equals("file")) and
+            compiler_file_newer(path, started) == 1) {
+            unrecorded(record, "changed while building: ".concat(path))
+            return "".clone()
+        }
+        out = out.concat(kind, "\t", state, "\t", path, "\n")
+    }
+    return out
+}
+
+// Ends the noting, and writes the record when the build of `output` succeeded. A build that warned
+// leaves none: skipping it would lose the warnings.
+public fn recordEnd(record: BuildRecord, succeeded: Bool, output: String) {
+    if (record.enabled == false) { return }
+    depsStop()
+    compiler_record_inputs("")
+    if (succeeded and diag_warning_count() > record.warningsBefore) {
+        unrecorded(record, "the build warned, and a skip would hide it")
+    }
+    if (succeeded and diag_warning_count() == record.warningsBefore) {
+        let inputs = inputLines(record)
+        let built = compiler_file_stamp(output)
+        if (inputs.length > 0 and built.length > 0) {
+            let pending = record.path.concat(".new")
+            if (writeFile(pending, record.header.concat("output\t", built, "\n", inputs))) {
+                rename(pending, record.path)
+            }
+        }
+    }
+    deleteFile(record.path.concat(".reading"))
+    deleteFile(record.path.concat(".started"))
+}

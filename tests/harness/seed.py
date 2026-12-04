@@ -510,6 +510,12 @@ def run_seed_bootstrap_chain_test():
             f"{found.st_mtime_ns // 10**9} {found.st_mtime_ns % 10**9}\n")
         expect(chain(), 0, ["from the project host, prismio stub-good"], ["Downloading"],
                "a stamped project host was not used")
+        # macOS can give a volume another device number under an unchanged file.
+        Path(f"{host}.trusted").write_text(
+            f"prismio-host-stamp 1\n{found.st_dev + 2} {found.st_ino} {found.st_size} "
+            f"{found.st_mtime_ns // 10**9} {found.st_mtime_ns % 10**9}\n")
+        expect(chain(), 0, ["from the project host, prismio stub-good"], ["Downloading"],
+               "a project host with a changed device number was not used")
 
         # A tree the cached seed cannot build: tried once, then left for last.
         pin(mirror)

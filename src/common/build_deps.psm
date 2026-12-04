@@ -5,8 +5,11 @@
 //     plib <path>      a compiled library module
 //     dir <path>       a directory whose modules were listed: a file added to it changes the answer
 //     absent <path>    a file or directory looked for and not found: creating it changes the answer
+//     unknown <what>   something no path can vouch for, such as a measured workload
 //
-// The test orchestrator keys a cached result on these (the design record, K1; see tools/testkit/__init__.py).
+// The test orchestrator keys a cached result on these (the design record, K1; see tools/testkit/__init__.py),
+// and a project build records them to tell whether a target needs building again (project/fresh.psm),
+// where the driver adds `file` and `made` lines of its own.
 
 import std.collections.vec
 import std.fs
@@ -22,7 +25,11 @@ public fn depsStart(path: String) {
     writeFile(path, "")
 }
 
-// `kind` is one of the four above; nothing happens unless the flag was given.
+public fn depsStop() {
+    depsOpened = false
+}
+
+// `kind` is one of those above; nothing happens unless the flag was given.
 public fn depsNote(kind: String, path: String) {
     if (depsOpened == false) { return }
     appendFile(depsFile[0], kind.concat(" ", path, "\n"))

@@ -425,7 +425,7 @@ FRESHNESS_SOURCES = ("src/**/*.psm", "std/*.psm", "runtime/*.c", "runtime/*.h")
 def stale_compiler_sources(compiler):
     """Sources newer than `compiler`, when it is the project's own host.
 
-    `prismio bench` measures `.prismio/build/debug/prismio`, which is whatever was
+    `prismio bench` measures `.prismio/build/release/prismio`, which is whatever was
     last promoted there. Edit `src/` or `runtime/` and run the bench without
     rebuilding, and every number describes the compiler from before the edit. The
     check is the modification time of the binary against the sources it is built
