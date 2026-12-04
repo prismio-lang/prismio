@@ -1,0 +1,27 @@
+// expect-trap: declared => index 5 is out of range for a Vec of length 2
+// expect-trap: cleared => index 0 is out of range for a Vec of length 0
+// A view of a boxed element is the Vec and an index (SPEC 8.4), so both reading it past the end
+// and reading it after the Vec has lost that index stop the program, as an inline element's does.
+
+import std.process
+import std.string
+
+struct Node { id: Int, name: String }
+
+fn node(n: Int) -> Node { return Node { id: n, name: "a node name past twelve bytes ".concat(n.toString()) } }
+
+fn main() -> Int {
+    let mut v: Vec<Node> = []
+    v.push(node(0))
+    v.push(node(1))
+    if (process.args.count > 1 and process.args[1] == "declared") {
+        let missing = v[5]
+        v.push(node(2))
+        return missing.id
+    }
+    let held = v[0]
+    if (process.args.count > 1) { v.clear() }
+    let filler = "another string past twelve bytes".concat(held.name)
+    if (filler.length > 0) { return 0 }
+    return 1
+}

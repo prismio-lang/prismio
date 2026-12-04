@@ -149,6 +149,12 @@ A binding of `v[i]` follows the index for both storage kinds. `v[a..<b][i]` of a
 boxed, and a struct field read out of a boxed element (`v[i].inner`), still keep the pointer they read: after a store
 over the index they name the old element, which is parked until the `Vec` dies.
 
+### A view of a `String` element keeps its text
+
+SPEC 8.4 makes every element view the Vec and an index. A `String` is a value that views a block, and `let s = names[0]`
+keeps the text it read: after `names[0] = x` it still prints the old one, which is parked until the `Vec` dies. Safe.
+Thirteen of the interpreter's view hazards over `tests/` (2026-12-05) were this and one field.
+
 ### A view crosses a call as a copy, or as an address
 
 A parameter and a result carry an address, not a Vec and an index, so a boxed element handed to a call keeps the
