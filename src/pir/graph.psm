@@ -84,7 +84,13 @@ public struct PirStores {
     public name: Vec<String>,
     public ast: Vec<Ptr>,
     public ending: Vec<String>,
-    public pinned: Vec<Ptr>
+    public pinned: Vec<Ptr>,
+    // Written as a bare block's statement, which is no region here and is a scope to codegen.
+    public bare: Vec<Bool>,
+    // The stores whose replaced value ends when the store's block does, and for each the other
+    // names that may hold it.
+    public delayed: Vec<Ptr>,
+    public holders: Vec<String>
 }
 
 public struct PirFunc {
@@ -204,7 +210,8 @@ public fn pirFuncNew(name: String, file: Int, line: Int, library: Bool) -> PirFu
         regPortStart: [], regPortCount: [], regLabel: [], regValue: [], ports: [],
         returnTypes: [], returnMode: PirMode.COPY, hasResult: false,
         placeKind: [], placeType: [], placeName: [], verPlace: [], verDef: [], verPrev: [],
-        stores: PirStores { old: [], new: [], after: [], name: [], ast: [], ending: [], pinned: [] },
+        stores: PirStores { old: [], new: [], after: [], name: [], ast: [], ending: [], pinned: [],
+                           bare: [], delayed: [], holders: [] },
         cons: HashMap<String, Int>(),
         placeIds: HashMap<String, Int>()
     }

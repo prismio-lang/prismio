@@ -63,6 +63,9 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool) -> Bo
         }
         for name in program.funcs[i].stores.ending { pirPlanReplaced(program.sources[i], name) }
         for store in program.funcs[i].stores.pinned { pirPlanKeepStore(store) }
+        for k in 0..<program.funcs[i].stores.delayed.length {
+            pirPlanDelayStore(program.funcs[i].stores.delayed[k], program.funcs[i].stores.holders[k])
+        }
         // Over the rewritten function the pass finds nothing new to take, only what it declines.
         if (report) { pirTakeAtLastUse(program, program.funcs[i], declined) }
     }
@@ -72,7 +75,8 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool) -> Bo
             pirPlanPathBindings().toString(), " binding(s) end on the paths that do not return them"))
         println("pir plan: ".concat(pirPlanReplacedNames().toString(),
             " reassigned local(s) end what each store replaces, ", pirPlanKeptStores().toString(),
-            " store(s) keep it for a view"))
+            " store(s) keep it for a view, ", pirPlanDelayedStores().toString(),
+            " until their block ends"))
         for i in 0..<declined.declined.length {
             println("    declined ".concat(declined.declined[i], "\t", declined.counts[i].toString()))
         }

@@ -134,6 +134,25 @@ public fn pirPlanKeepsStore(store: Ptr) -> Bool {
 
 public fn pirPlanKeptStores() -> Int { return pirKeptStoreCount }
 
+// The stores whose replaced value ends when their block is left, with the other names that may
+// hold it, `|a|b|`.
+private let mut pirDelayed: HashMap<U64, String>
+private let mut pirDelayedCount = 0
+
+public fn pirPlanDelayStore(store: Ptr, holders: String) {
+    if (pirDelayedCount == 0) { pirDelayed = HashMap<U64, String>() }
+    pirDelayed.set(addressOf(store) as U64, holders.clone())
+    pirDelayedCount = pirDelayedCount + 1
+}
+
+// The holders of the delayed store at `store`, or "" where the store is not delayed.
+public fn pirPlanDelayedHolders(store: Ptr) -> String {
+    if (pirDelayedCount == 0) { return "".clone() }
+    return pirDelayed.getOr(addressOf(store) as U64, "".clone())
+}
+
+public fn pirPlanDelayedStores() -> Int { return pirDelayedCount }
+
 // The functions PIR built, and so answered pir.rebind for. Codegen assumes the worst of the rest.
 private let mut pirCovered: HashMap<U64, Int>
 private let mut pirCoveredCount = 0
@@ -156,6 +175,8 @@ public fn pirPlanReset() {
     pirCoveredCount = 0
     pirKeptStores = HashMap<U64, Int>()
     pirKeptStoreCount = 0
+    pirDelayed = HashMap<U64, String>()
+    pirDelayedCount = 0
     pirArmDrops = HashMap<U64, Int>()
     pirArmDropCount = 0
     pirPathMade = HashMap<U64, Int>()

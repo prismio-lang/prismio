@@ -143,8 +143,121 @@ private fn pirReadLater(f: PirFunc, from: Int, value: Int) -> Bool {
     return false
 }
 
-// Whether the store at `index` may end what it replaces.
-private fn pirStoreEnds(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, index: Int) -> Bool {
+// Whether control passes from after `from` to a use of `value` once the region `from` is in has
+// been left, or an exit carries the value out. A use reached before leaving it is allowed.
+private fn pirReadBeyond(f: PirFunc, from: Int, value: Int) -> Bool {
+    let home = f.nodeRegion[from]
+    let mut within: Vec<Bool> = Vec<Bool>.filled(f.op.length, false)
+    let mut beyond: Vec<Bool> = Vec<Bool>.filled(f.op.length, false)
+    let mut work: Vec<Int> = []
+    let mut gone: Vec<Bool> = []
+    if (f.nodeNext[from] >= 0) {
+        work.push(f.nodeNext[from])
+        gone.push(false)
+    }
+    while (work.length > 0) {
+        let mut node = work[work.length - 1]
+        let left = gone[gone.length - 1]
+        work.truncate(work.length - 1)
+        gone.truncate(gone.length - 1)
+        while (node >= 0) {
+            if (left) {
+                if (beyond[node]) { break }
+                beyond[node] = true
+            } else {
+                if (within[node]) { break }
+                within[node] = true
+            }
+            if (pirNodeUses(f, node, value) and (left or f.op[node] == PirOp.EXIT)) { return true }
+            if (node == f.valDef[value]) { break }
+            if (f.op[node] == PirOp.BRANCH or f.op[node] == PirOp.LOOP) {
+                let owned = f.nodeTarget[node]
+                if (f.op[node] == PirOp.LOOP) {
+                    if (pirPortOf(f, owned, value) == false) {
+                        work.push(f.regHead[owned])
+                        gone.push(left)
+                    }
+                } else {
+                    for r in (owned + 1)..<f.regKind.length {
+                        if (f.regParent[r] == owned and pirPortOf(f, r, value) == false) {
+                            work.push(f.regHead[r])
+                            gone.push(left)
+                        }
+                    }
+                }
+            } else if (f.op[node] == PirOp.EXIT) {
+                let port = f.nodePort[node]
+                let target = f.nodeTarget[node]
+                if ((port == PirPort.MERGE as Int or port == PirPort.BREAK as Int)
+                        and pirWithin(f, home, target)) {
+                    let owner = f.regNode[target]
+                    let next = f.nodeNext[owner]
+                    if (next >= 0 and pirResultOf(f, owner, value) == false) {
+                        work.push(next)
+                        gone.push(true)
+                    }
+                } else if (port == PirPort.NEXT as Int and pirPortOf(f, target, value) == false) {
+                    work.push(f.regHead[target])
+                    gone.push(left or pirWithin(f, home, target))
+                }
+            }
+            node = f.nodeNext[node]
+        }
+    }
+    return false
+}
+
+// The exits through which control, after `from`, leaves the region `from` is in.
+private fn pirLeavingExits(f: PirFunc, from: Int) -> Vec<Int> {
+    let home = f.nodeRegion[from]
+    let mut seen: Vec<Bool> = Vec<Bool>.filled(f.op.length, false)
+    let mut exits: Vec<Int> = []
+    let mut work: Vec<Int> = []
+    if (f.nodeNext[from] >= 0) { work.push(f.nodeNext[from]) }
+    while (work.length > 0) {
+        let mut node = work[work.length - 1]
+        work.truncate(work.length - 1)
+        while (node >= 0 and seen[node] == false) {
+            seen[node] = true
+            if (f.op[node] == PirOp.BRANCH or f.op[node] == PirOp.LOOP) {
+                let owned = f.nodeTarget[node]
+                if (f.op[node] == PirOp.LOOP) {
+                    work.push(f.regHead[owned])
+                } else {
+                    for r in (owned + 1)..<f.regKind.length {
+                        if (f.regParent[r] == owned) { work.push(f.regHead[r]) }
+                    }
+                }
+            } else if (f.op[node] == PirOp.EXIT) {
+                let port = f.nodePort[node]
+                if (port == PirPort.RETURN as Int) {
+                    exits.push(node)
+                } else if ((port == PirPort.MERGE as Int or port == PirPort.BREAK as Int
+                        or port == PirPort.NEXT as Int) and pirWithin(f, home, f.nodeTarget[node])) {
+                    exits.push(node)
+                }
+            }
+            node = f.nodeNext[node]
+        }
+    }
+    return exits
+}
+
+// Whether the region `from` is in is left only by the exit ending it. A `return` or `break` from
+// a region inside it would need the replaced value passed in to be dropped there, which this
+// does not build.
+private fn pirLeftOnlyAtEnd(f: PirFunc, from: Int) -> Bool {
+    let home = f.nodeRegion[from]
+    let exits = pirLeavingExits(f, from)
+    for i in 0..<exits.length {
+        if (f.nodeRegion[exits[i]] != home) { return false }
+    }
+    return true
+}
+
+// Whether the store at `index` may end what it replaces: at the store, or with `delayed`
+// when the block it is written in is left.
+private fn pirStoreEnds(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, index: Int, delayed: Bool) -> Bool {
     let old = f.stores.old[index]
     let new = f.stores.new[index]
     let tail = f.stores.after[index]
@@ -170,7 +283,11 @@ private fn pirStoreEnds(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, index:
     if (derived[new]) { return false }
     for value in 0..<f.valDef.length {
         if (derived[value] == false and member[value] == false) { continue }
-        if (pirReadLater(f, tail, value)) { return false }
+        if (delayed) {
+            if (pirReadBeyond(f, tail, value)) { return false }
+        } else if (pirReadLater(f, tail, value)) {
+            return false
+        }
         if (derived[value] == false) { continue }
         let mut use = users.first[value]
         while (use >= 0) {
@@ -226,25 +343,74 @@ public fn pirPinReplaced(f: PirFunc) {
     }
 }
 
-// Adds the drops of every local whose stores all may end what they replace, and records the
-// names, which the plan hands codegen. A library function's code may not be this build's.
+// The other names of the values `member` holds, `|a|b|`: a binding among them that codegen
+// releases already owns the object.
+private fn pirOtherNames(f: PirFunc, member: Vec<Bool>, own: String) -> String {
+    let mut names = "|".clone()
+    for value in 0..<f.valDef.length {
+        if (member[value] == false) { continue }
+        let name = f.valBinding[value]
+        if (name.equals("") or name.equals(own) or names.contains("|".concat(name, "|"))) { continue }
+        names = names.concat(name, "|")
+    }
+    for i in 0..<f.stores.old.length {
+        let new = f.stores.new[i]
+        if (new < 0 or member[new] == false) { continue }
+        let name = f.stores.name[i]
+        if (name.equals(own) or names.contains("|".concat(name, "|"))) { continue }
+        names = names.concat(name, "|")
+    }
+    return names
+}
+
+private fn pirDropReplaced(f: PirFunc, store: Int, label: String) -> Int {
+    let drop = pirNodeNew(f, PirOp.DROP, label, ptr_to_node(f.stores.ast[store]))
+    pirOperand(f, drop, f.stores.old[store], PirUse.CONSUME)
+    return drop
+}
+
+// Adds the drops of what stores replace. A store ends it where it stands when nothing reads
+// the value afterwards, and otherwise when its block is left, if nothing reads it past that.
+// A local all of whose stores can do one of the two is recorded by name, which the plan hands
+// codegen. A library function's code may not be this build's.
 public fn pirEndReplaced(program: PirProgram, f: PirFunc) {
     if (f.refusal.equals("") == false or f.library or f.stores.old.length == 0) { return }
     let refused = HashMap<String, Int>()
+    // Decided over the function as it stands: a drop added is a use the next question would see.
+    let mut ends: Vec<Int> = []
+    let mut delays: Vec<Int> = []
+    let mut exits: Vec<Vec<Int>> = []
     let same = pirSameObject(f)
     let users = pirUsersOf(f)
     for i in 0..<f.stores.old.length {
-        if (pirStoreEnds(f, users, same, i) == false) { refused.set(f.stores.name[i].clone(), 1) }
+        if (pirStoreEnds(f, users, same, i, false)) {
+            ends.push(i)
+        } else if (pirStoreEnds(f, users, same, i, true)
+                and pirLeftOnlyAtEnd(f, f.stores.after[i])) {
+            delays.push(i)
+            exits.push(pirLeavingExits(f, f.stores.after[i]))
+            let member = pirObjectNames(f, same, f.stores.old[i], f.stores.new[i])
+            f.stores.delayed.push(f.stores.ast[i])
+            f.stores.holders.push(pirOtherNames(f, member, f.stores.name[i]))
+        } else {
+            refused.set(f.stores.name[i].clone(), 1)
+        }
+    }
+    for k in 0..<delays.length {
+        for j in 0..<exits[k].length {
+            let exit = exits[k][j]
+            pirInsertBeforeTail(f, f.nodeRegion[exit], pirDropReplaced(f, delays[k], "delay"))
+        }
+    }
+    for i in ends {
+        if (refused.contains(f.stores.name[i].clone())) { continue }
+        pirInsertAfter(f, f.stores.after[i], pirDropReplaced(f, i, "store"))
     }
     let done = HashMap<String, Int>()
     for i in 0..<f.stores.old.length {
-        if (refused.contains(f.stores.name[i].clone())) { continue }
-        let drop = pirNodeNew(f, PirOp.DROP, "store", ptr_to_node(f.stores.ast[i]))
-        pirOperand(f, drop, f.stores.old[i], PirUse.CONSUME)
-        pirInsertAfter(f, f.stores.after[i], drop)
-        if (done.contains(f.stores.name[i].clone()) == false) {
-            done.insert(f.stores.name[i].clone(), 1)
-            f.stores.ending.push(f.stores.name[i].clone())
-        }
+        let name = f.stores.name[i]
+        if (refused.contains(name.clone()) or done.contains(name.clone())) { continue }
+        done.insert(name.clone(), 1)
+        f.stores.ending.push(name.clone())
     }
 }

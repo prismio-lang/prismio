@@ -741,7 +741,10 @@ private fn generateAssignment(stmt: ASTNode) {
         let mut val = ""
         // A field or element read out of the value this store replaces is read after it (pir.rebind),
         // so that value is neither reused nor released.
-        let keepsOld = pirPlanKeepsStore(node_to_ptr(stmt))
+        // `delayedTo` names the other bindings that may hold it where PIR proved it unread once
+        // this block is left, and "" otherwise.
+        let delayedTo = pirPlanDelayedHolders(node_to_ptr(stmt))
+        let keepsOld = pirPlanKeepsStore(node_to_ptr(stmt)) or delayedTo.equals("") == false
         if (releasesOld and keepsOld == false and storeType.equals("struct:prismio.str")) {
             val = generateStringReinitConcat(stmt.child2, varName, old)
             consumedOld = val.equals("") == false
@@ -764,6 +767,11 @@ private fn generateAssignment(stmt: ASTNode) {
         if (ir_var_is_global(varName) == 1) {
             ir_store_global(storeType, val, varName)
         } else {
+            if (releasesOld and delayedTo.equals("") == false and viewsKeepsList(varName) == false
+                    and anotherHolderOwns(delayedTo) == false) {
+                generateDelayedRelease(old, val, bindingDropKind(ptr_to_node(stmt.child2)),
+                                       dropReleaseType(ir_get_var_slot(varName), varType), varType.clone())
+            }
             // A Vec some binding views an element of is kept when it is replaced.
             if (releasesOld and keepsOld == false and consumedOld == false and viewsKeepsList(varName) == false) {
                 generateDisplacedRelease(old, val, bindingDropKind(ptr_to_node(stmt.child2)),
@@ -1938,6 +1946,39 @@ private fn generateDisplacedRelease(old: String, val: String, kind: Int, declTyp
     ir_br_numbered(doneLabel)
 
     ir_label_numbered(doneLabel)
+}
+
+// Whether one of the bindings `names` lists, `|a|b|`, releases what it holds.
+private fn anotherHolderOwns(names: String) -> Bool {
+    let mut rest = names.substring(1, names.length - 1)
+    while (rest.length > 0) {
+        let at = rest.indexOf("|")
+        let name = rest.substring(0, at)
+        if (ir_has_var_type(name) == 1 and ir_var_is_global(name) == 0 and ir_binding_owns_slot(name) == 1) {
+            return true
+        }
+        rest = rest.substring(at + 1, rest.length - at - 1)
+    }
+    return false
+}
+
+// What a store displaced, handed to a hidden binding of the current scope, so every way out
+// of the block releases it. The slot holds nothing where the store put the same value back.
+private fn generateDelayedRelease(old: String, val: String, kind: Int, declType: String, varType: String) {
+    // A String is not a pointer to select on, and PIR proved the new value is not the old.
+    let mut held = old.clone()
+    if (storageType(varType).equals("ptr")) {
+        let differs = ir_get_temp_name(ir_icmp_ne("ptr", old, val))
+        held = ir_get_temp_name(ir_select("ptr", differs, old, "null"))
+    }
+    let name = "replaced.".concat(irElemSpillCounter.toString())
+    irElemSpillCounter = irElemSpillCounter + 1
+    // The binding assigns the slot its serial, so it has to come first.
+    ir_set_var_type(name, declType)
+    let slot = ir_get_var_slot(name)
+    ir_alloca(storageType(declType), slot)
+    ir_store(storageType(declType), held, slot)
+    ir_mark_droppable(name, kind)
 }
 
 // `keep` is the slot of a binding the caller is returning, or "".

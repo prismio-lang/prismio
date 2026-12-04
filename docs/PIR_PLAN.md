@@ -1015,6 +1015,14 @@ Measured against `1252e51`: `tests/test_536` 63 -> 33 leaked blocks under `--ver
 cases), and a `let mut` String handed to a `let` and reassigned in a loop 4 -> 0. No other program of the ledger
 moves, and neither the compiler's own IR nor any program's under `--pir=off`.
 
+**P5, first slice (2026-12-05): the delay repair for locals.** A store that cannot end its old value where it stands,
+and after which nothing reads that value, another name for it or a view of it once the store's block has been left, ends
+it there: codegen puts it in a hidden binding of the block, so the ordinary scope drops release it, and the interpreter
+gets a `drop delay` before the block's exit. Declined: a bare `{ }` block (a scope to codegen, no region to PIR), a block
+left from a region further in after the store (the drop would need the value passed in), and a store where another of the
+value's names is a binding codegen releases. `tests/test_536` releases 59 more blocks, all it newly allocates, and 2 it
+leaked; no other program moves. Not yet: elements displaced by `v[i] = x`, which wait for views that resolve at each read.
+
 Left: a reassigned enum whose first value is on the frame and later ones on the heap (P6, witnesses).
 
 ### 20.4 · What 0.3 measured
@@ -1098,7 +1106,10 @@ In order:
    `test_321` (a field, not an element), `test_389` and `vec_element_replace_probe`. Those that assert the old
    element pin what SPEC §8.4 rejects. Not yet measured: how many bindings in `src/` and the benchmarks become
    tracked, which is the performance risk, and any of them that read an element after removing it, which would
-   become a bounds error in the compiler itself.
+   become a bounds error in the compiler itself. Counted since (2026-12-05, every call taken as one that may move
+   a Vec): 84 distinct bindings in `src/main.psm`'s build, 5 in the hosted benchmarks, all `for` binders in
+   `graph_churn`, and 25 in `tests/`. Noise floor on the hosted benchmarks, same compiler twice: geomean 1.0002,
+   90% of 73 workloads within 2.4%, `graph_churn` within 1% with identical peak RSS (5.67, 4.17, 2.72, 7.19 MiB).
 
 3. **P6, signatures, witnesses and `delegate`.** It owns a use-after-free with no view in it: `shared.push(b.node)`
    then `shared.clear()` frees the struct `b.node` still names, because the field is no counted holder (§7.6, §8.2;

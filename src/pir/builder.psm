@@ -386,7 +386,11 @@ internal fn pirStatement(program: PirProgram, f: PirFunc, s: PirScope, stmt: AST
         }
         NodeKind.IF_STATEMENT => { pirIf(program, f, s, stmt) }
         NodeKind.MATCH_STATEMENT => { pirMatch(program, f, s, stmt) }
-        NodeKind.BLOCK => { pirBlock(program, f, s, stmt) }
+        NodeKind.BLOCK => {
+            let from = f.stores.old.length
+            pirBlock(program, f, s, stmt)
+            for i in from..<f.stores.bare.length { f.stores.bare[i] = true }
+        }
         NodeKind.WHILE_STATEMENT => { pirWhile(program, f, s, stmt) }
         NodeKind.FOR_STATEMENT => { pirFor(program, f, s, stmt) }
         NodeKind.LOOP_STATEMENT => { pirLoopForever(program, f, s, stmt) }
@@ -482,6 +486,7 @@ private fn pirAssign(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode
     f.stores.after.push(f.regTail[s.reg])
     f.stores.name.push(s.names[local].clone())
     f.stores.ast.push(node_to_ptr(stmt))
+    f.stores.bare.push(false)
     s.values[local] = value
     s.live[local] = true
 }

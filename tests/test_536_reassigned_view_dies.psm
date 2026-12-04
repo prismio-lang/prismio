@@ -43,6 +43,36 @@ fn diesInAnInnerBlock() -> Int {
     return total + last
 }
 
+// The old value is read after the store and not past the block, so it ends when the block does.
+fn readLaterInTheBlock() -> Int {
+    let mut cur = fresh(0)
+    let mut total = 0
+    for i in 1..<20 {
+        let held = peek(cur)
+        cur = fresh(i)
+        let both = held.length + cur.length
+        total = total + both
+        if (i == 15) { total = total + 1 }
+    }
+    let last = cur.length
+    return total + last
+}
+
+struct Tagged { tag: String, n: Int }
+fn tagged(n: Int) -> Tagged { return Tagged { tag: fresh(n), n: n } }
+
+fn fieldReadLaterInTheBlock() -> Int {
+    let mut node = tagged(1)
+    let mut total = 0
+    for i in 2..<20 {
+        let tag = node.tag
+        node = tagged(i)
+        total = total + tag.length + node.n
+    }
+    let last = node.n
+    return total + last
+}
+
 fn usedAfterTheStore() -> Bool {
     let mut cur = text(1)
     let seen = same(cur)
@@ -147,6 +177,9 @@ fn fieldViewWherePirDoesNotLook() -> Bool {
 fn releasesWhatNothingStillReads() {
     assert(diesBeforeTheStore() > 0, "before the store")
     assert(diesInAnInnerBlock() > 0, "inner block")
+    // 39 values are measured, with 60 digits between them, and one pass adds 1.
+    assert(readLaterInTheBlock() == 39 * (fresh(0).length - 1) + 60, "later in the block")
+    assert(fieldReadLaterInTheBlock() > 0, "field, later in the block")
 }
 
 @test
