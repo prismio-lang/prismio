@@ -1053,19 +1053,24 @@ and a removal drop the `Vec`'s count at once, and a parameter had none of its ow
 out of the `Vec` freed what its parameter named, a use-after-free `--verify` cannot see. A call argument that is
 such an element (a read, a read through another, a binding of one, or a field held inline in one) now takes a count
 before the call (`list_elem_hold`, which asks the `Vec` whether it counts) and lets it go after
-(`list_elem_drop`), through a direct call, a function value or a trait object. A callee that returns the element
-keeps the count, and one struct per such call is never released. This is the backstop the `(Vec, index)` form needs
+(`list_elem_drop`), through a direct call, a function value or a trait object. The count is kept, and one struct per
+such call never released, where the callee returns the element or the analysis says it may keep it: stored in a
+field, a container or a global, by it or a function it passes it to (`aif_call_arg_escapes`). The first version
+let go in the second case and freed the element under the field. This is the backstop the `(Vec, index)` form needs
 wherever it cannot be used; it does not change what the parameter reads.
 
 | Measure | Result |
 |---|---|
-| Calls that take a hold | 13 in the `src/main.psm` build, none in the hosted benchmarks, and the fixtures `test_100`, `test_129`, `test_511` and `test_539` |
+| Calls that take a hold | 13 in the `src/main.psm` build, all of which let go after, none in the hosted benchmarks, and the fixtures `test_100`, `test_129`, `test_511` and `test_539` |
 | IR of every other program of `tests/` and the hosted benchmarks | identical |
 | Two-generation fixpoint | holds |
 | Ledger | no program that existed before moves, 0 violations |
+| Interpreter | `test_287` is still the one mismatch; `test_539` adds 21 view hazards (a parameter keeps its element, §20.5's `(handle, index)` removes them) and is ineligible at a refused `dyn` construction |
 
 **Left in P5:**
 
+- a counted element stored into a field or a global, which takes no count of it and is a use-after-free with no
+  call in it, older than PIR (P6, holders);
 - a counted element passed to a `spawn`, which is still a use-after-free if the `Vec` is written before the join
   (`docs/KNOWN_ISSUES.md`, "A counted element passed to a spawned task");
 - elements displaced by `v[i] = x`: the delay repair for an `ELEM_SET`, in place of parking until the `Vec` dies;

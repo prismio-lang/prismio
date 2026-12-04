@@ -160,8 +160,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   reference-counted (an element also held by a second `Vec`, a module-level `Vec`), `f(v[i])`, with `f` or anything
   it calls assigning, clearing or removing that element, freed what `f`'s parameter named. The call now holds the
   element until it returns; the parameter reads the element it was passed. Only such calls change: 13 in the
-  compiler's own build, none in the hosted benchmarks. A callee that returns the held element leaves one struct
-  unreleased, and a `spawn` is not covered (`docs/KNOWN_ISSUES.md`). `tests/test_539`.
+  compiler's own build, none in the hosted benchmarks. A callee that returns the held element, or may keep it,
+  leaves one struct unreleased. A `spawn` is not covered, nor is an element stored into a field or a global without
+  a call (`docs/KNOWN_ISSUES.md`). `tests/test_539`.
 - **PIR stage P5, first slice: a replaced value that is still read ends with its block.** Where a reassigned local's old
   value, or a view of it, is read later in the block that holds the assignment and nowhere past it, it is released when
   that block is left, instead of never (`tests/test_536`: its two new cases and `fieldViewOfTheOld` release every block;

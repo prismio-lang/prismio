@@ -64,9 +64,20 @@ impl Writer for Held {
     }
 }
 
-fn through(writer: dyn Writer, n: Node) -> Bool { return writer.write(n) }
+fn through(writer: dyn Writer) -> Bool { return writer.write(held[0]) }
 
-fn throughValue(write: fn(Node) -> Bool, n: Node) -> Bool { return write(n) }
+fn throughValue(write: fn(Node) -> Bool) -> Bool { return write(held[0]) }
+
+// The callee keeps what it was passed, in a field or a global that takes no count of it.
+struct Box { item: Node }
+let mut slot: Node
+
+fn wraps(n: Node) -> Box {
+    held[0] = node(9)
+    return Box { item: n }
+}
+
+fn stashes(n: Node) { slot = n }
 
 let mut rows: Vec<Vec<Node>>
 
@@ -123,11 +134,22 @@ fn anElementHandedBack() {
 @test
 fn anElementPassedThroughATraitObject() {
     held = counted(5, 2)
-    assert(through(Held { slot: 0 }, held[0]), "a trait object's method")
+    assert(through(Held { slot: 0 }), "a trait object's method")
 }
 
 @test
 fn anElementPassedThroughAFunctionValue() {
     held = counted(5, 2)
-    assert(throughValue(|n: Node| replaceHeld(n), held[0]), "a function value")
+    assert(throughValue(|n: Node| replaceHeld(n)), "a function value")
+}
+
+@test
+fn anElementTheCalleeKeeps() {
+    held = counted(5, 2)
+    let box = wraps(held[0])
+    assert(reads(box.item, 5), "kept in the result's field")
+    held = counted(5, 2)
+    stashes(held[0])
+    held[0] = node(9)
+    assert(reads(slot, 5), "kept in a global, and the Vec stored over after the call")
 }

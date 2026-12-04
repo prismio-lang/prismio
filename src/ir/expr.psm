@@ -6417,8 +6417,11 @@ private fn irFieldWithin(argument: ASTNode, root: ASTNode, address: String) -> S
     return irInlineFieldAddress(argument, base)
 }
 
-// The value of `argument` (irArgumentViewsCounted), holding the element it views.
-private fn irGenerateHeldArgument(argument: ASTNode, holds: ArgumentHolds) -> String {
+// The value of `argument` (irArgumentViewsCounted), argument `index` of `call`, holding the
+// element it views. Where the analysis says the callee may keep what it is passed -- in a
+// field or a global, which take no count of it -- the hold is never let go of.
+private fn irGenerateHeldArgument(call: ASTNode, index: Int, argument: ASTNode, holds: ArgumentHolds) -> String {
+    let kept = aif_call_arg_escapes(node_to_ptr(call), index) == 1
     let root = irCountedViewRoot(argument)
     let mut origin: ViewOrigin
     if (irIsHeldElementRead(root)) {
@@ -6430,12 +6433,14 @@ private fn irGenerateHeldArgument(argument: ASTNode, holds: ArgumentHolds) -> St
     ir_call_arg("ptr", origin.handle)
     ir_call_arg("ptr", origin.address)
     let mode = ir_get_temp_name(ir_call_end("i32", "list_elem_hold"))
-    holds.elements.push(origin.address.clone())
-    holds.modes.push(mode)
+    if (kept == false) {
+        holds.elements.push(origin.address.clone())
+        holds.modes.push(mode)
+    }
     return irFieldWithin(argument, root, origin.address)
 }
 
-// Lets go of what the call held. A held element the call hands back keeps the count: the
+// Lets go of what the call held and did not keep. A held element the call hands back keeps the count: the
 // caller reads the result, and the Vec may no longer hold it.
 private fn irReleaseHeldArguments(holds: ArgumentHolds, result: String) {
     for i in 0..<holds.elements.length {
@@ -6692,7 +6697,7 @@ private fn generateCall(expr: ASTNode) -> String {
         let held = isForeign == false and irArgumentViewsCounted(argNode)
         let mut argVal = ""
         if (held) {
-            argVal = irGenerateHeldArgument(argNode, holds)
+            argVal = irGenerateHeldArgument(expr, argIndex, argNode, holds)
         } else {
             argVal = generateExpression(argNode)
         }
@@ -7263,7 +7268,7 @@ private fn generateDynCall(e: ASTNode) -> String {
         let mut argStore = storageType(getExprType(argNode))
         let mut argVal = ""
         if (irArgumentViewsCounted(argNode)) {
-            argVal = irGenerateHeldArgument(argNode, holds)
+            argVal = irGenerateHeldArgument(e, position + 1, argNode, holds)
         } else {
             argVal = generateExpression(argNode)
         }

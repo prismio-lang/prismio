@@ -116,6 +116,37 @@ fn main() -> Int {
 }
 ```
 
+### A counted element stored in a field or a global is freed under it
+
+Run 2026-12-05 under AddressSanitizer: heap-use-after-free, and the plain build segfaults, at `1252e51` too. A struct
+field or a module-level value takes no count of an element stored into it, so the next store over the index frees it.
+No call is involved; `let b = Box { item: g[0] }` is the same.
+
+```prismio
+import std.io
+import std.string
+struct N { id: Int, name: String }
+fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
+let mut g: Vec<N>
+let mut slot: N
+fn counted() -> Vec<N> {
+    let mut other: Vec<N> = []
+    let mut v: Vec<N> = []
+    v.push(mk(5))
+    other.push(v[0])
+    return v
+}
+fn main() -> Int {
+    g = counted()
+    slot = g[0]
+    g[0] = mk(9)
+    let filler = mk(1)
+    println(slot.name)
+    println(filler.name)
+    return 0
+}
+```
+
 ### A counted element passed to a spawned task is freed if the Vec is written before the join
 
 Run 2026-12-05 under AddressSanitizer: heap-use-after-free in the task. A call holds a counted element it is passed
@@ -247,18 +278,19 @@ holding a `Vec`, leaks the 3 blocks of the first value ([`GRAPH_CHURN_FINDINGS.m
 Run 2026-12-05. Releasing a counted element frees the struct and not the `String` or `Vec` its fields hold: 100
 rounds of an element pushed into a second `Vec` read `600 allocated, 500 released, 100 leaked`, the names.
 
-### A counted element handed back by the call it was passed to stays counted
+### A counted element a call may keep stays counted
 
-Run 2026-12-05. A call holds a counted element it is passed, and keeps the hold when the callee returns that
-element, which the caller then reads and the `Vec` may no longer hold: one struct per such call is never released
-(`handsBack` in `tests/test_539_counted_element_arguments.psm`).
+Run 2026-12-05. A call holds a counted element it is passed, and never lets go where the callee hands the element
+back, or the analysis says it may keep it (a field, a global, a container, or handed back through another function):
+one struct per such call is never released (`tests/test_539_counted_element_arguments.psm`).
 
 ### Which of these PIR takes
 
 Most of what is open here is ownership that the analysis decides per name, per type or per function and that
 [`PIR_PLAN.md`](PIR_PLAN.md) decides per value and per path. Fix these there (§20.5), not with another special
 case in `src/aifcore/` or codegen. The stage is the plan's; a row with two names both. Of the
-[memory safety](#memory-safety) entries, the spawned task's argument is P5's and the pushed field P6's; the rest are
+[memory safety](#memory-safety) entries, the spawned task's argument is P5's, the pushed field and the stored element
+P6's; the rest are
 [`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md)'s or undecided, and a slice that outlives its `Vec` is to be a
 compile error (§3.3), not a repaired view.
 
@@ -279,7 +311,7 @@ compile error (§3.3), not a repaired view.
 
 ### What the test suite still leaks
 
-`python3 docs/pir_impact/audit.py`, 2026-12-05: **5,494 leaked blocks in 44 programs, 0 violations**.
+`python3 docs/pir_impact/audit.py`, 2026-12-05: **5,515 leaked blocks in 44 programs, 0 violations**.
 
 | Program | Leaked | Cause |
 |---|---|---|
@@ -288,7 +320,7 @@ compile error (§3.3), not a repaired view.
 | `factory_shared_once` (probe) | 200 | One shared element makes a whole factory leak (P6). |
 | `test_407_drops_declined` | 146 | The shapes the PIR plan must decline (pinned). |
 | `test_58_region_serves` | 100 | Values that escape their `region` fall back to the heap and are not released (pinned). |
-| `test_539_counted_element_arguments` | 95 | Counted elements shared with a global, and the two entries on counted elements above. |
+| `test_539_counted_element_arguments` | 116 | Counted elements shared with a global, and the two entries on counted elements above. |
 | `test_537_boxed_element_views` | 84 | Elements of a counted type shared with a global. |
 | `test_352_global_store_escapes`, `test_515_bare_global_containers` | 60, 25 | [A module-level value](#a-module-level-value-releases-nothing). |
 | `test_529_trait_object_ownership` | 59 | [A trait object's implementations are joined](#a-trait-objects-implementations-are-joined). |
