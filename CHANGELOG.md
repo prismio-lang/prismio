@@ -26,6 +26,18 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   The hosted benchmark suite compiles to the same instructions as before (its two changed functions, in BLAKE3,
   have their checks removed by LLVM); a std helper that indexes a view now compares on each access (float
   formatting about 3% slower over 2M values); the compiler's self-compile is unchanged (4.9 s).
+- **Breaking: a `Slice` that outlives what it views is an error** (P4129 to P4131, `src/sema/slices.psm`): a read after
+  its `Vec` was reassigned or moved, a slice of a local returned, or one kept in a global, a `Vec`, a channel or a trait
+  object. Each compiled and read freed memory (neg_523, neg_524; test_522 is what stays accepted).
+- **Breaking: `drop` takes only a name that owns its value** (P4132). `drop` of a field, a `match` binder, a global or a
+  call's result released the value twice, or left another function holding it (neg_526).
+- **Breaking: `allocOf`, `allocZeroedOf` and `reallocOf` answer an owning `std.mem.Block<T>`**, released at scope end or
+  by `free`, which consumes it, so a second `free` or a later use is a compile error. `free` of a `Ptr<mut T>` is gone
+  (test_527, neg_528).
+- **Breaking: a trait's `sink` and `inout` hold through a trait object** (neg_530).
+- A `--verify` build stops a use after free: released blocks are held back (64 MiB), a load or store through a typed
+  pointer into one stops the program, and so does `free` or `realloc` of an address that is not live
+  (`tests/fixture_mem_traps.psm`).
 - **Breaking: `==` and `!=` between two optionals are an error**, unless one side is the literal `none`. Two `none`s
   compared equal, so two lookups that had both failed matched; and a `String?`, struct or `Vec` optional compared
   addresses, so equal text answered `false`. `a.matches(b)` (new, `std/core/eq.psm`, `T: Eq`, no import) is true only
@@ -418,6 +430,23 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - **A global array of structs passed to a `[S]` parameter crashed** (`SIGBUS`): the table holds the structs, and the
   callee read pointers.
 - **A global `[T]` with an initializer had no length**, so `table.length` was refused.
+- **A call through a trait object was not analysed**, so a value an implementation kept was released under it, `drop`
+  there released it twice and a fresh result leaked. It is analysed as a call of any implementation the program makes
+  an object of (`src/aif/dynamic.psm`, test_529).
+- **`drop` of a `sink` parameter released the value twice**: the caller released it again after the call. A callee that
+  drops on only some paths leaks it on the others (test_525).
+- **A module-level `Vec` pushed to from another function could be written outside its block**: the analysis kept a
+  location per function for the global (test_511, seen by AddressSanitizer).
+- **A bare module-level `Vec`, `HashMap` or `HashSet` is empty**; the first push or store wrote through null (test_515,
+  neg_516).
+- **A `Vec` of a `repr(C)` struct holding an `Int` before an `I64` read the wrong elements**: sizes were asked before
+  the module had a data layout (test_514).
+- A list literal passed where a call's parameter is a `Vec` is built as one (test_517); an array is refused as a type
+  argument in every spelling (neg_512); a local `const` no longer reads a global that a local hides (test_518,
+  neg_519); `T.default()` works where `T` is a generic type (test_520); `x.f` and `x.f()` choose a method of `x`'s type
+  before a free generic function, so `import std.collections` no longer hides `HashMap.count` (test_521).
+- An error in a generic body says which argument types it was being checked for (neg_513), and a build for a target the
+  toolchain has no runtime for says that instead of reporting a damaged installation.
 - **A `match` on an enum with one payload variant failed PIR verification** (`P1140`).
 - **A recursive type built through a helper was freed twice.** `fn link(next: Chain) -> Chain { return Chain.Link(next) }`
   left the caller releasing `next` as well, for a payload enum or a struct that holds its own type.

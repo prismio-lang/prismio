@@ -397,7 +397,7 @@ people["ada"] = Person { name: word(23), age: 37 }  // was 1 leaked per store; a
 ```
 
 Per-type field keys left the literal's `name` with no owner whenever a callee cloned a `Person.name` into
-another `Person` ([A struct on the frame](#a-struct-on-the-frame-three-field-shapes-still-leak), second
+another `Person` ([A struct on the frame](#a-struct-on-the-frame-some-field-shapes-still-leak), second
 bullet), and the cause is still there: the program reads clean because the literal is now bound first
 (`irStructLiteralArgIsHoistable`), the shape that always was. A callee that is not a Prismio function (a
 builtin or an extern) is left alone: `list_push(v, Person { ... })` builds the struct in the list's slot,
