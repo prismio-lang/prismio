@@ -267,6 +267,43 @@ private fn flagOf(name: String, flag: Int, unknown: Int) -> Int {
     return flagIsSet(at, flag)
 }
 
+// How many blocks are open around the innermost binding of `name`, how many loop bodies, and
+// how many blocks are open here.
+public fn ir_binding_depth(name: String) -> Int {
+    let at = bindingFind(name)
+    let mut depth = 0
+    for i in 0..<scopeDepth {
+        if (scopeMarks[i] <= at) { depth = depth + 1 }
+    }
+    return depth
+}
+
+public fn ir_binding_loop_depth(name: String) -> Int {
+    let at = bindingFind(name)
+    let mut depth = 0
+    for i in 0..<loopBarrierDepth {
+        if (loopBarriers[i] <= at) { depth = depth + 1 }
+    }
+    return depth
+}
+
+public fn ir_scope_depth() -> Int {
+    bindingsOpen()
+    return scopeDepth
+}
+
+// The name of the binding in scope whose slot is `slot`, or "" once it is gone.
+public fn ir_binding_name_of_slot(slot: String) -> String {
+    bindingsOpen()
+    let id = irNameId(slot)
+    let mut i = bindCount - 1
+    while (i >= 0) {
+        if (bindSlot[i] == id) { return irNameText(bindName[i]).clone() }
+        i = i - 1
+    }
+    return "".clone()
+}
+
 // 1 when `name` is bound outside the innermost enclosing loop.
 public fn ir_binding_predates_loop(name: String) -> Int {
     if (loopBarrierDepth == 0) { return 0 }

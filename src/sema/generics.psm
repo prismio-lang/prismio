@@ -804,6 +804,23 @@ internal fn monoMangledName(module: ASTNode, base: String, argsPtr: Ptr) -> Stri
     return name
 }
 
+// A qualifier naming an instance, `Box$Int`, rewritten to `Box<Int>` when `Box` declares a generic
+// `function`: that is a template, found under the type's own name and instantiated from the
+// arguments. A parameter solved from a value's type arrives in the instance's spelling.
+internal fn monoInstanceAsWritten(module: ASTNode, target: ASTNode, function: String) {
+    let separator = monoSeparator().charAt(0)
+    let mut end = 0
+    while (end < target.s1.length and target.s1.charAt(end) != separator) { end = end + 1 }
+    if (end == target.s1.length) { return }
+    let base = target.s1.substring(0, end)
+    if (monoHasTemplate(module, base.concat(".", function), NodeKind.FUNCTION) == false) { return }
+    let decl = findStructDeclNamed(module, target.s1)
+    if (nodeIsNull(node_to_ptr(decl)) or nodeIsNull(decl.child2)) { return }
+    target.s1 = base.clone()
+    target.i2 = 1
+    target.child1 = monoCopyChain(decl.child2)
+}
+
 // A type annotation that denotes an already-resolved type. Needed because a
 // generic function's arguments are *expressions*: inference produces a TypeInfo
 // where substitution consumes an annotation, and this is the bridge.
@@ -905,6 +922,9 @@ internal fn monoInstantiateStruct(module: ASTNode, tn: ASTNode) -> String {
         monoArityError(tn, tn.s1, params)
         return ""
     }
+    // A written annotation was already asked; a literal or a constructor that writes
+    // its type arguments arrives here without having been.
+    if (monoArgsHoldArray(tn, tn.child1)) { return "" }
     if (monoCheckBounds(module, tn, tn.s1, params,
                         template.genericInfo, tn.child1) == false) { return "" }
     // The struct half of the same bound. `Box<Box<...>>` is what actually grows
@@ -1201,6 +1221,10 @@ internal fn monoTypeArgsFromExpected(module: ASTNode, call: ASTNode, expected: T
     }
 }
 
+private fn monoIsEmptyLiteral(arg: ASTNode) -> Bool {
+    return arg.kind == NodeKind.ARRAY_LITERAL_EXPR and nodeIsNull(arg.child1)
+}
+
 internal fn monoSolveTypeParam(module: ASTNode, template: ASTNode, argPtr: Ptr, paramName: String) -> ASTNode {
     let direct = monoSolveFromArguments(module, template, argPtr, paramName)
     if (nodeExists(node_to_ptr(direct))) { return direct }
@@ -1250,7 +1274,15 @@ private fn monoSolveFromArguments(module: ASTNode, template: ASTNode, argPtr: Pt
         let paramNode = ptr_to_node(param)
         // A closure with parameters still untyped says nothing yet: typing it is what
         // would refuse it. It is given its types by monoInferClosureParams.
-        if (monoClosureUntyped(ptr_to_node(arg)) == false) {
+        if (monoIsEmptyLiteral(ptr_to_node(arg))) {
+            // `[]` says nothing about any type parameter, and has no type of its own to ask for.
+        } else if (semaIsListLiteralFor(ptr_to_node(arg), ptr_to_node(paramNode.child1))) {
+            // `[a, b]` for a `Vec<T>`: `T` is what the elements are.
+            let literal = ptr_to_node(arg)
+            let solved = monoMatchParam(module, ptr_to_node(ptr_to_node(paramNode.child1).child1),
+                                        semaExpr(module, ptr_to_node(literal.child1)), paramName)
+            if (nodeExists(node_to_ptr(solved))) { return solved }
+        } else if (monoClosureUntyped(ptr_to_node(arg)) == false) {
             let solved = monoMatchParam(module, ptr_to_node(paramNode.child1),
                                         semaExpr(module, ptr_to_node(arg)), paramName)
             if (nodeExists(node_to_ptr(solved))) { return solved }
@@ -1369,9 +1401,13 @@ private fn monoTemplateAcceptsCall(module: ASTNode, template: ASTNode,
         monoSubstituteChain(node_to_ptr(expectedAnnotation), template.s2, solvedArgs)
         monoResolveProjections(module, node_to_ptr(expectedAnnotation))
         let expected = semaAnnotationType(module, expectedAnnotation)
-        let actual = semaExpr(module, ptr_to_node(actualPtr))
-        if (monoArgumentFits(expected, actual) == false
-            and monoLiteralFits(expected, ptr_to_node(actualPtr)) == false) {
+        let argNode = ptr_to_node(actualPtr)
+        if (argNode.kind == NodeKind.ARRAY_LITERAL_EXPR and typeIsValid(expected) and expected.kind == TypeKind.LIST) {
+            if (semaListLiteralFits(module, argNode, expected) == false) { return false }
+        } else if (monoIsEmptyLiteral(argNode)) {
+            return false
+        } else if (monoArgumentFits(expected, semaExpr(module, argNode)) == false
+            and monoLiteralFits(expected, argNode) == false) {
             return false
         }
         paramPtr = param.next
@@ -1423,10 +1459,17 @@ internal fn monoConcreteOverloadFits(module: ASTNode, name: String, argPtr: Ptr)
 }
 
 private fn monoParamsTakeExactly(module: ASTNode, paramPtr: Ptr, argPtr: Ptr) -> Bool {
+    // Before any argument is typed: a list literal typed against an overload of another arity
+    // can report an error this call does not have. Only then, because the types this walk leaves
+    // on the other calls' arguments are read later (packResolveCall).
+    if (semaHasListLiteral(argPtr) and chainLength(paramPtr) != chainLength(argPtr)) { return false }
     let mut param = paramPtr
     let mut arg = argPtr
     while (nodeExists(param) and nodeExists(arg)) {
         let paramNode = ptr_to_node(param)
+        // A list literal is not a `Vec` until a parameter makes it one, so it is not an exact match.
+        if (monoIsEmptyLiteral(ptr_to_node(arg))
+            or semaIsListLiteralFor(ptr_to_node(arg), ptr_to_node(paramNode.child1))) { return false }
         let expected = semaAnnotationType(module, ptr_to_node(paramNode.child1))
         let actual = semaExpr(module, ptr_to_node(arg))
         if (typeIsValid(expected) == false or typeEquals(expected, actual) == false) {
@@ -1481,47 +1524,59 @@ internal fn monoResolveGenericCall(module: ASTNode, callExpr: ASTNode, callee: A
     // templates in declaration order and choose the first whose every parameter
     // can be solved structurally from this call. Ordinary overload resolution
     // still chooses among the resulting concrete functions.
-    let mut templatePtr = module.child2
-    while (nodeExists(templatePtr)) {
-        let template = ptr_to_node(templatePtr)
-        if (template.kind == NodeKind.FUNCTION and template.s1.equals(callee.s1)
-                and packHasPackParameter(template) == false) {
-            let params = template.s2
-            monoInferClosureParams(module, template, callExpr.child2)
-            let count = monoParamCount(params)
-            let holders = nodeList()
-            for i in 0..<count {
-                let holder = createNode(NodeKind.GENERIC_PARAM)
-                holder.child1 = node_to_ptr(monoSolveTypeParam(module, template, callExpr.child2,
-                                                               monoParamName(params, i)))
-                nodeListPush(holders, holder)
-            }
-            monoSolveFromCallables(module, template, holders.head)
-            let solvedArgs = nodeList()
-            let mut solvedAll = true
-            let mut holderPtr = holders.head
-            while (nodeExists(holderPtr)) {
-                let holder = ptr_to_node(holderPtr)
-                if (nodeIsNull(holder.child1)) {
-                    solvedAll = false
-                } else {
-                    nodeListPush(solvedArgs, ptr_to_node(holder.child1))
+    // Written on a receiver, `x.f()` or `x.f`, the templates that take `self` are tried first:
+    // `m.count` is the map's own property, not `std.collections.iter`'s `count(it)`, which is
+    // declared earlier and then refuses a map for not being an iterator.
+    let spelled = callee.i3 != 0
+    for pass in 0..<2 {
+        if (pass == 0 and spelled == false) { continue }
+        let mut templatePtr = module.child2
+        while (nodeExists(templatePtr)) {
+            let template = ptr_to_node(templatePtr)
+            // A list literal is not typed against a template of another arity, which cannot be
+            // chosen: the attempt could report an error the call does not have.
+            if (template.kind == NodeKind.FUNCTION and template.s1.equals(callee.s1)
+                    and packHasPackParameter(template) == false
+                    and (semaHasListLiteral(callExpr.child2) == false
+                         or chainLength(template.child1) == chainLength(callExpr.child2))
+                    and (spelled == false or monoHasReceiver(template) == (pass == 0))) {
+                let params = template.s2
+                monoInferClosureParams(module, template, callExpr.child2)
+                let count = monoParamCount(params)
+                let holders = nodeList()
+                for i in 0..<count {
+                    let holder = createNode(NodeKind.GENERIC_PARAM)
+                    holder.child1 = node_to_ptr(monoSolveTypeParam(module, template, callExpr.child2,
+                                                                   monoParamName(params, i)))
+                    nodeListPush(holders, holder)
                 }
-                holderPtr = holder.next
-            }
-            if (solvedAll and monoTemplateAcceptsCall(module, template,
-                                                       callExpr.child2, solvedArgs.head)) {
-                if (monoCheckBounds(module, callExpr, template.s1,
-                                    params, template.genericInfo,
-                                    solvedArgs.head) == false) {
-                    callExpr.i1 = 1
+                monoSolveFromCallables(module, template, holders.head)
+                let solvedArgs = nodeList()
+                let mut solvedAll = true
+                let mut holderPtr = holders.head
+                while (nodeExists(holderPtr)) {
+                    let holder = ptr_to_node(holderPtr)
+                    if (nodeIsNull(holder.child1)) {
+                        solvedAll = false
+                    } else {
+                        nodeListPush(solvedArgs, ptr_to_node(holder.child1))
+                    }
+                    holderPtr = holder.next
+                }
+                if (solvedAll and monoTemplateAcceptsCall(module, template,
+                                                           callExpr.child2, solvedArgs.head)) {
+                    if (monoCheckBounds(module, callExpr, template.s1,
+                                        params, template.genericInfo,
+                                        solvedArgs.head) == false) {
+                        callExpr.i1 = 1
+                        return
+                    }
+                    callee.s1 = monoInstantiateFunction(module, template, solvedArgs.head)
                     return
                 }
-                callee.s1 = monoInstantiateFunction(module, template, solvedArgs.head)
-                return
             }
+            templatePtr = template.next
         }
-        templatePtr = template.next
     }
     // Nothing fit, and a closure whose parameter types nothing gave is the likely reason: say so.
     let mut argAt = callExpr.child2

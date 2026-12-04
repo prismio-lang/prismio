@@ -48,6 +48,12 @@ FIXTURES = [
     ("test_92_field_view_provenance.psm", False),
     ("test_96_channels.psm", True),
     ("test_216_for_push_guard.psm", True),
+    # A global Vec pushed to from another function: an uncounted element in a
+    # Vec that counts them was written in front of its block.
+    ("test_511_global_vec_across_functions.psm", False),
+    ("test_515_bare_global_containers.psm", False),
+    ("test_517_list_literal_argument.psm", False),
+    ("test_520_default_of_generic_argument.psm", False),
 ]
 
 

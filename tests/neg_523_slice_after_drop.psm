@@ -1,0 +1,150 @@
+// A slice dies with what it views (MEMORY_SAFETY_PLAN 3.3): reassigning, moving or
+// replacing the storage kills every slice of it, and a later read is refused.
+
+import std.io
+
+struct Holder {
+    items: Vec<Int>
+}
+
+struct Window {
+    view: Slice<Int>
+}
+
+@expect("P4129", message: "`s` views storage that has since been reassigned")
+fn reassigned() -> Int {
+    let mut v: Vec<Int> = [1, 2, 3]
+    let s = v[0..<2]
+    v = [9]
+    return s[0]
+}
+
+@expect("P4129", message: "`s` views storage that has since been moved")
+fn moved() -> Int {
+    let v: Vec<Int> = [1, 2]
+    let s = v[0..<1]
+    let w = v
+    return s[0] + w[0]
+}
+
+@expect("P4129", message: "`t` views storage that has since been reassigned")
+fn sliceOfSlice() -> Int {
+    let mut v: Vec<Int> = [1, 2, 3]
+    let s = v[0..<3]
+    let t = s[0..<1]
+    v = [3]
+    return t[0]
+}
+
+@expect("P4129", message: "`s` views storage that has since been reassigned")
+fn onOneBranch(n: Int) -> Int {
+    let mut v: Vec<Int> = [1, 2]
+    let s = v[0..<1]
+    if (n > 0) { v = [3] }
+    return s[0]
+}
+
+@expect("P4129", message: "`s` views storage that has since been reassigned")
+fn field() -> Int {
+    let mut h = Holder { items: [1, 2] }
+    let s = h.items[0..<1]
+    h.items = [3]
+    return s[0]
+}
+
+fn reset(inout h: Holder) { h.items = [9] }
+
+@expect("P4129", message: "`s` views storage that has since been passed `inout`")
+fn lentInout() -> Int {
+    let mut h = Holder { items: [1, 2] }
+    let s = h.items[0..<1]
+    reset(h)
+    return s[0]
+}
+
+@expect("P4129", message: "`s` views storage that has since been reassigned")
+fn element() -> Int {
+    let mut grid: Vec<Vec<Int>> = [[1, 2], [3]]
+    let s = grid[0][0..<1]
+    grid[0] = [9]
+    return s[0]
+}
+
+@expect("P4129", message: "`s` views storage that has since been removed")
+fn cleared() -> Int {
+    let mut grid: Vec<Vec<Int>> = [[1, 2], [3]]
+    let s = grid[1][0..<1]
+    grid.clear()
+    return s[0]
+}
+
+@expect("P4129", message: "`s` views storage that has since been reassigned")
+fn throughABorrow() -> Int {
+    let mut grid: Vec<Vec<Int>> = [[1, 2], [3]]
+    let row = grid[0]
+    let s = row[0..<1]
+    grid = [[4]]
+    return s[0]
+}
+
+fn head(v: Vec<Int>) -> Slice<Int> { return v[0..<1] }
+
+@expect("P4129", message: "`s` views storage that has since been reassigned")
+fn fromACall() -> Int {
+    let mut v: Vec<Int> = [1, 2]
+    let s = head(v)
+    v = [3]
+    return s[0]
+}
+
+@expect("P4129", message: "`w` views storage that has since been reassigned")
+fn inAStruct() -> Int {
+    let mut v: Vec<Int> = [1, 2]
+    let w = Window { view: v[0..<1] }
+    v = [3]
+    return w.view[0]
+}
+
+fn keep(inout w: Window, v: Vec<Int>) { w.view = v[0..<1] }
+
+@expect("P4129", message: "`w` views storage that has since been reassigned")
+fn storedByACallee() -> Int {
+    let mut a: Vec<Int> = [1]
+    let mut b: Vec<Int> = [2]
+    let mut w = Window { view: a[0..<1] }
+    keep(w, b)
+    b = [3]
+    return w.view[0]
+}
+
+fn both(s: Slice<Int>, sink v: Vec<Int>) -> Int { return s[0] }
+
+@expect("P4129", message: "this argument views `v`, which is moved by the same call")
+fn sameCall() -> Int {
+    let v: Vec<Int> = [1, 2]
+    return both(v[0..<1], v)
+}
+
+@expect("P4131", message: "`v` is reassigned in a loop, while `s`, declared outside the loop, views it")
+fn inALoop() {
+    let mut v: Vec<Int> = [1, 2]
+    let s = v[0..<1]
+    for i in 0..<3 {
+        println(s[0])
+        v = [i]
+    }
+}
+
+@expect("P4131", message: "`s`, declared outside the loop, views `v`, which the loop replaces")
+fn acquiredLaterInALoop() {
+    let mut v: Vec<Int> = [1, 2]
+    let mut w: Vec<Int> = [3]
+    let mut s = w[0..<1]
+    loop {
+        v = [4]
+        println(s[0])
+        s = v[0..<1]
+        if (s[0] > 0) { continue }
+        break
+    }
+}

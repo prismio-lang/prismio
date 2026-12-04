@@ -365,9 +365,10 @@ def run_std_mem_failures_test():
     A Buffer access out of range is a runtime error naming the offset and the
     length; an Arena that cannot fit an allocation, or is asked for an alignment
     that is not a power of two, panics. The raw blocks are the program's to free,
-    so the ledger is the check: a block never freed reads as leaked, and one
-    freed twice as a violation -- the two answers `alloc` and `free` going through
-    the runtime's allocator seam, rather than bare malloc, exist to give.
+    so a `--verify` build is the check: a block never freed reads as leaked in the
+    ledger, and freeing one twice stops the program -- the two answers `alloc` and
+    `free` going through the runtime's allocator seam, rather than bare malloc,
+    exist to give.
     """
     print(f"\n{BLUE}--- Running std_mem_failures ---{RESET}")
     problems = []
@@ -399,7 +400,7 @@ def run_std_mem_failures_test():
         ledgers = (
             # mode, the ledger must say
             ("leak", " 1 leaked, 0 violation(s)"),
-            ("double", " 1 violation(s)"),
+            ("double", "aif-verify: free of a block that is not live"),
         )
         for mode, want in ledgers:
             ran = subprocess.run([str(verified), mode], capture_output=True, text=True,

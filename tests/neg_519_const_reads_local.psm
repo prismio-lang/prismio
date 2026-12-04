@@ -1,0 +1,35 @@
+// A local that is not a `const` hides a global of its name. Until 2026-12-03 the constant read
+// the global and compiled to the wrong value.
+
+const limit = 100
+
+@expect("P4001", message: "`limit` is not a constant: it is a local")
+fn shadowed() -> Int {
+    let limit = 5
+    const doubled = limit * 2
+    return doubled
+}
+
+@expect("P4001", message: "`n` is not a constant: it is a local")
+fn parameter(n: Int) -> Int {
+    const m = n + 1
+    return m
+}
+
+@expect("P4001", message: "`i` is not a constant: it is a local")
+fn counter() -> Int {
+    for i in 0..<3 {
+        const j = i + 1
+        return j
+    }
+    return 0
+}
+
+@expect("P4001", message: "`limit` is not a constant: it is a local")
+fn secondOfAPair() -> Int {
+    for (i, limit) in [4, 5] {
+        const j = limit + i
+        return j
+    }
+    return 0
+}

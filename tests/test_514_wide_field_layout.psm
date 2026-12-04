@@ -1,0 +1,38 @@
+// A struct whose 64-bit field is not first in memory, held where its size is told to the runtime as a number. The
+// module had no data layout while its IR was built, so every size and offset asked then used LLVM's default, where
+// `i64` is aligned to 4: a `Vec` of `{ Int, I64 }` was told its elements were 12 bytes while the code stored 16,
+// and every element read back wrong. `repr(C)` keeps the fields as written, which is what puts the `I64` second.
+
+repr(C) struct Wide { tag: Int, value: I64 }
+repr(C) struct Mixed { flag: Bool, count: I64, tail: Int }
+
+fn expected(i: Int) -> I64 { return (i as I64) * (8198552921648689 as I64) + (1 as I64) }
+
+fn wide(i: Int) -> Wide { return Wide { tag: i, value: expected(i) } }
+
+@test
+fn inlineElementsKeepEveryByte() {
+    let mut v: Vec<Wide> = []
+    for i in 0..<64 { v.push(wide(i)) }
+    v[3] = wide(900)
+    v.insert(1, wide(901))
+    assert(v.length == 65, "length")
+    assert(v[0].value == expected(0), "first")
+    assert(v[1].value == expected(901), "inserted")
+    assert(v[4].value == expected(900), "stored")
+    for i in 5..<65 {
+        assert(v[i].tag == i - 1, "tag")
+        assert(v[i].value == expected(i - 1), "value")
+    }
+}
+
+@test
+fn threeFieldsKeepTheirTail() {
+    let mut v: Vec<Mixed> = []
+    for i in 0..<16 { v.push(Mixed { flag: i % 2 == 0, count: expected(i), tail: i + 7 }) }
+    for i in 0..<16 {
+        assert(v[i].count == expected(i), "count")
+        assert(v[i].tail == i + 7, "tail")
+        assert(v[i].flag == (i % 2 == 0), "flag")
+    }
+}

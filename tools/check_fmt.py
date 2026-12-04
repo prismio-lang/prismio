@@ -104,12 +104,13 @@ def check_damaged(compiler, files, count, seed):
 
 
 # The places a program quotes its own source positions: a synthesized name carries the line and
-# column it came from (`$repeat_132_5`), and a `step` check reports its line. A formatter that moves
+# column it came from (`$repeat_132_5`), and a `step` check and a panic report theirs. A formatter that moves
 # a line moves these and nothing else; any other difference in the IR is a changed program.
 POSITIONS = (
     (re.compile(rb"(\$[A-Za-z]+)_\d+_\d+"), rb"\1_L_C"),
     (re.compile(rb"(@prismio_step_check\([^\n]*, i32 )\d+\)"), rb"\1L)"),
     (re.compile(rb"(@prismio_division_trap\([^\n]*, i32 )\d+\)"), rb"\1L)"),
+    (re.compile(rb"(@prismio_panic\([^\n]*), i32 \d+, i32 \d+\)"), rb"\1, L, C)"),
 )
 
 

@@ -28,7 +28,8 @@ public enum PirBuiltin {
     CONSOLE_WRITE, ERRNO, ERRNO_INTR, FIND_BYTE, FIND_BYTE_PAIR, FIND_NEEDLE,
     PANIC, UNREACHABLE_CODE, ASSERT, EXIT, ASSUME, STEP_CHECK, TARGET_OS, TARGET_ARCH, TARGET_ENV,
     FLOAT_BITS, FLOAT_FROM_BITS, COUNT_ONES, LEADING_ZEROS, TRAILING_ZEROS, ROTATE_LEFT,
-    ROTATE_RIGHT, SWAP_BYTES, MINIMUM, MAXIMUM, ABSOLUTE, RANGE_COUNT, RANGE_AT, INDEX_INT
+    ROTATE_RIGHT, SWAP_BYTES, MINIMUM, MAXIMUM, ABSOLUTE, RANGE_COUNT, RANGE_AT, INDEX_INT,
+    ARRAY_LEN
 }
 
 // The ids of the `__builtin_f64_*` family start here, by their table's position.
@@ -49,6 +50,7 @@ private fn pirBuiltinName(builtin: String) -> Int {
     if (builtin.equals("drop")) { return PirBuiltin.DROP as Int }
     if (builtin.equals("str_with_capacity")) { return PirBuiltin.STR_WITH_CAPACITY as Int }
     if (builtin.equals("__builtin_string_len")) { return PirBuiltin.STRING_LEN as Int }
+    if (builtin.equals("__builtin_array_len")) { return PirBuiltin.ARRAY_LEN as Int }
     if (builtin.equals("__builtin_string_byte_at")) { return PirBuiltin.BYTE_AT as Int }
     if (builtin.equals("__builtin_string_put_byte")) { return PirBuiltin.PUT_BYTE as Int }
     if (builtin.equals("__builtin_string_eq")) { return PirBuiltin.STRING_EQ as Int }
@@ -200,6 +202,8 @@ public fn pirRunBuiltin(program: PirProgram, shapes: PirShapes, heap: PirHeap, m
 
     if (id >= pirFloatBase()) {
         value = pirFloatLibrary(id - pirFloatBase(), a, b, c)
+    } else if (id == PirBuiltin.ARRAY_LEN as Int) {
+        value = heap.objects[a as Int].slots.length as I64
     } else if (id <= PirBuiltin.DROP as Int) {
         value = pirListBuiltin(program, shapes, heap, m, f, base, node, site, id, a, b, c)
     } else if (id <= PirBuiltin.CSTRING_AT as Int) {

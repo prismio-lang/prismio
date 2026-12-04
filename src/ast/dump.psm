@@ -122,6 +122,8 @@ private fn nodeKindName(k: NodeKind) -> String {
     // program, and the two would be *right* to disagree, which is the worst
     // kind of failure this dump can produce.
     else if (k == NodeKind.SPAWN_EXPR) { return "SPAWN_EXPR" }
+    else if (k == NodeKind.DYN_MAKE) { return "DYN_MAKE" }
+    else if (k == NodeKind.DYN_CALL) { return "DYN_CALL" }
     else if (k == NodeKind.JOIN_EXPR) { return "JOIN_EXPR" }
     else if (k == NodeKind.FUNCTION_PARAMETER) { return "FUNCTION_PARAMETER" }
     else if (k == NodeKind.TYPE_ANNOTATION) { return "TYPE_ANNOTATION" }

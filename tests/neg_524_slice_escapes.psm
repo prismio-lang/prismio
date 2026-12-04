@@ -1,0 +1,77 @@
+// A slice dies with what it views (MEMORY_SAFETY_PLAN 3.3): it cannot be returned
+// from the function that owns the Vec, kept past that Vec's scope, or put anywhere
+// that outlives what it views.
+
+import std.io
+
+struct Window {
+    view: Slice<Int>
+}
+
+@expect("P4130", message: "cannot return a view of `items`, a local")
+fn ofLocal(n: Int) -> Slice<Int> {
+    let items: Vec<Int> = [n, n + 1]
+    return items[0..<1]
+}
+
+@expect("P4130", message: "cannot return a view of `items`, a local")
+fn throughSlices(n: Int) -> Slice<Int> {
+    let items: Vec<Int> = [n, n + 1]
+    let all = items[0..<2]
+    let first = all[0..<1]
+    return first
+}
+
+@expect("P4130", message: "cannot return a view of `items`, a `sink` parameter")
+fn ofSink(sink items: Vec<Int>) -> Slice<Int> {
+    return items[0..<1]
+}
+
+fn made() -> Vec<Int> { return [1, 2] }
+
+@expect("P4130", message: "this slice views a temporary")
+fn ofTemporary() -> Int {
+    let s = made()[0..<1]
+    return s[0]
+}
+
+fn head(v: Vec<Int>) -> Slice<Int> { return v[0..<1] }
+
+@expect("P4130", message: "cannot return a view of `items`, a local")
+fn throughACall() -> Slice<Int> {
+    let items: Vec<Int> = [1]
+    return head(items)
+}
+
+@expect("P4130", message: "cannot return a view of `items`, a local")
+fn inAStruct() -> Window {
+    let items: Vec<Int> = [1, 2]
+    return Window { view: items[0..<1] }
+}
+
+@expect("P4130", message: "`kept` would outlive `inner`")
+fn pastTheScope() -> Int {
+    let mut outer: Vec<Int> = [0]
+    let mut kept = outer[0..<1]
+    if (outer[0] == 0) {
+        let mut inner: Vec<Int> = [1]
+        kept = inner[0..<1]
+    }
+    return kept[0]
+}
+
+@expect("P4130", message: "`into` would outlive `items`")
+fn intoAParameter(inout into: Window) {
+    let items: Vec<Int> = [1, 2]
+    into.view = items[0..<1]
+}
+
+@expect("P4130", message: "the global `forever` cannot hold a view")
+let mut forever: Slice<Int>
+
+@expect("P4001", message: "a Vec cannot hold a Slice, or a value holding one")
+fn inAVec() {
+    let items: Vec<Int> = [1, 2]
+    let mut all: Vec<Window> = []
+    all.push(Window { view: items[0..<1] })
+}

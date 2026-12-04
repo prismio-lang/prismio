@@ -8,6 +8,7 @@
 // model ends with `pir ineligible:` and status 125, and an inconsistency of its own with
 // `pir internal error:` and status 126.
 
+import sema.decl_index
 import sema.testing
 import std.collections.vec
 import std.collections.map
@@ -422,6 +423,16 @@ public fn pirInterpret(program: PirProgram, module: ASTNode, argv0: String, leak
     // A test build has no `main` of its own: its tests run in order, as the generated one
     // runs them, until one stops the program.
     let mut entries: Vec<String> = []
+    // What the generated `main` does before anything else (generateProcessStart): the bare
+    // global containers are given their empty values.
+    let mut declared = module.child1
+    while (nodeExists(declared)) {
+        let node = ptr_to_node(declared)
+        if (node.kind == NodeKind.FUNCTION and node.s1.equals(globalsInitName())) {
+            if (node.s2.length > 0) { entries.push(node.s2.clone()) } else { entries.push(node.s1.clone()) }
+        }
+        declared = node.next
+    }
     let mut tests = false
     for i in 0..<testingCount() {
         let found = testingCase(i)

@@ -289,10 +289,21 @@ internal fn semaFirstFunctionWithSymbol(module: ASTNode, fnNode: ASTNode) -> AST
 }
 
 private fn semaArgMatchesType(module: ASTNode, argNode: ASTNode, expected: TypeInfo) -> Bool {
+    // `[]` has no type of its own: only a `Vec` parameter gives it one, and typing it against
+    // another candidate's would report that candidate's mismatch as the program's.
+    if (argNode.kind == NodeKind.ARRAY_LITERAL_EXPR and nodeIsNull(argNode.child1)) {
+        return typeIsValid(expected) and expected.kind == TypeKind.LIST
+    }
     if (semaLiteralTakes(argNode, expected)) { return true }
     // `Option.None` for an `Option<Int>` parameter; semaCheckValue qualifies it
     // once this candidate is chosen.
     if (enumFitsExpected(module, argNode, expected)) { return true }
+    // `[a, b]` for a `Vec<T>` parameter: built as one once this candidate is chosen
+    // (semaListLiteral, from semaCheckValue). Asked before the literal is typed, since an empty
+    // one has no type of its own.
+    if (argNode.kind == NodeKind.ARRAY_LITERAL_EXPR and typeIsValid(expected) and expected.kind == TypeKind.LIST) {
+        return semaListLiteralFits(module, argNode, expected)
+    }
     if (semaFnTypeOf(expected) >= 0) { return semaFnAccepts(module, argNode, expected) }
     let actual = semaExpr(module, argNode)
     if (semaTypesMatch(expected, actual)) { return true }
@@ -307,6 +318,25 @@ private fn semaArgMatchesType(module: ASTNode, argNode: ASTNode, expected: TypeI
     return semaCoercesToDyn(module, expected, actual)
 }
 
+// Whether `arg` is a list literal and `annotation` is a `Vec<...>` it would be built as.
+internal fn semaIsListLiteralFor(arg: ASTNode, annotation: ASTNode) -> Bool {
+    return arg.kind == NodeKind.ARRAY_LITERAL_EXPR and annotation.i1 == 0 and annotation.i2 == 1
+        and annotation.s1.equals("List") and nodeExists(annotation.child1)
+}
+
+internal fn semaListLiteralFits(module: ASTNode, literal: ASTNode, expected: TypeInfo) -> Bool {
+    if (nodeExists(literal.child1) == false) { return true }
+    if (nodeExists(expected.child) == false) { return false }
+    let element = ptr_to_type(expected.child)
+    let mut elemPtr = literal.child1
+    while (nodeExists(elemPtr)) {
+        let elem = ptr_to_node(elemPtr)
+        if (semaArgMatchesType(module, elem, element) == false) { return false }
+        elemPtr = elem.next
+    }
+    return true
+}
+
 // Whether `actual` may be built into the trait object `expected`.
 internal fn semaCoercesToDyn(module: ASTNode, expected: TypeInfo, actual: TypeInfo) -> Bool {
     if (typeIsValid(expected) == false or typeIsValid(actual) == false) { return false }
@@ -318,7 +348,35 @@ internal fn semaCoercesToDyn(module: ASTNode, expected: TypeInfo, actual: TypeIn
     return semaTypeImplementsNamedTrait(module, typeKeyName(actual), traitName)
 }
 
+// Whether a list literal is among the arguments and `fnNode` takes another number of them. Matching
+// pair by pair would type the literal on the way to finding that out.
+private fn semaListLiteralWrongArity(fnNode: ASTNode, argPtr: Ptr) -> Bool {
+    if (fnNode.kind == NodeKind.EXTERN_FUNCTION and fnNode.i1 == 1) { return false }
+    let mut listed = false
+    let mut arg = argPtr
+    let mut param = fnNode.child1
+    while (nodeExists(arg)) {
+        let argNode = ptr_to_node(arg)
+        if (argNode.kind == NodeKind.ARRAY_LITERAL_EXPR) { listed = true }
+        if (nodeIsNull(param)) { return listed or semaHasListLiteral(argNode.next) }
+        param = ptr_to_node(param).next
+        arg = argNode.next
+    }
+    return listed and nodeExists(param)
+}
+
+internal fn semaHasListLiteral(argPtr: Ptr) -> Bool {
+    let mut arg = argPtr
+    while (nodeExists(arg)) {
+        let argNode = ptr_to_node(arg)
+        if (argNode.kind == NodeKind.ARRAY_LITERAL_EXPR) { return true }
+        arg = argNode.next
+    }
+    return false
+}
+
 private fn semaSignatureMatchesCall(module: ASTNode, fnNode: ASTNode, argPtr: Ptr) -> Bool {
+    if (semaListLiteralWrongArity(fnNode, argPtr)) { return false }
     let mut arg = argPtr
     let mut param = fnNode.child1
     while (nodeExists(arg) and nodeExists(param)) {
@@ -378,6 +436,10 @@ private fn semaDefaultLiteralScore(module: ASTNode, fnNode: ASTNode, argPtr: Ptr
         // `f(Float)` keeps the one that needs no re-typing.
         if (semaIsFloatLiteral(argNode) and paramT.kind == TypeKind.FLOAT
             and paramT.name.equals("Float")) {
+            score = score + 1
+        }
+        // A list literal left as the array it is outranks one built into a `Vec`.
+        if (argNode.kind == NodeKind.ARRAY_LITERAL_EXPR and paramT.kind != TypeKind.LIST) {
             score = score + 1
         }
         arg = argNode.next

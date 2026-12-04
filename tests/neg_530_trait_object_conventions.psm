@@ -1,0 +1,41 @@
+// A trait's conventions hold through a trait object: a `sink` method or argument takes
+// ownership, so it needs an object that is owned, and only once.
+
+import std.string
+
+struct S {
+    name: String
+}
+
+trait Close {
+    fn close(sink self)
+}
+
+impl Close for S {
+    fn close(sink self) { drop(self) }
+}
+
+@expect("P4001", message: "use of moved value `c`")
+fn twice(sink c: dyn Close) {
+    c.close()
+    c.close()
+}
+
+@expect("P4001", message: "cannot move out of borrowed value `c`")
+fn borrowed(c: dyn Close) {
+    c.close()
+}
+
+@expect("P4001", message: "`c` is moved inside a loop")
+fn inALoop(sink c: dyn Close) {
+    for i in 0..<2 { c.close() }
+}
+
+fn end(sink c: dyn Close) { c.close() }
+
+@expect("P4001", message: "use of moved value `a`")
+fn handedTwice() {
+    let a = S { name: "x" }
+    end(a)
+    end(a)
+}

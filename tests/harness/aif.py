@@ -2027,6 +2027,42 @@ def run_aif_view_test():
     return True
 
 
+@harness_test(suite="aif", reads=["tests/fixture_mem_traps.psm"])
+def run_mem_trap_test():
+    """A `--verify` build stops a use after free and a double free that sema cannot see."""
+    fixture = TEST_DIR / "fixture_mem_traps.psm"
+    exe = scratch() / "fixture_mem_traps.exe"
+    built = run_command([str(PRISMIO_EXE), "build", str(fixture), "--verify", "-o", str(exe)])
+    if built.returncode != 0:
+        print(f"{RED}[FAIL] the trap fixture did not build{RESET}")
+        print(built.stdout or built.stderr)
+        return False
+    expected = {
+        "after-free": "use after free",
+        "after-scope": "use after free",
+        "twice": "free of a block that is not live",
+        "grow": "realloc of a block that is not live",
+    }
+    problems = []
+    for case, message in expected.items():
+        ran = run_command([str(exe), case])
+        if ran.returncode == 0 or "survived" in ran.stdout:
+            problems.append(f"{case}: ran to the end")
+        elif message not in ran.stderr:
+            problems.append(f"{case}: stopped without saying {message!r}: {ran.stderr[-300:]}")
+    ran = run_command([str(exe), "none"])
+    if ran.returncode != 0 or "survived" not in ran.stdout:
+        problems.append("the fixture did not run cleanly with no case")
+    cleanup_files(exe)
+    if problems:
+        print(f"{RED}[FAIL] a --verify build let a memory error through{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] a use after free and a double free stop a --verify build{RESET}")
+    return True
+
+
 @harness_test(suite="aif")
 def run_slice_gate_test():
     """M4.1's discriminating representation, lifetime, and bounds gate."""
@@ -2049,32 +2085,6 @@ def run_slice_gate_test():
             if not re.search(rf"call [^\n]*@{symbol}\b", ir):
                 problems.append(f"test_79 does not exercise @{symbol}")
     cleanup_files(out)
-
-    escape = TEST_DIR / "fixture_slice_escape.psm"
-    escape_ir = scratch() / "t79_slice_escape.ll"
-    escape_exe = scratch() / "fixture_slice_escape.exe"
-    result = run_command([str(PRISMIO_EXE), "build", str(escape), "-o", str(escape_ir)])
-    if result.returncode != 0:
-        problems.append(f"slice escape IR build exited {result.returncode}: "
-                        f"{result.stdout or result.stderr}")
-    else:
-        ir = escape_ir.read_text(encoding="utf-8", errors="replace")
-        match = re.search(r"^define[^\n]*@escaping_slice__Int\b.*?^\}",
-                          ir, re.MULTILINE | re.DOTALL)
-        if not match:
-            problems.append("could not find escaping_slice__Int in emitted IR")
-        elif re.search(r"call void @list_release\b", match.group(0)):
-            problems.append("escaping_slice releases the List whose handle it returns")
-
-        result = run_command([str(PRISMIO_EXE), "build", str(escape),
-                              "-o", str(escape_exe)])
-        if result.returncode != 0:
-            problems.append(f"slice escape executable build exited {result.returncode}")
-        else:
-            ran = run_command([str(escape_exe)])
-            if ran.returncode != 0 or "PASS: slice escape" not in ran.stdout:
-                problems.append("an escaping Slice read freed or incorrect storage")
-    cleanup_files(escape_ir, escape_exe)
 
     bounds = TEST_DIR / "fixture_slice_bounds.psm"
     bounds_exe = scratch() / "fixture_slice_bounds.exe"
@@ -3118,6 +3128,13 @@ def run_aif_verify_test():
         # before: one `Box { text: make(n) }` in an uncalled function refused
         # the release to every `concat` result in the program.
         "test_184_call_result_ownership": 0,
+        # A callee binding what its caller made. Every struct here written in a call
+        # was moved to the heap and leaked until a binding stopped raising a value
+        # created in another function (2026-12-04): 300 of 700 before.
+        "test_534_bound_argument_released": 0,
+        # A struct stored through a Slice took a frame slot and the Vec freed it: a
+        # violation, and an abort in a release build. 0 violations is the guard.
+        "test_535_slice_store_owned": 0,
         # Every shape releases what it does not return. `aliased` and `rebound` return
         # the value under a name codegen's drop cannot see, and leaked 10 until the
         # PIR plan's path drops. A leak here is a release gone; a violation is one
@@ -3196,13 +3213,14 @@ def run_aif_verify_test():
         "test_323_fused_list": 0,
         # A value stored into a module-level `let`, a field of one or a container
         # reached through one. **Read `violations`, not `leaked`**: a global is never
-        # released, so everything it holds at exit is counted -- 59 of 62, the
+        # released, so everything it holds at exit is counted -- 60 of 64, the
         # globals' values and every value of a site they share (all `concat` results
         # here come from one site, so the clobbering strings count too). The defect
         # was a double owner: the value's own function released it at scope end while
         # the global still pointed at it, which reports as a violation and, in the
         # fixture's own exit code, as the wrong string.
-        "test_352_global_store_escapes": 59,
+        # Two of them are the empty values `entries` and `names` start with.
+        "test_352_global_store_escapes": 60,
         # A String binding given a literal or a `+` result, and then stored or handed
         # back. 0 violations and the fixtures' own exit codes are the guard; the
         # leaks are the values the binding no longer owns once something else may

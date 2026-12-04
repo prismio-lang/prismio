@@ -91,8 +91,12 @@ private fn isDataElementKey(t: String) -> Bool {
     return t.equals("struct:prismio.data_element")
 }
 
+internal fn isViewKey(t: String) -> Bool {
+    return t.equals("struct:prismio.view")
+}
+
 internal fn isValueStructKey(t: String) -> Bool {
-    return isFatStringKey(t) or isSliceKey(t) or isDataElementKey(t)
+    return isFatStringKey(t) or isSliceKey(t) or isDataElementKey(t) or isViewKey(t)
 }
 
 internal fn structTypeName(t: String) -> String {
@@ -127,6 +131,7 @@ internal fn mapTypeNode(tn: ASTNode) -> String {
         return "ptr"            // List<T>
     }
     if (tn.i1 == 1) {
+        if (nodeIsNull(tn.child2)) { return "struct:prismio.view" }
         if (nodeExists(tn.child1)) {
             let elem = ptr_to_node(tn.child1)
             if (elem.i1 == 1) {

@@ -533,9 +533,7 @@ private fn semaForEachDesugar(module: ASTNode, stmt: ASTNode) -> Bool {
         length.i1 = TokenType.NUMBER_LITERAL as Int
         length.s1 = sourceT.length.toString()
     } else if (sourceT.kind == TypeKind.ARRAY) {
-        semaErrorAt(source, "the length of this array is not known here, so `for ... in` cannot iterate it")
-        diag_note("a `[T]` parameter takes arrays of any length; pass the length too and write `for i in 0..<n`")
-        return false
+        semaBecomeCall(length, "__builtin_array_len", semaForSourceArgs(source))
     } else {
         semaErrorAt(source, "`for ... in` needs a String, Vec, Slice, array, ".concat(langName(LangItem.HASH_MAP), ", Channel, or a type implementing `", langName(LangItem.ITERATOR), "`, found ", typeDisplay(sourceT)))
         diag_note("implement `Iterator` for it, or iterate by index -- `for i in 0..<n`")
@@ -1121,6 +1119,7 @@ private fn semaIdentifierExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     if (ir_is_moved(expr.s1) == 1) {
         semaErrorAt(expr, "use of moved value ".concat(diagQuote(expr.s1)))
     }
+    semaSlicesCheckUse(expr)
     if (semaReadsAfterAssigningClosure(expr)) {
         semaErrorAt(expr, "this reads ".concat(diagQuote(expr.s1), " after a closure took its own copy and assigned it"))
         diag_note("a closure captures by value, so the closure's assignments never reach this variable; read the value through the closure, or give the closure a variable of its own")
@@ -1844,6 +1843,8 @@ private fn semaClosureExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
 private fn semaTypeFunctionCall(module: ASTNode, expr: ASTNode, callee: ASTNode, target: ASTNode) -> Bool {
     if (target.kind != NodeKind.IDENTIFIER_EXPR and target.kind != NodeKind.TYPE_ANNOTATION) { return false }
     if (target.kind == NodeKind.IDENTIFIER_EXPR and ir_has_var_type(target.s1) == 1) { return false }
+    // `T.default()` where `T` was solved as an instance: spelled as the type written out.
+    if (target.kind == NodeKind.TYPE_ANNOTATION and target.i2 == 0) { monoInstanceAsWritten(module, target, callee.s1) }
     let name = target.s1.concat(".", callee.s1)
     // A generic one (`impl<T> Box<T>`) is a template, which the declaration
     // index does not hold.
@@ -2020,9 +2021,15 @@ private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
             return semaExpr(module, expr)
         }
         if (target.kind == NodeKind.IDENTIFIER_EXPR or target.kind == NodeKind.TYPE_ANNOTATION) {
+            let errorsBefore = diag_error_count()
             if (enumResolveConstruction(module, expr, target.s1, callee.s1,
                                         expr.child2, enumExplicitArgs(target))) {
                 return semaExpr(module, expr)
+            }
+            // Written type arguments that were refused have said so.
+            if (target.kind == NodeKind.TYPE_ANNOTATION and diag_error_count() != errorsBefore) {
+                nodeSetType(expr, typeInvalid())
+                return typeInvalid()
             }
             // A payload enum's variant that could not be built has said why;
             // going on to read `Option` as a module or a trait only adds noise.
@@ -2326,6 +2333,13 @@ private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     }
     tagsUseCall(expr, fnNode, callee)
 
+    // `free(block)` ends the block here, in the caller, which is what `drop` does.
+    if (fnNode.kind == NodeKind.FUNCTION and langIsDeclaration(fnNode, LangItem.BLOCK_FREE)) {
+        semaBecomeCall(expr, "drop", expr.child2)
+        return semaExpr(module, expr)
+    }
+
+    let dropsBefore = semaSlicesMark()
     let mut argPtr = expr.child2
     let mut paramPtr = fnNode.child1
     while (nodeExists(argPtr) and nodeExists(paramPtr)) {
@@ -2389,6 +2403,7 @@ private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     if (retT.kind == TypeKind.SLICE and semaHasInoutParam(fnNode) == false and nodeExists(retT.child)) {
         retT = typeSliceReadOnly(ptr_to_type(retT.child))
     }
+    semaSlicesCall(module, expr, fnNode, retT, dropsBefore)
     // An `async fn` called here is a future, unless the caller is `await` or `spawn`,
     // which say so with i3 = 7 and want the call itself.
     if (fnNode.kind == NodeKind.FUNCTION and nodeIsAsync(fnNode)) {
@@ -2450,7 +2465,7 @@ private fn semaSpawnExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     let retT = semaExpr(module, call)
     if (call.i3 == 7) { call.i3 = 0 }
 
-    if (semaCheckSpawnedCall(expr, call, retT) == false) {
+    if (semaCheckSpawnedCall(module, expr, call, retT) == false) {
         nodeSetType(expr, typeInvalid())
         return typeInvalid()
     }
@@ -2466,7 +2481,7 @@ private fn semaSpawnExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
 
 // What a task call has to satisfy, shared by `spawn f(x)` and by an `async fn` called
 // without `await`: both hand a call to a task, and the task owns what it is given.
-private fn semaCheckSpawnedCall(site: ASTNode, call: ASTNode, retT: TypeInfo) -> Bool {
+private fn semaCheckSpawnedCall(module: ASTNode, site: ASTNode, call: ASTNode, retT: TypeInfo) -> Bool {
     // Not a restriction on tasks so much as a restriction on this
     // *lowering*: prismio_task_spawn calls through a function pointer whose
     // type it has to know statically, and a builtin or an overload set does
@@ -2492,7 +2507,7 @@ private fn semaCheckSpawnedCall(site: ASTNode, call: ASTNode, retT: TypeInfo) ->
         let argT = nodeGetType(argNode)
         // A task's arguments cross a thread boundary through three void* slots.
         // A scalar is carried as the bits of its slot; what cannot be is a frame.
-        if (typeIsValid(argT) and semaSpawnArgAllowed(argT) == false) {
+        if (typeIsValid(argT) and (semaSpawnArgAllowed(argT) == false or semaSliceCarries(module, argT))) {
             semaErrorAt(argNode, "a spawned argument cannot be ".concat(typeDisplay(argT),
                                                                         "; a task's arguments are values or references it can own, not frame storage"))
         }
@@ -2536,7 +2551,7 @@ private fn semaSpawnFuture(module: ASTNode, expr: ASTNode) -> TypeInfo {
 // itself, so everything after sema -- ownership, codegen -- sees the one task shape
 // it already knows, and the only new fact is that the thread is not started.
 private fn semaLazyFuture(module: ASTNode, expr: ASTNode, retT: TypeInfo) -> TypeInfo {
-    if (semaCheckSpawnedCall(expr, expr, retT) == false) {
+    if (semaCheckSpawnedCall(module, expr, expr, retT) == false) {
         nodeSetType(expr, typeInvalid())
         return typeInvalid()
     }
@@ -2755,9 +2770,14 @@ private fn semaMemberAccessExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     // It is still the tagged struct, not an integer, because the enum it
     // belongs to has payloads elsewhere and one value has one representation.
     if (objectNode.kind == NodeKind.IDENTIFIER_EXPR or objectNode.kind == NodeKind.TYPE_ANNOTATION) {
+        let errorsBefore = diag_error_count()
         if (enumResolveConstruction(module, expr, objectNode.s1, expr.s1, ptr_null(),
                                     enumExplicitArgs(objectNode))) {
             return semaExpr(module, expr)
+        }
+        if (objectNode.kind == NodeKind.TYPE_ANNOTATION and diag_error_count() != errorsBefore) {
+            nodeSetType(expr, typeInvalid())
+            return typeInvalid()
         }
         // As for a call: the failed construction has reported, and `Option`
         // read as a value would add "unknown identifier".
@@ -3096,6 +3116,7 @@ private fn semaSliceExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     if (semaSliceOfIsReadOnly(ptr_to_node(expr.child1))) {
         sliceT = typeSliceReadOnly(ptr_to_type(baseT.child))
     }
+    semaSlicesCheckBase(ptr_to_node(expr.child1))
     nodeSetType(expr, sliceT)
     return sliceT
 }
@@ -3118,10 +3139,14 @@ private fn semaStructLiteralExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     // once (overload resolution types every argument of every candidate), and
     // an annotation still hanging here would be resolved again each time.
     if (nodeExists(expr.child2)) {
+        let errorsBefore = diag_error_count()
         let instantiated = monoInstantiateStruct(module, ptr_to_node(expr.child2))
         expr.child2 = ptr_null()
         if (instantiated.equals("")) {
-            semaErrorAt(expr, "unknown generic struct ".concat(diagQuote(expr.s1)))
+            // Not when the type arguments were what was refused: that has been said.
+            if (diag_error_count() == errorsBefore) {
+                semaErrorAt(expr, "unknown generic struct ".concat(diagQuote(expr.s1)))
+            }
             nodeSetType(expr, typeInvalid())
             return typeInvalid()
         }
@@ -3505,6 +3530,53 @@ private fn semaDefaultEmptyMap(stmt: ASTNode) {
     stmt.child2 = node_to_ptr(fresh)
 }
 
+// Set while the function below is checked: it assigns `let` globals too, once each.
+let mut semaInGlobalsInit: Bool
+
+// A module-level `Vec`, `HashMap` or `HashSet` with no initializer is empty, as a local one is.
+// A global's static initializer is zeros and a zeroed container is a null one, so the empty value
+// is assigned at run time: one statement per global, `name = []` or `name = default`, in a
+// function `main` and the test driver call before anything else (generateProcessStart). Each
+// statement is placed at the declaration, so that it sees what the declaring file sees. A struct
+// or an enum has no empty value and is not given one.
+private fn semaInitBareGlobals(module: ASTNode) {
+    let statements = nodeList()
+    let mut found = false
+    let mut globalPtr = module.child1
+    while (nodeExists(globalPtr)) {
+        let decl = ptr_to_node(globalPtr)
+        globalPtr = decl.next
+        if (decl.kind != NodeKind.VARIABLE_DECL or nodeExists(decl.child2)
+            or fileFromLibraryRoot(decl.file) or typeIsValid(nodeGetType(decl)) == false) { continue }
+        // The two rules a local declaration goes through, asked of a copy: the global keeps
+        // having no initializer.
+        let probe = createNode(NodeKind.VARIABLE_DECL)
+        nodeSpanFrom(probe, decl)
+        probe.child1 = decl.child1
+        semaDefaultEmptyVec(probe)
+        semaDefaultEmptyMap(probe)
+        if (nodeIsNull(probe.child2)) { continue }
+        let target = createNode(NodeKind.IDENTIFIER_EXPR)
+        nodeSpanFrom(target, decl)
+        target.s1 = decl.s1.clone()
+        let assignment = createNode(NodeKind.ASSIGNMENT_STATEMENT)
+        nodeSpanFrom(assignment, decl)
+        assignment.child1 = node_to_ptr(target)
+        assignment.child2 = probe.child2
+        nodeListPush(statements, assignment)
+        found = true
+    }
+    if (found == false) { return }
+    // In the entry file, which is always emitted with the program.
+    let parsed = parseSource("fn ".concat(globalsInitName(), "() {}"), 0)
+    let initFn = ptr_to_node(parsed.child1)
+    ptr_to_node(initFn.child2).child1 = statements.head
+    monoAppendDeclaration(module, initFn)
+    indexTopLevel(initFn)
+    initFn.s2 = semaFunctionSymbol(module, initFn)
+    semaPredeclareFunction(module, initFn)
+}
+
 private fn semaVariableDecl(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInfo) {
     semaNarrowForget(stmt.s1)
     semaDefaultEmptyVec(stmt)
@@ -3584,6 +3656,8 @@ private fn semaVariableDecl(module: ASTNode, stmt: ASTNode, expectedReturn: Type
 
     semaCheckAnnotations(stmt, varT)
 
+    if (hasInit) { semaSlicesValue(module, ptr_to_node(stmt.child2)) }
+
     // This `let` binds a fresh value, so drop any moved-from state left over
     // from an earlier binding of the same name (see ir_unmark_moved).
     ir_unmark_moved(stmt.s1)
@@ -3620,6 +3694,7 @@ private fn semaVariableDecl(module: ASTNode, stmt: ASTNode, expectedReturn: Type
     if (varT.kind == TypeKind.SLICE and hasInit) {
         semaMarkSliceBinding(stmt.s1, ptr_to_node(stmt.child2), true)
     }
+    if (hasInit) { semaSlicesBind(stmt.s1, ptr_to_node(stmt.child2), true) }
     nodeSetType(stmt, varT)
 }
 
@@ -3694,11 +3769,13 @@ private fn semaIndexAssignment(module: ASTNode, stmt: ASTNode, target: ASTNode) 
 }
 
 // `d = c` into an array whose length is known copies c's elements into d's
-// storage (typeArrayCopies), so the lengths have to be equal and both known.
-// An array the type knows no length for is a view -- a `[T]` parameter -- and
-// assigning to one re-points it, as before.
+// storage, or re-points d where they are owners (typeArrayCopies); either way the
+// lengths have to be equal and both known. An array the type knows no length for
+// is a view -- a `[T]` parameter -- and assigning to one re-points it.
 private fn semaCheckArrayCopy(value: ASTNode, targetT: TypeInfo, valueT: TypeInfo) {
-    if (typeArrayCopies(targetT) == false or valueT.kind != TypeKind.ARRAY) { return }
+    // An array of owners is not copied, but its binding keeps the length its type states: another
+    // length, or none, would leave that one to be checked against.
+    if (targetT.kind != TypeKind.ARRAY or targetT.length <= 0 or valueT.kind != TypeKind.ARRAY) { return }
     let holds = "this array holds ".concat(targetT.length.toString(), " elements")
     if (valueT.length <= 0) {
         semaErrorAt(value, holds.concat(", and the length of the one assigned to it is not known"))
@@ -3731,7 +3808,7 @@ private fn semaAssignment(module: ASTNode, stmt: ASTNode, expectedReturn: TypeIn
                                                                ", which is not declared `mut`"))
                 diag_note("change its declaration to `extern let mut`, if the foreign code allows writes")
             }
-        } else if (ir_var_is_mutable(target.s1) == 0) {
+        } else if (ir_var_is_mutable(target.s1) == 0 and semaInGlobalsInit == false) {
             semaErrorAt(target, "cannot assign to ".concat(diagQuote(target.s1),
                                                            ", which is not declared `mut`"))
             diag_note("change its declaration to `let mut`")
@@ -3747,7 +3824,9 @@ private fn semaAssignment(module: ASTNode, stmt: ASTNode, expectedReturn: TypeIn
         ir_unmark_moved(target.s1)
         ir_unmark_list_exclusive(target.s1)
     }
+    if (target.kind == NodeKind.IDENTIFIER_EXPR) { semaSlicesTarget(target) }
     let targetT = semaExpr(module, target)
+    semaSlicesTargetDone()
     // A field of what a typed pointer points at is a place the pointer writes through:
     // `Ptr<mut T>` only, and a scalar or pointer field (src/sema/pointer.psm).
     if (target.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(target.child1)
@@ -3794,10 +3873,21 @@ private fn semaAssignment(module: ASTNode, stmt: ASTNode, expectedReturn: TypeIn
             and (ir_var_is_global(target.s1) == 1 or value.kind == NodeKind.IDENTIFIER_EXPR)) {
         semaViewsStoreFlat(module, value)
     }
+    // What the new value views is read before the old one is dropped.
+    let rebinds = target.kind == NodeKind.IDENTIFIER_EXPR
+        and semaSlicesAssignGlobal(module, target.s1, value) == false
+    if (rebinds) { semaSlicesValue(module, value) }
     semaMoveOperand(value)
     ir_set_reinit_target("")
     if (target.kind == NodeKind.IDENTIFIER_EXPR and targetT.kind == TypeKind.SLICE) {
         semaMarkSliceBinding(target.s1, value, false)
+    }
+    if (target.kind == NodeKind.IDENTIFIER_EXPR) {
+        semaSlicesDropBinding(target.s1, target, "reassigned")
+        if (rebinds) { semaSlicesBind(target.s1, value, false) }
+    } else {
+        semaSlicesStorePlace(module, target, "", target)
+        semaSlicesStore(module, target, value)
     }
 
     if (target.kind == NodeKind.IDENTIFIER_EXPR and targetT.kind == TypeKind.LIST) {
@@ -3878,6 +3968,7 @@ private fn semaReturn(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInfo) 
                 diag_note("declare the return as `Array<T, N>` to return it by value, or write into an array the caller provides")
             }
         }
+        semaSlicesReturn(module, ptr_to_node(stmt.child1), expectedReturn)
         semaViewsCopyReturned(module, ptr_to_node(stmt.child1))
         semaViewsStoreFlat(module, ptr_to_node(stmt.child1))
     } else {
@@ -3933,13 +4024,17 @@ private fn semaWhileStatement(module: ASTNode, stmt: ASTNode, expectedReturn: Ty
     let condT2 = semaExpr(module, ptr_to_node(stmt.child1))
     semaExpectAssignable(ptr_to_node(stmt.child1), "while condition", typeBool(), condT2)
     ir_loop_barrier_push()
+    semaSlicesLoopBegin()
     semaBlock(module, ptr_to_node(stmt.child2), expectedReturn)
+    semaSlicesLoopEnd()
     ir_loop_barrier_pop()
 }
 
 private fn semaLoopStatement(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInfo) {
     ir_loop_barrier_push()
+    semaSlicesLoopBegin()
     semaBlock(module, ptr_to_node(stmt.child1), expectedReturn)
+    semaSlicesLoopEnd()
     ir_loop_barrier_pop()
 }
 
@@ -3991,7 +4086,9 @@ private fn semaForStatement(module: ASTNode, stmt: ASTNode, expectedReturn: Type
     ir_scope_push()
     ir_set_var_type(stmt.s1, typeSemKey(typeInt()))
     ir_loop_barrier_push()
+    semaSlicesLoopBegin()
     semaBlock(module, ptr_to_node(stmt.child3), expectedReturn)
+    semaSlicesLoopEnd()
     ir_loop_barrier_pop()
     ir_scope_pop()
 }
@@ -4044,7 +4141,9 @@ private fn semaMatchStatement(module: ASTNode, stmt: ASTNode, expectedReturn: Ty
     // different path entirely -- see semaCheckPayloadArm.
     if (enumIsPayloadType(module, scrutT)) {
         ir_moved_branches_begin()
+        semaSlicesMatchBegin(module, ptr_to_node(stmt.child1))
         semaMatchPayloadArms(module, stmt, scrutT, expectedReturn)
+        semaSlicesMatchEnd()
         semaMovedBranchesEnd(stmt.i3 != 1)
         return
     }
@@ -4276,6 +4375,12 @@ private fn semaPredeclareGlobal(module: ASTNode, varNode: ASTNode) {
         } else {
             varT = semaExpr(module, ptr_to_node(varNode.child2))
         }
+        // `let g: [Int] = [1, 2]` takes its length from the initializer, as a local does.
+        let written = ptr_to_node(varNode.child2)
+        if (varT.kind == TypeKind.ARRAY and varT.length <= 0 and nodeExists(varT.child)
+                and written.kind == NodeKind.ARRAY_LITERAL_EXPR and nodeGetType(written).length > 0) {
+            varT = typeArraySized(ptr_to_type(varT.child), nodeGetType(written).length)
+        }
 
         // A global is emitted as an LLVM global with a static initializer, and
         // there is no pass that runs code before main. This was caught in
@@ -4301,6 +4406,11 @@ private fn semaPredeclareGlobal(module: ASTNode, varNode: ASTNode) {
             semaErrorAt(varNode, "cannot infer a type for global ".concat(diagQuote(varNode.s1),
                                                                           "; add a type annotation or an initializer"))
         }
+    }
+    if (semaSliceCarries(module, varT)) {
+        diag_error_at_code(DIAG_SEMA_SLICE_ESCAPES, varNode.file, varNode.line, varNode.col, varNode.len,
+            "the global ".concat(diagQuote(varNode.s1), " cannot hold a view"))
+        diag_note("any function can replace what it views; keep a Vec, or pass the slice down")
     }
     ir_register_global_name(varNode.s1)
     ir_set_global_var_type(varNode.s1, typeSemKey(varT))
@@ -4410,11 +4520,14 @@ private fn semaCheckParameterDefaults(fnNode: ASTNode) {
 
 private fn semaFunction(module: ASTNode, fnNode: ASTNode) {
     semaCheckPropertyDecl(module, fnNode)
+    if (nodeIsExported(fnNode)) { semaCheckForeignArrays(fnNode, "`export fn`") }
     semaCheckParameterDefaults(fnNode)
     ir_clear_local_var_types()
     ir_clear_moved()
     ir_clear_borrowed()
     semaViewsReset()
+    semaSlicesReset()
+    semaOwnershipReset()
     closureEnclosingGenerics = fnNode.genericInfo
     closureAssignedCaptures = []
     closureAssignedEnd = []
@@ -4465,6 +4578,7 @@ private fn semaFunction(module: ASTNode, fnNode: ASTNode) {
         }
         ir_set_var_type(param.s1, typeSemKey(paramT))
         if (param.s2.equals("inout")) { ir_mark_inout(param.s1) }
+        semaSlicesParam(module, param.s1, paramT, param.s2.equals("sink"))
         nodeSetType(param, paramT)
         paramPtr = param.next
     }
@@ -4477,6 +4591,7 @@ private fn semaFunction(module: ASTNode, fnNode: ASTNode) {
         // `-> Int` function is.
         let mainSaysNothing = fnNode.s1.equals("main") and nodeIsNull(fnNode.child3)
         if (mainSaysNothing) { semaMainBareReturns(body) }
+        let errorsBefore = diag_error_count()
         semaBlock(module, body, expectedReturn)
         semaCheckDefiniteAssignment(body)
         semaRefsCheckFrame(fnNode)
@@ -4507,12 +4622,34 @@ private fn semaFunction(module: ASTNode, fnNode: ASTNode) {
                 }
             }
         }
+        if (diag_error_count() != errorsBefore) { semaNoteInstance(fnNode) }
     }
 
     ir_scope_pop()
     closureEnclosingGenerics = ptr_null()
     semaAsyncContext = 0
     semaScopeDepth = 0
+}
+
+// An error in a generic or variadic body is at a line of the template, which may be
+// sound for other argument types: say which instantiation was being checked. Templates
+// are not checked themselves, so a function carrying generic information is a copy.
+private fn semaNoteInstance(fnNode: ASTNode) {
+    if (nodeIsNull(fnNode.genericInfo)) { return }
+    let at = fnNode.s1.indexOf(monoSeparator().charAt(0))
+    if (at <= 0) { return }
+    let mut types = "".clone()
+    let mut p = fnNode.child1
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        if (nodeHasType(param)) {
+            if (types.length > 0) { types = types.concat(", ") }
+            types = types.concat(typeDisplay(nodeGetType(param)))
+        }
+        p = param.next
+    }
+    let name = fnNode.s1.substring(0, at)
+    diag_note("this is `".concat(name, "` instantiated for the parameter types (", types, ")"))
 }
 
 // ---------------------------------------------------------
@@ -4894,9 +5031,26 @@ private fn semaAnnotationMentionsSelf(ptr: Ptr) -> Bool {
 private fn semaBuildDynIfNeeded(module: ASTNode, argNode: ASTNode, paramT: TypeInfo) {
     let actual = nodeGetType(argNode)
     if (semaCoercesToDyn(module, paramT, actual) == false) { return }
+    if (semaSliceCarries(module, actual)) {
+        diag_error_at_code(DIAG_SEMA_SLICE_ESCAPES, argNode.file, argNode.line, argNode.col, argNode.len,
+            "a value holding a Slice cannot become a trait object, which may outlive what it views")
+    }
 
     let traitName = paramT.name.substring(4, paramT.name.length - 4)
-    let value = monoCopyOne(node_to_ptr(argNode))
+    // The argument moves under the object as it is, types and all: a copy would leave
+    // the analysis and the move check an expression with no type to read.
+    let value = createNode(argNode.kind)
+    value.s1 = argNode.s1
+    value.s2 = argNode.s2
+    value.i1 = argNode.i1
+    value.i2 = argNode.i2
+    value.i3 = argNode.i3
+    value.child1 = argNode.child1
+    value.child2 = argNode.child2
+    value.child3 = argNode.child3
+    value.typeInfo = argNode.typeInfo
+    value.genericInfo = argNode.genericInfo
+    nodeSpanFrom(value, argNode)
 
     argNode.kind = NodeKind.DYN_MAKE
     argNode.s1 = paramT.name.clone()
@@ -4907,6 +5061,7 @@ private fn semaBuildDynIfNeeded(module: ASTNode, argNode: ASTNode, paramT: TypeI
     argNode.child1 = node_to_ptr(value)
     argNode.child2 = ptr_null()
     argNode.child3 = ptr_null()
+    argNode.genericInfo = ptr_null()
     nodeSetType(argNode, paramT)
 }
 
@@ -4920,6 +5075,8 @@ private fn semaIsDynDispatch(module: ASTNode, expr: ASTNode, name: String) -> Bo
     if (enumIsBareGenericConstruction(module, receiver)) { return false }
     // Nor is a function written here, which is typed once its parameter says what it becomes.
     if (receiver.kind == NodeKind.CLOSURE_EXPR or semaNamesFunction(receiver)) { return false }
+    // Nor is a list literal, and an empty one has no type until its parameter gives it one.
+    if (receiver.kind == NodeKind.ARRAY_LITERAL_EXPR) { return false }
     let receiverT = semaExpr(module, receiver)
     if (typeIsValid(receiverT) == false) { return false }
     if (receiverT.kind != TypeKind.STRUCT) { return false }
@@ -4960,15 +5117,32 @@ private fn semaDynDispatch(module: ASTNode, expr: ASTNode, name: String) -> Type
     // The remaining arguments are checked against the trait's own signature,
     // skipping the receiver: through an object the concrete type is unknown, and
     // the trait's declaration is the only description of the call there is.
+    // The trait's conventions hold as at any call: `inout` needs something changeable and
+    // `sink` takes it, the receiver included.
+    if (nodeExists(signature.child1)) { semaDynConvention(receiver, ptr_to_node(signature.child1)) }
     let rest = receiver.next
     let mut argPtr = rest
     let mut paramPtr = ptr_null()
     if (nodeExists(signature.child1)) { paramPtr = ptr_to_node(signature.child1).next }
+    // Which arguments the method takes as a `[T]` view, a bit each: the call is indirect, so
+    // codegen has no declaration to ask and LLVM none to hold the argument against.
+    let mut views = 0
+    let mut position = 0
     while (nodeExists(argPtr) and nodeExists(paramPtr)) {
         let argNode = ptr_to_node(argPtr)
         let paramNode = ptr_to_node(paramPtr)
         let paramT = semaAnnotationType(module, ptr_to_node(paramNode.child1))
+        semaBuildDynIfNeeded(module, argNode, paramT)
         semaCheckValue(module, argNode, paramT, diagQuote(name).concat(" argument"))
+        semaDynConvention(argNode, paramNode)
+        if (paramT.kind == TypeKind.ARRAY and paramT.length <= 0) {
+            if (position < 31) {
+                views = views | (1 << position)
+            } else {
+                semaErrorAt(argNode, "a `[T]` passed through a trait object has to be among the first 31 arguments")
+            }
+        }
+        position = position + 1
         argPtr = argNode.next
         paramPtr = paramNode.next
     }
@@ -4982,11 +5156,17 @@ private fn semaDynDispatch(module: ASTNode, expr: ASTNode, name: String) -> Type
     expr.s1 = name.clone()
     expr.s2 = typeSemKey(retT)
     expr.i1 = index
+    expr.i2 = views
     expr.child1 = node_to_ptr(receiver)
     expr.child2 = rest
     expr.child3 = ptr_null()
     nodeSetType(expr, retT)
     return retT
+}
+
+private fn semaDynConvention(argument: ASTNode, parameter: ASTNode) {
+    if (parameter.s2.equals("inout")) { semaCheckMutablePlace(argument) }
+    if (parameter.s2.equals("sink")) { semaConsumeOperand(argument) }
 }
 
 // Where an array's length may be written: at the top of a local `let`'s
@@ -6257,7 +6437,17 @@ private fn semaRewriteCaptures(node: ASTNode, captures: NodeList) {
         node.child1 = node_to_ptr(receiver)
         // The probe below typed this as the enclosing local. It is a field read
         // now and has to be typed again as one.
+        //
+        // Except where codegen reads the type to lower what is around it, an index or a
+        // `.length`: whatever holds this node may keep the probe's type and never visit it
+        // again. A captured array's field states no length (monoAnnotationFromType).
+        let mut probed = typeInvalid()
+        if (nodeHasType(node)) { probed = nodeGetType(node) }
         node.typeInfo = ptr_null()
+        if (probed.kind == TypeKind.SLICE) { nodeSetType(node, probed) }
+        if (probed.kind == TypeKind.ARRAY and nodeExists(probed.child)) {
+            nodeSetType(node, typeArray(ptr_to_type(probed.child)))
+        }
         return
     }
     semaRewriteCapturesChain(node.child1, captures)
@@ -6862,6 +7052,8 @@ public fn analyzeModule(module: ASTNode) {
     closureAssignedEnd = []
     narrowedNames = []
     fnLiterals = []
+    semaSlicesModuleReset()
+    semaOwnershipReset()
     semaSetFunctionsRegistered(false)
     semaSynthesiseFnTypes(module, module.child1)
 
@@ -6953,12 +7145,16 @@ public fn analyzeModule(module: ASTNode) {
     }
 
     semaSetFunctionsRegistered(true)
+    // Before the loop, which then checks it with every instantiation it asks for.
+    semaInitBareGlobals(module)
     let mut stmtPtr = module.child1
     while (nodeExists(stmtPtr)) {
         let stmt3 = ptr_to_node(stmtPtr)
         // A function type's `call` has no body yet (semaFinishFnTypes).
         if (stmt3.kind == NodeKind.FUNCTION and fnTypeIsCall(stmtPtr) == false) {
+            semaInGlobalsInit = stmt3.s1.equals(globalsInitName())
             semaFunction(module, stmt3)
+            semaInGlobalsInit = false
         }
         if (stmt3.kind == NodeKind.WORKLOAD_DECL) {
             semaWorkload(module, stmt3)
@@ -7006,7 +7202,9 @@ private fn semaWorkload(module: ASTNode, node: ASTNode) {
         // written here would bind to a loop the source does not show. The barrier
         // makes it the error it reads as.
         ir_loop_barrier_push()
+        semaSlicesLoopBegin()
         semaWorkloadStatements(module, ptr_to_node(node.child2), expectedReturn)
+        semaSlicesLoopEnd()
         ir_loop_barrier_pop()
     }
 

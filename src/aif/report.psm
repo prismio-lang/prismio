@@ -3,6 +3,7 @@
 
 import std.io
 import ast.nodes
+import aif.dynamic
 import aif.noalloc
 import ast.types
 import common.text
@@ -925,8 +926,13 @@ private fn aifEmitBracketing() {
     let mut nDrop = 0
     let mut nShared = 0
     let mut nMulti = 0
+    let mut dispatchers = 0
 
     for f in 0..<fnCount {
+        if (aifIsDispatcher(f)) {
+            dispatchers = dispatchers + 1
+            continue
+        }
         let mask = aif_fn_bracket_blockers(f)
         if (mask / AIF_BR_B_GLOBAL % 2 == 1) { nGlobal = nGlobal + 1 }
         if (mask / AIF_BR_B_PARAM_STORE % 2 == 1) { nParam = nParam + 1 }
@@ -954,7 +960,7 @@ private fn aifEmitBracketing() {
     print("bracketable  ")
     print(ok.toString())
     print(" / ")
-    print(fnCount.toString())
+    print((fnCount - dispatchers).toString())
     println("  (obligations 1, 2, 4: nothing the extent allocates outlives the call)")
 
     print("sole-regime  ")

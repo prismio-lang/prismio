@@ -1,0 +1,73 @@
+// A list literal is built as a `Vec` where a call's parameter is one, as it is for an annotation, a
+// field or an assignment. An array parameter still takes it as the array it is.
+
+import std.string
+
+struct Bag { tag: String }
+
+impl Bag {
+    fn many(self, items: Vec<String>) -> Int { return items.length + self.tag.length }
+}
+
+enum Shape { Polygon(Vec<Int>), Empty }
+
+fn count(a: Vec<String>) -> Int { return a.length }
+
+fn total(a: Vec<I64>) -> I64 {
+    let mut sum: I64 = 0
+    for x in a { sum = sum + x }
+    return sum
+}
+
+fn corner(a: Vec<Vec<Int>>) -> Int { return a[1][0] + a.length }
+
+fn which(a: [Int]) -> Int { return 1 }
+fn which(a: Vec<Int>) -> Int { return 2 }
+fn only(a: Vec<Int>) -> Int { return a.length }
+
+fn keep(sink a: Vec<String>) -> String { return a[0] }
+
+fn size<T: Copy>(a: Vec<T>) -> Int { return a.length }
+fn first<T: Copy>(a: Vec<T>, fallback: T) -> T {
+    if (a.length == 0) { return fallback }
+    return a[0]
+}
+
+fn sides(s: Shape) -> Int {
+    match s {
+        Shape.Polygon(points) => return points.length,
+        Shape.Empty => return 0
+    }
+}
+
+@test
+fn concreteParameter() {
+    assert(count(["a", "b"]) == 2, "two")
+    assert(count(a: ["named"]) == 1, "named argument")
+    assert(count([]) == 0, "empty")
+    assert(total([1, 2, 4000000000]) == 4000000003 as I64, "literals take the element type")
+    assert(corner([[1], [2, 3]]) == 4, "nested")
+    assert(only([1, 2, 3]) == 3, "only a Vec")
+}
+
+@test
+fn arrayParameterWins() {
+    assert(which([1, 2]) == 1, "the array overload")
+}
+
+@test
+fn methodSinkAndPayload() {
+    let bag = Bag { tag: "xy" }
+    assert(bag.many(["a long enough string to allocate".concat("!")]) == 3, "method")
+    assert(keep(["a kept string long enough to allocate".concat("?")]).endsWith("?"), "sink")
+    assert(sides(Shape.Polygon([1, 2, 3])) == 3, "payload")
+}
+
+@test
+fn genericParameter() {
+    assert(size([1, 2]) == 2, "solved from the first element")
+    assert(size(["a long string past twelve".concat("!"), "b"]) == 2, "strings")
+    let big: I64 = 5000000000
+    assert(first([big, 7], big) == big, "I64 from a binding")
+    assert(first([], 3) == 3, "solved from another argument")
+}

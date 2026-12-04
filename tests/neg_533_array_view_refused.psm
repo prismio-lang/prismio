@@ -1,0 +1,26 @@
+// expect-error: `extern fn` cannot take or return a `[T]`
+// expect-error: `extern fn` cannot take or return a `[T]`
+// expect-error: `export fn` cannot take or return a `[T]`
+// expect-error: this array holds 3 elements, and the one assigned to it has 1
+// expect-error: this array holds 2 elements, and the length of the one assigned to it is not known
+// expect-error: aborting due to 5 previous errors
+// What a `[T]` view cannot do: cross to C, which has no type for it, or take the place of an
+// array whose type states another length.
+
+extern fn foreignSum(xs: [Int]) -> Int
+
+extern fn foreignRows() -> [Int]
+
+export fn exported(xs: [Int]) -> Int { return xs[0] }
+
+fn shorter() {
+    let mut words: [String] = ["a", "b", "c"]
+    words = ["x"]
+}
+
+fn unknown(other: [String]) {
+    let mut words: [String] = ["a", "b"]
+    words = other
+}
+
+fn main() -> Int { return 0 }

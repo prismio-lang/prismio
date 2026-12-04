@@ -6,7 +6,9 @@ import symbols.type_registry
 import symbols.declarations
 import symbols.facts
 import ast.nodes
+import ast.vtables
 import ast.types
+import ir.array_view
 import common.text
 import common.diagnostics
 import common.source_files
@@ -495,6 +497,18 @@ internal fn chainReturnsAliasBeyondBare(head: Ptr, name: String) -> Bool {
 //
 // That freed every payload twice -- 29 violations in 29 iterations.
 private fn nodeRetainsAliasOf(n: ASTNode, name: String) -> Bool {
+    if (n.kind == NodeKind.DYN_CALL) {
+        if (irValueAliasesName(n.child1, name, 0) and aif_call_arg_retained(node_to_ptr(n), 0) == 1) { return true }
+        let mut given = n.child2
+        let mut slot = 1
+        while (nodeExists(given)) {
+            if (irValueAliasesName(given, name, 0) and aif_call_arg_retained(node_to_ptr(n), slot) == 1) {
+                return true
+            }
+            given = ptr_to_node(given).next
+            slot = slot + 1
+        }
+    }
     if (n.kind == NodeKind.CALL_EXPR) {
         let mut a = n.child2
         let mut index = 0
@@ -604,6 +618,27 @@ private fn irValueAliasesName(exprPtr: Ptr, name: String, hops: Int) -> Bool {
         if (irAliasChased.contains(chased)) { return false }
         irAliasChased = irAliasChased.concat(chased)
         return chainBindingAliasesName(irFunctionBody, e.s1, name, hops + 1)
+    }
+
+    // A trait object stands for the value it wraps.
+    if (e.kind == NodeKind.DYN_MAKE) { return irValueAliasesName(e.child1, name, hops + 1) }
+
+    // A call through a trait object may hand back the object's value or an argument, as
+    // its dispatcher says; where there is none, it may hand back anything.
+    if (e.kind == NodeKind.DYN_CALL) {
+        let dispatcher = vtableDispatchName(vtableCallTrait(e), e.i1)
+        if (irAliasAnyCall == false and aif_fn_lookup(dispatcher) >= 0
+                and aif_fn_may_return_param(dispatcher) == 0
+                and aif_fn_may_return_view_of_param(dispatcher) == 0) {
+            return false
+        }
+        if (irValueAliasesName(e.child1, name, hops + 1)) { return true }
+        let mut givenPtr = e.child2
+        while (nodeExists(givenPtr)) {
+            if (irValueAliasesName(givenPtr, name, hops + 1)) { return true }
+            givenPtr = ptr_to_node(givenPtr).next
+        }
+        return false
     }
 
     if (e.kind == NodeKind.CALL_EXPR) {
@@ -2055,10 +2090,16 @@ private fn irCaptureStableListBoundChain(head: Ptr, bodyPtr: Ptr, condPtr: Ptr) 
 // `a[i]` on an array, read or written: in range, or the program stops
 // (docs/MEMORY_SAFETY_PLAN.md section 2). An access the loop's range proof covers is in
 // range by the guard that chose this copy, so it pays nothing; every other one pays a
-// compare and a branch to a cold call that never returns. A `[T]` view has no length to
-// compare against until it carries one, so it is not checked yet.
-internal fn generateArrayIndexCheck(access: ASTNode, arrayT: TypeInfo, indexVal: String) {
-    if (arrayT.kind != TypeKind.ARRAY or arrayT.length <= 0) { return }
+// compare and a branch to a cold call that never returns. A `[T]` view is compared against
+// `viewLength`, the length it carries.
+internal fn generateArrayIndexCheck(access: ASTNode, arrayT: TypeInfo, indexVal: String,
+                                    viewLength: String) {
+    if (arrayT.kind != TypeKind.ARRAY) { return }
+    // A view's length is a value, which no range proof is about.
+    if (arrayT.length <= 0) {
+        ir_array_index_check(indexVal, viewLength)
+        return
+    }
     if (irAccessProved(access) or nowrapIndexInRange(access)) { return }
     ir_array_index_check(indexVal, arrayT.length.toString())
 }
@@ -3620,8 +3661,10 @@ private fn generateStructLiteralFields(expr: ASTNode, structName: String, destPt
             }
         } else {
             let init = ptr_to_node(field.child1)
-            let fieldVal = storeAsDeclared(generateExpression(init), storageType(getExprType(init)),
-                                           fieldStorageType(ir_get_struct_field_type(structName, field.s1)))
+            let declaredVal = storeAsDeclared(generateExpression(init), storageType(getExprType(init)),
+                                              fieldStorageType(ir_get_struct_field_type(structName, field.s1)))
+            // A closure's capture is a `[T]` field, and what it captures may state its length.
+            let fieldVal = irValueForPlace(init, declaredVal, fieldType.clone())
             if (onFrame) {
                 let spill = spillOwnedFieldTemporary(init, fieldVal)
                 if (spill.equals("") == false) {
@@ -3853,7 +3896,11 @@ private fn generateIdentifier(expr: ASTNode) -> String {
         // A global array is the storage itself, read by its address: there is no
         // pointer stored anywhere to load (see emitGlobalArray).
         if (nodeHasType(expr) and nodeGetType(expr).kind == TypeKind.ARRAY) {
-            return ir_get_temp_name(ir_string_ptr(expr.s1))
+            let address = ir_get_temp_name(ir_string_ptr(expr.s1))
+            // Only `[]` leaves a global's length unstated: one with elements takes theirs.
+            if (nodeGetType(expr).length <= 0) { return irViewMake(address, "0") }
+            if (irIsStructTable(expr)) { return irStructTablePointers(nodeGetType(expr), address) }
+            return address
         }
         // So is a global struct written with a literal (a static table): its storage is the global.
         // Any other struct global holds a pointer, loaded below.
@@ -4071,6 +4118,28 @@ private fn arrayLiteralIsNumeric(first: Ptr) -> Bool {
     return true
 }
 
+// A global array of structs written with a literal: the structs lie in it one after another.
+private fn irIsStructTable(node: ASTNode) -> Bool {
+    if (node.kind != NodeKind.IDENTIFIER_EXPR or nodeHasType(node) == false) { return false }
+    if (ir_var_is_global(node.s1) != 1) { return false }
+    let t = nodeGetType(node)
+    return t.kind == TypeKind.ARRAY and t.length > 0 and nodeExists(t.child)
+        and ptr_to_type(t.child).kind == TypeKind.STRUCT
+}
+
+// Such a table used as a value, where every other array of structs holds a pointer to each: a
+// frame array of the addresses of its elements, so that a write through one reaches the table.
+private fn irStructTablePointers(t: TypeInfo, address: String) -> String {
+    let stride = typeIrKey(ptr_to_type(t.child))
+    let table = ir_get_temp_name(ir_array_alloca("ptr", t.length))
+    for i in 0..<t.length {
+        let element = ir_get_temp_name(ir_elem_ptr(stride.clone(), address.clone(), i.toString()))
+        let slot = ir_elem_ptr("ptr", table.clone(), i.toString())
+        ir_store_ptr("ptr", element, ir_get_temp_name(slot))
+    }
+    return table
+}
+
 private fn generateArrayLiteral(expr: ASTNode) -> String {
     let elemCount = countListNodes(expr.child1)
     let firstElem = ptr_to_node(expr.child1)
@@ -4081,10 +4150,13 @@ private fn generateArrayLiteral(expr: ASTNode) -> String {
     // them -- and [1.5, 2.5] stored doubles into i32 slots.
     let arrT = nodeGetType(expr)
     let mut elemType = "i32"
-    if (nodeExists(arrT.child)) {
+    if (nodeExists(arrT.child) and ptr_to_type(arrT.child).kind == TypeKind.ARRAY) {
+        // A row keeps its length beside its address, whether or not this table's type states it.
+        elemType = "struct:prismio.view"
+    } else if (nodeExists(arrT.child)) {
         elemType = storageType(typeIrKey(ptr_to_type(arrT.child)))
     } else if (firstElem.kind == NodeKind.ARRAY_LITERAL_EXPR) {
-        elemType = "ptr"
+        elemType = "struct:prismio.view"
     }
 
     // Past 64 bytes of numeric literals, the contents are a constant and the
@@ -4108,13 +4180,15 @@ private fn generateArrayLiteral(expr: ASTNode) -> String {
     let mut elemIndex = 0
     while (nodeExists(elemPtr)) {
         let elemNode = ptr_to_node(elemPtr)
-        let elemVal = generateExpression(elemNode)
-        let slot = ir_elem_ptr(elemType, base, elemIndex.toString())
+        let elemVal = irValueForPlace(elemNode, generateExpression(elemNode), elemType)
+        let slot = ir_elem_ptr(elemType, base.clone(), elemIndex.toString())
         ir_store_ptr(elemType, elemVal, ir_get_temp_name(slot))
         elemIndex = elemIndex + 1
         elemPtr = elemNode.next
     }
 
+    // Typed with no length (`[]` where a `[T]` is wanted): the value carries it.
+    if (arrT.length <= 0) { return irViewMake(base, elemCount.toString()) }
     return base
 }
 
@@ -4242,9 +4316,28 @@ private fn generateIndex(expr: ASTNode) -> String {
         _ => { }
     }
 
-    let arrayVal = generateExpression(baseNode)
+    let mut baseVal = ""
+    // A static table indexed where it stands is read at its struct stride, below.
+    if (irIsStructTable(baseNode)) {
+        baseVal = ir_get_temp_name(ir_string_ptr(baseNode.s1))
+    } else {
+        baseVal = generateExpression(baseNode)
+    }
     let indexVal = generateExpression(ptr_to_node(expr.child2))
-    generateArrayIndexCheck(expr, baseType, indexVal)
+    let mut arrayVal = baseVal.clone()
+    let mut viewLength = ""
+    if (baseType.kind == TypeKind.ARRAY and baseType.length <= 0) {
+        arrayVal = irViewData(baseVal.clone())
+        viewLength = irViewLength(baseVal)
+    }
+    generateArrayIndexCheck(expr, baseType, indexVal.clone(), viewLength)
+    // A row of a table is stored with its length; a type that states it needs only the address.
+    if (nodeHasType(expr) and nodeGetType(expr).kind == TypeKind.ARRAY) {
+        let rowSlot = ir_elem_ptr("struct:prismio.view", arrayVal, indexVal)
+        let row = ir_get_temp_name(ir_load_ptr("struct:prismio.view", ir_get_temp_name(rowSlot)))
+        if (nodeGetType(expr).length > 0) { return irViewData(row) }
+        return row
+    }
 
     // sema types the index expression as the array's element type, so this
     // reads the right width and stride. Hardcoding i32 here loaded four
@@ -4256,8 +4349,7 @@ private fn generateIndex(expr: ASTNode) -> String {
 
     // A global array of structs holds the structs themselves, laid out one after another (a static
     // table), and not pointers to them: the element is its own address, at the struct's stride.
-    if (baseNode.kind == NodeKind.IDENTIFIER_EXPR and ir_var_is_global(baseNode.s1) == 1
-            and nodeHasType(expr) and nodeGetType(expr).kind == TypeKind.STRUCT) {
+    if (irIsStructTable(baseNode)) {
         return ir_get_temp_name(ir_elem_ptr(typeIrKey(nodeGetType(expr)), arrayVal, indexVal))
     }
 
@@ -4649,9 +4741,16 @@ private fn generateAddressOf(place: ASTNode) -> String {
         // An array of structs holds a pointer per element, and the element read is it.
         if (isStructTypeKey(getExprType(place))) { return generateExpression(place) }
         let baseNode = ptr_to_node(place.child1)
-        let arrayVal = generateExpression(baseNode)
+        let baseT = nodeGetType(baseNode)
+        let baseVal = generateExpression(baseNode)
         let indexVal = generateExpression(ptr_to_node(place.child2))
-        generateArrayIndexCheck(place, nodeGetType(baseNode), indexVal)
+        let mut arrayVal = baseVal.clone()
+        let mut viewLength = ""
+        if (baseT.kind == TypeKind.ARRAY and baseT.length <= 0) {
+            arrayVal = irViewData(baseVal.clone())
+            viewLength = irViewLength(baseVal)
+        }
+        generateArrayIndexCheck(place, baseT, indexVal.clone(), viewLength)
         return ir_get_temp_name(ir_elem_ptr(storageType(getExprType(place)), arrayVal, indexVal))
     }
     // `&v[i]`, which sema read as the element: in range, and stored inline at this width.
@@ -5807,6 +5906,11 @@ private fn generateCallStringBuiltin(expr: ASTNode, funcName: String) -> String 
     // Byte length is the pair's second field. This is a reserved compiler
     // builtin, not an extern: its source spelling carries no declaration,
     // LLVM symbol or link requirement.
+    // How many elements the `[T]` view holds: the second half of the pair.
+    if (funcName.equals("__builtin_array_len") and nodeExists(expr.child2)) {
+        return irViewLength(generateExpression(ptr_to_node(expr.child2)))
+    }
+
     if (funcName.equals("__builtin_string_len")
         and nodeExists(expr.child2)) {
         let a0 = ptr_to_node(expr.child2)
@@ -6418,8 +6522,30 @@ private fn generateCall(expr: ASTNode) -> String {
             ownedTempKind = irOwnedTemporaryKind(memberRoot)
             ownedTempType = irOwnedTemporaryDeclType(memberRoot)
         }
-        let argVal = generateExpression(argNode)
-        let argStore = storageType(getExprType(argNode))
+        // A temporary wrapped as a trait object: what is released is the value, read
+        // back out of the object once it is built.
+        let mut wrappedOwned = false
+        if (argNode.kind == NodeKind.DYN_MAKE and nodeExists(argNode.child1)) {
+            let wrapped = ptr_to_node(argNode.child1)
+            if (irArgumentIsOwnedTemporary(wrapped)) {
+                wrappedOwned = true
+                ownedTempKind = irOwnedTemporaryKind(wrapped)
+                ownedTempType = irOwnedTemporaryDeclType(wrapped)
+            }
+        }
+        let mut argVal = generateExpression(argNode)
+        let mut argStore = storageType(getExprType(argNode))
+        if (isForeign == false and irIsSizedArray(argNode)
+                and isViewKey(calleeParamStorage(expr, funcName, argIndex))) {
+            argVal = irViewMake(argVal.clone(), nodeGetType(argNode).length.toString())
+            argStore = "struct:prismio.view"
+        }
+        if (wrappedOwned) {
+            ownedTempVals.push(ir_get_temp_name(ir_ptr_slot(argVal, 0)))
+            ownedTempKinds.push(ownedTempKind)
+            ownedTempTypes.push(ownedTempType.clone())
+            ownedTempArgs.push(argIndex)
+        }
         // Cloned: `argStore` is affine and the branches below still name it.
         if (argIndex == elemArg) { elemStoreKey = argStore.clone() }
         // Cloned because `argVal` is affine and the argument itself still
@@ -6962,10 +7088,18 @@ private fn generateDynCall(e: ASTNode) -> String {
     ir_call_begin()
     ir_call_arg("ptr", value)
     let mut argPtr = e.child2
+    let mut position = 0
     while (nodeExists(argPtr)) {
         let argNode = ptr_to_node(argPtr)
-        let argStore = storageType(getExprType(argNode))
-        ir_call_arg(argStore, generateExpression(argNode))
+        let mut argStore = storageType(getExprType(argNode))
+        let mut argVal = generateExpression(argNode)
+        // `e.i2` marks the parameters that are `[T]` views (semaDynDispatch).
+        if (position < 31 and (e.i2 & (1 << position)) != 0 and irIsSizedArray(argNode)) {
+            argVal = irViewMake(argVal.clone(), nodeGetType(argNode).length.toString())
+            argStore = "struct:prismio.view"
+        }
+        ir_call_arg(argStore, argVal)
+        position = position + 1
         argPtr = argNode.next
     }
 

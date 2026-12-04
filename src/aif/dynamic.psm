@@ -1,0 +1,112 @@
+// Calls through a `dyn Trait` object. Each trait method that an object can reach is analysed
+// as a function of its own that forwards to every implementation the program builds an
+// object from: its parameters flow into all of theirs and its result is any of theirs. A
+// dynamic call is then an ordinary call of that function, so what an argument may be kept by,
+// and what the caller may own of the result, are answered by the rules every call uses.
+//
+// What follows from the join: an argument any implementation keeps is not released by the
+// caller, so an implementation that does not keep it leaks it.
+
+import std.collections.vec
+import std.string
+import ast.nodes
+import ast.vtables
+import sema.decl_index
+import aif.model
+import aifcore.call_graph
+import aifcore.call_results
+import aifcore.constraints
+import aifcore.keys
+import aifcore.structure
+
+// The dispatchers declared, and the implementations each forwards to: parallel columns, one
+// row per (dispatcher, implementation).
+let mut dispatchFrom: Vec<Int>
+let mut dispatchTo: Vec<Int>
+let mut dispatchArity: Vec<Int>
+let mut dispatchRefs: Vec<Int>
+
+// After every function is declared: one dispatcher for each method of each trait an object is
+// built of. A table whose implementation cannot be found leaves the method without one, and
+// its calls opaque.
+internal fn aifDispatchDeclare(module: ASTNode) {
+    dispatchFrom = []
+    dispatchTo = []
+    dispatchArity = []
+    dispatchRefs = []
+    let makes = vtableMakes(module)
+    let mut broken: Vec<String> = []
+    for at in 0..<makes.length {
+        let make = ptr_to_node(makes[at])
+        let traitName = vtableTrait(make)
+        let traitDecl = declFindTrait(module, traitName)
+        if (nodeIsNull(node_to_ptr(traitDecl))) { continue }
+        let implNode = vtableImpl(module, traitName, make.s2)
+        let mut index = 0
+        let mut sigPtr = traitDecl.child1
+        while (nodeExists(sigPtr)) {
+            let signature = ptr_to_node(sigPtr)
+            let name = vtableDispatchName(traitName, index)
+            let mut symbol = "".clone()
+            if (nodeExists(node_to_ptr(implNode))) {
+                symbol = vtableMethodSymbol(module, implNode, signature.s1)
+            }
+            let target = if (symbol.equals("")) { -1 } else { aif_fn_lookup(symbol) }
+            if (target < 0 or aif_fn_is_sealed(target) != 0) {
+                broken.push(name.clone())
+            } else {
+                let from = aif_fn_new(name, signature.s1, signature.file)
+                dispatchFrom.push(from)
+                dispatchTo.push(target)
+                dispatchArity.push(chainLength(signature.child1))
+            }
+            index = index + 1
+            sigPtr = signature.next
+        }
+    }
+    // A method one of whose implementations cannot be seen is opaque as a whole.
+    for name in broken {
+        let from = aif_fn_lookup(name)
+        if (from < 0) { continue }
+        for i in 0..<dispatchFrom.length {
+            if (dispatchFrom[i] == from) { dispatchFrom[i] = -1 }
+        }
+    }
+}
+
+// Whether `f` is a dispatcher: a function of the analysis's own, which a report of the
+// program's functions leaves out.
+internal fn aifIsDispatcher(f: Int) -> Bool {
+    return aif_fn_symbol(f).startsWith("dyn$")
+}
+
+// The dispatchers' bodies, as `return implementation(...)` for each implementation.
+internal fn aifDispatchBuild() {
+    let mut opened: Vec<Int> = []
+    for i in 0..<dispatchFrom.length {
+        let from = dispatchFrom[i]
+        if (from < 0) { continue }
+        let target = dispatchTo[i]
+        let root = aif_scope_new(0 - 1, from)
+        aif_con_fn(from)
+        aif_call_edge(from, target, root)
+        for p in 0..<dispatchArity[i] {
+            aif_con_arg_named(aif_key_param(target, p), aifVsOfKey(aif_key_param(from, p)))
+        }
+        let result = aifVsOfKey(aif_key_ret(target))
+        aif_con_bind(aif_key_ret(from), result)
+        aif_con_return(result, from)
+        aif_con_fn(0 - 1)
+    }
+}
+
+// The dispatcher a call to method `methodIndex` of `traitName` goes to, or -1 when the call
+// has to be taken as opaque.
+internal fn aifDispatchTarget(traitName: String, methodIndex: Int) -> Int {
+    let from = aif_fn_lookup(vtableDispatchName(traitName, methodIndex))
+    if (from < 0) { return -1 }
+    for i in 0..<dispatchFrom.length {
+        if (dispatchFrom[i] == from) { return from }
+    }
+    return -1
+}

@@ -193,9 +193,10 @@ fn indexing() -> Int {
     let s = &mut pts[1]
     bad = bad + check("FAIL: an array of structs' element", s.x, 3)
     let block = allocOf<Point>(2)
-    block[1].x = 5
-    block[1].y = 6
-    bad = bad + check("FAIL: p[i].x", block[1].x + block[1].y, 11)
+    let points = block.pointer
+    points[1].x = 5
+    points[1].y = 6
+    bad = bad + check("FAIL: p[i].x", points[1].x + points[1].y, 11)
     free(block)
     return bad
 }

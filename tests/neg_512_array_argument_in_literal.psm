@@ -1,0 +1,20 @@
+// expect-error: an array cannot be a type argument
+// neg_198 in the spellings that name or infer the type argument on the value rather than on an annotation: a generic
+// struct's literal and a generic enum's constructor, with the argument written or solved. The value each builds
+// would hold a pointer into the frame that declared the array.
+import std.core.option
+
+struct Box<T> {
+    value: T
+}
+
+enum Wrapped<T> { Of(T), Empty }
+
+fn main() -> Int {
+    let a: Array<Int, 2> = [1, 2]
+    let b = Box<[Int]> { value: a }
+    let o = Result<[Int], String>.Ok(a)
+    let x: [Int] = [3, 4]
+    let w = Wrapped.Of(x)
+    return 0
+}

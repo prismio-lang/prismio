@@ -42,6 +42,11 @@ internal fn semaBindingIsBorrow(node: ASTNode) -> Bool {
 // borrowed in turn. Consuming one is still an error; that goes through
 // semaConsumeOperand.
 internal fn semaMoveOperand(node: ASTNode) {
+    // A trait object built for the call stands for the value it wraps.
+    if (node.kind == NodeKind.DYN_MAKE and nodeExists(node.child1)) {
+        semaMoveOperand(ptr_to_node(node.child1))
+        return
+    }
     if (node.kind == NodeKind.IDENTIFIER_EXPR) {
         if (typeIsMoveOnly(nodeGetType(node))) {
             if (ir_is_borrowed(node.s1) == 1) { return }
@@ -66,6 +71,7 @@ internal fn semaMoveOperand(node: ASTNode) {
                 semaErrorAt(node, diagQuote(node.s1).concat(" is moved inside a loop, so the move would repeat on the next iteration"))
             }
             ir_mark_moved(node.s1)
+            semaSlicesDropBinding(node.s1, node, "moved")
         }
     }
 }
@@ -75,6 +81,10 @@ internal fn semaMoveOperand(node: ASTNode) {
 // dangling binding. This is the check semaMoveOperand used to make for every
 // caller, kept for the two that still need it.
 internal fn semaConsumeOperand(node: ASTNode) {
+    if (node.kind == NodeKind.DYN_MAKE and nodeExists(node.child1)) {
+        semaConsumeOperand(ptr_to_node(node.child1))
+        return
+    }
     if (node.kind == NodeKind.IDENTIFIER_EXPR) {
         if (typeIsMoveOnly(nodeGetType(node))) {
             if (ir_is_borrowed(node.s1) == 1) {
@@ -84,6 +94,35 @@ internal fn semaConsumeOperand(node: ASTNode) {
         }
     }
     semaMoveOperand(node)
+}
+
+// The slots of the current function's `match` payload binders, each a view of the value matched.
+private let mut payloadBinders: Vec<String>
+
+internal fn semaOwnershipReset() {
+    payloadBinders = []
+}
+
+internal fn semaOwnershipBindPayload(name: String) {
+    payloadBinders.push(ir_get_var_slot(name))
+}
+
+// `drop` releases what a name owns. A field, an element, a call's result, a payload binder and a
+// global are each released by something else as well, so dropping one released it twice or left
+// another function holding it. A binding that borrows is refused by `semaConsumeOperand`.
+internal fn semaCheckDropOperand(node: ASTNode) {
+    let mut why = ""
+    if (node.kind != NodeKind.IDENTIFIER_EXPR) {
+        why = "this is not a name"
+    } else if (ir_var_is_global(node.s1) == 1) {
+        why = "a global is used by other functions"
+    } else if (payloadBinders.contains(ir_get_var_slot(node.s1))) {
+        why = "a `match` binder views the value matched"
+    }
+    if (why.length == 0) { return }
+    diag_error_at_code(DIAG_SEMA_DROP_NOT_OWNED, node.file, node.line, node.col, node.len,
+        "drop takes the name of a local or a parameter that owns its value, and ".concat(why))
+    diag_note("what holds it releases it; to release it sooner, move it into a local of its own first or drop the holder")
 }
 
 // `list_get(v, i)`: a Vec element read, which is what `v[i]` lowers to.
@@ -451,7 +490,33 @@ private fn semaCheckForeignProduce(module: ASTNode, extNode: ASTNode, ret: ASTNo
     diag_note("a foreign deallocator applies to a String result (copied in, then released at the call) or to a `Ptr` the program releases itself; `produce(rt_free)` is for a block from `rt_base_alloc`")
 }
 
+// A `[T]` that states no length is the pair {address, length} here, which C has no name for, so
+// no signature C sees may take or return one.
+private fn semaRefuseForeignArray(annotation: ASTNode, owner: String) {
+    if (annotation.kind != NodeKind.TYPE_ANNOTATION or annotation.i1 != 1 or nodeExists(annotation.child2)) {
+        return
+    }
+    diag_error_at_code(DIAG_SEMA_FOREIGN_ARRAY, annotation.file, annotation.line, annotation.col, annotation.len,
+        owner.concat(" cannot take or return a `[T]`: C has no type for an address with its length"))
+    diag_note("take a `Ptr` and the count as two parameters")
+}
+
+internal fn semaCheckForeignArrays(fnNode: ASTNode, owner: String) {
+    let mut paramPtr = fnNode.child1
+    while (nodeExists(paramPtr)) {
+        let param = ptr_to_node(paramPtr)
+        if (param.kind == NodeKind.FUNCTION_PARAMETER and nodeExists(param.child1)) {
+            semaRefuseForeignArray(ptr_to_node(param.child1), owner)
+        }
+        paramPtr = param.next
+    }
+    let mut result = fnNode.child3
+    if (fnNode.kind == NodeKind.EXTERN_FUNCTION) { result = fnNode.child2 }
+    if (nodeExists(result)) { semaRefuseForeignArray(ptr_to_node(result), owner) }
+}
+
 internal fn semaCheckExternContracts(module: ASTNode, extNode: ASTNode) {
+    semaCheckForeignArrays(extNode, "`extern fn`")
     // Counted first: `retain_in(k)` names another parameter by index, so the
     // arity has to be known before any of them can be checked.
     let mut arity = 0

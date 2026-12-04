@@ -1,8 +1,8 @@
-// std.mem's typed blocks and a Buffer's pointer, PTR_PLAN (removed; git history) stage 6. `allocOf<T>` is
-// room for `count` of a plain-data type as a `Ptr<mut T>`, the size read off the type, so the
-// program writes no sizes and no casts; the bytes are then written through the pointer and
-// read back by address to prove where they went. A Buffer's `pointer` is its bytes, or none
-// when it has none.
+// std.mem's typed blocks and a Buffer's pointer. `allocOf<T>` is an owning block with room
+// for `count` of a plain-data type, the size read off the type, so the program writes no
+// sizes and no casts; the bytes are written through its element pointers and read back by
+// address to prove where they went. A Buffer's `pointer` is its bytes, or none when it has
+// none.
 import std.mem
 import std.sys
 
@@ -18,28 +18,28 @@ fn fail(code: Int) -> Int { return code }
 fn checks() {
     // Four 12-byte Headers: the elements are 12 bytes apart and the block holds all four.
     let headers = allocZeroedOf<Header>(4)
-    if headers.offset(1).addr - headers.addr != 12 {
+    if headers.at(1).addr - headers.pointer.addr != 12 {
         assert((fail(1)) == 0, "a check failed")
         return
     }
-    headers.offset(3).magic = 0x5052534D
-    headers.offset(3).flags = 7
-    if headers.offset(3).magic != 0x5052534D {
+    headers.at(3).magic = 0x5052534D
+    headers.at(3).flags = 7
+    if headers.at(3).magic != 0x5052534D {
         assert((fail(2)) == 0, "a check failed")
         return
     }
-    if loadU32(headers.addr + 36) != 0x5052534D {
+    if loadU32(headers.pointer.addr + 36) != 0x5052534D {
         assert((fail(3)) == 0, "a check failed")
         return
     }
-    if headers.offset(2).magic != 0 {
+    if headers.at(2).magic != 0 {
         assert((fail(4)) == 0, "a check failed")
         return
     }
 
     // Grown, the old elements are still there.
     let more = reallocOf(headers, 8)
-    if more.offset(3).flags != 7 {
+    if more.at(3).flags != 7 or more.length != 8 {
         assert((fail(5)) == 0, "a check failed")
         return
     }
@@ -47,14 +47,15 @@ fn checks() {
 
     // A scalar block, and a count of zero is still a block that can be freed.
     let numbers = allocOf<Int>(3)
-    numbers.store(10)
-    numbers.offset(2).store(30)
-    if numbers.offset(2).load() != 30 {
+    numbers.pointer.store(10)
+    numbers.at(2).store(30)
+    if numbers.at(2).load() != 30 {
         assert((fail(6)) == 0, "a check failed")
         return
     }
     free(numbers)
-    free(allocOf<Int>(0))
+    let empty = allocOf<Int>(0)
+    free(empty)
 
     // A Buffer's pointer is its first byte; an empty Buffer has none.
     let mut buffer = Buffer.new(4)

@@ -1,0 +1,38 @@
+// A module-level `Vec` pushed to from a function other than the one that assigned it. Each function had a location
+// of its own for the global, so `grow`'s push never reached the Vec: its element was allocated with no count and
+// pushed into a Vec that retains what it is given, which wrote the count into the bytes before the block. The
+// program printed the right value either way. `tools/sanitizer_smoke.py` runs this file and is what sees it.
+
+struct P { x: Int, y: Int }
+struct Node { id: Int, name: String }
+
+let mut stock: Vec<P>
+let mut nodes: Vec<Node>
+
+fn grow(p: P) -> Int {
+    for i in 0..<4096 { stock.push(P { x: i, y: i }) }
+    return p.x
+}
+
+fn addNode(i: Int) {
+    nodes.push(Node { id: i, name: "a node name past twelve bytes ".concat(i as String) })
+}
+
+@test
+fn elementOfAGrowingGlobalVec() {
+    stock = []
+    stock.push(P { x: 56, y: 2 })
+    assert(grow(stock[0]) == 56, "grow(stock[0])")
+    assert(stock.length == 4097, "stock.length")
+    assert(stock[4096].y == 4095, "stock[4096].y")
+}
+
+@test
+fn elementsPushedFromAHelper() {
+    nodes = []
+    nodes.push(Node { id: 7, name: "the first node, pushed here" })
+    for i in 0..<64 { addNode(i) }
+    assert(nodes[0].id == 7, "nodes[0].id")
+    assert(nodes[64].id == 63, "nodes[64].id")
+    assert(nodes[64].name == "a node name past twelve bytes 63", "nodes[64].name")
+}

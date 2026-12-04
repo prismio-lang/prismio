@@ -1,0 +1,24 @@
+// `x.f` and `x.f()` choose a generic method of `x`'s type before a free generic function of the
+// same name. With `import std.collections`, `m.count` on a map was taken by
+// `std.collections.iter`'s `count(it)` and refused: a map is not an iterator.
+
+import std.collections
+import std.string
+
+@test
+fn mapAndSetCounts() {
+    let mut m: HashMap<String, Int>
+    m["a"] = 1
+    assert(m.count == 1, "map")
+    let mut s: HashSet<Int>
+    s.insert(4)
+    s.insert(4)
+    assert(s.count == 1, "set")
+}
+
+@test
+fn iteratorStillCounts() {
+    let v: Vec<Int> = [1, 2, 3]
+    assert(v.iter().count() == 3, "iterator")
+    assert(count(v.iter()) == 3, "free call")
+}

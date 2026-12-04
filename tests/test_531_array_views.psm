@@ -1,0 +1,204 @@
+// A `[T]` parameter carries its length beside its address (docs/MEMORY_SAFETY_PLAN.md
+// section 2), so it has a `length`, can be iterated and searched, and keeps both through
+// every way such a value travels.
+
+import std.collections.vec
+import std.string
+
+let table: [Int] = [10, 20, 30]
+let nothing: [Int] = []
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn sum(xs: [Int]) -> Int {
+    let mut total = 0
+    for x in xs { total = total + x }
+    return total
+}
+
+fn bound(xs: [Int]) -> Int {
+    let ys = xs
+    return ys.length
+}
+
+fn forwarded(xs: [Int]) -> Int { return sum(xs) }
+
+fn back(xs: [Int]) -> [Int] { return xs }
+
+fn setAt(inout xs: [Int], i: Int, value: Int) { xs[i] = value }
+
+fn captured(xs: [Int]) -> Int {
+    let at = |i: Int| xs[i] + xs.length
+    return at(1)
+}
+
+fn capturedSized() -> Int {
+    let a = [4, 5, 6]
+    let total = |k: Int| {
+        let mut t = k
+        for x in a { t = t + x }
+        sum(a) + t
+    }
+    return total(1)
+}
+
+fn capturedSlice() -> Int {
+    let v: Vec<Int> = [1, 2]
+    let s = v[0..<2]
+    let second = || s[1]
+    return second()
+}
+
+fn shape(rows: [[Int]]) -> Int {
+    return rows.length * 1000 + rows[0].length * 100 + rows[1].length * 10 + rows[1][0]
+}
+
+fn ends(xs: [Int]) -> Int { return xs.first * 100 + xs.last }
+
+fn same<T>(x: T) -> T { return x }
+
+fn picked(a: [Int], b: [Int], first: Bool) -> Int {
+    let chosen = if first { a } else { b }
+    return chosen.length
+}
+
+fn through(f: fn([Int]) -> Int, xs: [Int]) -> Int { return f(xs) }
+
+trait Total {
+    fn total(self, xs: [Int]) -> Int
+}
+
+struct Adder {}
+
+impl Total for Adder {
+    fn total(self, xs: [Int]) -> Int { return sum(xs) }
+}
+
+fn dynamically(t: dyn Total, xs: [Int]) -> Int { return t.total(xs) }
+
+// An array whose type states its length, handed straight to a method of a trait object.
+fn stated(t: dyn Total) -> Int {
+    let a = [4, 5, 6]
+    return t.total(a) * 100 + t.total([1, 2]) + t.total(table)
+}
+
+fn xsOf(points: [Point]) -> Int {
+    let mut t = 0
+    for i in 0..<points.length { t = t * 10 + points[i].x }
+    return t
+}
+
+fn words(xs: [String]) -> Int { return xs[0].length + xs.length }
+
+// A global table of structs holds the structs themselves, where an array holds a pointer to each.
+let mut corners: [Point] = [Point { x: 3, y: 0 }, Point { x: 4, y: 0 }]
+
+fn move(points: [Point]) { points[1].x = 5 }
+
+struct Shelf {
+    data: Array<Int, 4>
+}
+
+// An array field is the struct's own elements, and its type states how many.
+@test
+fn arrayFields() {
+    let mut shelf = Shelf { data: [1, 2, 3, 4] }
+    assert(sum(shelf.data) == 10)
+    assert(bound(shelf.data) == 4)
+    assert(back(shelf.data).length == 4)
+    setAt(shelf.data, 3, 9)
+    assert(shelf.data[3] == 9)
+    assert(dynamically(Adder {}, shelf.data) == 15)
+}
+
+@test
+fn otherCalls() {
+    let a = [1, 2, 3]
+    let f: fn([Int]) -> Int = sum
+    assert(f(a) == 6)
+    let counted = |xs: [Int]| xs.length
+    assert(counted(a) == 3)
+    let adder = Adder {}
+    assert(adder.total(a) == 6)
+}
+
+@test
+fn lengthTravels() {
+    let a = [1, 2, 3]
+    assert(sum(a) == 6)
+    assert(sum([4, 5]) == 9)
+    assert(sum(table) == 60)
+    assert(table.length == 3)
+    assert(sum(nothing) == 0)
+    assert(bound(a) == 3)
+    assert(forwarded(a) == 6)
+    assert(back(a).length == 3)
+    assert(same(a)[2] == 3)
+    assert(through(sum, a) == 6)
+    assert(through(sum, [1, 1]) == 2)
+    assert(dynamically(Adder {}, a) == 6)
+    assert(stated(Adder {}) == 1563)
+}
+
+@test
+fn rebinding() {
+    let a = [1, 2, 3]
+    let b = [9]
+    let mut v = back(a)
+    v = back(b)
+    assert(v.length == 1)
+    v = a
+    assert(v.length == 3)
+    assert(picked(a, b, true) == 3)
+    assert(picked(a, b, false) == 1)
+}
+
+@test
+fn writesAndQueries() {
+    let mut a = [1, 2, 3]
+    setAt(a, 2, 7)
+    assert(a[2] == 7)
+    assert(ends(a) == 107)
+    let v = back(a)
+    assert(v.contains(7))
+    assert(v.indexOf(2) == 1)
+}
+
+@test
+fn captures() {
+    assert(captured([1, 2, 3]) == 5)
+    assert(capturedSized() == 31)
+    assert(capturedSlice() == 2)
+}
+
+@test
+fn rowsCarryTheirOwnLength() {
+    assert(shape([[1, 2], [3]]) == 2213)
+    let square = [[1, 2], [3, 4]]
+    assert(shape(square) == 2223)
+    assert(square[1][1] == 4)
+    let written: [[Int]] = [[1], [2, 3, 4]]
+    assert(written[1].length == 3)
+    assert(shape(written) == 2132)
+}
+
+@test
+fn otherElements() {
+    assert(xsOf([Point { x: 1, y: 0 }, Point { x: 2, y: 0 }]) == 12)
+    assert(words(["four", "x"]) == 6)
+}
+
+@test
+fn globalStructTables() {
+    assert(corners[1].x == 4)
+    assert(xsOf(corners) == 34)
+    let seen = corners
+    assert(seen[0].x == 3)
+    for i in 0..<3 {
+        move(corners)
+    }
+    assert(corners[1].x == 5)
+}

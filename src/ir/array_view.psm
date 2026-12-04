@@ -1,0 +1,39 @@
+// `[T]` that knows no length -- a parameter, and whatever is bound from one -- is the pair
+// `{ address, length }` (docs/MEMORY_SAFETY_PLAN.md section 2). An array whose length is in its
+// type stays an address; the pair is built where one meets a place of the other kind.
+
+import ast.nodes
+import ast.types
+import ir.bridge
+import ir.context
+import ir.types
+import std.string
+
+internal fn irViewMake(address: String, length: String) -> String {
+    let empty = ir_get_temp_name(ir_undef("struct:prismio.view"))
+    let withData = ir_get_temp_name(ir_insert_value("struct:prismio.view", empty, address, "ptr", 0))
+    return ir_get_temp_name(ir_insert_value("struct:prismio.view", withData, length, "i32", 1))
+}
+
+internal fn irViewData(view: String) -> String {
+    return ir_get_temp_name(ir_extract_value("struct:prismio.view", view, 0))
+}
+
+internal fn irViewLength(view: String) -> String {
+    return ir_get_temp_name(ir_extract_value("struct:prismio.view", view, 1))
+}
+
+// Whether `node`'s value is a bare address whose length its type states.
+internal fn irIsSizedArray(node: ASTNode) -> Bool {
+    if (nodeHasType(node) == false) { return false }
+    let t = nodeGetType(node)
+    return t.kind == TypeKind.ARRAY and t.length > 0
+}
+
+// `value`, which `node` produced, as what a place keyed `wantKey` holds.
+internal fn irValueForPlace(node: ASTNode, value: String, wantKey: String) -> String {
+    if (isViewKey(wantKey) and irIsSizedArray(node)) {
+        return irViewMake(value, nodeGetType(node).length.toString())
+    }
+    return value
+}

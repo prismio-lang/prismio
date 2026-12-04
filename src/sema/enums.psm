@@ -330,8 +330,8 @@ private fn enumSolveOneArg(module: ASTNode, variant: ASTNode, argPtr: Ptr, param
 // generic enum if the arguments can be solved. Answers "" when this is not a
 // payload enum at all, which is how an ordinary `Color.Red` falls through to the
 // integer path untouched.
-private fn enumConcreteName(module: ASTNode, enumName: String, variantName: String, argPtr: Ptr,
-                    explicitArgs: Ptr) -> String {
+private fn enumConcreteName(module: ASTNode, at: ASTNode, enumName: String, variantName: String,
+                    argPtr: Ptr, explicitArgs: Ptr) -> String {
     if (nodeExists(node_to_ptr(enumShadowFind(module, enumName)))) { return enumName }
 
     let template = monoFindTypeTemplate(module, enumName)
@@ -339,7 +339,10 @@ private fn enumConcreteName(module: ASTNode, enumName: String, variantName: Stri
     if (template.kind != NodeKind.ENUM_DECL) { return "" }
     if (enumHasPayload(template) == false) { return "" }
 
+    // Refused here rather than at the instantiation, which builds its annotation from
+    // the arguments and so has no span to report at.
     if (nodeExists(explicitArgs)) {
+        if (monoArgsHoldArray(at, explicitArgs)) { return "" }
         return monoInstantiateStruct(module, enumTypeUse(enumName, explicitArgs))
     }
 
@@ -348,7 +351,7 @@ private fn enumConcreteName(module: ASTNode, enumName: String, variantName: Stri
     // `E` that way -- no argument mentions it -- and there is no inference from
     // the expected type to fall back on, so the arguments have to be written.
     let solved = enumSolveArgs(module, template, variantName, argPtr)
-    if (nodeIsNull(solved)) { return "" }
+    if (nodeIsNull(solved) or monoArgsHoldArray(at, solved)) { return "" }
     return monoInstantiateStruct(module, enumTypeUse(enumName, solved))
 }
 
@@ -422,8 +425,11 @@ private fn enumMemberOf(valNode: ASTNode) -> ASTNode {
 // trick as monomorphisation: put the feature in the AST, not in five passes.
 internal fn enumResolveConstruction(module: ASTNode, expr: ASTNode, enumName: String, variantName: String,
                            argPtr: Ptr, explicitArgs: Ptr) -> Bool {
-    let concrete = enumConcreteName(module, enumName, variantName, argPtr, explicitArgs)
+    let errorsBefore = diag_error_count()
+    let concrete = enumConcreteName(module, expr, enumName, variantName, argPtr, explicitArgs)
     if (concrete.equals("")) {
+        // A refused type argument has said why.
+        if (diag_error_count() != errorsBefore) { return false }
         // Naming the fix rather than letting this fall through as "unknown
         // function `Ok`", which is what it looked like before and says nothing
         // about the actual problem.
@@ -576,6 +582,8 @@ private fn semaCheckPayloadArm(module: ASTNode, arm: ASTNode, shadow: ASTNode, e
             // the Option before reading the String it had just handed back.
             nodeSetType(name, payloadT)
             semaViewsBindPayload(module, name)
+            semaSlicesBindPayload(module, name)
+            semaOwnershipBindPayload(name.s1)
         }
         payload = ptr_to_node(payload).next
         binder = name.next

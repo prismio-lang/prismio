@@ -1,0 +1,159 @@
+// A call through a trait object is analysed as a call of any implementation an object is
+// built of: what one keeps, drops, returns or creates, the caller knows. Until 0.3 the
+// analysis did not look at the call at all, so a kept value was released under its keeper
+// (a crash), and a fresh result leaked.
+//
+// Each read-back comes after another String of the same size is made, so a block released
+// too early would read as the newer one. neg_530 is what sema refuses.
+
+import std.io
+import std.string
+
+struct Item {
+    name: String
+}
+
+struct Shelf {
+    items: Vec<Item>
+}
+
+fn make(n: Int) -> Item { return Item { name: "a string longer than twelve bytes ".concat(n.toString()) } }
+
+fn reused(item: Item, n: Int) -> Bool { return item.name.endsWith(" ".concat(n.toString())) }
+
+trait Take {
+    fn take(self, sink item: Item, inout shelf: Shelf) -> Int
+}
+
+struct Keeps { n: Int }
+struct Drops { n: Int }
+struct Reads { n: Int }
+
+impl Take for Keeps {
+    fn take(self, sink item: Item, inout shelf: Shelf) -> Int {
+        shelf.items.push(item)
+        return 1
+    }
+}
+
+impl Take for Drops {
+    fn take(self, sink item: Item, inout shelf: Shelf) -> Int {
+        drop(item)
+        return 2
+    }
+}
+
+impl Take for Reads {
+    fn take(self, sink item: Item, inout shelf: Shelf) -> Int { return 3 }
+}
+
+fn secondHop(t: dyn Take, inout shelf: Shelf, n: Int) -> Int {
+    let item = make(n)
+    return t.take(item, shelf)
+}
+
+fn firstHop(t: dyn Take, inout shelf: Shelf) -> Int {
+    let mut total = 0
+    for i in 0..<4 { total = total + secondHop(t, shelf, i) }
+    return total
+}
+
+trait Owned {
+    fn keep(sink self, inout shelf: Shelf)
+    fn end(sink self)
+    fn me(self) -> Item
+}
+
+impl Owned for Item {
+    fn keep(sink self, inout shelf: Shelf) { shelf.items.push(self) }
+    fn end(sink self) { drop(self) }
+    fn me(self) -> Item { return self }
+}
+
+fn store(sink o: dyn Owned, inout shelf: Shelf) { o.keep(shelf) }
+
+fn finish(sink o: dyn Owned) { o.end() }
+
+fn itself(o: dyn Owned) -> Item { return o.me() }
+
+fn lengthOf(o: dyn Owned) -> Int {
+    let back = o.me()
+    return back.name.length
+}
+
+trait Pick {
+    fn pick(self, item: Item) -> Item
+}
+
+struct Same { n: Int }
+struct Fresh { n: Int }
+
+impl Pick for Same {
+    fn pick(self, item: Item) -> Item { return item }
+}
+
+impl Pick for Fresh {
+    fn pick(self, item: Item) -> Item { return make(item.name.length) }
+}
+
+fn throughALocal(p: dyn Pick) -> Item {
+    let item = make(41)
+    let picked = p.pick(item)
+    return picked
+}
+
+fn directly(p: dyn Pick) -> Item {
+    let item = make(42)
+    return p.pick(item)
+}
+
+fn carriedOut(p: dyn Pick) -> Item {
+    let mut outer = make(1)
+    for i in 0..<3 {
+        let item = make(i + 10)
+        outer = p.pick(item)
+    }
+    return outer
+}
+
+fn collected(p: dyn Pick, inout shelf: Shelf) {
+    for i in 0..<3 {
+        let item = make(i + 20)
+        shelf.items.push(p.pick(item))
+    }
+}
+
+@test
+fn checks() {
+    let mut shelf = Shelf { items: [] }
+    assert(firstHop(Keeps { n: 0 }, shelf) == 4, "kept")
+    assert(firstHop(Drops { n: 0 }, shelf) == 8, "dropped")
+    assert(firstHop(Reads { n: 0 }, shelf) == 12, "read")
+
+    let kept = make(5)
+    store(kept, shelf)
+    store(make(6), shelf)
+    let gone = make(7)
+    finish(gone)
+    let spare = make(8)
+    assert(reused(spare, 8) and reused(shelf.items[0], 0) and reused(shelf.items[4], 5)
+        and reused(shelf.items[5], 6), "what was kept reads as itself")
+
+    let back = itself(make(9))
+    let other = make(77)
+    assert(reused(back, 9) and reused(other, 77), "a temporary handed back stays alive")
+    assert(lengthOf(make(3)) > 30, "and one only read")
+
+    let same = Same { n: 0 }
+    let a = throughALocal(same)
+    let b = directly(same)
+    let c = carriedOut(same)
+    let d = make(99)
+    assert(reused(a, 41) and reused(b, 42) and reused(c, 12) and reused(d, 99), "a result that is its argument")
+    let mut picked = Shelf { items: [] }
+    collected(same, picked)
+    let e = make(98)
+    assert(reused(picked.items[0], 20) and reused(e, 98), "and one stored")
+    let fresh = throughALocal(Fresh { n: 0 })
+    assert(fresh.name.length > 30, "a fresh result is the caller's")
+}

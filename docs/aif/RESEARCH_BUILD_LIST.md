@@ -32,7 +32,7 @@ KNOWN_ISSUES table it replaces is from 2026-10-09.
 | 6 / 6 | `test_100_reuse_token` | reuse tokens and a collected cycle | |
 | 6 | `test_127_enum_null_variant` | recursive enums built by helpers; cause not isolated | |
 | 5 | `test_191_option_methods` | `concat` through `T?` methods: the shared library site | 3 and prompt 2 |
-| 4 + 4 + 2 | `test_185`, `test_53`, `fixture_slice_escape` | a view that outlives its base's binding | 9 (copy-on-escape) |
+| 4 + 4 | `test_185`, `test_53` | a view that outlives its base's binding | 9 (copy-on-escape) |
 | 4 | `test_69_task_results` | a `join` result from a copyable handle | prompt 8 |
 | 2 | `test_302_struct_in_two_vecs` | one factory site held in two Vecs | **3** |
 | 2 + 1 | `binder_rewrap_probe`, `binder_return_probe` | a binder rewrapped or returned | **2** |
@@ -213,7 +213,7 @@ was checked against the tree on 2026-11-22. **Kind** says what building it touch
 | F15 | **Per-target codegen switch for the arena-aware free** | compiler | round 3 §3 on Windows, freestanding, or with a refused reservation | Missing. |
 | F16 | **Affine task handles**, or `join` that returns a copy | lang (affine) or compiler (copy) | task-result leaks (`test_69`), prompt 8 | Missing. The handle is copyable. |
 | F17 | **Task frames over 3 word-sized arguments** (MEM-016) | runtime + compiler | concurrency workloads with richer task arguments | Missing (`prismio_task_spawn(fn, rkind, nargs, a0, a1, a2)`). |
-| F18 | **A view-materialising copy at a scope exit** (copy-on-escape) | compiler | views outliving their base (`test_185`, `test_53`, `fixture_slice_escape`) | Missing. |
+| F18 | **A view-materialising copy at a scope exit** (copy-on-escape) | compiler | views outliving their base (`test_185`, `test_53`) | Missing. |
 | F19 | **Ownership-context specialisation** (INFERENCE §6–7) | compiler | context-sensitive library sites (`concat`, prompt 2); regime (b), if the arena-aware free is not built | Missing. Only the regime-(a) bracketing clauses exist. |
 | F20 | **`--theta-fields` (per-site field keys) in codegen** | compiler | measuring object sensitivity on real releases | Missing. It is accepted by `prismio aif` only, and gave the same tiers as without it on §2.1's probe. |
 | F21 | **A destructor slot in `dyn Trait` vtables** | lang + compiler | storing or returning trait objects; AIF over them | Missing (KNOWN_ISSUES, Traits). Not needed for any item above. |

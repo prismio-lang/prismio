@@ -1,15 +1,10 @@
-// An array's method surface: what `a.f(x)` means when `a` is an `Array<T, N>`.
+// An array's method surface: what `a.f(x)` means when `a` is an array.
 //
-// A Vec carries its length in the value, and an array carries it in the *type*:
-// the compiler knows `N` at every use of a named array and the callee, a `[T]`
-// parameter, does not. So an array cannot be passed to a function that reads
-// `items.length`, and the reading methods are written twice -- once over a Vec,
-// once over `(items: [T], count: Int, ...)` -- with the call site supplying the
-// count. `a.contains(x)` is `contains(a, N, x)`; `a.length` is the literal `N`.
-//
-// The same overloads are what a `[T]` parameter's owner calls by hand, once they
-// have the length beside it: `contains(xs, n, x)`. A parameter's own length is not
-// known here, and the message says so rather than leaving "no overload".
+// A Vec carries its length in the value. An `Array<T, N>` carries it in the *type*,
+// and a `[T]` -- a parameter, and what is bound from one -- beside its address. The
+// reading methods are written twice, once over a Vec and once over
+// `(items: [T], count: Int, ...)`, with the call site supplying the count:
+// `a.contains(x)` is `contains(a, N, x)`, or `contains(a, a.length, x)` of a view.
 //
 // docs/COLLECTION_METHODS_PLAN.md has the list and what is not covered yet.
 
@@ -58,22 +53,28 @@ internal fn semaArrayIsProperty(name: String) -> Bool {
 }
 
 // Whether `t` is an array whose length the compiler knows at this use. A `[T]`
-// parameter, and anything bound from one, is a view of unknown length.
+// parameter, and anything bound from one, is a view that carries its length.
 private fn semaArrayKnownLength(t: TypeInfo) -> Bool {
     return t.kind == TypeKind.ARRAY and t.length > 0
 }
 
-private fn semaArrayUnknownLength(expr: ASTNode, receiver: ASTNode, name: String) {
-    semaErrorAt(receiver, "the length of this array is not known here")
-    if (name.equals("first")) {
-        diag_note("a `[T]` parameter takes any length; read the first element as `xs[0]`")
-    } else if (semaArrayIsProperty(name)) {
-        diag_note("a `[T]` parameter takes any length; pass the length beside it")
-    } else {
-        let spelling = "`".concat(name, "(xs, n, ...)`")
-        diag_note("a `[T]` parameter takes any length; pass it beside the parameter and call ".concat(spelling))
-    }
-    nodeSetType(expr, typeInvalid())
+// `__builtin_array_len(receiver)`, the length the `[T]` view `receiver` carries.
+internal fn semaArrayViewLength(receiver: ASTNode, at: ASTNode) -> ASTNode {
+    let call = createNode(NodeKind.CALL_EXPR)
+    nodeSpanFrom(call, at)
+    let callee = createNode(NodeKind.IDENTIFIER_EXPR)
+    callee.s1 = "__builtin_array_len"
+    nodeSpanFrom(callee, at)
+    receiver.next = ptr_null()
+    call.child1 = node_to_ptr(callee)
+    call.child2 = node_to_ptr(receiver)
+    return call
+}
+
+// What reads the length of `receiver`, an array: the `N` in its type, or the view's own.
+private fn semaArrayLengthOf(receiver: ASTNode, receiverT: TypeInfo, at: ASTNode) -> ASTNode {
+    if (semaArrayKnownLength(receiverT)) { return semaVecIntLiteral(receiverT.length.toString(), at) }
+    return semaArrayViewLength(monoCopyOne(node_to_ptr(receiver)), at)
 }
 
 // What to say beside an error when an array was asked for a Vec's method: what the
@@ -120,15 +121,32 @@ internal fn semaArrayLower(expr: ASTNode, receiverT: TypeInfo, name: String,
     let isProperty = semaArrayIsProperty(name)
     if (isProperty == false and semaArrayTakesCount(name) == false) { return semaVecNotLowered() }
 
-    if (semaArrayKnownLength(receiverT) == false) {
-        semaArrayUnknownLength(expr, receiver, name)
+    let known = semaArrayKnownLength(receiverT)
+    // A view's length is read from the receiver, so one read for more than its length -- or its
+    // first element -- is read twice and has to be a path.
+    if (known == false and name.equals("length") == false and name.equals("first") == false
+            and semaVecIsPath(receiver) == false) {
+        semaErrorAt(receiver, diagQuote(name).concat(" needs a named array"))
+        diag_note("bind the expression with `let` first")
+        nodeSetType(expr, typeInvalid())
         return semaVecRejected()
     }
     if (name.equals("first") or name.equals("last")) {
         // `a.first` is `a[0]` and `a.last` is `a[N - 1]`: an element read, and the
         // receiver stays where it is, so it is read once and needs no name.
-        let mut position = "0"
-        if (name.equals("last")) { position = (receiverT.length - 1).toString() }
+        let mut position = semaVecIntLiteral("0", expr)
+        if (name.equals("last")) {
+            if (known) {
+                position = semaVecIntLiteral((receiverT.length - 1).toString(), expr)
+            } else {
+                let minus = createNode(NodeKind.BINARY_EXPR)
+                nodeSpanFrom(minus, expr)
+                minus.s1 = "-"
+                minus.child1 = node_to_ptr(semaArrayLengthOf(receiver, receiverT, expr))
+                minus.child2 = node_to_ptr(semaVecIntLiteral("1", expr))
+                position = minus
+            }
+        }
         expr.kind = NodeKind.INDEX_EXPR
         expr.s1 = ""
         expr.s2 = ""
@@ -136,11 +154,24 @@ internal fn semaArrayLower(expr: ASTNode, receiverT: TypeInfo, name: String,
         expr.i2 = 0
         expr.i3 = 0
         expr.child1 = node_to_ptr(receiver)
-        expr.child2 = node_to_ptr(semaVecIntLiteral(position, expr))
+        expr.child2 = node_to_ptr(position)
         expr.child3 = ptr_null()
         return semaVecRewritten()
     }
     // `length` drops its receiver, so a call in that position would no longer run.
+    if (name.equals("length") and known == false) {
+        let read = semaArrayViewLength(receiver, expr)
+        expr.kind = NodeKind.CALL_EXPR
+        expr.s1 = ""
+        expr.s2 = ""
+        expr.i1 = 0
+        expr.i2 = 0
+        expr.i3 = 0
+        expr.child1 = read.child1
+        expr.child2 = read.child2
+        expr.child3 = ptr_null()
+        return semaVecRewritten()
+    }
     if (name.equals("length")) {
         if (semaVecIsPath(receiver) == false) {
             semaErrorAt(receiver, "`length` needs a named array")
@@ -160,7 +191,7 @@ internal fn semaArrayLower(expr: ASTNode, receiverT: TypeInfo, name: String,
         return semaVecRewritten()
     }
 
-    let count = semaVecIntLiteral(receiverT.length.toString(), expr)
+    let count = semaArrayLengthOf(receiver, receiverT, expr)
     count.next = args
     receiver.next = node_to_ptr(count)
     let callee = createNode(NodeKind.IDENTIFIER_EXPR)

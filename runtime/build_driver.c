@@ -892,7 +892,16 @@ static int find_runtime_bitcode(char paths[][1024], int verify) {
         fs_list_end();
     }
     if (compiler_dir) rt_free(compiler_dir);
-    if (count == 0 && !incomplete) {
+    if (count == 0 && !incomplete && ir_target_is_explicit()) {
+        // A toolchain carries a runtime only for the targets it was packaged with, so
+        // nothing is damaged and reinstalling the same one would not help.
+        fprintf(stderr,
+                "ERROR: this toolchain has no runtime for target `%s`.\n"
+                "       Missing runtime module: %s/*.bc\n"
+                "       A runtime for another target is added when a toolchain is packaged\n"
+                "       (tools/package.py --target <triple> --sysroot <triple>=<path>).\n",
+                ir_target_triple(), relative);
+    } else if (count == 0 && !incomplete) {
         fprintf(stderr,
                 "ERROR: Prismio installation is incomplete or corrupted.\n"
                 "       Missing runtime module: %s/*.bc\n"
@@ -1583,7 +1592,7 @@ static const char* const PRISMIO_CURATED_OPS[] = {
 // which are not bytes in lang_runtime.c. Bump this whenever that curation
 // policy changes; M4.3c added invariant ready-view loads and exposed that the
 // old key could otherwise reuse a semantically older curated module forever.
-#define PRISMIO_CURATED_SCHEMA "curated-v9-pointer-casts"
+#define PRISMIO_CURATED_SCHEMA "curated-v10-string-literals"
 
 // On by default after the curated-module path became part of the ordinary
 // Windows/Linux/macOS suite. `0` remains the measurement and emergency opt-out:

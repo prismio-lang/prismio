@@ -1,0 +1,81 @@
+// A local `const` reads the local constants declared before it, and any other local hides a
+// global of its name from a constant.
+
+import std.string
+
+const limit = 100
+const greeting = "hello from the module"
+
+const fn double(n: Int) -> Int { return n * 2 }
+
+fn chain() -> Int {
+    const a = 5
+    const b = a * 2
+    const c = double(b) + limit
+    return c
+}
+
+fn blocks(flag: Bool) -> Int {
+    const a = 1
+    if (flag) {
+        const b = a + 10
+        const a = b * 2
+        return a
+    }
+    const c = a + 100
+    return c
+}
+
+fn loops() -> Int {
+    let mut sum = 0
+    for i in 0..<3 {
+        const step = 7
+        const twice = step * 2
+        sum = sum + twice + i
+    }
+    const step = 1
+    return sum + step
+}
+
+@test
+fn readsLocalConstants() {
+    assert(chain() == 120, "chain")
+    assert(blocks(true) == 22, "an inner constant")
+    assert(blocks(false) == 101, "the outer one afterwards")
+    assert(loops() == 46, "loop body")
+}
+
+@test
+fn localStringAndBool() {
+    const name = "a local string long enough"
+    const alias = name
+    const other = greeting
+    assert(alias == "a local string long enough", "alias")
+    assert(other == "hello from the module", "global")
+    const on = true
+    const off = !on
+    assert(off == false, "bool")
+}
+
+@test
+fn sizedLocal() {
+    const small: U8 = 200
+    const wider: Int = (small as Int) + 100
+    assert(wider == 300, "typed")
+}
+
+const wanted = 3
+
+// A constant as a whole pattern is compared against, and hides nothing.
+@test
+fn constantPattern() {
+    let mut seen = 0
+    match (3) {
+        wanted => {
+            const next = wanted + 1
+            seen = next
+        }
+        _ => { }
+    }
+    assert(seen == 4, "pattern")
+}

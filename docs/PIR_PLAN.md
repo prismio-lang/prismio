@@ -1056,8 +1056,10 @@ In order:
    SPEC §8.4 that 0.3 left (`docs/KNOWN_ISSUES.md`, "Element views"): a boxed element still reads the
    element a view was taken from, and a view crosses a call as a copy. The repair is one mechanism for
    both storage kinds, with views passed through calls as `(handle, index)` (an ABI change: measure it
-   on the benchmarks before committing). A global `Vec` element held across a growth is the
-   unsound case still open there.
+   on the benchmarks before committing). A global `Vec` element held across a growth was unsound for
+   a second reason, fixed in the analysis on 2026-12-03: a module-level `let` had a location per
+   function, so a push in one never reached the Vec another assigned. P7's constraints from PIR have
+   to keep one location per global (`aifNameKey` in `src/aif/walk.psm`).
 3. **P6, signatures, witnesses and `delegate`.** It unblocks the probes `factory_shared_once` and
    `mixed_frame_heap_binding`, `test_269`, `test_58`, `binder_rewrap_probe`, and the takes P2 refused
    because the base is passed to a call (a signature can say the call does not retain it). It is also

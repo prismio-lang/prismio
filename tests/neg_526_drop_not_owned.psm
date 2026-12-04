@@ -1,0 +1,48 @@
+// `drop` takes a name that owns its value. Each of these released something a
+// second owner releases too, or that another function still holds.
+
+import std.io
+import std.string
+
+struct S {
+    name: String
+}
+
+struct Holder {
+    s: S
+}
+
+enum E {
+    One(S),
+    Nothing
+}
+
+fn make() -> S { return S { name: "x" } }
+
+@expect("P4132", message: "this is not a name")
+fn field() {
+    let h = Holder { s: make() }
+    drop(h.s)
+}
+
+@expect("P4132", message: "a `match` binder views the value matched")
+fn binder() {
+    let e = E.One(make())
+    match (e) {
+        E.One(s) => { drop(s) }
+        E.Nothing => {}
+    }
+}
+
+let mut shared: Vec<Int>
+
+@expect("P4132", message: "a global is used by other functions")
+fn global() {
+    shared = [1]
+    drop(shared)
+}
+
+@expect("P4132", message: "this is not a name")
+fn temporary() {
+    drop(make())
+}

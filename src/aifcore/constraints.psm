@@ -274,6 +274,7 @@ public fn aif_con_pin(vs: Int, tier: Int) { conAdd(AIF_CON_PIN, vs, tier, 0) }
 // value and deliberately does not touch E, A or C: it suppresses the T0 clause and nothing else, so the value
 // lands T1/T2, heap-allocated, with something to free.
 public fn aif_con_no_stack(vs: Int) { conAdd(AIF_CON_NO_STACK, vs, 0, 0) }
+public fn aif_con_dropped(vs: Int) { conAdd(AIF_CON_DROPPED, vs, 0, 0) }
 public fn aif_con_transferred(vs: Int) { conAdd(AIF_CON_TRANSFERRED, vs, 0, 0) }
 public fn aif_con_foreign(vs: Int) { conAdd(AIF_CON_FOREIGN, vs, 0, 0) }
 

@@ -466,21 +466,19 @@ def run_target_test():
     wasm_g_ir = wasm_g.read_text(encoding="utf-8", errors="replace")
     cleanup_files(host_ll, wasm_ll, host_g, wasm_g)
 
-    # 1. The host stamps nothing -- **except the Windows triple, which is
-    #    deliberate and has to be asserted rather than forbidden.**
+    # 1. The host stamps its data layout and no triple -- **except the Windows
+    #    triple, which is deliberate and has to be asserted rather than forbidden.**
     #
-    # On macOS and Linux LLVM's own host triple is a better answer than a guess,
-    # so an implicit-host build emits neither marker and clang fills its default
-    # in. Windows is a real fork -- msvc and mingw are different ABIs and msvc is
-    # the configuration this project verifies -- so ir_module_start pins
-    # `x86_64-pc-windows-msvc` there and has since before this matrix ever ran.
-    #
-    # This check was written on a platform where that branch does not exist and
-    # asserted "stamps nothing" everywhere, so the first green Windows run
-    # reported the pin as a defect. Asserting it from both sides instead: absent
-    # off Windows, present *and correct* on it, so the pin cannot silently
-    # disappear either. The datalayout is never stamped on any host -- only
-    # LLVMSetTarget is called in that branch.
+    # The layout is on every module because sizes and alignments are asked while
+    # the IR is built; without it `i64` is aligned to 4 and a `{ Int, I64 }`
+    # element is measured at 12 bytes. The triple is left to clang on macOS and
+    # Linux. Windows is a real fork -- msvc and mingw are different ABIs and msvc
+    # is the configuration this project verifies -- so ir_module_start pins it,
+    # and it is asserted from both sides: absent off Windows, present *and
+    # correct* on it, so the pin cannot silently disappear either.
+    if "target datalayout" not in host_ir:
+        problems.append("a host build stamped no `target datalayout`; sizes are "
+                        "being measured with LLVM's default specification")
     if platform.system() == "Windows":
         # The pin follows the host's architecture (ir_module_start): a native ARM64
         # compiler stamping x86_64 merged aarch64 runtime bitcode into an x86_64 module.
@@ -489,15 +487,9 @@ def run_target_test():
             problems.append("a host build on Windows did not pin "
                             f"`{arch}-pc-windows-msvc` -- without it clang may pick "
                             "the mingw fork, which is a different ABI")
-        if "target datalayout" in host_ir:
-            problems.append("a host build emitted `target datalayout`; only the "
-                            "triple is pinned on Windows")
-    else:
-        for marker in ("target triple", "target datalayout"):
-            if marker in host_ir:
-                problems.append(f"a build with no --target emitted `{marker}` -- the "
-                                "implicit host is stamping the module, which moves "
-                                "the IR of every program at once")
+    elif "target triple" in host_ir:
+        problems.append("a build with no --target emitted `target triple` -- clang "
+                        "fills the host's in")
 
     # 2. A named target reaches the module, both halves.
     if 'target triple = "wasm32-unknown-unknown"' not in wasm_ir:
@@ -596,8 +588,9 @@ def run_target_test():
         problems.append("an unresolvable triple was rejected for the wrong reason")
 
     # 6. Runtime bitcode is target-specific. An installed host package must not
-    # silently use its host modules for a different target; absent modules are
-    # an installation error naming every required artifact.
+    # silently use its host modules for a different target; a target the
+    # toolchain was not packaged for is refused by name, with where it looked, and
+    # without advice to reinstall, which would give the same toolchain.
     with tempfile.TemporaryDirectory() as cache:
         env = dict(os.environ, PRISMIO_OBJ_CACHE_DIR=cache,
                    PRISMIO_OBJ_CACHE_TRACE="1")
@@ -618,8 +611,10 @@ def run_target_test():
         expected = "lib/runtime/wasm32-unknown-unknown/*.bc"
         if expected not in cross_output:
             problems.append(f"the missing-target diagnostic did not name `{expected}`")
-        if "Reinstall Prismio and try again" not in cross_output:
-            problems.append("missing target runtime bitcode did not recommend reinstalling Prismio")
+        if "no runtime for target `wasm32-unknown-unknown`" not in cross_output:
+            problems.append("missing target runtime bitcode did not say the toolchain has none for it")
+        if "Reinstall Prismio" in cross_output:
+            problems.append("an unpackaged target advised reinstalling, which cannot help")
 
     # 7. The real thing, where this host can run the result.
     linked = "not attempted on this host"

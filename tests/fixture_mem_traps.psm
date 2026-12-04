@@ -1,0 +1,49 @@
+// What the compiler cannot see, a `--verify` build stops at run time (MEMORY_SAFETY_PLAN
+// 3.2). `run_mem_trap_test` builds this with `--verify` and runs each case.
+
+import std.io
+import std.mem
+import std.process
+
+// A pointer kept in a Vec is not followed, so the access is checked when it happens.
+fn afterFree() {
+    let block = allocOf<Int>(4)
+    let mut kept: Vec<Ptr<mut Int>> = []
+    kept.push(block.pointer)
+    free(block)
+    kept[0].store(1)
+}
+
+fn afterScope() {
+    let mut kept: Vec<Ptr<mut Int>> = []
+    if (true) {
+        let block = allocOf<Int>(100000)
+        kept.push(block.at(99999))
+    }
+    println(kept[0].load())
+}
+
+// A raw address is its author's promise; releasing it twice is stopped.
+fn twice() {
+    let address = alloc(16)
+    free(address)
+    free(address)
+}
+
+fn grownAfterFree() {
+    let address = alloc(16)
+    free(address)
+    let grown = realloc(address, 32)
+    free(grown)
+}
+
+fn main() -> Int {
+    let mut which = "none".clone()
+    if (process.args.count > 1) { which = process.args[1].clone() }
+    if (which.equals("after-free")) { afterFree() }
+    if (which.equals("after-scope")) { afterScope() }
+    if (which.equals("twice")) { twice() }
+    if (which.equals("grow")) { grownAfterFree() }
+    println("survived")
+    return 0
+}

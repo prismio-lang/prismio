@@ -220,6 +220,12 @@ public const DIAG_SEMA_EXPECT_UNMET = "P4125"
 public const DIAG_SEMA_REJECTED_USED = "P4126"
 public const DIAG_SEMA_EXPECT_HEADER_UNMET = "P4127"
 public const DIAG_SEMA_TYPE_ALIAS = "P4128"
+public const DIAG_SEMA_SLICE_DEAD = "P4129"
+public const DIAG_SEMA_SLICE_ESCAPES = "P4130"
+public const DIAG_SEMA_SLICE_DROPPED_IN_LOOP = "P4131"
+public const DIAG_SEMA_DROP_NOT_OWNED = "P4132"
+// A `[T]` in the signature of an `extern fn` or an `export fn`.
+public const DIAG_SEMA_FOREIGN_ARRAY = "P4133"
 // --- P5xxx: the memory analysis (AIF) --------------------------------------
 
 public const DIAG_AIF_PROFILE_MATCHED_NOTHING = "P5001"

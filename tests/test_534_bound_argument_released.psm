@@ -1,0 +1,102 @@
+// A callee that binds a value its caller made -- an argument, a field or an element of one --
+// leaves it the caller's. Each of these moved a struct written in the call to the heap, where
+// nothing released it; the harness holds this program at 0 leaked under `--verify`.
+
+import std.io
+import std.string
+import std.collections.vec
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+struct Holder {
+    point: Point?
+}
+
+struct Named {
+    name: String
+    point: Point?
+}
+
+fn bound(p: Point) -> Int {
+    let q = p
+    return q.x
+}
+
+fn field(h: Holder) -> Int {
+    let q = h.point
+    if q != none { return q.x }
+    return 0
+}
+
+fn whole(h: Named) -> Int {
+    let q = h
+    return q.name.length
+}
+
+fn indexed(points: [Point], n: Int) -> Int {
+    let mut total = 0
+    for i in 0..<n {
+        let p = points[i]
+        total = total + p.x
+    }
+    return total
+}
+
+fn walked(points: [Point]) -> Int {
+    let mut total = 0
+    for p in points { total = total + p.x }
+    return total
+}
+
+fn renamed(points: [Point]) -> Int {
+    let ys = points
+    return ys[0].x
+}
+
+fn make(i: Int) -> Point { return Point { x: i, y: i } }
+
+// What travels the other way: made here, kept by the caller.
+fn fill(inout v: Vec<Point>) {
+    let p = make(7)
+    v.push(p)
+}
+
+
+struct Box {
+    inner: Point
+}
+
+// A new struct assigned into an embedded field is copied there, and the temporary released.
+fn replace(inout b: Box) { b.inner = make(5) }
+
+fn check(got: Int, want: Int) -> Int {
+    if got == want { return 0 }
+    println("FAIL: got ".concat(got.toString(), ", want ", want.toString()))
+    return 1
+}
+
+fn main() -> Int {
+    let mut bad = 0
+    for round in 0..<50 {
+        bad = bad + check(bound(Point { x: 1, y: 0 }), 1)
+        bad = bad + check(field(Holder { point: Point { x: 2, y: 0 } }), 2)
+        bad = bad + check(whole(Named { name: "a name long enough for the heap ".concat("ab"), point: Point { x: 1, y: 0 } }), 34)
+        bad = bad + check(indexed([Point { x: 1, y: 0 }, Point { x: 2, y: 0 }], 2), 3)
+        bad = bad + check(walked([Point { x: 3, y: 0 }, Point { x: 4, y: 0 }]), 7)
+        bad = bad + check(renamed([Point { x: round, y: 0 }]), round)
+
+        let mut v: Vec<Point> = []
+        fill(v)
+        let churn = make(99)
+        let kept = v[0]
+        bad = bad + check(kept.x + churn.x, 106)
+        let mut b = Box { inner: make(1) }
+        replace(b)
+        bad = bad + check(b.inner.x, 5)
+    }
+    if bad == 0 { println("bound arguments: ok") }
+    return bad
+}

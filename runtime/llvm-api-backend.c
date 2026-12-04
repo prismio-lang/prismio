@@ -1020,11 +1020,57 @@ void ir_module_set_target(const char *triple, const char *layout) {
     if (layout && *layout) LLVMSetDataLayout(g_module, layout);
 }
 
+static void host_codegen_triple(char *out, size_t size);
+
+// The host's data layout, in the spelling the object is compiled for -- what the
+// runtime bitcode and every .plib carry. Asked once. Empty when LLVM cannot name
+// the host, which only a broken LLVM does.
+static const char *host_data_layout(void) {
+    static char cached[512];
+    static int asked = 0;
+    if (asked) return cached;
+    asked = 1;
+
+    LLVMInitializeNativeTarget();
+    LLVMInitializeNativeAsmPrinter();
+
+    char triple[256];
+    host_codegen_triple(triple, sizeof(triple));
+    LLVMTargetRef target = NULL;
+    char *err = NULL;
+    if (LLVMGetTargetFromTriple(triple, &target, &err)) {
+        fprintf(stderr, "warning: LLVM does not resolve the host target %s (%s)\n",
+                triple, err ? err : "?");
+        if (err) LLVMDisposeMessage(err);
+        return cached;
+    }
+    LLVMTargetMachineRef tm = LLVMCreateTargetMachine(
+        target, triple, "", "", LLVMCodeGenLevelDefault, LLVMRelocDefault,
+        LLVMCodeModelDefault);
+    LLVMTargetDataRef td = LLVMCreateTargetDataLayout(tm);
+    char *rep = LLVMCopyStringRepOfTargetData(td);
+    snprintf(cached, sizeof(cached), "%s", rep ? rep : "");
+    if (rep) LLVMDisposeMessage(rep);
+    LLVMDisposeTargetData(td);
+    LLVMDisposeTargetMachine(tm);
+    return cached;
+}
+
 void ir_module_start(const char *module_name) {
     ensure_context();
     reset_state();
     g_module = LLVMModuleCreateWithNameInContext(module_name, g_ctx);
     LLVMSetSourceFileName(g_module, "prismio_generated", strlen("prismio_generated"));
+    // The layout, before any type is measured; a named target replaces it
+    // (ir_module_set_target). Every size, offset and alignment asked while the IR
+    // is built has to be the one the object file is compiled with. Without it the
+    // answers are LLVM's default specification's, where `i64` is aligned to 4: a
+    // Vec of a `repr(C)` struct `{ Int, I64 }` was told its elements were 12 bytes
+    // while the code stored 16.
+    {
+        const char *layout = host_data_layout();
+        if (*layout) LLVMSetDataLayout(g_module, layout);
+    }
 
     // The fat String, registered once per module so `struct:prismio.str` resolves
     // anywhere a type key is read. `named_struct` creates opaque on demand, so
@@ -1045,6 +1091,13 @@ void ir_module_start(const char *module_name) {
         fields[1] = LLVMInt32TypeInContext(g_ctx);
         fields[2] = LLVMInt32TypeInContext(g_ctx);
         LLVMStructSetBody(named_struct("prismio.slice"), fields, 3, 0);
+    }
+    // A `[T]` that knows no length: the array's address and how many elements it has.
+    {
+        LLVMTypeRef fields[2];
+        fields[0] = LLVMPointerTypeInContext(g_ctx, 0);
+        fields[1] = LLVMInt32TypeInContext(g_ctx);
+        LLVMStructSetBody(named_struct("prismio.view"), fields, 2, 0);
     }
     // M4.3b. A DataView element is a borrow descriptor, never an interior
     // pointer. The type argument exists only in sema; every descriptor is these
@@ -2369,16 +2422,34 @@ static LLVMValueRef ptr_access(LLVMValueRef inst, unsigned align, int is_volatil
     return inst;
 }
 
+// A `--verify` build checks each access through a typed pointer against the blocks that
+// have been released (runtime/lang_runtime.c). The allocator seam's name is what says
+// which build this is.
+static void ptr_check_access(LLVMTypeRef ty, LLVMValueRef pointer) {
+    if (strcmp(g_alloc_fn, "aif_verify_alloc") != 0) return;
+    LLVMTypeRef args[2] = { LLVMPointerTypeInContext(g_ctx, 0), LLVMInt64TypeInContext(g_ctx) };
+    LLVMTypeRef fn_ty = LLVMFunctionType(LLVMVoidTypeInContext(g_ctx), args, 2, 0);
+    LLVMValueRef fn = LLVMGetNamedFunction(g_module, "aif_verify_check_access");
+    if (!fn) fn = LLVMAddFunction(g_module, "aif_verify_check_access", fn_ty);
+    unsigned long long size = LLVMABISizeOfType(LLVMGetModuleDataLayout(g_module), ty);
+    LLVMValueRef values[2] = { pointer, LLVMConstInt(args[1], size, 0) };
+    LLVMBuildCall2(g_builder, fn_ty, fn, values, 2, "");
+}
+
 int ir_ptr_load(const char *type, const char *ptr_value, int is_volatile) {
     LLVMTypeRef ty = type_from_key(type);
-    LLVMValueRef load = LLVMBuildLoad2(g_builder, ty, resolve_value(ptr_value, "ptr"), "");
+    LLVMValueRef pointer = resolve_value(ptr_value, "ptr");
+    if (!block_done()) ptr_check_access(ty, pointer);
+    LLVMValueRef load = LLVMBuildLoad2(g_builder, ty, pointer, "");
     return intern_value(ptr_access(load, access_align(LLVMGetOperand(load, 0), ty), is_volatile));
 }
 
 void ir_ptr_store(const char *type, const char *value, const char *ptr_value, int is_volatile) {
     if (block_done()) return;
-    LLVMValueRef store = LLVMBuildStore(g_builder, resolve_value(value, type),
-                                        resolve_value(ptr_value, "ptr"));
+    LLVMValueRef stored = resolve_value(value, type);
+    LLVMValueRef pointer = resolve_value(ptr_value, "ptr");
+    ptr_check_access(type_from_key(type), pointer);
+    LLVMValueRef store = LLVMBuildStore(g_builder, stored, pointer);
     ptr_access(store, access_align(LLVMGetOperand(store, 1), type_from_key(type)), is_volatile);
 }
 
@@ -7120,6 +7191,37 @@ static LLVMMetadataRef di_slice_type(void) {
 
 static LLVMMetadataRef di_type_for(const char *key, const char *name);
 
+// A `[T]` view as the debugger sees it: the elements' address and their count.
+static LLVMMetadataRef di_array_view_type(void) {
+    LLVMMetadataRef hit = di_cached("$arrayview");
+    if (hit) return hit;
+    if (!g_di_layout) return NULL;
+
+    LLVMTypeRef ty = named_struct("prismio.view");
+    LLVMMetadataRef fty[2] = {
+        di_opaque_ptr(),
+        di_basic("Int", 32, PRISMIO_DW_ATE_signed)
+    };
+    const char *fname[2] = { "data", "length" };
+
+    LLVMMetadataRef members[2];
+    for (unsigned i = 0; i < 2; i++) {
+        LLVMTypeRef half = LLVMStructGetTypeAtIndex(ty, i);
+        members[i] = LLVMDIBuilderCreateMemberType(
+            g_di, g_di_cu, fname[i], strlen(fname[i]), NULL, 0,
+            LLVMABISizeOfType(g_di_layout, half) * 8,
+            LLVMABIAlignmentOfType(g_di_layout, half) * 8,
+            LLVMOffsetOfElement(g_di_layout, ty, i) * 8,
+            LLVMDIFlagZero, fty[i]);
+    }
+
+    return di_cache("$arrayview", LLVMDIBuilderCreateStructType(
+        g_di, g_di_cu, "Array", 5, NULL, 0,
+        LLVMABISizeOfType(g_di_layout, ty) * 8,
+        LLVMABIAlignmentOfType(g_di_layout, ty) * 8,
+        LLVMDIFlagZero, NULL, members, 2, 0, NULL, "", 0));
+}
+
 // A scalar's `T?` as the debugger sees it: `present` and `value`, named from the
 // source type when the frontend sent one (`Int?`).
 static LLVMMetadataRef di_value_optional_type(const char *key, const char *name) {
@@ -7223,6 +7325,7 @@ static LLVMMetadataRef di_type_for(const char *key, const char *name) {
     // Before the generic struct case: a String is a value, not an address of one.
     if (strcmp(key, "struct:prismio.str") == 0) return di_string_type();
     if (strcmp(key, "struct:prismio.slice") == 0) return di_slice_type();
+    if (strcmp(key, "struct:prismio.view") == 0) return di_array_view_type();
     if (strcmp(key, "struct:prismio.data_element") == 0) return di_data_element_type();
     if (strncmp(key, "struct:", 7) == 0) {
         return di_pointer_to(key + 7, di_struct_type(key + 7));
@@ -7469,64 +7572,31 @@ static LLVMMetadataRef di_struct_type(const char *name) {
 
 // Lifecycle
 
-// Asks the target machine for the layout the object file will be built with, and
-// writes it onto the module. See the section header for why a -g build cannot
-// use LLVM's default specification.
+// What a -g build needs on the module: member offsets from the layout the object
+// is built with, and a triple. The layout is there from ir_module_start, or from
+// a named target (ir_module_set_target), so a cross-compiled -g build reads
+// offsets from the *target*: a struct { Int, String, I64 } reports its String
+// member at offset 64 on a 64-bit host and at offset 32 for wasm32.
 //
-// **A named target has already stamped its own layout** (ir_module_set_target,
-// in the "Targets" section above), and the early return below is what makes a
-// cross-compiled -g build read member offsets from the *target* rather than from
-// this host -- which is precisely the bug this layer exists to prevent. Verified:
-// a struct { Int, String, I64 } reports its String member at offset 64 on a
-// 64-bit host and at offset 32 for wasm32-unknown-unknown.
-//
-// The host default is reached only when nothing was named. It is stamped in
-// the spelling the object is compiled for -- host_codegen_triple's
+// The implicit host stamps no triple on a plain build. -g stamps it, in the
+// spelling the object is compiled for -- host_codegen_triple's
 // `arm64-apple-macosx11.0`, not LLVMGetDefaultTargetTriple's
 // `arm64-apple-darwin27.0.0` -- because that is what the runtime bitcode and
 // every .plib carry. With the kernel's spelling, the library merge warned
-// "Linking two modules of different target triples" once per module on every
-// -g build.
-static void host_codegen_triple(char *out, size_t size);
-
+// "Linking two modules of different target triples" once per module.
 static void pin_data_layout(void) {
     const char *existing = LLVMGetDataLayoutStr(g_module);
-    if (existing && *existing) {
-        g_di_layout = LLVMGetModuleDataLayout(g_module);
-        return;
-    }
-
-    LLVMInitializeNativeTarget();
-    LLVMInitializeNativeAsmPrinter();
-
-    char host[256];
-    host_codegen_triple(host, sizeof(host));
-    char *triple = LLVMCreateMessage(host);
-    LLVMTargetRef target = NULL;
-    char *err = NULL;
-    if (LLVMGetTargetFromTriple(triple, &target, &err)) {
+    if (!existing || !*existing) {
         // No layout means no member offsets, and the composites are skipped
         // rather than guessed. Line tables and scalar locals are unaffected.
-        fprintf(stderr, "warning: -g could not resolve the host target (%s); "
-                        "struct layouts will be omitted from the debug info\n",
-                err ? err : "?");
-        if (err) LLVMDisposeMessage(err);
-        LLVMDisposeMessage(triple);
         return;
     }
-
-    LLVMTargetMachineRef tm = LLVMCreateTargetMachine(
-        target, triple, "", "", LLVMCodeGenLevelDefault, LLVMRelocDefault,
-        LLVMCodeModelDefault);
-    LLVMTargetDataRef td = LLVMCreateTargetDataLayout(tm);
-    char *rep = LLVMCopyStringRepOfTargetData(td);
-    LLVMSetDataLayout(g_module, rep);
     const char *triple_now = LLVMGetTarget(g_module);
-    if (!triple_now || !*triple_now) LLVMSetTarget(g_module, triple);
-    LLVMDisposeMessage(rep);
-    LLVMDisposeTargetMachine(tm);
-    LLVMDisposeMessage(triple);
-
+    if (!triple_now || !*triple_now) {
+        char host[256];
+        host_codegen_triple(host, sizeof(host));
+        LLVMSetTarget(g_module, host);
+    }
     g_di_layout = LLVMGetModuleDataLayout(g_module);
 }
 
@@ -8232,6 +8302,16 @@ static void ir_tag_list_mutator_decl(LLVMContextRef ctx, LLVMValueRef fn) {
     }
 }
 
+// A string literal, as clang writes one: constant bytes whose address nobody may
+// compare. A curated body that names one takes a copy of it into the program, since
+// the runtime object exports no symbol for it.
+static int ir_is_string_literal_global(LLVMValueRef g) {
+    LLVMValueRef init = LLVMGetInitializer(g);
+    return init && LLVMGetLinkage(g) == LLVMPrivateLinkage && LLVMIsGlobalConstant(g)
+        && LLVMGetUnnamedAddress(g) == LLVMGlobalUnnamedAddr
+        && LLVMIsAConstantDataSequential(init);
+}
+
 // Read `runtime_ir`, keep the named functions as `available_externally` bodies
 // plus their compiler-generated private cold blocks, reduce everything else to
 // a declaration, drop what nothing refers to, and write the result to
@@ -8321,9 +8401,10 @@ int ir_curate_module(const char *runtime_ir, const char *const *names, int count
     // valid IR. These become external declarations, which is sound only because
     // nothing curated references them -- run_curated_closure_test is what
     // asserts that, and the dead-declaration sweep below removes them anyway
-    // whenever it holds.
+    // whenever it holds. A string literal is the exception: it keeps its bytes
+    // (ir_is_string_literal_global), so a curated body may print a message.
     for (LLVMValueRef g = LLVMGetFirstGlobal(m); g; g = LLVMGetNextGlobal(g)) {
-        if (LLVMGetInitializer(g)) {
+        if (LLVMGetInitializer(g) && !ir_is_string_literal_global(g)) {
             LLVMSetInitializer(g, NULL);
             LLVMSetLinkage(g, LLVMExternalLinkage);
         }
@@ -8348,7 +8429,7 @@ int ir_curate_module(const char *runtime_ir, const char *const *names, int count
         }
         for (LLVMValueRef g = LLVMGetFirstGlobal(m); g; ) {
             LLVMValueRef next = LLVMGetNextGlobal(g);
-            if (!LLVMGetInitializer(g) && !LLVMGetFirstUse(g)) {
+            if ((!LLVMGetInitializer(g) || ir_is_string_literal_global(g)) && !LLVMGetFirstUse(g)) {
                 LLVMDeleteGlobal(g);
                 removed = 1;
             }

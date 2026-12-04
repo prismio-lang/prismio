@@ -1621,7 +1621,7 @@ def run_debug_info_test():
         every target this compiler supports. Emitting the default's offsets puts
         DW_AT_data_member_location four bytes from the field on every struct with
         a 64-bit member after a 32-bit one, and a debugger would confidently print
-        the wrong value. So: -g pins the layout, and every 64-bit member is
+        the wrong value. So: every module carries the layout, and every 64-bit member is
         required to be 64-bit aligned.
 
     And the case AIF makes hard, which is why it is worth a fixture of its own:
@@ -1670,12 +1670,19 @@ def run_debug_info_test():
     problems = []
 
     # 1. A release build carries nothing.
-    for marker in ("!DICompileUnit", "!DILocation", "!DISubprogram", "!dbg",
-                   "target datalayout"):
+    for marker in ("!DICompileUnit", "!DILocation", "!DISubprogram", "!dbg"):
         if marker in plain_ir:
             problems.append(f"a build without -g emitted `{marker}` -- debug info "
                             "is no longer gated on the flag, and every program's "
                             "IR has moved with it")
+
+    # The layout is not debug info: every module carries it, and the same one, so
+    # that -g cannot change a size or an alignment.
+    layout = re.compile(r'^target datalayout = "[^"]*"', re.M)
+    plain_layout, dbg_layout = layout.search(plain_ir), layout.search(dbg_ir)
+    if plain_layout is None or dbg_layout is None or plain_layout[0] != dbg_layout[0]:
+        problems.append("a build without -g and one with it do not stamp the same "
+                        "`target datalayout`")
 
     # 2a. A -g build carries the whole chain.
     for marker in ('!DICompileUnit', '"Debug Info Version"', 'target datalayout'):
@@ -3027,6 +3034,11 @@ def run_curated_closure_test():
     for mm in re.finditer(r'^@"?([A-Za-z0-9_.$]+)"?\s*=\s*((?:internal|private)\s+)?', ir, re.M):
         if mm.group(2):
             internal.add(mm.group(1))
+
+    # A string literal is copied into the program with the body that names it
+    # (ir_is_string_literal_global), so it is not a symbol anyone has to export.
+    internal -= set(re.findall(
+        r'^@"?([A-Za-z0-9_.$]+)"?\s*=\s*private unnamed_addr constant \[\d+ x i8\]', ir, re.M))
 
     bodies = dict()
     for mm in re.finditer(r'^define[^\n]*@"?([A-Za-z0-9_.$]+)"?\((.*?)^\}', ir, re.M | re.S):

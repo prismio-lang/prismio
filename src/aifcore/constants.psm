@@ -53,6 +53,9 @@ const AIF_CON_ESCAPE_GLOBAL = 8
 const AIF_CON_NO_STACK = 9
 const AIF_CON_TRANSFERRED = 24
 const AIF_CON_FOREIGN = 25
+// `drop(x)`. No transfer rule: it is read after the points-to fixed point, to find the
+// parameters whose argument the callee releases (aifcore/call_results.psm).
+const AIF_CON_DROPPED = 26
 // SPEC 5's annotations. Neither is a transfer rule: both are applied once, between the points-to
 // fixed point and the fact loop, because an axiom that arrives mid-iteration would only cut what had
 // not already been raised.

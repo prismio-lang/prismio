@@ -28,16 +28,19 @@ time and stops the program with a bounds error, except where the range prover al
 in range.**
 
 **Built** for `Vec` and `Array<T, N>` (runtime `list_index_fail` and `array_index_fail`, codegen's inline paths
-`list_bounds_or_fail` and `bounds_or_fail`; a freestanding program reaches `prismio_panic_hook`). The check is a
-compare and a cold branch; an unproven index in a hot loop is a range-prover gap to close, not a reason to drop
-the check. **Not built:** the `[T]` view below, so a `[T]` index is unchecked.
+`list_bounds_or_fail` and `bounds_or_fail`; a freestanding program reaches `prismio_panic_hook`), and since
+2026-12-04 for `[T]`. The check is a compare and a cold branch; an unproven index in a hot loop is a
+range-prover gap to close, not a reason to drop the check.
 
-**A `[T]` parameter becomes a fat view, `{ pointer, length }`** (decided 2026-10-16). It had no
-length at all, so nothing could check it, and `xs.length`, `for x in xs` and the searches were
-refused on it (neg_251). One compiled copy per function, one extra register per argument, and
-every index is checked against the real length. This replaces COLLECTIONS.md step 3's
-per-length instantiation, which is no longer needed. No `extern fn` takes a `[T]`, so the C ABI
-is untouched; a C caller of an `export fn` that takes one is refused.
+**A `[T]` with no stated length is a fat view, `{ pointer, length }`** (decided 2026-10-16, built 2026-12-04;
+`src/ir/array_view.psm`, test_531, test_532, neg_533). Not only parameters: what is bound from one, a `-> [T]`
+result, a captured array, and each row of an array of arrays (a row's length is in no parameter's type). One
+compiled copy per function, and every index is checked against the real length; `xs.length`, `for x in xs` and the
+array methods work on it. This replaces COLLECTIONS.md step 3's per-length instantiation. `extern fn` and
+`export fn` refuse it (P4133). Arrays whose type states a length stay a bare address.
+
+Not done: the range prover knows nothing of a view's length, so a view index is never proved away. std's
+`(items: [T], count: Int)` functions are bounded by `count` and pay both; their signatures wait for a seed.
 
 ## 3 · Lifetimes
 
@@ -60,7 +63,16 @@ used after the block it came from is freed, moved or out of scope, where it can 
 `Ptr<T>` itself stays a copyable, non-owning word; a `Ptr<T>` from `std.raw` or a foreign
 function is its author's promise.
 
+**Built.** `Block<T>` is a struct over a `Vec<U8>` (`std/mem.psm`), so the ordinary release walk frees it.
+`free(block)` is lowered to `drop(block)` at the call site (`lang("block_free")`), because a `sink` parameter
+is not by itself released by the callee. Pointers taken from a block are followed by `src/sema/slices.psm`
+(neg_528, test_527). The memory starts zeroed.
+
 ### 3.2 · A debug-build trap
+
+**Built for `--verify`**: released blocks are held back (64 MiB) and every load and store through a typed
+pointer is checked against them; `free` and `realloc` of an address that is not live stop the program
+(`run_mem_trap_test`).
 
 What the analysis cannot see -- a raw pointer, a view that crossed functions -- a debug or
 `--verify` build checks at run time: freed blocks are quarantined and poisoned, and every access
@@ -73,6 +85,19 @@ Decided: once the `Array` or `Vec` a slice views is dropped -- reassigned, moved
 scope -- any later use of the slice is a compile error, named at the use and pointing at the
 drop. A slice of a local cannot be returned or stored past its owner's scope. Growing the `Vec`
 (`push`) is not a drop: the slice finds the block again, as it does today. Zero run-time cost.
+
+**Built** (`src/sema/slices.psm`, P4129 to P4131; neg_523, neg_524, test_522). It is checked in sema, one
+function at a time:
+
+- A slice is followed through bindings, slices of slices, field paths, struct and enum values that hold
+  one, rows borrowed from a `Vec`, and calls: a result views at most what the arguments view or own.
+- A drop on any branch counts. A drop inside a loop of what a slice declared outside it views is refused.
+- A `Vec` passed `inout` is not itself dropped: the callee cannot rebind it, and the slice finds the
+  block again. What is *inside* the `inout` argument is (a field, a row). A method that removes elements
+  drops the slices of what the elements own.
+- A global, a `Vec`, a channel and a trait object cannot hold a value that holds a slice.
+- Not followed: a callee that reassigns a global, and a row borrowed from a `Vec` of `Vec`s read as a row
+  rather than sliced (both in [KNOWN_ISSUES.md](KNOWN_ISSUES.md#memory-safety)).
 
 ## 4 · Two mutable pointers to one place
 
@@ -92,13 +117,11 @@ not overlap another pointer argument's.
 |---|---|
 | §1's `std.raw` gate and `cast` rule | built |
 | §2 bounds for `Vec` and `Array<T, N>` | built |
-| §2 the `[T]` view `{ pointer, length }`, then `[T]` indexing checks, `xs.length`, `for x in xs` | open |
-| §3.3 slice invalidation, the returned slice included | open |
+| §2 the `[T]` view `{ pointer, length }`, then `[T]` indexing checks, `xs.length`, `for x in xs` | built (2026-12-04) |
+| §3.3 slice invalidation, the returned slice included | built (2026-12-03) |
 | §4 `unique` on pointer parameters | partly: one name passed to two `unique` parameters is refused; the debug-build overlap check was not found |
-| §3.1 `Block<T>` | open |
-| §3.2 the debug-build trap | open |
-
-Suggested next: the `[T]` view and §3.3, which close the cases a program hits without naming a pointer.
+| §3.1 `Block<T>` | built (2026-12-03) |
+| §3.2 the debug-build trap | built for `--verify` builds (2026-12-03); a `-g` build without it is not checked |
 
 Each step: the suite, `--verify` on the new fixtures, a two-generation IR fixpoint, the AIF differential, both
 docs apps' example gates, and for §2 the benchmark matrix before and after.
@@ -108,6 +131,14 @@ docs apps' example gates, and for §2 the benchmark matrix before and after.
 Carried from `MEMORY_PLAN.md` (in git history), whose statuses date from 2026-09-25. Only the rows marked
 *checked* were looked at again on 2026-11-29. The allocator is [ALLOCATOR_PLAN.md](ALLOCATOR_PLAN.md);
 performance levers are [PERFORMANCE_PLAN.md](PERFORMANCE_PLAN.md).
+
+### 6.0 · `sink` transfers ownership
+
+Today the caller keeps owning what it passes to a `sink` parameter, and releases it unless the analysis sees the
+callee keep it (a `drop` in the callee counts, since 2026-12-03). Making the callee own it, releasing it at its own
+scope end unless it moves it on, would remove the leaks that come from joining callees (a `drop` on only some paths,
+one `dyn` implementation keeping what another does not) and probably the spawned-task ones. It changes every `sink`
+call, so it is its own piece of work.
 
 ### 6.1 · Observability first
 

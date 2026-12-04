@@ -1,0 +1,31 @@
+// `T.default()` in a generic body where `T` is itself a generic type: the type argument arrives as
+// the instance, whether it was written on the call or solved from what the call must produce.
+
+import std.core.default
+import std.string
+
+struct Box<T> { value: T }
+
+impl<T: Default> Default for Box<T> {
+    fn default() -> Box<T> { return Box<T> { value: T.default() } }
+}
+
+fn make<T: Default>() -> T { return T.default() }
+
+@test
+fn solvedFromTheExpectedType() {
+    let c: Box<Int> = make()
+    assert(c.value == 0, "Box<Int>")
+    let s: Box<String> = make()
+    assert(s.value == "", "Box<String>")
+    let n: Box<Box<Int>> = make()
+    assert(n.value.value == 0, "nested")
+}
+
+@test
+fn writtenOnTheCall() {
+    let n = make<Box<Box<Int>>>()
+    assert(n.value.value == 0, "nested, written")
+    let c = Box<Int>.default()
+    assert(c.value == 0, "on the type")
+}

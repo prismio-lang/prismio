@@ -1,0 +1,57 @@
+// A freed or moved `Block` cannot be freed or read again, and a pointer taken from it
+// dies with it.
+
+import std.io
+import std.mem
+
+@expect("P4001", message: "use of moved value `block`")
+fn twice() {
+    let block = allocOf<Int>(1)
+    free(block)
+    free(block)
+}
+
+@expect("P4001", message: "use of moved value `block`")
+fn afterwards() -> Int {
+    let block = allocOf<Int>(1)
+    free(block)
+    return block.length
+}
+
+@expect("P4129", message: "`p` views storage that has since been moved")
+fn pointerAfterFree() -> Int {
+    let block = allocOf<Int>(1)
+    let p = block.pointer
+    free(block)
+    return p.load()
+}
+
+@expect("P4129", message: "`p` views storage that has since been moved")
+fn pointerAfterRealloc() -> Int {
+    let block = allocOf<Int>(1)
+    let p = block.at(0)
+    let grown = reallocOf(block, 2)
+    return p.load() + grown.length
+}
+
+@expect("P4130", message: "cannot return a view of `block`, a local")
+fn pointerReturned() -> Ptr<mut Int> {
+    let block = allocOf<Int>(1)
+    return block.pointer
+}
+
+@expect("P4130", message: "this slice views a temporary")
+fn pointerOfATemporary() -> Int {
+    let p = allocOf<Int>(1).pointer
+    return p.load()
+}
+
+@expect("P4132", message: "this is not a name")
+fn freedAsATemporary() {
+    free(allocOf<Int>(1))
+}
+
+@expect("P4001", message: "cannot move out of borrowed value `block`")
+fn freedByABorrower(block: Block<Int>) {
+    free(block)
+}

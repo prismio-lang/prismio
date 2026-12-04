@@ -292,6 +292,16 @@ private fn overwriteWalkNode(w: OverwriteWalk, nodePtr: Ptr, here: String, chain
             w.escRetained.push(1)
         }
     }
+    if (n.kind == NodeKind.DYN_CALL) {
+        overwriteAddCallArg(w, nodePtr, n.child1, 0)
+        let mut slot = 1
+        let mut given = n.child2
+        while (nodeExists(given)) {
+            overwriteAddCallArg(w, nodePtr, given, slot)
+            slot = slot + 1
+            given = ptr_to_node(given).next
+        }
+    }
     if (n.kind == NodeKind.CALL_EXPR) {
         let mut index = 0
         let mut a = n.child2

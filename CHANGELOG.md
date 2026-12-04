@@ -17,6 +17,15 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Changed
 
+- **Breaking: a `[T]` carries its length, and every index into it is checked** (`docs/MEMORY_SAFETY_PLAN.md` §2).
+  A `[T]` with no stated length (a parameter and what is bound from one, a `-> [T]` result, a captured array, each row
+  of a `[[T]]`) is the pair `{address, length}`. An index outside it read or wrote whatever lay there; it stops the
+  program now. `xs.length`, `for x in xs` and the array methods work on it. `extern fn` and `export fn` can no longer
+  take or return one (P4133), and an array of owning elements (`[String]`) can no longer be assigned one of another or
+  unknown length, which left the old length to be checked against. IR changes only in functions that hold a view.
+  The hosted benchmark suite compiles to the same instructions as before (its two changed functions, in BLAKE3,
+  have their checks removed by LLVM); a std helper that indexes a view now compares on each access (float
+  formatting about 3% slower over 2M values); the compiler's self-compile is unchanged (4.9 s).
 - **Breaking: `==` and `!=` between two optionals are an error**, unless one side is the literal `none`. Two `none`s
   compared equal, so two lookups that had both failed matched; and a `String?`, struct or `Vec` optional compared
   addresses, so equal text answered `false`. `a.matches(b)` (new, `std/core/eq.psm`, `T: Eq`, no import) is true only
@@ -395,6 +404,20 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A struct stored through a slice index was freed from the stack.** `view[i] = Point { .. }` placed the struct in
+  the frame and the `Vec` released that address: a `--verify` violation, and an abort in a release build. It is held
+  by the collection the slice views now (test_535).
+- **A struct a called function bound was moved to the heap, and one written in the call leaked.** `let q = p`,
+  `let p = points[i]`, `for p in points`, `let q = h.point` in a callee each did it. A binding in another function no
+  longer raises a value (test_534). In the existing tests, benchmarks and compiler 46 allocation sites moved to
+  cheaper storage and none got more expensive; under `--verify` the older test programs leak 5,020 blocks against
+  5,021, with 0 violations, and the compiler compiling itself allocates and leaks as before. One shape got worse: a
+  new struct stored through `inout` into a reference field now leaks even when the callee also binds the holder.
+- **A struct a call returned, assigned into an embedded field inside a callee, leaked** when it owns no memory.
+- **A closure that indexed a captured `Slice` or array inside a larger expression produced invalid IR.**
+- **A global array of structs passed to a `[S]` parameter crashed** (`SIGBUS`): the table holds the structs, and the
+  callee read pointers.
+- **A global `[T]` with an initializer had no length**, so `table.length` was refused.
 - **A `match` on an enum with one payload variant failed PIR verification** (`P1140`).
 - **A recursive type built through a helper was freed twice.** `fn link(next: Chain) -> Chain { return Chain.Link(next) }`
   left the caller releasing `next` as well, for a payload enum or a struct that holds its own type.

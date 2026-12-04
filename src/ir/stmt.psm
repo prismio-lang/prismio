@@ -5,6 +5,7 @@ import symbols.type_registry
 import ast.nodes
 import ast.tags
 import ast.types
+import ir.array_view
 import common.text
 import common.diagnostics
 import common.source_files
@@ -471,6 +472,10 @@ private fn generateVariableDecl(stmt: ASTNode) {
     if (nodeExists(stmt.child1)) {
         let typeNode = ptr_to_node(stmt.child1)
         varType = mapTypeNode(typeNode)
+        // `let a: [Int] = [1, 2]` writes no length and has one, from its initializer.
+        if (nodeHasType(stmt) and nodeGetType(stmt).kind == TypeKind.ARRAY) {
+            varType = typeIrKey(nodeGetType(stmt))
+        }
     } else {
         if (nodeExists(stmt.child2)) {
             varType = getExprType(ptr_to_node(stmt.child2))
@@ -545,6 +550,9 @@ private fn generateVariableDecl(stmt: ASTNode) {
 
         initVal = storeAsDeclared(initVal, storageType(getExprType(ptr_to_node(stmt.child2))),
                                   storeType.clone())
+        if (tracksView == false) {
+            initVal = irValueForPlace(ptr_to_node(stmt.child2), initVal.clone(), storeType.clone())
+        }
         ir_store(storeType, initVal, slot)
 
         // Resolve the German-string representation once, here, where the
@@ -768,6 +776,7 @@ private fn generateAssignment(stmt: ASTNode) {
             } else {
                 val = storeAsDeclared(val, storageType(getExprType(ptr_to_node(stmt.child2))),
                                       storeType.clone())
+                val = irValueForPlace(ptr_to_node(stmt.child2), val.clone(), storeType.clone())
                 ir_store(storeType, val, ir_get_var_slot(varName))
             }
         }
@@ -777,11 +786,18 @@ private fn generateAssignment(stmt: ASTNode) {
     // generateIndex reads through, and a plain store with no release.
     if (targetNode.kind == NodeKind.INDEX_EXPR) {
         let arrayNode = ptr_to_node(targetNode.child1)
-        let arrayVal = generateExpression(arrayNode)
+        let arrayT = nodeGetType(arrayNode)
+        let baseVal = generateExpression(arrayNode)
         let indexVal = generateExpression(ptr_to_node(targetNode.child2))
         let elemType = storageType(getExprType(targetNode))
         let val = generateExpression(ptr_to_node(stmt.child2))
-        generateArrayIndexCheck(targetNode, nodeGetType(arrayNode), indexVal)
+        let mut arrayVal = baseVal.clone()
+        let mut viewLength = ""
+        if (arrayT.kind == TypeKind.ARRAY and arrayT.length <= 0) {
+            arrayVal = irViewData(baseVal.clone())
+            viewLength = irViewLength(baseVal)
+        }
+        generateArrayIndexCheck(targetNode, arrayT, indexVal.clone(), viewLength)
         let slot = ir_elem_ptr(elemType, arrayVal, indexVal)
         ir_store_ptr(elemType, val, ir_get_temp_name(slot))
     }
@@ -829,9 +845,10 @@ private fn generateAssignment(stmt: ASTNode) {
         let structName = memberObjectStructName(objectNode)
         let fieldIndex = ir_get_struct_field_index(structName, targetNode.s1)
         let fieldType = fieldStorageType(ir_get_struct_field_type(structName, targetNode.s1))
-        let val = storeAsDeclared(generateExpression(ptr_to_node(stmt.child2)),
-                                  storageType(getExprType(ptr_to_node(stmt.child2))),
-                                  fieldType.clone())
+        let declaredVal = storeAsDeclared(generateExpression(ptr_to_node(stmt.child2)),
+                                          storageType(getExprType(ptr_to_node(stmt.child2))),
+                                          fieldType.clone())
+        let val = irValueForPlace(ptr_to_node(stmt.child2), declaredVal, fieldType.clone())
         if (frameFieldAssignmentNeedsOwner(objectNode, structName)) {
             spillOwnedFieldTemporary(ptr_to_node(stmt.child2), val)
         }
@@ -869,7 +886,16 @@ private fn generateAssignment(stmt: ASTNode) {
         if (isArrayValueKey(fieldType)) {
             ir_array_copy_key(fieldType, ir_get_temp_name(slot), val)
         } else if (isStructTypeKey(fieldType) and isValueStructKey(fieldType) == false) {
-            ir_copy_struct(structTypeName(fieldType), ir_get_temp_name(slot), val)
+            let innerName = structTypeName(fieldType)
+            ir_copy_struct(innerName, ir_get_temp_name(slot), val.clone())
+            // An embedded field takes a copy, so a struct a call handed over to be copied is still
+            // this statement's to free, as in a literal (generateStructLiteralFields). Not where it
+            // was given a hidden owner above. Only a struct that owns nothing: one with owning fields
+            // handed them to the copy, and releasing it by type would release them under the field.
+            if (frameFieldAssignmentNeedsOwner(objectNode, structName) == false) {
+                let owned = aif_owns_call_result_at_node(stmt.child2)
+                if (owned != AIF_ELEM_NONE and owned != AIF_ELEM_TYPED) { ir_free_object(val) }
+            }
         } else if (nodeHasType(objectNode) and typeIsTypedPtr(nodeGetType(objectNode))) {
             ir_ptr_store(fieldType, val, ir_get_temp_name(slot), ptrAccessVolatility(nodeGetType(objectNode)))
         } else {
@@ -913,6 +939,14 @@ private fn generateReturn(stmt: ASTNode) {
                 and storageType(getDeclaredReturnType(ptr_to_node(irFunctionDecl), ptr_to_node(irFunctionDecl).child3)).equals("ptr")) {
             retVal = storeAsDeclared(retVal, retType.clone(), "ptr")
             retType = "ptr"
+        }
+        // `-> [T]` returning an array whose type states its length.
+        if (nodeExists(irFunctionDecl)) {
+            let declared = storageType(getDeclaredReturnType(ptr_to_node(irFunctionDecl), ptr_to_node(irFunctionDecl).child3))
+            if (isViewKey(declared) and irIsSizedArray(ptr_to_node(stmt.child1))) {
+                retVal = irValueForPlace(ptr_to_node(stmt.child1), retVal.clone(), declared.clone())
+                retType = declared
+            }
         }
         // `-> Array<T, N>`: the elements leave by value, loaded out of a frame
         // that is about to go.

@@ -389,6 +389,7 @@ private fn semaRuntimeCallSpelling(name: String) -> String {
 // does.
 private fn semaBuiltinSpelling(name: String) -> String {
     if (name.equals("__builtin_string_len")) { return "s.length" }
+    if (name.equals("__builtin_array_len")) { return "xs.length" }
     if (name.equals("__builtin_string_eq")) { return "a == b" }
     if (name.equals("__builtin_string_compare")) { return "a.compare(b)" }
     if (name.equals("__builtin_string_byte_at")) { return "s.byteAt(i)" }

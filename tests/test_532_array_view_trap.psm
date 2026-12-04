@@ -1,0 +1,51 @@
+// expect-trap: one-past => index 3 is out of range for an array of length 3
+// expect-trap: far => index 1000000000 is out of range for an array of length 3
+// expect-trap: negative => index -1 is out of range for an array of length 3
+// expect-trap: write => index 5 is out of range for an array of length 3
+// expect-trap: row => index 1 is out of range for an array of length 1
+// expect-trap: dyn => index 3 is out of range for an array of length 3
+// expect-trap: address => index 4 is out of range for an array of length 3
+// An index into a `[T]` is checked against the length the view carries.
+
+import std.io
+import std.process
+import std.string
+
+fn at(xs: [Int], i: Int) -> Int { return xs[i] }
+
+fn put(inout xs: [Int], i: Int) { xs[i] = 0 }
+
+fn cell(rows: [[Int]], i: Int) -> Int { return rows[1][i] }
+
+trait Reader {
+    fn read(self, xs: [Int], i: Int) -> Int
+}
+
+struct Plain {}
+
+impl Reader for Plain {
+    fn read(self, xs: [Int], i: Int) -> Int { return xs[i] }
+}
+
+fn through(r: dyn Reader, i: Int) -> Int {
+    let a = [1, 2, 3]
+    return r.read(a, i)
+}
+
+fn peek(p: Ptr<Int>) -> Int { return *p }
+
+fn peekAt(xs: [Int], i: Int) -> Int { return peek(&xs[i]) }
+
+fn main() -> Int {
+    let mut mode = ""
+    if process.args.count > 1 { mode = process.args[1].clone() }
+    let mut a: Array<Int, 3> = [1, 2, 3]
+    if mode == "one-past" { println(at(a, a.length)) }
+    if mode == "far" { println(at(a, 1000000000)) }
+    if mode == "negative" { println(at(a, -1)) }
+    if mode == "write" { put(a, 5) }
+    if mode == "row" { println(cell([[1, 2], [3]], 1)) }
+    if mode == "dyn" { println(through(Plain {}, 3)) }
+    if mode == "address" { println(peekAt(a, 4)) }
+    return 0
+}

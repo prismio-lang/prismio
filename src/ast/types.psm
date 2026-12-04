@@ -944,6 +944,8 @@ public fn typeIrKey(t: TypeInfo) -> String {
     // makes that a type error rather than a null dereference.
     if (t.kind == TypeKind.OPTIONAL) { return "ptr" }
     if (t.kind == TypeKind.ARRAY) {
+        // A `[T]` that knows no length is the pair {address, length}; one that does is the address.
+        if (t.length <= 0) { return "struct:prismio.view" }
         if (nodeExists(t.child)) {
             let elem = ptr_to_type(t.child)
             if (elem.kind == TypeKind.ARRAY) { return "ptrptr" }

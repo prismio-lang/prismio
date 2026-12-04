@@ -71,7 +71,9 @@ public enum LangItem {
     FUNCTION_ADDRESS,
     PORT_ACCESS,
     ATOMIC_ORDER,
-    MATH_FUNCTION
+    MATH_FUNCTION,
+    BLOCK,
+    BLOCK_FREE
 }
 
 // The text a library declaration writes in `lang("...")`.
@@ -131,6 +133,8 @@ public fn langItemId(item: LangItem) -> String {
         LangItem.PORT_ACCESS => { return "port_access" }
         LangItem.ATOMIC_ORDER => { return "atomic_order" }
         LangItem.MATH_FUNCTION => { return "math_function" }
+        LangItem.BLOCK => { return "block" }
+        LangItem.BLOCK_FREE => { return "block_free" }
     }
 }
 

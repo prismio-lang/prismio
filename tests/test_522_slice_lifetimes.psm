@@ -1,0 +1,114 @@
+// The slices MEMORY_SAFETY_PLAN 3.3 keeps accepting: nothing here drops what is
+// still viewed. neg_523 and neg_524 are what it refuses.
+
+import std.io
+
+struct Holder {
+    items: Vec<Int>
+}
+
+struct Window {
+    view: Slice<Int>
+}
+
+fn head(v: Vec<Int>) -> Slice<Int> {
+    let two = v[0..<2]
+    return two[0..<1]
+}
+
+fn ofField(h: Holder) -> Slice<Int> { return h.items[0..<1] }
+
+fn narrowed(s: Slice<Int>) -> Slice<Int> { return s[0..<1] }
+
+fn lend(inout v: Vec<Int>) -> Slice<Int> { return v[0..<1] }
+
+fn grow(inout v: Vec<Int>) { v.push(100) }
+
+fn window(v: Vec<Int>) -> Window { return Window { view: v[0..<2] } }
+
+fn total(s: Slice<Int>) -> Int {
+    let mut sum = 0
+    for x in s { sum = sum + x }
+    return sum
+}
+
+fn made() -> Vec<Int> { return [5, 6] }
+
+@test
+fn growingIsNotADrop() {
+    let mut v: Vec<Int> = [1, 2]
+    let s = v[0..<2]
+    v.push(3)
+    v[0] = 7
+    let h = lend(v)
+    grow(v)
+    assert(s[0] == 7 and h[0] == 7, "a view follows the Vec as it grows")
+    let mut grid: Vec<Vec<Int>> = [[1, 2], [3]]
+    let row = grid[0][0..<1]
+    grid.push([4])
+    assert(row[0] == 1, "pushing a row leaves the others")
+}
+
+@test
+fn slicingAgainAfterReassignment() {
+    let mut v: Vec<Int> = [1, 2]
+    let mut s = v[0..<1]
+    v = [3, 4]
+    s = v[0..<2]
+    assert(total(s) == 7, "re-sliced")
+    if (s[0] > 0) {
+        v = [8]
+        s = v[0..<1]
+    }
+    assert(s[0] == 8, "re-sliced on a branch")
+}
+
+@test
+fn aBranchThatLeaves() {
+    let mut v: Vec<Int> = [1, 2]
+    let s = v[0..<1]
+    if (s[0] > 9) {
+        v = [3]
+        return
+    }
+    assert(s[0] == 1, "the drop did not reach here")
+}
+
+@test
+fn slicedInsideTheLoop() {
+    let mut v: Vec<Int> = [1, 2]
+    let mut sum = 0
+    for i in 1..<4 {
+        let s = v[0..<1]
+        sum = sum + s[0]
+        v = [i * 10]
+    }
+    assert(sum == 31, "each iteration slices what it has")
+    let mut rest = v[0..<1]
+    while (rest.length > 0) { rest = rest[1..<rest.length] }
+}
+
+@test
+fn rootedInAParameter() {
+    let v: Vec<Int> = [4, 5, 6]
+    let h = Holder { items: [9, 8] }
+    assert(head(v)[0] == 4, "a view of a parameter is returned")
+    assert(narrowed(ofField(h))[0] == 9, "and of a parameter's field")
+    let w = window(v)
+    assert(total(w.view) == 9, "and in a struct")
+    assert(total(made()[0..<2]) == 11, "a temporary lasts its statement")
+}
+
+@test
+fn otherStorage() {
+    let v: Vec<Int> = [1, 2]
+    let mut other: Vec<Int> = [0]
+    let s = v[0..<1]
+    other = [5]
+    assert(s[0] + other[0] == 6, "reassigning another Vec drops nothing viewed")
+    let mut u: Vec<Int> = [2]
+    let first = u[0..<1]
+    let x = first[0]
+    u = [x + 1]
+    assert(u[0] == 3, "a view that is not read again may outlive its drop")
+}

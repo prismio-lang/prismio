@@ -549,6 +549,8 @@ private fn columnCallSafe(scan: ColumnScan, k: Int, callPtr: Ptr) -> Bool {
 // Whether evaluating the expression at `nodePtr` may run a store into column `k`.
 private fn columnExprRunsStore(scan: ColumnScan, k: Int, nodePtr: Ptr) -> Bool {
     let n = ptr_to_node(nodePtr)
+    // What a `dyn` call runs is not followed here.
+    if (n.kind == NodeKind.DYN_CALL) { return true }
     if (n.kind == NodeKind.CALL_EXPR and columnCallSafe(scan, k, nodePtr) == false) { return true }
     return columnChainRunsStore(scan, k, n.child1) or columnChainRunsStore(scan, k, n.child2)
         or columnChainRunsStore(scan, k, n.child3)
@@ -615,6 +617,7 @@ private fn columnScopeChain(scan: ColumnScan, k: Int, head: Ptr, name: String, r
 private fn columnScopeNode(scan: ColumnScan, k: Int, nodePtr: Ptr, name: String, role: Int) -> Bool {
     let n = ptr_to_node(nodePtr)
     if (n.kind == NodeKind.IDENTIFIER_EXPR) { return n.s1.equals(name) == false or role == 1 }
+    if (n.kind == NodeKind.DYN_CALL) { return false }
     if (n.kind == NodeKind.CALL_EXPR) { return columnScopeCall(scan, k, nodePtr, name) }
     if (n.kind == NodeKind.ASSIGNMENT_STATEMENT) {
         if (nodeExists(n.child1)) {

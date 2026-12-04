@@ -1,0 +1,7 @@
+// A bare `let` global is given its empty value once, before `main`. The program still cannot
+// assign it.
+
+let table: Vec<Int>
+
+@expect("P4001", message: "cannot assign to `table`, which is not declared `mut`")
+fn reset() { table = [] }

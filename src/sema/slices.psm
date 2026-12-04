@@ -1,0 +1,877 @@
+// A slice dies with what it views (docs/MEMORY_SAFETY_PLAN.md 3.3).
+//
+// A Slice is a Vec's handle, an offset and a length, so it is only as good as the
+// Vec. This file follows, through one function in source order, which places every
+// value holding a Slice views: a binding of one is a **holder**, and a place is a
+// binding and a path from it (`v`, `w.items`, `grid[]`). Dropping a place -- an
+// assignment to it or to something it is inside, a move, an `inout` borrow of
+// something around it -- kills every holder that views it, and a later read of a
+// dead holder is refused.
+//
+// Dead holders are kept in the moved set (symbols/bindings.psm) under a key made
+// from the holder's slot, so the arms of an `if` and a `match` are joined by the
+// same frames as moves: a drop on any arm that falls through counts. The places a
+// holder views are only ever added to below the block that declared it.
+//
+// What crosses a function is decided at both ends. A function may return only views
+// rooted in what its caller gave it (or a global), so a call's result views at most
+// what its arguments view or own, and an `inout` argument that holds slices may have
+// been given any of them. A callee that reassigns a global is not followed.
+
+import std.collections.vec
+import std.string
+import ast.nodes
+import ast.types
+import ir.bridge
+import symbols.bindings
+import symbols.declarations
+import common.diagnostics
+import common.diag_codes
+import common.lang_items
+
+// Where the binding a view is rooted at lives. What is not `PARAM` or `GLOBAL`
+// dies with this call.
+const SLICE_ROOT_LOCAL = 0
+const SLICE_ROOT_PARAM = 1
+const SLICE_ROOT_SINK = 2
+const SLICE_ROOT_GLOBAL = 3
+const SLICE_ROOT_TEMPORARY = 4
+
+// How a drop reaches the places under the one named: `REPLACE` takes the place and
+// everything inside it (an assignment, a move); `INSIDE` only what is strictly
+// inside it, which an `inout` borrow or a mutating method may replace while the
+// place itself stays the Vec it was.
+const SLICE_DROP_REPLACE = 0
+const SLICE_DROP_INSIDE = 1
+
+// Places, interned per function: parallel columns.
+private let mut placeName: Vec<String>
+private let mut placeSlot: Vec<String>
+private let mut placePath: Vec<String>
+private let mut placeKind: Vec<Int>
+private let mut placeDepth: Vec<Int>
+
+// "This holder views this place." `factAlias` marks a binding that borrows a place
+// (`let row = grid[0]`) instead: slicing it slices the place.
+private let mut factHolder: Vec<String>
+private let mut factPlace: Vec<Int>
+private let mut factAlias: Vec<Int>
+
+// The drops so far, for a call's own arguments and for loops.
+private let mut dropSlot: Vec<String>
+private let mut dropPath: Vec<String>
+private let mut dropMode: Vec<Int>
+private let mut dropNode: Vec<Ptr>
+private let mut dropWhat: Vec<String>
+// The outermost loop still open that the drop happened in, as a stack of loop
+// serials from the outside in, `/` between them; "" outside every loop.
+private let mut dropLoops: Vec<String>
+
+// Why each dead holder died: the latest entry for a slot wins.
+private let mut deadHolder: Vec<String>
+private let mut deadDrop: Vec<Int>
+
+// The parameters of the function being checked, by slot.
+private let mut paramSlot: Vec<String>
+private let mut paramKind: Vec<Int>
+
+private let mut loopStack: Vec<Int>
+private let mut loopSerial = 0
+
+// The result of a call that holds slices views these places, recorded when the call
+// was checked, when its parameters were known.
+private let mut resultNode: Vec<Ptr>
+private let mut resultStart: Vec<Int>
+private let mut resultCount: Vec<Int>
+private let mut resultPlaces: Vec<Int>
+
+// Whether a struct holds a Slice somewhere inside, by name.
+private let mut carryName: Vec<String>
+private let mut carryAnswer: Vec<Int>
+
+// The identifier an assignment is about to give a new value, which is not a read.
+private let mut assignedTarget: Ptr
+
+// What each open `match` is on: `place * 2` for one its binders view, `place * 2 + 1`
+// for one they borrow, and where each match's entries start.
+private let mut matchPlaces: Vec<Int>
+private let mut matchStart: Vec<Int>
+
+private let mut pendingRoots: Vec<Int>
+private let mut pendingAlias: Vec<Int>
+
+internal fn semaSlicesReset() {
+    placeName = []
+    placeSlot = []
+    placePath = []
+    placeKind = []
+    placeDepth = []
+    factHolder = []
+    factPlace = []
+    factAlias = []
+    dropSlot = []
+    dropPath = []
+    dropMode = []
+    dropNode = []
+    dropWhat = []
+    dropLoops = []
+    deadHolder = []
+    deadDrop = []
+    paramSlot = []
+    paramKind = []
+    loopStack = []
+    resultNode = []
+    resultStart = []
+    resultCount = []
+    resultPlaces = []
+    assignedTarget = ptr_null()
+    matchPlaces = []
+    matchStart = []
+    pendingRoots = []
+    pendingAlias = []
+}
+
+// Once for the module, before anything in it is checked.
+internal fn semaSlicesModuleReset() {
+    carryName = []
+    carryAnswer = []
+    semaSlicesReset()
+}
+
+// --- which types hold, or can be viewed ------------------------------------------
+
+// Whether a value of type `t` holds a Slice.
+internal fn semaSliceCarries(module: ASTNode, t: TypeInfo) -> Bool {
+    return sliceTypeHas(module, t, TypeKind.SLICE, 0)
+}
+
+// Whether a value of type `t` owns or reaches a Vec a callee could slice.
+private fn sliceTypeCanOwnVec(module: ASTNode, t: TypeInfo) -> Bool {
+    return sliceTypeHas(module, t, TypeKind.LIST, 0)
+}
+
+private fn sliceTypeHas(module: ASTNode, t: TypeInfo, wanted: TypeKind, depth: Int) -> Bool {
+    if (typeIsValid(t) == false or depth > 8) { return false }
+    if (t.kind == wanted) { return true }
+    if (t.kind == TypeKind.SLICE) { return false }
+    if (t.kind == TypeKind.LIST or t.kind == TypeKind.ARRAY or t.kind == TypeKind.OPTIONAL) {
+        if (nodeIsNull(t.child)) { return false }
+        return sliceTypeHas(module, ptr_to_type(t.child), wanted, depth + 1)
+    }
+    if (t.kind != TypeKind.STRUCT) { return false }
+    return sliceStructHas(module, t.name, wanted, depth)
+}
+
+private fn sliceStructHas(module: ASTNode, name: String, wanted: TypeKind, depth: Int) -> Bool {
+    let key = name.concat(if (wanted == TypeKind.SLICE) { "|s" } else { "|v" })
+    for i in 0..<carryName.length {
+        if (carryName[i].equals(key)) { return carryAnswer[i] == 1 }
+    }
+    let decl = findStructDeclNamed(module, name)
+    if (decl.kind != NodeKind.STRUCT_DECL) { return false }
+    // A type that reaches itself answers false for the inner reach.
+    let at = carryName.length
+    carryName.push(key)
+    carryAnswer.push(0)
+    let mut found = false
+    let mut fieldPtr = decl.child1
+    while (nodeExists(fieldPtr) and found == false) {
+        let field = ptr_to_node(fieldPtr)
+        if (field.kind == NodeKind.STRUCT_FIELD and nodeExists(field.child1)) {
+            found = sliceTypeHas(module, semaAnnotationType(module, ptr_to_node(field.child1)), wanted, depth + 1)
+        }
+        fieldPtr = field.next
+    }
+    if (found) { carryAnswer[at] = 1 }
+    return found
+}
+
+private fn sliceNodeCarries(module: ASTNode, node: ASTNode) -> Bool {
+    return nodeHasType(node) and semaSliceCarries(module, nodeGetType(node))
+}
+
+// A pointer, which may be one into a `Block` (std.mem): it views the block as a Slice
+// views a Vec. Only a pointer taken from a block views anything; every other pointer
+// is its author's promise. A pointer kept in a struct field or a Vec is not followed.
+private fn sliceTypeIsPointer(t: TypeInfo) -> Bool {
+    if (typeIsValid(t) == false) { return false }
+    if (t.kind == TypeKind.OPTIONAL and nodeExists(t.child)) { return sliceTypeIsPointer(ptr_to_type(t.child)) }
+    return t.kind == TypeKind.PTR
+}
+
+private fn sliceTypeIsBlock(t: TypeInfo) -> Bool {
+    if (typeIsValid(t) == false or t.kind != TypeKind.STRUCT or langDeclared(LangItem.BLOCK) == false) { return false }
+    return t.name.startsWith(langName(LangItem.BLOCK).concat(monoSeparator()))
+}
+
+private fn sliceNodeViews(module: ASTNode, node: ASTNode) -> Bool {
+    return nodeHasType(node) and (sliceTypeIsPointer(nodeGetType(node)) or semaSliceCarries(module, nodeGetType(node)))
+}
+
+// --- places ----------------------------------------------------------------------
+
+private fn sliceSlotOf(name: String) -> String {
+    if (ir_has_var_type(name) == 0) { return "".clone() }
+    return ir_get_var_slot(name)
+}
+
+private fn sliceParamKindOf(slot: String) -> Int {
+    for i in 0..<paramSlot.length {
+        if (paramSlot[i].equals(slot)) { return paramKind[i] }
+    }
+    return -1
+}
+
+private fn slicePlace(name: String, slot: String, path: String, kind: Int, depth: Int) -> Int {
+    for i in 0..<placeSlot.length {
+        if (placeSlot[i].equals(slot) and placePath[i].equals(path) and placeKind[i] == kind) { return i }
+    }
+    placeName.push(name.clone())
+    placeSlot.push(slot.clone())
+    placePath.push(path.clone())
+    placeKind.push(kind)
+    placeDepth.push(depth)
+    return placeSlot.length - 1
+}
+
+private fn sliceBindingPlace(name: String, path: String) -> Int {
+    let slot = sliceSlotOf(name)
+    let mut kind = SLICE_ROOT_LOCAL
+    if (ir_var_is_global(name) == 1) {
+        kind = SLICE_ROOT_GLOBAL
+    } else {
+        let param = sliceParamKindOf(slot)
+        if (param >= 0) { kind = param }
+    }
+    return slicePlace(name, slot, path, kind, ir_binding_depth(name))
+}
+
+private fn sliceTemporary() -> Int {
+    return slicePlace("", "", "", SLICE_ROOT_TEMPORARY, 0)
+}
+
+private fn slicePlaceShown(place: Int) -> String {
+    return placeName[place].concat(placePath[place])
+}
+
+// A binding sema made for a loop or an expression has no name worth printing.
+private fn sliceShownName(name: String) -> String {
+    if (name.startsWith("$")) { return "this value".clone() }
+    return diagQuote(name)
+}
+
+private fn sliceAdd(inout into: Vec<Int>, place: Int) {
+    if (into.contains(place) == false) { into.push(place) }
+}
+
+// The places `holder` slot views, or borrows when `alias`.
+private fn sliceFacts(slot: String, alias: Int, inout into: Vec<Int>) {
+    for i in 0..<factHolder.length {
+        if (factAlias[i] == alias and factHolder[i].equals(slot)) { sliceAdd(into, factPlace[i]) }
+    }
+}
+
+private fn sliceAddFact(slot: String, place: Int, alias: Int) {
+    for i in 0..<factHolder.length {
+        if (factPlace[i] == place and factAlias[i] == alias and factHolder[i].equals(slot)) { return }
+    }
+    factHolder.push(slot.clone())
+    factPlace.push(place)
+    factAlias.push(alias)
+}
+
+private fn sliceForget(slot: String) {
+    let mut i = factHolder.length - 1
+    while (i >= 0) {
+        if (factHolder[i].equals(slot)) {
+            factHolder.removeAt(i)
+            factPlace.removeAt(i)
+            factAlias.removeAt(i)
+        }
+        i = i - 1
+    }
+}
+
+private fn sliceDeadKey(slot: String) -> String { return "$view:".concat(slot) }
+
+// The places the storage `node` names: what slicing it would view.
+private fn slicePlaces(module: ASTNode, node: ASTNode, suffix: String, inout into: Vec<Int>) {
+    if (node.kind == NodeKind.IDENTIFIER_EXPR) {
+        let slot = sliceSlotOf(node.s1)
+        if (slot.equals("")) { return }
+        let mut aliased: Vec<Int> = []
+        sliceFacts(slot, 1, aliased)
+        if (aliased.length == 0) {
+            sliceAdd(into, sliceBindingPlace(node.s1, suffix))
+            return
+        }
+        for p in aliased {
+            if (placeKind[p] == SLICE_ROOT_TEMPORARY) {
+                sliceAdd(into, p)
+            } else {
+                sliceAdd(into, slicePlace(placeName[p].clone(), placeSlot[p].clone(),
+                    placePath[p].concat(suffix), placeKind[p], placeDepth[p]))
+            }
+        }
+        return
+    }
+    if (node.kind == NodeKind.CAST_EXPR and nodeExists(node.child1)) {
+        slicePlaces(module, ptr_to_node(node.child1), suffix, into)
+        return
+    }
+    if (node.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(node.child1)) {
+        slicePlaces(module, ptr_to_node(node.child1), ".".concat(node.s1, suffix), into)
+        return
+    }
+    let mut base = node
+    if (semaIsElementRead(node)) {
+        base = ptr_to_node(node.child2)
+    } else if (node.kind == NodeKind.INDEX_EXPR and nodeExists(node.child1)) {
+        base = ptr_to_node(node.child1)
+    } else {
+        sliceAdd(into, sliceTemporary())
+        return
+    }
+    if (nodeHasType(base) and nodeGetType(base).kind == TypeKind.SLICE) {
+        let mut viewed: Vec<Int> = []
+        sliceRoots(module, base, viewed)
+        let inner = "[]".concat(suffix)
+        for p in viewed {
+            if (placeKind[p] == SLICE_ROOT_TEMPORARY) {
+                sliceAdd(into, p)
+            } else {
+                sliceAdd(into, slicePlace(placeName[p].clone(), placeSlot[p].clone(),
+                    placePath[p].concat(inner), placeKind[p], placeDepth[p]))
+            }
+        }
+        return
+    }
+    slicePlaces(module, base, "[]".concat(suffix), into)
+}
+
+// The places the slices inside the value `node` view.
+private fn sliceRoots(module: ASTNode, node: ASTNode, inout into: Vec<Int>) {
+    if (node.kind == NodeKind.SLICE_EXPR and nodeExists(node.child1)) {
+        let base = ptr_to_node(node.child1)
+        if (sliceNodeCarries(module, base) and nodeGetType(base).kind != TypeKind.LIST) {
+            sliceRoots(module, base, into)
+        } else {
+            slicePlaces(module, base, "", into)
+        }
+        return
+    }
+    if (sliceNodeViews(module, node) == false) { return }
+    if (node.kind == NodeKind.IDENTIFIER_EXPR) {
+        let slot = sliceSlotOf(node.s1)
+        if (slot.equals("") == false) { sliceFacts(slot, 0, into) }
+        return
+    }
+    if (node.kind == NodeKind.CALL_EXPR) {
+        if (semaIsElementRead(node)) {
+            sliceRoots(module, ptr_to_node(node.child2), into)
+            return
+        }
+        let address = node_to_ptr(node)
+        let mut at = resultNode.length - 1
+        while (at >= 0) {
+            if (resultNode[at] == address) {
+                for i in 0..<resultCount[at] { sliceAdd(into, resultPlaces[resultStart[at] + i]) }
+                return
+            }
+            at = at - 1
+        }
+        sliceRootsOfList(module, node.child2, into)
+        return
+    }
+    if (node.kind == NodeKind.STRUCT_LITERAL_EXPR) {
+        let mut fieldPtr = node.child1
+        while (nodeExists(fieldPtr)) {
+            let field = ptr_to_node(fieldPtr)
+            if (nodeExists(field.child1)) { sliceRoots(module, ptr_to_node(field.child1), into) }
+            fieldPtr = field.next
+        }
+        return
+    }
+    if (node.kind == NodeKind.MEMBER_ACCESS_EXPR or node.kind == NodeKind.INDEX_EXPR
+            or node.kind == NodeKind.CAST_EXPR) {
+        if (nodeExists(node.child1)) { sliceRoots(module, ptr_to_node(node.child1), into) }
+        return
+    }
+    sliceRootsOfList(module, node.child1, into)
+    sliceRootsOfList(module, node.child2, into)
+    sliceRootsOfList(module, node.child3, into)
+}
+
+private fn sliceRootsOfList(module: ASTNode, first: Ptr, inout into: Vec<Int>) {
+    let mut p = first
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        sliceRoots(module, node, into)
+        p = node.next
+    }
+}
+
+// --- drops -----------------------------------------------------------------------
+
+private fn sliceReaches(viewed: String, dropped: String, mode: Int) -> Bool {
+    if (viewed.equals(dropped)) { return mode == SLICE_DROP_REPLACE }
+    if (dropped.length == 0) { return true }
+    return viewed.startsWith(dropped.concat(".")) or viewed.startsWith(dropped.concat("["))
+}
+
+private fn sliceLoopsText() -> String {
+    let mut text = "".clone()
+    for serial in loopStack { text = text.concat("/", serial.toString()) }
+    return text
+}
+
+// The open loops that began after `name` was declared, as the prefix `dropLoops`
+// has when a drop is inside the first of them; "" when `name` is inside them all.
+private fn sliceLoopsAfter(name: String) -> String {
+    let outer = ir_binding_loop_depth(name)
+    if (outer >= loopStack.length) { return "".clone() }
+    let mut text = "".clone()
+    for i in 0..<outer + 1 { text = text.concat("/", loopStack[i].toString()) }
+    return text
+}
+
+private fn sliceWithin(loops: String, prefix: String) -> Bool {
+    return loops.equals(prefix) or loops.startsWith(prefix.concat("/"))
+}
+
+// The place `name` + `path` is replaced or moved: every holder viewing it dies.
+private fn sliceDrop(name: String, slot: String, path: String, mode: Int, at: ASTNode, what: String) {
+    dropSlot.push(slot.clone())
+    dropPath.push(path.clone())
+    dropMode.push(mode)
+    dropNode.push(node_to_ptr(at))
+    dropWhat.push(what.clone())
+    dropLoops.push(sliceLoopsText())
+    let drop = dropSlot.length - 1
+    for i in 0..<factHolder.length {
+        let place = factPlace[i]
+        if (placeSlot[place].equals(slot) == false or sliceReaches(placePath[place], path, mode) == false) {
+            continue
+        }
+        // A parameter that holds slices views what the caller gave it, under its own name.
+        if (factHolder[i].equals(slot) and placePath[place].length == 0) { continue }
+        let holder = ir_binding_name_of_slot(factHolder[i])
+        if (holder.equals("")) { continue }
+        if (factAlias[i] == 1) {
+            ir_mark_moved(sliceDeadKey("alias:".concat(factHolder[i])))
+            continue
+        }
+        let loops = sliceLoopsAfter(holder)
+        if (loops.equals("") == false) {
+            diag_error_at_code(DIAG_SEMA_SLICE_DROPPED_IN_LOOP, at.file, at.line, at.col, at.len,
+                diagQuote(slicePlaceShown(place)).concat(" is ", what, " in a loop, while ", sliceShownName(holder),
+                    ", declared outside the loop, views it"))
+            diag_note("slice it inside the loop, or after the loop")
+        }
+        ir_mark_moved(sliceDeadKey(factHolder[i]))
+        deadHolder.push(factHolder[i].clone())
+        deadDrop.push(drop)
+    }
+}
+
+// `name = value`, `drop(name)`, a move: the binding's old value is gone.
+internal fn semaSlicesDropBinding(name: String, at: ASTNode, what: String) {
+    let slot = sliceSlotOf(name)
+    if (slot.equals("")) { return }
+    sliceDrop(name, slot, "", SLICE_DROP_REPLACE, at, what)
+}
+
+// A store through `place`: `w.items = x`, `grid[i] = row`.
+internal fn semaSlicesStorePlace(module: ASTNode, place: ASTNode, suffix: String, at: ASTNode) {
+    sliceDropPlaces(module, place, suffix, SLICE_DROP_REPLACE, at, "reassigned")
+}
+
+// An element-removing method on the Vec `vec`: its elements may be released.
+internal fn semaSlicesDropElements(module: ASTNode, vec: ASTNode, at: ASTNode) {
+    sliceDropPlaces(module, vec, "[]", SLICE_DROP_REPLACE, at, "removed")
+}
+
+private fn sliceDropPlaces(module: ASTNode, place: ASTNode, suffix: String, mode: Int, at: ASTNode, what: String) {
+    let mut places: Vec<Int> = []
+    slicePlaces(module, place, suffix, places)
+    for p in places {
+        if (placeKind[p] == SLICE_ROOT_TEMPORARY) { continue }
+        sliceDrop(placeName[p].clone(), placeSlot[p].clone(), placePath[p].clone(), mode, at, what)
+    }
+}
+
+// --- reading ---------------------------------------------------------------------
+
+internal fn semaSlicesCheckUse(expr: ASTNode) {
+    if (node_to_ptr(expr) == assignedTarget) { return }
+    if (factHolder.length == 0) { return }
+    let slot = sliceSlotOf(expr.s1)
+    if (slot.equals("") or ir_is_moved(sliceDeadKey(slot)) == 0) { return }
+    let mut at = deadHolder.length - 1
+    while (at >= 0 and deadHolder[at].equals(slot) == false) { at = at - 1 }
+    if (at < 0) { return }
+    sliceReportDead(expr, expr.s1, deadDrop[at])
+}
+
+private fn sliceReportDead(at: ASTNode, name: String, drop: Int) {
+    let dropped = ptr_to_node(dropNode[drop])
+    diag_error_at_code(DIAG_SEMA_SLICE_DEAD, at.file, at.line, at.col, at.len,
+        sliceShownName(name).concat(" views storage that has since been ", dropWhat[drop]))
+    diag_note_at(dropped.file, dropped.line, dropped.col, dropped.len, "it was ".concat(dropWhat[drop], " here"))
+    diag_note("slice again after that, or copy the elements into a Vec of their own with `toVec`")
+}
+
+// `s[0..<1]` where `s` borrows a place that has since been dropped.
+internal fn semaSlicesCheckBase(base: ASTNode) {
+    if (base.kind != NodeKind.IDENTIFIER_EXPR or factHolder.length == 0) { return }
+    let slot = sliceSlotOf(base.s1)
+    if (slot.equals("") == false and ir_is_moved(sliceDeadKey("alias:".concat(slot))) == 1) {
+        diag_error_at_code(DIAG_SEMA_SLICE_DEAD, base.file, base.line, base.col, base.len,
+            diagQuote(base.s1).concat(" borrows storage that has since been replaced"))
+    }
+}
+
+// --- giving a binding a value ----------------------------------------------------
+
+// A parameter holding slices views what its caller gave it. `owned` is a `sink`
+// one: the function owns it, so its own storage dies here.
+internal fn semaSlicesParam(module: ASTNode, name: String, t: TypeInfo, owned: Bool) {
+    let slot = sliceSlotOf(name)
+    let kind = if (owned) { SLICE_ROOT_SINK } else { SLICE_ROOT_PARAM }
+    paramSlot.push(slot.clone())
+    paramKind.push(kind)
+    if (semaSliceCarries(module, t)) {
+        sliceAddFact(slot, slicePlace(name, slot, "", SLICE_ROOT_PARAM, ir_binding_depth(name)), 0)
+    }
+}
+
+// What `value` views, read before the binding it goes into is declared, so that
+// `let s = s[1..<2]` reads the old `s`. `semaSlicesBind` takes it.
+internal fn semaSlicesValue(module: ASTNode, value: ASTNode) {
+    pendingRoots = []
+    pendingAlias = []
+    if (sliceNodeViews(module, value)) {
+        sliceRoots(module, value, pendingRoots)
+        return
+    }
+    // A borrow: `let row = grid[0]`. Slicing it slices the place.
+    if (semaBindingIsBorrow(value) and nodeHasType(value) and sliceTypeCanOwnVec(module, nodeGetType(value))) {
+        slicePlaces(module, value, "", pendingAlias)
+    }
+}
+
+// `let name = value`, and every later `name = value`.
+internal fn semaSlicesBind(name: String, at: ASTNode, declared: Bool) {
+    let slot = sliceSlotOf(name)
+    if (slot.equals("")) { return }
+    ir_unmark_moved(sliceDeadKey(slot))
+    ir_unmark_moved(sliceDeadKey("alias:".concat(slot)))
+    // In the block that declared it the new value is the only one it can have.
+    if (declared or ir_binding_depth(name) == ir_scope_depth()) { sliceForget(slot) }
+    sliceAcquire(name, slot, pendingRoots, at)
+    for p in pendingAlias { sliceAddFact(slot, p, 1) }
+    pendingRoots = []
+    pendingAlias = []
+}
+
+// A `match` is about to check its arms: what is matched is read now, before a
+// binder can shadow a name in it.
+internal fn semaSlicesMatchBegin(module: ASTNode, scrutinee: ASTNode) {
+    let mut roots: Vec<Int> = []
+    let mut places: Vec<Int> = []
+    if (sliceNodeCarries(module, scrutinee)) { sliceRoots(module, scrutinee, roots) }
+    if (nodeHasType(scrutinee) and sliceTypeCanOwnVec(module, nodeGetType(scrutinee))) {
+        slicePlaces(module, scrutinee, "", places)
+    }
+    matchStart.push(matchPlaces.length)
+    // What a temporary hands a binder lives as long as the arm does.
+    for p in roots {
+        if (placeKind[p] != SLICE_ROOT_TEMPORARY) { matchPlaces.push(p * 2) }
+    }
+    for p in places {
+        if (placeKind[p] != SLICE_ROOT_TEMPORARY) { matchPlaces.push(p * 2 + 1) }
+    }
+}
+
+internal fn semaSlicesMatchEnd() {
+    if (matchStart.length == 0) { return }
+    let from = matchStart[matchStart.length - 1]
+    while (matchPlaces.length > from) { matchPlaces.pop() }
+    matchStart.pop()
+}
+
+// A binder of a `match` arm, which holds or borrows part of what is matched.
+internal fn semaSlicesBindPayload(module: ASTNode, binder: ASTNode) {
+    if (matchStart.length == 0 or nodeHasType(binder) == false) { return }
+    let slot = sliceSlotOf(binder.s1)
+    sliceForget(slot)
+    ir_unmark_moved(sliceDeadKey(slot))
+    let holds = semaSliceCarries(module, nodeGetType(binder))
+    if (holds == false and sliceTypeCanOwnVec(module, nodeGetType(binder)) == false) { return }
+    let wanted = if (holds) { 0 } else { 1 }
+    for i in matchStart[matchStart.length - 1]..<matchPlaces.length {
+        if (matchPlaces[i] % 2 == wanted) { sliceAddFact(slot, matchPlaces[i] / 2, wanted) }
+    }
+}
+
+// `holder` now views `roots`: refused where it could outlive one of them.
+private fn sliceAcquire(name: String, slot: String, roots: Vec<Int>, at: ASTNode) {
+    let depth = ir_binding_depth(name)
+    let holderParam = sliceParamKindOf(slot)
+    for p in roots {
+        let kind = placeKind[p]
+        if (kind == SLICE_ROOT_TEMPORARY) {
+            sliceRefuseEscape(at, "this slice views a temporary, which is gone at the end of the statement",
+                "bind the value to a name first, and slice that")
+            continue
+        }
+        if (kind != SLICE_ROOT_PARAM and kind != SLICE_ROOT_GLOBAL) {
+            if (placeDepth[p] > depth or (holderParam == SLICE_ROOT_PARAM)) {
+                sliceRefuseEscape(at, sliceShownName(name).concat(" would outlive ", diagQuote(slicePlaceShown(p)),
+                    ", which it views"), "declare the Vec where the slice is declared, or copy the elements with `toVec`")
+                continue
+            }
+        }
+        // A drop earlier in a loop this holder was declared outside of runs again
+        // after this acquisition.
+        let loops = sliceLoopsAfter(name)
+        if (loops.equals("") == false and placeSlot[p].equals(slot) == false) {
+            for d in 0..<dropSlot.length {
+                if (dropSlot[d].equals(placeSlot[p]) and sliceWithin(dropLoops[d], loops)
+                        and sliceReaches(placePath[p], dropPath[d], dropMode[d])
+                        and ir_binding_depth(placeName[p]) <= depth) {
+                    let dropped = ptr_to_node(dropNode[d])
+                    diag_error_at_code(DIAG_SEMA_SLICE_DROPPED_IN_LOOP, at.file, at.line, at.col, at.len,
+                        sliceShownName(name).concat(", declared outside the loop, views ", diagQuote(slicePlaceShown(p)),
+                            ", which the loop replaces"))
+                    diag_note_at(dropped.file, dropped.line, dropped.col, dropped.len, "it is ".concat(dropWhat[d], " here"))
+                    break
+                }
+            }
+        }
+        sliceAddFact(slot, p, 0)
+    }
+}
+
+private fn sliceRefuseEscape(at: ASTNode, message: String, note: String) {
+    diag_error_at_code(DIAG_SEMA_SLICE_ESCAPES, at.file, at.line, at.col, at.len, message)
+    diag_note(note)
+}
+
+// A value holding slices stored into `target`, which is not a plain local name.
+internal fn semaSlicesStore(module: ASTNode, target: ASTNode, value: ASTNode) {
+    if (sliceNodeCarries(module, value) == false) { return }
+    let mut root = ptr_to_node(node_to_ptr(target))
+    while ((root.kind == NodeKind.MEMBER_ACCESS_EXPR or root.kind == NodeKind.INDEX_EXPR)
+            and nodeExists(root.child1)) {
+        root = ptr_to_node(root.child1)
+    }
+    if (root.kind != NodeKind.IDENTIFIER_EXPR) { return }
+    let mut roots: Vec<Int> = []
+    sliceRoots(module, value, roots)
+    if (ir_var_is_global(root.s1) == 1) {
+        sliceRefuseGlobal(value, root.s1)
+        return
+    }
+    sliceAcquire(root.s1, sliceSlotOf(root.s1), roots, value)
+}
+
+private fn sliceRefuseGlobal(at: ASTNode, name: String) {
+    sliceRefuseEscape(at, "a view cannot be kept in the global ".concat(diagQuote(name)),
+        "any function can replace what it views; keep a Vec, or pass the slice down")
+}
+
+// `name = value`. Called before the value's moves are marked, with `semaSlicesBind`
+// after them.
+internal fn semaSlicesAssignGlobal(module: ASTNode, name: String, value: ASTNode) -> Bool {
+    if (ir_var_is_global(name) == 0) { return false }
+    if (sliceNodeCarries(module, value)) {
+        sliceRefuseGlobal(value, name)
+    } else if (sliceNodeViews(module, value)) {
+        let mut roots: Vec<Int> = []
+        sliceRoots(module, value, roots)
+        if (roots.length > 0) { sliceRefuseGlobal(value, name) }
+    }
+    return true
+}
+
+internal fn semaSlicesTarget(target: ASTNode) {
+    assignedTarget = node_to_ptr(target)
+}
+
+internal fn semaSlicesTargetDone() {
+    assignedTarget = ptr_null()
+}
+
+internal fn semaSlicesReturn(module: ASTNode, value: ASTNode, expected: TypeInfo) {
+    // A closure body being typed in place; its `return`s are checked again in the
+    // function it is lowered to, where its parameters are parameters.
+    if (typeIsValid(expected) == false) { return }
+    if (sliceNodeViews(module, value) == false) { return }
+    let mut roots: Vec<Int> = []
+    sliceRoots(module, value, roots)
+    for p in roots {
+        let kind = placeKind[p]
+        if (kind == SLICE_ROOT_PARAM or kind == SLICE_ROOT_GLOBAL) { continue }
+        let mut viewed = "a temporary"
+        let mut why = "is gone when the function returns"
+        if (kind == SLICE_ROOT_LOCAL) {
+            viewed = diagQuote(slicePlaceShown(p)).concat(", a local")
+        } else if (kind == SLICE_ROOT_SINK) {
+            viewed = diagQuote(slicePlaceShown(p)).concat(", a `sink` parameter")
+        }
+        sliceRefuseEscape(value, "cannot return a view of ".concat(viewed, ", which ", why),
+            "return a Vec (`toVec` copies a slice's elements), or take the Vec as a parameter and slice that")
+        return
+    }
+}
+
+// --- calls -----------------------------------------------------------------------
+
+internal fn semaSlicesMark() -> Int { return dropSlot.length }
+
+// After a call's arguments are checked against `fnNode`.
+internal fn semaSlicesCall(module: ASTNode, call: ASTNode, fnNode: ASTNode, retT: TypeInfo, mark: Int) {
+    // An `inout` borrow may replace anything inside what it is given.
+    let mut argPtr = call.child2
+    let mut paramPtr = fnNode.child1
+    while (nodeExists(argPtr) and nodeExists(paramPtr)) {
+        let argument = ptr_to_node(argPtr)
+        if (ptr_to_node(paramPtr).s2.equals("inout") and nodeHasType(argument)
+                and nodeGetType(argument).kind != TypeKind.SLICE) {
+            sliceDropPlaces(module, argument, "", SLICE_DROP_INSIDE, argument, "passed `inout`")
+        }
+        argPtr = argument.next
+        paramPtr = ptr_to_node(paramPtr).next
+    }
+
+    // What the result, and an `inout` argument holding slices, may now view.
+    let holdsResult = semaSliceCarries(module, retT)
+    if (sliceTypeIsPointer(retT)) { sliceCallPointer(module, call, fnNode) }
+    let mut stores = false
+    argPtr = call.child2
+    paramPtr = fnNode.child1
+    while (nodeExists(argPtr) and nodeExists(paramPtr)) {
+        let argument = ptr_to_node(argPtr)
+        if (ptr_to_node(paramPtr).s2.equals("inout") and sliceNodeCarries(module, argument)
+                and nodeGetType(argument).kind != TypeKind.SLICE) {
+            stores = true
+        }
+        argPtr = argument.next
+        paramPtr = ptr_to_node(paramPtr).next
+    }
+    if (holdsResult or stores) {
+        let mut given: Vec<Int> = []
+        sliceGiven(module, call, fnNode, ptr_null(), given)
+        if (holdsResult) { sliceRecordResult(call, given) }
+        if (stores) { sliceCallStores(module, call, fnNode) }
+    }
+
+    // An argument that views what this same call replaces.
+    if (dropSlot.length == mark) { return }
+    argPtr = call.child2
+    paramPtr = fnNode.child1
+    while (nodeExists(argPtr) and nodeExists(paramPtr)) {
+        let argument = ptr_to_node(argPtr)
+        if (ptr_to_node(paramPtr).s2.equals("sink") == false and sliceNodeViews(module, argument)) {
+            sliceCheckArgument(module, argument, mark)
+        }
+        argPtr = argument.next
+        paramPtr = ptr_to_node(paramPtr).next
+    }
+}
+
+private fn sliceRecordResult(call: ASTNode, places: Vec<Int>) {
+    resultNode.push(node_to_ptr(call))
+    resultStart.push(resultPlaces.length)
+    resultCount.push(places.length)
+    for p in places { resultPlaces.push(p) }
+}
+
+// A pointer a call answers views the blocks it was given, and what the pointers it was
+// given view.
+private fn sliceCallPointer(module: ASTNode, call: ASTNode, fnNode: ASTNode) {
+    let mut places: Vec<Int> = []
+    let mut argPtr = call.child2
+    let mut paramPtr = fnNode.child1
+    while (nodeExists(argPtr) and nodeExists(paramPtr)) {
+        let argument = ptr_to_node(argPtr)
+        if (nodeHasType(argument)) {
+            if (sliceTypeIsBlock(nodeGetType(argument))) {
+                if (ptr_to_node(paramPtr).s2.equals("sink") == false) { slicePlaces(module, argument, "", places) }
+            } else if (sliceTypeIsPointer(nodeGetType(argument))) {
+                sliceRoots(module, argument, places)
+            }
+        }
+        argPtr = argument.next
+        paramPtr = ptr_to_node(paramPtr).next
+    }
+    sliceRecordResult(call, places)
+}
+
+private fn sliceCheckArgument(module: ASTNode, argument: ASTNode, mark: Int) {
+    let mut roots: Vec<Int> = []
+    sliceRoots(module, argument, roots)
+    for p in roots {
+        for d in mark..<dropSlot.length {
+            if (dropSlot[d].equals(placeSlot[p]) and sliceReaches(placePath[p], dropPath[d], dropMode[d])) {
+                diag_error_at_code(DIAG_SEMA_SLICE_DEAD, argument.file, argument.line, argument.col, argument.len,
+                    "this argument views ".concat(diagQuote(slicePlaceShown(p)), ", which is ", dropWhat[d],
+                        " by the same call"))
+                return
+            }
+        }
+    }
+}
+
+// Everything a callee could view: what each argument holds, and what it owns.
+private fn sliceGiven(module: ASTNode, call: ASTNode, fnNode: ASTNode, except: Ptr, inout into: Vec<Int>) {
+    let mut argPtr = call.child2
+    let mut paramPtr = fnNode.child1
+    while (nodeExists(argPtr) and nodeExists(paramPtr)) {
+        let argument = ptr_to_node(argPtr)
+        if (argPtr != except and nodeHasType(argument)) {
+            if (semaSliceCarries(module, nodeGetType(argument))) {
+                sliceRoots(module, argument, into)
+            } else if (ptr_to_node(paramPtr).s2.equals("sink") == false
+                    and sliceTypeCanOwnVec(module, nodeGetType(argument))) {
+                slicePlaces(module, argument, "", into)
+            }
+        }
+        argPtr = argument.next
+        paramPtr = ptr_to_node(paramPtr).next
+    }
+}
+
+private fn sliceCallStores(module: ASTNode, call: ASTNode, fnNode: ASTNode) {
+    let mut argPtr = call.child2
+    let mut paramPtr = fnNode.child1
+    while (nodeExists(argPtr) and nodeExists(paramPtr)) {
+        let argument = ptr_to_node(argPtr)
+        if (ptr_to_node(paramPtr).s2.equals("inout") and sliceNodeCarries(module, argument)
+                and nodeGetType(argument).kind != TypeKind.SLICE) {
+            let mut root = ptr_to_node(argPtr)
+            while (root.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(root.child1)) {
+                root = ptr_to_node(root.child1)
+            }
+            if (root.kind == NodeKind.IDENTIFIER_EXPR and ir_var_is_global(root.s1) == 0) {
+                let mut given: Vec<Int> = []
+                sliceGiven(module, call, fnNode, argPtr, given)
+                sliceAcquire(root.s1, sliceSlotOf(root.s1), given, argument)
+            }
+        }
+        argPtr = argument.next
+        paramPtr = ptr_to_node(paramPtr).next
+    }
+}
+
+// --- loops -----------------------------------------------------------------------
+
+internal fn semaSlicesLoopBegin() {
+    loopSerial = loopSerial + 1
+    loopStack.push(loopSerial)
+}
+
+internal fn semaSlicesLoopEnd() {
+    if (loopStack.length > 0) { loopStack.pop() }
+}

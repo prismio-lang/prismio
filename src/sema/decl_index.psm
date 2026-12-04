@@ -71,6 +71,10 @@ fn declIndexBuild(module: ASTNode) {
     declIndexBuilt = true
 }
 
+// The function sema writes to give bare global containers their empty value (semaInitBareGlobals),
+// and `main` calls.
+public fn globalsInitName() -> String { return "__prismio_init_globals" }
+
 // A statement `monoAppendDeclaration` has just added to the end of the chain.
 public fn declIndexNoteAppended(decl: ASTNode) {
     if (declIndexActive and declIndexBuilt) { declIndexNote(decl) }

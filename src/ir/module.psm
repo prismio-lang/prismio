@@ -8,6 +8,7 @@ import symbols.type_registry
 import symbols.declarations
 import symbols.facts
 import ast.nodes
+import ast.vtables
 import ast.tags
 import common.diag_codes
 import ast.fn_attrs
@@ -258,6 +259,15 @@ private fn moduleTreeUsesDataView(nodePtr: Ptr) -> Bool {
     return moduleTreeUsesDataView(node.next)
 }
 
+// The symbol of the function that empties bare global containers, or "" when the program has none.
+let mut irGlobalsInit: String
+
+private fn generateGlobalsInit() {
+    if (irGlobalsInit.length == 0) { return }
+    ir_call_begin()
+    ir_call_end("void", irGlobalsInit)
+}
+
 // What every `main` does first.
 private fn generateProcessStart() {
     ir_store_global("i32", "%p_argc", "prismio_argc")
@@ -271,6 +281,7 @@ private fn generateProcessStart() {
             ir_call_end("i32", "_setmode")
         }
     }
+    generateGlobalsInit()
 }
 
 // The `main` of a test build. `prismio test` names one test in `PRISMIO_TEST_INDEX` and
@@ -802,6 +813,7 @@ private fn markSingleLoopCallsiteFunctions(module: ASTNode) {
     // `hash` and `eq`. Every `HashMap<Int, Int>` probe in the language paid a
     // per-access `elem_size` load and test because `HashMap<String, V>` exists.
     ir_mark_guard_safe_fn("__builtin_string_len", 1)
+    ir_mark_guard_safe_fn("__builtin_array_len", 1)
     ir_mark_guard_safe_fn("__builtin_string_byte_at", 1)
     ir_mark_guard_safe_fn("__builtin_string_eq", 1)
     ir_mark_guard_safe_fn("__builtin_string_compare", 1)
@@ -1281,6 +1293,7 @@ private fn generateWorkloadDriver(workload: ASTNode, profilePath: String) {
     // zero initialisers and a workload cannot branch on the compiler's own command
     // line -- the profile is a function of the program, not of how it was built.
     ir_scope_push()
+    generateGlobalsInit()
 
     if (nodeExists(workload.child1)) {
         irFunctionBody = workload.child1
@@ -2051,6 +2064,7 @@ private fn emitGlobalArray(decl: ASTNode) {
 }
 
 public fn generateModule(module: ASTNode) {
+    irGlobalsInit = ""
     irResetFrameSets()
     irOptionalDropTypes = ";"
     ir_reset_globals()
@@ -2757,6 +2771,8 @@ public fn generateModule(module: ASTNode) {
             // the text initialiser every other type uses -- so it goes to
             // ir_global_str_var, which builds the constant instead.
             let declaredType = nodeGetType(stmt)
+            // `let g: [Int] = [1, 2]` has the length of its initializer, so it is the elements.
+            if (declaredType.kind == TypeKind.ARRAY) { varType = typeIrKey(declaredType) }
             if (isArrayGlobal) {
                 emitGlobalArray(stmt)
                 if (stmt.i1 == 1) { ir_global_array_mutable(stmt.s1) }
@@ -2796,6 +2812,7 @@ public fn generateModule(module: ASTNode) {
                 retType = "i32"
             }
             ir_set_fn_return_type(functionSymbolName(stmt), retType)
+            if (stmt.s1.equals(globalsInitName())) { irGlobalsInit = functionSymbolName(stmt) }
             if (shouldEmitFunctionFromSource(stmt)) {
                 collectStringsFunction(stmt)
             }
@@ -2971,53 +2988,16 @@ private fn generateOneVtable(module: ASTNode, make: ASTNode) {
     // Matched by the name the object was built with rather than by taking the
     // type apart: sema wrote that name from the trait and the target, so
     // rebuilding it here compares the two spellings instead of parsing one.
-    let implNode = irFindImplForVtable(module, traitName, name)
+    let implNode = vtableImpl(module, traitName, name)
     if (nodeIsNull(node_to_ptr(implNode))) { return }
 
     ir_vtable_begin()
     let mut sigPtr = traitDecl.child1
     while (nodeExists(sigPtr)) {
         let signature = ptr_to_node(sigPtr)
-        ir_vtable_entry(irImplMethodSymbol(module, implNode, signature.s1))
+        ir_vtable_entry(vtableMethodSymbol(module, implNode, signature.s1))
         sigPtr = signature.next
     }
     ir_vtable_end(name)
 }
 
-private fn irFindImplForVtable(module: ASTNode, traitName: String, vtableName: String) -> ASTNode {
-    let mut p = module.child1
-    while (nodeExists(p)) {
-        let stmt = ptr_to_node(p)
-        if (stmt.kind == NodeKind.IMPL_DECL and stmt.s2.equals(traitName)) {
-            let candidate = "vtable$".concat(traitName, "$", stmt.s1)
-            if (candidate.equals(vtableName)) { return stmt }
-        }
-        p = stmt.next
-    }
-    return ptr_to_node(ptr_null())
-}
-
-// The mangled symbol of this impl's method, found the way conformance finds it:
-// by the source position the IMPL_METHOD record kept when the method left the
-// block for the module chain.
-private fn irImplMethodSymbol(module: ASTNode, implNode: ASTNode, methodName: String) -> String {
-    let mut recordPtr = implNode.child2
-    while (nodeExists(recordPtr)) {
-        let record = ptr_to_node(recordPtr)
-        if (record.kind == NodeKind.IMPL_METHOD and record.s1.equals(methodName)) {
-            let mut fnPtr = module.child1
-            while (nodeExists(fnPtr)) {
-                let fnNode = ptr_to_node(fnPtr)
-                if (fnNode.kind == NodeKind.FUNCTION
-                    and fnNode.file == record.file
-                    and fnNode.line == record.line
-                    and fnNode.col == record.col) {
-                    return fnNode.s2.clone()
-                }
-                fnPtr = fnNode.next
-            }
-        }
-        recordPtr = record.next
-    }
-    return ""
-}

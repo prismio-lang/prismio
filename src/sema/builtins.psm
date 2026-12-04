@@ -115,6 +115,7 @@ internal fn semaBuiltinCallType(name: String, argPtr: Ptr) -> TypeInfo {
     if (name.equals("__builtin_target_env")) { return typeInt() }
 
     if (name.equals("__builtin_assume")) { return typeVoid() }
+    if (name.equals("__builtin_array_len")) { return typeInt() }
     if (name.equals("__builtin_string_len")) { return typeInt() }
     if (name.equals("__builtin_string_byte_at")) { return typeChar() }
     if (name.equals("__builtin_string_put_byte")) { return typeVoid() }
@@ -743,6 +744,7 @@ private fn semaCheckBuiltinCore(module: ASTNode, call: ASTNode, name: String, ar
             semaErrorAt(arg, "drop requires an owned (move-only) value, found ".concat(typeDisplay(t)))
             return true
         }
+        semaCheckDropOperand(arg)
         semaConsumeOperand(arg)
         return true
     }
@@ -905,6 +907,17 @@ private fn semaCheckBuiltinNumeric(module: ASTNode, call: ASTNode, name: String,
 
 // The part of `semaCheckBuiltinCall` for the string builtins and `cstring`: true when `name` is one of them and the call has been checked.
 private fn semaCheckBuiltinString(module: ASTNode, call: ASTNode, name: String, argPtr: Ptr) -> Bool {
+    // What `.length` on a `[T]` view is (src/sema/array.psm).
+    if (name.equals("__builtin_array_len")) {
+        if (semaCheckArity(call, name, argPtr, 1) == false) { return true }
+        let viewed = ptr_to_node(argPtr)
+        let viewedT = semaExpr(module, viewed)
+        if (typeIsValid(viewedT) and (viewedT.kind != TypeKind.ARRAY or viewedT.length > 0)) {
+            semaErrorAt(viewed, "`__builtin_array_len` reads a `[T]`, found ".concat(typeDisplay(viewedT)))
+        }
+        return true
+    }
+
     if (name.equals("__builtin_string_len")) {
         if (semaCheckArity(call, name, argPtr, 1) == false) { return true }
         semaCheckValue(module, ptr_to_node(argPtr), typeString(), "string length operand")
@@ -1183,6 +1196,9 @@ private fn semaCheckBuiltinChannel(module: ASTNode, call: ASTNode, name: String,
         }
         let valueNode = ptr_to_node(a0.next)
         semaCheckValue(module, valueNode, typeChannelElem(ct), "chan_send value")
+        if (semaSliceCarries(module, typeChannelElem(ct))) {
+            semaErrorAt(valueNode, "a channel cannot carry a value holding a Slice: the receiver may outlive what it views")
+        }
         // A plain-data message is copied into the channel's ring, so it stays
         // the sender's: not consumed, released where the sender's scope ends
         // (and never allocated, when it does not outlive the frame).
@@ -1241,8 +1257,8 @@ private fn semaCheckBuiltinVecOps(module: ASTNode, call: ASTNode, name: String, 
         // the range and turn a view into the whole list. Wrap it in a struct if
         // it must be stored; that representation has an address and preserves
         // E-VIEW through the field store.
-        if (elemT.kind == TypeKind.SLICE) {
-            semaErrorAt(valueNode, "a Slice cannot be stored directly in a Vec; wrap it in a struct")
+        if (semaSliceCarries(module, elemT)) {
+            semaErrorAt(valueNode, "a Vec cannot hold a Slice, or a value holding one: it could outlive what the slice views")
         }
         if (elemT.kind == TypeKind.DATAVIEW) {
             semaErrorAt(valueNode, "a DataView cannot be stored directly in a Vec")
@@ -1274,8 +1290,9 @@ private fn semaCheckBuiltinVecOps(module: ASTNode, call: ASTNode, name: String, 
         let valueNode = ptr_to_node(a1.next)
         let elemT = semaListElementType(lt)
         semaCheckValue(module, valueNode, elemT, "list_set value")
-        if (elemT.kind == TypeKind.SLICE) {
-            semaErrorAt(valueNode, "a Slice cannot be stored directly in a Vec; wrap it in a struct")
+        semaSlicesStorePlace(module, a0, "[]", call)
+        if (semaSliceCarries(module, elemT)) {
+            semaErrorAt(valueNode, "a Vec cannot hold a Slice, or a value holding one: it could outlive what the slice views")
         }
         if (elemT.kind == TypeKind.DATAVIEW) {
             semaErrorAt(valueNode, "a DataView cannot be stored directly in a Vec")
@@ -1358,8 +1375,8 @@ private fn semaCheckBuiltinVecOps(module: ASTNode, call: ASTNode, name: String, 
         let valueNode = ptr_to_node(a1.next)
         let elemT = semaListElementType(lt)
         semaCheckValue(module, valueNode, elemT, "insert value")
-        if (elemT.kind == TypeKind.SLICE) {
-            semaErrorAt(valueNode, "a Slice cannot be stored directly in a Vec; wrap it in a struct")
+        if (semaSliceCarries(module, elemT)) {
+            semaErrorAt(valueNode, "a Vec cannot hold a Slice, or a value holding one: it could outlive what the slice views")
         }
         if (elemT.kind == TypeKind.DATAVIEW) {
             semaErrorAt(valueNode, "a DataView cannot be stored directly in a Vec")
@@ -1393,6 +1410,7 @@ private fn semaCheckBuiltinVecOps(module: ASTNode, call: ASTNode, name: String, 
             semaCheckValue(module, ptr_to_node(v0.next), typeInt(), vecIntOp.concat(" argument"))
         }
         if (name.equals("list_truncate") or name.equals("list_remove_at")) {
+            semaSlicesDropElements(module, v0, call)
             call.i2 = semaRemovalVerdict(v0)
         }
         return true

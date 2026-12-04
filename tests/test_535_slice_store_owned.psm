@@ -1,0 +1,53 @@
+// A struct written through a Slice is held by the Vec the slice views. It took a frame slot,
+// and the Vec released the stack address; the harness holds this at 0 violations and 0 leaked.
+
+import std.io
+import std.string
+import std.collections.vec
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn put(inout s: Slice<Point>, i: Int, x: Int) { s[i] = Point { x: x, y: 0 } }
+
+fn direct(round: Int) -> Int {
+    let mut points: Vec<Point> = []
+    points.push(Point { x: 0, y: 0 })
+    points.push(Point { x: 1, y: 1 })
+    let mut view = points[0..<2]
+    view[1] = Point { x: round, y: 2 }
+    return points[1].x
+}
+
+fn handed(round: Int) -> Int {
+    let mut points: Vec<Point> = []
+    points.push(Point { x: 0, y: 0 })
+    points.push(Point { x: 1, y: 1 })
+    let mut view = points[0..<2]
+    put(view, 0, round)
+    return points[0].x
+}
+
+fn nested(round: Int) -> Int {
+    let mut points: Vec<Point> = []
+    points.push(Point { x: 0, y: 0 })
+    points.push(Point { x: 1, y: 1 })
+    points.push(Point { x: 2, y: 2 })
+    let mut outer = points[0..<3]
+    let mut inner = outer[1..<3]
+    inner[1] = Point { x: round, y: 3 }
+    return points[2].x
+}
+
+fn main() -> Int {
+    let mut bad = 0
+    for round in 0..<50 {
+        if direct(round) != round { bad = bad + 1 }
+        if handed(round) != round { bad = bad + 1 }
+        if nested(round) != round { bad = bad + 1 }
+    }
+    if bad == 0 { println("slice stores: ok") }
+    return bad
+}

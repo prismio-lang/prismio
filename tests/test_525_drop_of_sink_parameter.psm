@@ -1,0 +1,61 @@
+// `drop` of a `sink` parameter, or of a local it was moved into, releases the value
+// once: the caller sees that the callee keeps it and does not release it too. Each of
+// these released twice before 0.3 (`--verify` counted a violation per release).
+
+import std.io
+import std.string
+
+struct S {
+    name: String
+}
+
+fn make(n: Int) -> S { return S { name: "a string longer than twelve bytes ".concat(n.toString()) } }
+
+fn eat(sink s: S) { drop(s) }
+
+fn passOn(sink s: S) { eat(s) }
+
+fn throughALocal(sink s: S) {
+    let kept = s
+    drop(kept)
+}
+
+fn replaced(sink s: S) -> S {
+    drop(s)
+    return make(7)
+}
+
+fn eatVec(sink v: Vec<Int>) { drop(v) }
+
+fn eatString(sink text: String) { drop(text) }
+
+impl S {
+    fn close(sink self) { drop(self) }
+}
+
+@test
+fn checks() {
+    let mut total = 0
+    for i in 0..<20 {
+        let a = make(i)
+        eat(a)
+        eat(make(i))
+        let b = make(i)
+        passOn(b)
+        let c = make(i)
+        throughALocal(c)
+        let d = make(i)
+        let e = replaced(d)
+        total = total + e.name.length
+        let v: Vec<Int> = [i]
+        eatVec(v)
+        let text = "a string longer than twelve bytes ".concat(i.toString())
+        eatString(text)
+        let f = make(i)
+        f.close()
+        // Reuses what was just released, so a second release would take it away.
+        let g = make(i)
+        assert(g.name.endsWith(i.toString()), "a fresh value reads as itself")
+    }
+    assert(total == 20 * 35, "each replacement is whole")
+}

@@ -13,13 +13,12 @@
 //     let node = scratch.alloc(24, 8)
 //     scratch.reset()
 //
-// **Two kinds of ownership, and only one is checked.** A `Buffer` and an `Arena`
-// are ordinary values: their bytes are a `Vec<U8>`, released when the value is,
-// exactly as any Vec is. An address from `alloc` is a number. Nothing releases
-// it, nothing stops a use after `free`, and a load or store through it is
-// unchecked, as it is in C. What a program gets is the ledger: the blocks are on
-// the runtime's allocator seam, so `--verify` reports one never freed as a leak
-// and one freed twice as a violation.
+// **Two kinds of ownership.** A `Buffer`, an `Arena` and a `Block<T>` are ordinary
+// values: their bytes are a `Vec<U8>`, released when the value is, exactly as any
+// Vec is. An address from `alloc` is a number. Nothing releases it, and a load or
+// store through it is unchecked, as it is in C. What a program gets for those is a
+// `--verify` build: a block never freed is reported as a leak, and freeing one
+// twice, or reading a released block through a typed pointer, stops the program.
 //
 // **Offsets and lengths are `Int`; addresses and raw sizes are `Usize`.** A
 // Buffer is indexed like a Vec, and an address is the pointer-wide number the
@@ -76,31 +75,71 @@ public fn realloc(address: Usize, size: Usize) -> Usize { return mem_realloc(add
 // Returns a block from `alloc`, `allocZeroed` or `realloc`. 0 is ignored.
 public fn free(address: Usize) { mem_free(address) }
 
-// The same blocks as a typed pointer, for a `T` of plain data: `allocOf<Header>(4)` is room for
-// four of them as a `Ptr<mut Header>`, with no size to compute and nothing to cast. The size is
-// read off the type -- how far a pointer moves for one element -- so a padded struct and a packed
-// one are each their own, and a `T` that owns memory is refused by the pointer type itself. The
-// memory is not initialised; `allocZeroedOf` is.
-public fn allocOf<T>(count: Int) -> Ptr<mut T> {
+// A block that owns room for `count` values of a plain-data type: `allocOf<Header>(4)`
+// is four of them, with no size to compute and nothing to cast. The block is a value
+// like any other. It is released where its scope ends, `free(block)` releases it at
+// once, and after that, or after it has moved, a use is a compile error. `block.at(i)`
+// is a checked pointer to one element and `block.pointer` to the first; either is
+// only as good as the block, and the compiler refuses one that is used after the
+// block is gone where it can see both. A `T` that owns memory is refused by the
+// pointer type. The memory starts zeroed.
+lang("block") public struct Block<T> {
+    bytes: Vec<U8>,
+    items: Int
+}
+
+// How far a `Ptr<T>` moves for one element, read off the type, so a padded struct and
+// a packed one are each their own.
+private fn blockBytes<T>(count: Int) -> Int {
+    let one = Ptr<mut T>.atUnchecked(4096)
+    let size = (one.offset(1).addr - one.addr) as Int * count
+    // A block of nothing is still a block with an address.
+    if (size == 0) { return 1 }
+    return size
+}
+
+public fn allocOf<T>(count: Int) -> Block<T> {
     bufferCheckLength(count, "allocOf's count")
-    let one = Ptr<mut T>.atUnchecked(4096)
-    return Ptr<mut T>.atUnchecked(mem_alloc((one.offset(1).addr - one.addr) * (count as Usize)))
+    return Block<T> { bytes: Vec<U8>.filled(blockBytes<T>(count), 0), items: count }
 }
 
-public fn allocZeroedOf<T>(count: Int) -> Ptr<mut T> {
+public fn allocZeroedOf<T>(count: Int) -> Block<T> {
     bufferCheckLength(count, "allocZeroedOf's count")
-    let one = Ptr<mut T>.atUnchecked(4096)
-    return Ptr<mut T>.atUnchecked(mem_alloc_zeroed((one.offset(1).addr - one.addr) * (count as Usize)))
+    return Block<T> { bytes: Vec<U8>.filled(blockBytes<T>(count), 0), items: count }
 }
 
-// `block` grown or shrunk to room for `count`, possibly moved; the old pointer is dead afterwards.
-public fn reallocOf<T>(block: Ptr<mut T>, count: Int) -> Ptr<mut T> {
+// `block` grown or shrunk to room for `count`, possibly moved. It takes the block, so
+// what pointed into it is dead.
+public fn reallocOf<T>(sink block: Block<T>, count: Int) -> Block<T> {
     bufferCheckLength(count, "reallocOf's count")
-    return Ptr<mut T>.atUnchecked(mem_realloc(block.addr, (block.offset(1).addr - block.addr) * (count as Usize)))
+    let mut resized = block
+    mem_bytes_resize(resized.bytes, blockBytes<T>(count))
+    resized.items = count
+    return resized
 }
 
-// Returns a block from `allocOf`, `allocZeroedOf` or `reallocOf`.
-public fn free<T>(block: Ptr<mut T>) { mem_free(block.addr) }
+// Releases the block now. The compiler lowers this to `drop(block)` where it is
+// written, so the block is gone for the caller; the body is never called.
+lang("block_free") public fn free<T>(sink block: Block<T>) { }
+
+@cold
+private fn blockOutOfRange(index: Int, count: Int) {
+    panic("Block.at: index ".concat(index.toString(), " is out of range for a block of ", count.toString()))
+}
+
+impl<T> Block<T> {
+    // How many values there is room for.
+    public prop length(self) -> Int { return self.items }
+
+    // The first element. Stepping it needs `import std.raw`, as any pointer's does.
+    public prop pointer(self) -> Ptr<mut T> { return Ptr<mut T>.atUnchecked(mem_bytes_data(self.bytes)) }
+
+    // Element `index`, checked.
+    public fn at(self, index: Int) -> Ptr<mut T> {
+        if (index < 0 or index >= self.items) { blockOutOfRange(index, self.items) }
+        return Ptr<mut T>.atUnchecked(mem_bytes_data(self.bytes)).offset(index)
+    }
+}
 
 // A copy of the NUL-terminated text at `pointer`: what a C function leaves behind when it hands
 // the program a `const char*`. The caller owns the String; the pointer's bytes stay where they were.

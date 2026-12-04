@@ -125,6 +125,7 @@ private struct ConstEval {
     envType: Vec<Int>,
     envValue: Vec<I64>,
     envFlags: Vec<Int>,
+    texts: Vec<String>,
     base: Int,
     steps: Int,
     depth: Int,
@@ -138,13 +139,18 @@ private struct ConstEval {
 
 private fn newConstEval(module: ASTNode) -> ConstEval {
     return ConstEval { module: node_to_ptr(module), symbols: [], envName: [], envType: [], envValue: [],
-                       envFlags: [], base: 0, steps: 0, depth: 0, failed: false, why: "", at: ptr_null(),
+                       envFlags: [], texts: [], base: 0, steps: 0, depth: 0, failed: false, why: "", at: ptr_null(),
                        jumpLabel: "", returned: 0 as I64, returnedBool: false }
 }
 
-// A flag bit on a local: it is a Bool, or it may be assigned.
+// A flag bit on a local: it is a Bool, or it may be assigned. The last two are for a local
+// of the function being folded (foldWalk): one that is no constant, which hides a global of
+// its name and cannot be read, and a `String` constant, whose slot holds an index into
+// `texts`.
 private fn flagBool() -> Int { return 1 }
 private fn flagMutable() -> Int { return 2 }
+private fn flagOpaque() -> Int { return 4 }
+private fn flagText() -> Int { return 8 }
 
 impl ConstEval {
     // The first failure is the one reported; anything that fails after it is a
@@ -258,6 +264,12 @@ impl ConstEval {
     private fn evalName(self, node: ASTNode) -> ConstValue {
         let slot = self.find(node.s1)
         if (slot >= 0) {
+            if ((self.envFlags[slot] & flagOpaque()) != 0) {
+                return self.fail(node, diagQuote(node.s1).concat(" is not a constant: it is a local, and a constant reads only a local `const`"))
+            }
+            if ((self.envFlags[slot] & flagText()) != 0) {
+                return self.fail(node, diagQuote(node.s1).concat(" is a String; a String is a constant only as a whole"))
+            }
             let value = self.envValue[slot]
             if ((self.envFlags[slot] & flagBool()) != 0) { return constBool(value != (0 as I64)) }
             return constOf(value)
@@ -697,21 +709,30 @@ private fn notConstText() -> ConstText {
 // The text of `node` when the whole expression is a string literal, or the name of a global
 // constant that is one, looking through the CONST_EXPR wrapper a `const` puts round its
 // initializer (which is why the order the constants are written in does not matter).
-private fn constStringOf(module: ASTNode, node: ASTNode, depth: Int) -> ConstText {
+private fn constStringOf(scope: ConstEval, node: ASTNode, depth: Int) -> ConstText {
     if (node.kind == NodeKind.CONST_EXPR) {
         if (nodeIsNull(node.child1)) { return notConstText() }
-        return constStringOf(module, ptr_to_node(node.child1), depth)
+        return constStringOf(scope, ptr_to_node(node.child1), depth)
     }
     if (node.kind == NodeKind.LITERAL_EXPR) {
         if (node.i1 == TokenType.STRING_LITERAL as Int) { return ConstText { found: true, text: node.s1.clone() } }
         return notConstText()
     }
     if (node.kind == NodeKind.IDENTIFIER_EXPR and depth < constDepthLimit()) {
-        let declPtr = constGlobal(module, node.s1)
+        // A local of the function being folded hides a global of its name. Not asked past the
+        // first name: a global's initializer sees only globals.
+        if (depth == 0) {
+            let slot = scope.find(node.s1)
+            if (slot >= 0) {
+                if ((scope.envFlags[slot] & flagText()) == 0) { return notConstText() }
+                return ConstText { found: true, text: scope.texts[scope.envValue[slot] as Int].clone() }
+            }
+        }
+        let declPtr = constGlobal(ptr_to_node(scope.module), node.s1)
         if (nodeIsNull(declPtr)) { return notConstText() }
         let decl = ptr_to_node(declPtr)
         if (decl.i1 == 1 or nodeIsNull(decl.child2)) { return notConstText() }
-        return constStringOf(module, ptr_to_node(decl.child2), depth + 1)
+        return constStringOf(scope, ptr_to_node(decl.child2), depth + 1)
     }
     return notConstText()
 }
@@ -720,8 +741,8 @@ private fn constStringOf(module: ASTNode, node: ASTNode, depth: Int) -> ConstTex
 // cannot be worked out is reported where it is written, with a note at the construct
 // inside a `const fn` that stopped it, and left as `0` so nothing downstream sees an
 // expression where it expects a literal.
-private fn foldConstExpr(module: ASTNode, node: ASTNode) {
-    let written = constStringOf(module, node, 0)
+private fn foldConstExpr(scope: ConstEval, node: ASTNode) {
+    let written = constStringOf(scope, node, 0)
     if (written.found) {
         node.kind = NodeKind.LITERAL_EXPR
         node.child1 = ptr_null()
@@ -729,12 +750,20 @@ private fn foldConstExpr(module: ASTNode, node: ASTNode) {
         node.s1 = written.text.clone()
         return
     }
-    let ev = newConstEval(module)
-    let result = ev.eval(ptr_to_node(node.child1))
-    if (ev.failed) {
-        semaErrorAt(node, "this constant cannot be worked out at compile time: ".concat(ev.why))
-        if (nodeExists(ev.at)) {
-            let culprit = ptr_to_node(ev.at)
+    scope.steps = 0
+    scope.depth = 0
+    scope.failed = false
+    scope.why = ""
+    scope.at = ptr_null()
+    let mark = scope.envName.length
+    let result = scope.eval(ptr_to_node(node.child1))
+    // A failure leaves the frames it was in.
+    scope.popTo(mark)
+    scope.base = 0
+    if (scope.failed) {
+        semaErrorAt(node, "this constant cannot be worked out at compile time: ".concat(scope.why))
+        if (nodeExists(scope.at)) {
+            let culprit = ptr_to_node(scope.at)
             // Where inside a `const fn` it stopped, unless that is the expression itself.
             if (culprit.line != node.line or culprit.col != node.col or culprit.file != node.file) {
                 diag_note_at(culprit.file, culprit.line, culprit.col, culprit.len, "it stopped here")
@@ -743,7 +772,7 @@ private fn foldConstExpr(module: ASTNode, node: ASTNode) {
     }
     node.kind = NodeKind.LITERAL_EXPR
     node.child1 = ptr_null()
-    if (ev.failed or result.ok == false) {
+    if (scope.failed or result.ok == false) {
         node.i1 = TokenType.NUMBER_LITERAL as Int
         node.s1 = "0"
         return
@@ -757,19 +786,94 @@ private fn foldConstExpr(module: ASTNode, node: ASTNode) {
     node.s1 = result.value.toString()
 }
 
-private fn foldWalk(module: ASTNode, first: Ptr) {
+// Walks the program in source order, folding each CONST_EXPR. Inside a function `scope` holds
+// the locals declared so far in the enclosing blocks, so that a local `const` reads another and
+// any other local hides a global of its name. `local` is false for the module's own chain,
+// whose `let`s are the globals evalGlobal reads.
+private fn foldWalk(scope: ConstEval, first: Ptr, local: Bool) {
+    let blockMark = scope.envName.length
     let mut p = first
     while (nodeExists(p)) {
         let node = ptr_to_node(p)
         if (node.kind == NodeKind.CONST_EXPR) {
-            foldConstExpr(module, node)
+            foldConstExpr(scope, node)
+        } else if (node.kind == NodeKind.VARIABLE_DECL and local) {
+            let constant = nodeExists(node.child2) and ptr_to_node(node.child2).kind == NodeKind.CONST_EXPR
+            foldWalk(scope, node.child1, true)
+            foldWalk(scope, node.child2, true)
+            foldBind(scope, node, constant)
         } else {
-            foldWalk(module, node.child1)
-            foldWalk(module, node.child2)
-            foldWalk(module, node.child3)
+            let mark = scope.envName.length
+            let inside = local or node.kind == NodeKind.FUNCTION or node.kind == NodeKind.WORKLOAD_DECL
+            if (node.kind == NodeKind.FUNCTION or node.kind == NodeKind.CLOSURE_EXPR) {
+                let mut param = node.child1
+                while (nodeExists(param)) {
+                    foldHide(scope, ptr_to_node(param).s1)
+                    param = ptr_to_node(param).next
+                }
+            }
+            if (node.kind == NodeKind.FOR_STATEMENT) {
+                foldHide(scope, node.s1)
+                // The second name of `for (i, x) in`.
+                if (node.s2.length > 0) { foldHide(scope, node.s2) }
+            }
+            // A bare name as a whole pattern is a constant compared against, not a binding
+            // (a binding there is lowered to a `let` by the parser).
+            if (node.kind == NodeKind.MATCH_ARM and nodeExists(node.child1)
+                and ptr_to_node(node.child1).kind != NodeKind.IDENTIFIER_EXPR) {
+                foldHidePattern(scope, node.child1)
+            }
+            foldWalk(scope, node.child1, inside)
+            foldWalk(scope, node.child2, inside)
+            foldWalk(scope, node.child3, inside)
+            scope.popTo(mark)
         }
         p = node.next
     }
+    scope.popTo(blockMark)
+}
+
+private fn foldHide(scope: ConstEval, name: String) {
+    scope.bind(name, "", constOf(0 as I64), false)
+    scope.envFlags[scope.envFlags.length - 1] = flagOpaque()
+}
+
+// Every name a `match` arm's pattern mentions, which covers every name it binds.
+private fn foldHidePattern(scope: ConstEval, first: Ptr) {
+    let mut p = first
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.IDENTIFIER_EXPR) { foldHide(scope, node.s1) }
+        foldHidePattern(scope, node.child1)
+        foldHidePattern(scope, node.child2)
+        p = node.next
+    }
+}
+
+// The local `decl`, for what follows it. A constant's initializer has been folded to the
+// literal it came to.
+private fn foldBind(scope: ConstEval, decl: ASTNode, constant: Bool) {
+    if (constant == false) {
+        foldHide(scope, decl.s1)
+        return
+    }
+    let value = ptr_to_node(decl.child2)
+    if (value.i1 == TokenType.STRING_LITERAL as Int) {
+        scope.texts.push(value.s1.clone())
+        scope.bind(decl.s1, "", constOf((scope.texts.length - 1) as I64), false)
+        scope.envFlags[scope.envFlags.length - 1] = flagText()
+        return
+    }
+    if (value.i1 == TokenType.BOOL_LITERAL as Int) {
+        scope.bind(decl.s1, "Bool", constBool(value.s1.equals("true")), false)
+        return
+    }
+    let number = constIntegerLiteral(value)
+    if (number.ok == false) {
+        foldHide(scope, decl.s1)
+        return
+    }
+    scope.bind(decl.s1, constAnnotationName(decl.child1), number, false)
 }
 
 // Replaces every CONST_EXPR in the program with the literal it comes to. First in sema:
@@ -777,5 +881,6 @@ private fn foldWalk(module: ASTNode, first: Ptr) {
 // ordinary literals.
 internal fn semaFoldConstants(module: ASTNode) {
     if (nodeConstExprSeen() == false) { return }
-    foldWalk(module, module.child1)
+    let scope = newConstEval(module)
+    foldWalk(scope, module.child1, false)
 }

@@ -64,8 +64,8 @@ internal fn aifFieldTypeName(field: ASTNode) -> String {
 }
 
 internal fn aifTypeBytes(ann: ASTNode) -> Int {
-    // `[T]` and `List<T>` are both a pointer to elements held elsewhere, so they
-    // are pointer-width and not eight. These two read `8` until 2026-08-23 while
+    // `List<T>` is a pointer to elements held elsewhere, so it is pointer-width and
+    // not eight. These two read `8` until 2026-08-23 while
     // the String/Ptr case three lines below already asked the target -- the same
     // shape as the `Isize` bug, a table that disagreed with the target, in the
     // one place a comment saying "a pointer" sat directly above a literal.
@@ -74,7 +74,8 @@ internal fn aifTypeBytes(ann: ASTNode) -> Int {
         let count = typeIntLiteralCount(ptr_to_node(ann.child2).s1)
         if (count > 0) { return count * aifTypeBytes(ptr_to_node(ann.child1)) }
     }
-    if (ann.i1 == 1) { return targetPointerBytes() }
+    // A `[T]` with no length is the pair {address, length}: a closure's capture is the one field of it.
+    if (ann.i1 == 1) { return 2 * targetPointerBytes() }
     if (ann.i2 == 1) { return targetPointerBytes() }
 
     let n = ann.s1

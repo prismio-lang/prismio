@@ -89,8 +89,8 @@ initialised with values, and so is `Array<T>`. **There is no `[T; N]`.**
 - **Without one, `N` must be written.** `let x: Array<Int, 8>` reserves eight
   slots, each the element type's zero. `let x: [Int]` alone is an error.
 - **In a parameter, `N` is taken from each call.** `fn f(xs: [Int])` takes any
-  length. Today it is a view of the caller's array; compiling it once per length
-  is still step 3.
+  length. It is a view of the caller's array that carries that length
+  (MEMORY_SAFETY_PLAN §2); it compiles once, not once per length.
 
 An array of a known length is a value of known size -- `[N x T]` in LLVM.
 `let b = a` and `d = c` copy it, a `-> Array<T, N>` function returns it by

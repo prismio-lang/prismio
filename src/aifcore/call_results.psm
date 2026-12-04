@@ -489,6 +489,33 @@ private fn paramMayReturn(k: Int) -> Bool {
     return k >= 0 and k < flowKeys and paramReturns[k] != 0
 }
 
+// A parameter whose value the callee drops, as itself or through a local it moved it into, holds
+// that value as a container would: the caller must not release the argument too. Followed back
+// through locals only, so dropping a local that was never a parameter marks nothing.
+private fn dropHolders() {
+    flowGeneration = flowGeneration + 1
+    let mut work: Vec<Int> = []
+    for ci in 0..<conCount {
+        if (conKind[ci] != AIF_CON_DROPPED) { continue }
+        let vs = conA[ci]
+        if (vs < 0 or vs >= flowVsets) { continue }
+        for i in 0..<vsItems[vs].length {
+            let item = vsItems[vs][i]
+            if (item % 2 == 1) { work.push(item / 2) }
+        }
+    }
+    while (work.length > 0) {
+        let k = work.pop() ?? 0
+        if (k < 0 or k >= flowKeys or keyMark[k] == flowGeneration) { continue }
+        keyMark[k] = flowGeneration
+        if (keyKind[k] == AIF_KEY_PARAM) {
+            flowHolder[k] = 1
+        } else if (keyKind[k] == AIF_KEY_VAR) {
+            for i in 0..<flowPred[k].length { work.push(flowPred[k][i]) }
+        }
+    }
+}
+
 private fn flowBuild() {
     callResultsOpen()
     if (flowReady) { return }
@@ -546,6 +573,8 @@ private fn flowBuild() {
             }
         }
     }
+
+    dropHolders()
 
     // Backward from every holder. Edges out of a RET key are followed like any other: a value a callee hands back through a parameter is
     // the caller's value still, so where the callee's callers put its result is where the caller's argument may end up. It joins every

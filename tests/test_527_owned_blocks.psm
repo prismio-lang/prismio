@@ -1,0 +1,51 @@
+// A `Block<T>` owns what `allocOf` made: released at scope end, at once by `free`, and
+// never twice. neg_528 is what is refused.
+
+import std.io
+import std.mem
+
+struct Wide {
+    a: U64,
+    b: U8
+}
+
+fn make(n: Int) -> Block<Wide> {
+    let block = allocOf<Wide>(4)
+    block.at(0).a = n as U64
+    block.at(3).b = 9
+    return block
+}
+
+fn first(block: Block<Wide>) -> Ptr<mut Wide> { return block.pointer }
+
+fn end(sink block: Block<Wide>) { free(block) }
+
+fn passOn(sink block: Block<Wide>) { end(block) }
+
+@test
+fn checks() {
+    let mut total: U64 = 0
+    for i in 0..<20 {
+        let block = make(i)
+        assert(block.length == 4, "the count it was made for")
+        assert(block.pointer.addr % 16 == 0, "aligned as any allocation is")
+        let p = first(block)
+        total = total + p.a
+        assert(block.at(3).b == 9 and block.at(2).a == 0, "zeroed, and written")
+        let freed = make(i)
+        free(freed)
+        let handed = make(i)
+        passOn(handed)
+        let kept = make(i)
+        let grown = reallocOf(kept, 100)
+        assert(grown.at(0).a == i as U64 and grown.at(99).a == 0, "grown with its values")
+        // A scope end releases one that nobody freed.
+        let forgotten = make(i)
+        assert(forgotten.at(0).a == i as U64, "and reads as itself")
+        let mut again = make(i)
+        free(again)
+        again = make(i + 1)
+        assert(again.at(0).a == (i + 1) as U64, "a name freed can be given another block")
+    }
+    assert(total == 190, "every block read back")
+}

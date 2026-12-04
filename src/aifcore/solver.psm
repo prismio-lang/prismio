@@ -260,6 +260,14 @@ private fn raiseEscapeNotHeld(site: Int, target: Int) -> Bool {
     return true
 }
 
+// What holds a value stored into `vs`. A Slice has no sites of its own, only provenance, and a store through
+// one puts the value in the collection it views: without that a struct written as `s[i] = P { .. }` had no
+// holder, took a frame slot, and the Vec later freed the stack address.
+private fn vsResolveHolders(vs: Int, out: Int) {
+    vsResolve(vs, out)
+    if (bitsIsEmpty(out)) { vsResolveViews(vs, out) }
+}
+
 // SPEC 8.4 E-VIEW:  v is a view of c  =>  E(c) is at least E(v).
 //
 // Applied wherever a rule bounds how long the *view* lives, because that bound is exactly what the collection
@@ -493,14 +501,13 @@ public fn aif_solve(maxRounds: Int) -> Int {
                 bitsToVec(scratchVal, vecVal)
                 for i in 0..<vecVal.length {
                     let s = vecVal[i]
-                    // Cross-function flow does not extend a lifetime: only a binding in the site's own function
-                    // says anything about which of that function's scopes the value outlives. Nor does it lift
-                    // E_held: a binding in another frame holds this value only once this frame has returned it,
-                    // or during a call this frame made.
+                    // Only a binding in the site's own function says which of that function's scopes the
+                    // value outlives. In another frame it is reached by a return, a field, a global or a
+                    // task, each raising it by its own rule, or as an argument, and then the binding ends
+                    // before the call does. Raising it here moved every struct a callee bound to the heap,
+                    // where an argument written in the call had no owner and leaked.
                     if (siteFn[s] == kc) {
                         if (raiseEscape(s, kb, -1)) { changed = markMoved(s) }
-                    } else if (raiseEscapeNotHeld(s, AIF_E_CALLER)) {
-                        changed = markMoved(s)
                     }
                 }
                 // E-VIEW: this binding is how long the view lives, so it is how long the collection has to.
@@ -521,7 +528,7 @@ public fn aif_solve(maxRounds: Int) -> Int {
                 // E-STORE / A-STORE against a container reached through a call rather than through a field
                 // assignment (FFI `retain_in`).
                 vsResolve(ka, scratchVal)
-                vsResolve(kb, scratchOwn)
+                vsResolveHolders(kb, scratchOwn)
                 bitsToVec(scratchVal, vecVal)
                 bitsToVec(scratchOwn, vecOwn)
                 for i in 0..<vecVal.length {
@@ -837,7 +844,7 @@ private fn successorSets() -> Vec<Int> {
             continue
         }
         vsResolve(valueSet, scratchVal)
-        vsResolve(ownerSet, scratchOwn)
+        if (conKind[ci] == AIF_CON_RETAIN_IN) { vsResolveHolders(ownerSet, scratchOwn) } else { vsResolve(ownerSet, scratchOwn) }
         bitsToVec(scratchOwn, vecOwn)
         for j in 0..<vecOwn.length { bitsOr(succ[vecOwn[j]], scratchVal) }
     }

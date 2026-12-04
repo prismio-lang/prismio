@@ -1,0 +1,45 @@
+// A module-level `Vec`, `HashMap` or `HashSet` with no initializer is empty, as a local one is. A
+// global is zeros until something runs, and until 2026-12-03 the first `push` onto a bare global
+// `Vec`, or the first store into a bare global map, wrote through a null pointer.
+
+import std.collections.map
+import std.string
+
+struct Item { id: Int, name: String }
+
+let mut stock: Vec<Item>
+let mut names: HashMap<String, Int>
+let mut seen: HashSet<Int>
+let untouched: HashMap<Int, Int>
+
+// Pushes into the global from a function that never assigned it.
+fn add(id: Int) {
+    stock.push(Item { id: id, name: "a name past twelve bytes ".concat(id as String) })
+}
+
+@test
+fn bareGlobalVec() {
+    assert(stock.length == 0, "starts empty")
+    add(1)
+    add(2)
+    assert(stock.length == 2, "length")
+    assert(stock[1].name == "a name past twelve bytes 2", "element")
+    stock = []
+    assert(stock.length == 0, "reassigned")
+}
+
+@test
+fn bareGlobalMapAndSet() {
+    assert(names.count == 0 and untouched.count == 0, "start empty")
+    names["a key past twelve bytes"] = 7
+    assert(names["a key past twelve bytes"] == 7, "map")
+    seen.insert(3)
+    assert(seen.contains(3) and seen.count == 1, "set")
+}
+
+// Every test is its own process under `prismio test`: this one finds them empty again.
+@test
+fn eachProcessStartsEmpty() {
+    add(9)
+    assert(stock[stock.length - 1].id == 9, "push first thing")
+}

@@ -1787,6 +1787,96 @@ static void aif_ledger_enter(void) { PRISMIO_MUTEX_LOCK(&aif_ledger_lock); }
 #endif
 static void aif_ledger_leave(void) { PRISMIO_MUTEX_UNLOCK(&aif_ledger_lock); }
 
+// Released blocks are held back rather than returned to libc, poisoned, so a later access
+// through a pointer into one is recognised instead of reading whatever was put there next.
+// Indexed by 4 KiB page. Past AIF_QUARANTINE_BYTES the oldest are let go, after which a
+// stale pointer into them is no longer seen. Everything here runs under the ledger lock.
+#define AIF_QUARANTINE_BYTES (64u * 1024u * 1024u)
+#define AIF_DEAD_BUCKETS 4096
+
+typedef struct AifDead {
+    struct AifDead* newer;
+    char* p;
+    size_t size;
+} AifDead;
+
+typedef struct AifDeadPage {
+    struct AifDeadPage* next;
+    uintptr_t page;
+    AifDead* block;
+} AifDeadPage;
+
+static AifDeadPage* aif_dead_pages[AIF_DEAD_BUCKETS];
+static AifDead* aif_dead_oldest;
+static AifDead* aif_dead_newest;
+static size_t aif_dead_bytes;
+
+static uintptr_t aif_dead_last_page(const AifDead* d) {
+    return ((uintptr_t)d->p + (d->size ? d->size - 1 : 0)) >> 12;
+}
+
+static void aif_dead_forget_oldest(void) {
+    AifDead* d = aif_dead_oldest;
+    if (!d) return;
+    for (uintptr_t page = (uintptr_t)d->p >> 12; page <= aif_dead_last_page(d); page++) {
+        AifDeadPage** link = &aif_dead_pages[page % AIF_DEAD_BUCKETS];
+        while (*link && ((*link)->page != page || (*link)->block != d)) link = &(*link)->next;
+        if (*link) {
+            AifDeadPage* entry = *link;
+            *link = entry->next;
+            tmp_free(entry);
+        }
+    }
+    aif_dead_oldest = d->newer;
+    if (!aif_dead_oldest) aif_dead_newest = NULL;
+    aif_dead_bytes -= d->size;
+    tmp_free(d->p);
+    tmp_free(d);
+}
+
+// Takes the block. A block that cannot be recorded is released to libc at once.
+static void aif_dead_hold(void* p, size_t size) {
+    AifDead* d = (AifDead*)malloc(sizeof(AifDead));
+    if (!d || size > AIF_QUARANTINE_BYTES) {
+        tmp_free(d);
+        tmp_free(p);
+        return;
+    }
+    d->newer = NULL;
+    d->p = (char*)p;
+    d->size = size;
+    for (uintptr_t page = (uintptr_t)p >> 12; page <= aif_dead_last_page(d); page++) {
+        AifDeadPage* entry = (AifDeadPage*)malloc(sizeof(AifDeadPage));
+        if (!entry) break;
+        entry->page = page;
+        entry->block = d;
+        entry->next = aif_dead_pages[page % AIF_DEAD_BUCKETS];
+        aif_dead_pages[page % AIF_DEAD_BUCKETS] = entry;
+    }
+    if (aif_dead_newest) aif_dead_newest->newer = d;
+    else aif_dead_oldest = d;
+    aif_dead_newest = d;
+    aif_dead_bytes += size;
+    while (aif_dead_bytes > AIF_QUARANTINE_BYTES) aif_dead_forget_oldest();
+}
+
+// Emitted before every load and store through a typed pointer in a `--verify` build.
+void aif_verify_check_access(const void* p, size_t size) {
+    const char* at = (const char*)p;
+    int dead = 0;
+    aif_ledger_enter();
+    for (AifDeadPage* e = aif_dead_pages[((uintptr_t)p >> 12) % AIF_DEAD_BUCKETS]; e; e = e->next) {
+        if (at >= e->block->p && at < e->block->p + e->block->size) { dead = 1; break; }
+    }
+    aif_ledger_leave();
+    if (dead) {
+        fprintf(stderr, "aif-verify: use after free: a %zu-byte access through a pointer into a released block (%p)\n",
+                size, p);
+        fflush(NULL);
+        exit(134);
+    }
+}
+
 static unsigned aif_live_hash(const void* p) {
     uintptr_t v = (uintptr_t)p;
     v ^= v >> 33;
@@ -1874,6 +1964,16 @@ void* aif_verify_alloc(size_t size) {
     return p;
 }
 
+int aif_verify_is_live(const void* p) {
+    int live = 0;
+    aif_ledger_enter();
+    for (AifLive* n = aif_live[aif_live_hash((void*)p)]; n; n = n->next) {
+        if (n->p == p) { live = 1; break; }
+    }
+    aif_ledger_leave();
+    return live;
+}
+
 size_t aif_verify_usable_size(void* p) {
     if (!p) return 0;
     size_t size = 0;
@@ -1937,9 +2037,12 @@ void aif_verify_release(void* p) {
     // Outside the lock: the poison and the two frees touch only this unlinked
     // node and the block it names, which no other thread can reach now that it
     // is off the chain.
-    memset(p, AIF_VERIFY_POISON, n->size);
+    size_t size = n->size;
+    memset(p, AIF_VERIFY_POISON, size);
     tmp_free(n);
-    tmp_free(p);
+    aif_ledger_enter();
+    aif_dead_hold(p, size);
+    aif_ledger_leave();
 }
 
 // Growable list (List<T> for reference elements) — backs Prismio's List<T>.
@@ -3856,6 +3959,18 @@ int list_len(void* lp) {
     return l->len;
 }
 
+#ifdef PRISMIO_AIF_VERIFY
+// A block the program releases itself has to be one it still has.
+static void mem_check_live(uintptr_t a, const char* what) {
+    if (a && !aif_verify_is_live((const void*)a)) {
+        fprintf(stderr, "aif-verify: %s of a block that is not live (%p): freed already, or never allocated\n",
+                what, (void*)a);
+        fflush(NULL);
+        exit(134);
+    }
+}
+#endif
+
 // std.mem's manual memory: blocks a program allocates and frees itself, named by
 // their address. On the seam, not on bare malloc, so `--verify` counts them: a
 // missing `free` reads as a leak and a second one as a violation, which is the
@@ -3885,12 +4000,18 @@ uintptr_t mem_alloc_zeroed(size_t size) {
 // 0 is a fresh allocation, as realloc(NULL, n) is.
 uintptr_t mem_realloc(uintptr_t a, size_t size) {
     if (!a) return mem_alloc(size);
+#ifdef PRISMIO_AIF_VERIFY
+    mem_check_live(a, "realloc");
+#endif
     void* p = rt_base_realloc((void*)a, size ? size : 1);
     if (!p) mem_exhausted(size);
     return (uintptr_t)p;
 }
 
 void mem_free(uintptr_t a) {
+#ifdef PRISMIO_AIF_VERIFY
+    mem_check_live(a, "free");
+#endif
     rt_free((void*)a);
 }
 

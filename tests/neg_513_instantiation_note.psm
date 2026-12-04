@@ -1,0 +1,8 @@
+// expect-error: this is `twice` instantiated for the parameter types (Int)
+// An error in a generic body names the line of the template, which is sound for other argument types; the note
+// says which instantiation was being checked.
+fn twice<T>(x: T) -> Int { return x.length }
+
+fn main() -> Int {
+    return twice(5)
+}

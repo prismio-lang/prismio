@@ -1,0 +1,86 @@
+// Which implementations a `dyn Trait` call can reach: one (trait, concrete type) table for
+// every object the program builds. Codegen emits the tables from this and the analysis takes
+// its candidates from it, so the two cannot disagree.
+
+import std.collections.vec
+import std.string
+import ast.nodes
+import ast.types
+
+// The `DYN_MAKE` nodes of the program, one per table, in source order.
+public fn vtableMakes(module: ASTNode) -> Vec<Ptr> {
+    let mut makes: Vec<Ptr> = []
+    let mut names: Vec<String> = []
+    vtableCollect(module.child1, makes, names)
+    return makes
+}
+
+private fn vtableCollect(head: Ptr, inout makes: Vec<Ptr>, inout names: Vec<String>) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.DYN_MAKE and names.contains(node.s2) == false) {
+            names.push(node.s2.clone())
+            makes.push(p)
+        }
+        vtableCollect(node.child1, makes, names)
+        vtableCollect(node.child2, makes, names)
+        vtableCollect(node.child3, makes, names)
+        p = node.next
+    }
+}
+
+// The trait a `DYN_MAKE` builds an object of.
+public fn vtableTrait(make: ASTNode) -> String {
+    return make.s1.substring(4, make.s1.length - 4)
+}
+
+// The name the analysis gives the dispatcher of a trait's method, and the one a
+// `DYN_CALL` goes to: the trait is its receiver's, the method its slot.
+public fn vtableDispatchName(traitName: String, methodIndex: Int) -> String {
+    return "dyn$".concat(traitName, "#", methodIndex.toString())
+}
+
+public fn vtableCallTrait(call: ASTNode) -> String {
+    let objectName = nodeGetType(ptr_to_node(call.child1)).name
+    return objectName.substring(4, objectName.length - 4)
+}
+
+// The implementation a table named `vtableName` is made from, or a null node.
+public fn vtableImpl(module: ASTNode, traitName: String, vtableName: String) -> ASTNode {
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let stmt = ptr_to_node(p)
+        if (stmt.kind == NodeKind.IMPL_DECL and stmt.s2.equals(traitName)) {
+            let candidate = "vtable$".concat(traitName, "$", stmt.s1)
+            if (candidate.equals(vtableName)) { return stmt }
+        }
+        p = stmt.next
+    }
+    return ptr_to_node(ptr_null())
+}
+
+// The mangled symbol of this impl's method, found the way conformance finds it: by the
+// source position the IMPL_METHOD record kept when the method left the block for the
+// module chain. "" when there is none.
+public fn vtableMethodSymbol(module: ASTNode, implNode: ASTNode, methodName: String) -> String {
+    let mut recordPtr = implNode.child2
+    while (nodeExists(recordPtr)) {
+        let record = ptr_to_node(recordPtr)
+        if (record.kind == NodeKind.IMPL_METHOD and record.s1.equals(methodName)) {
+            let mut fnPtr = module.child1
+            while (nodeExists(fnPtr)) {
+                let fnNode = ptr_to_node(fnPtr)
+                if (fnNode.kind == NodeKind.FUNCTION
+                    and fnNode.file == record.file
+                    and fnNode.line == record.line
+                    and fnNode.col == record.col) {
+                    return fnNode.s2.clone()
+                }
+                fnPtr = fnNode.next
+            }
+        }
+        recordPtr = record.next
+    }
+    return ""
+}

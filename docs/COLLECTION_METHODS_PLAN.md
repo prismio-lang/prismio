@@ -57,14 +57,13 @@ stores an element or hands one out would be a sema rewrite instead of a function
 **Slice:** the same bodies over `Slice<T>`, using `items.length` and `items[i]`. A
 slice carries its length, so the compiler does nothing for it.
 
-**Array:** an array's length is in its *type* (`TypeInfo.length`) and a `[T]`
-parameter does not know its own, so each array function takes the length beside the
-array: `min(items: [T], count: Int)`. At a call on an array whose length the
+**Array:** an array's length is in its *type* (`TypeInfo.length`) or, for a `[T]`,
+beside its address, and each array function takes it as an argument:
+`min(items: [T], count: Int)`. At a call on an array whose length the
 compiler can see, `src/sema/array.psm` supplies it, so `a.min()` becomes
 `min(a, N)`, `a.length` becomes the literal `N`, and `a.first` / `a.last` become
-`a[0]` / `a[N - 1]`. The owner of a `[T]` parameter calls the long form by hand,
-`min(xs, n)`; `xs.min()` and `xs.length` there are errors that say the length is not
-known and point at it. The hook is `semaArrayLower`, called from the method-call and
+`a[0]` / `a[N - 1]`. On a `[T]` view (2026-12-04) `N` is `__builtin_array_len(xs)`,
+so `xs.min()` and `xs.length` work there too. The hook is `semaArrayLower`, called from the method-call and
 property paths in `src/sema/checker.psm` next to Vec's lowering.
 
 **Three compiler bugs found writing this, all older than it, all fixed with a test:**

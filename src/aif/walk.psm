@@ -4,7 +4,9 @@
 import ast.nodes
 import aif.noalloc
 import ast.types
+import ast.vtables
 import sema.enums
+import aif.dynamic
 import common.text
 import common.diagnostics
 import std.string
@@ -115,7 +117,7 @@ private fn aifSitesOf(nodePtr: Ptr, fnId: Int, scope: Int) -> Int {
                 // makes this the one place a last use can be counted without a second
                 // traversal disagreeing with this one about what a use is.
                 aif_var_note_use(fnId, e.s1, scope)
-                let read = aifVsOfKey(aif_key_var(fnId, e.s1))
+                let read = aifVsOfKey(aifNameKey(fnId, e.s1, ty))
                 // A module-level `let` this function never declared. Its
                 // initialiser is a constant, so what it holds may be static storage,
                 // and a field it is stored into must not free that. Function -1 is
@@ -272,12 +274,60 @@ private fn aifSitesOf(nodePtr: Ptr, fnId: Int, scope: Int) -> Int {
         _ => { }
     }
 
+    if (e.kind == NodeKind.DYN_CALL) { return aifDynCallSites(nodePtr, fnId, scope) }
+
     // Everything else contributes whatever its children do.
     let mut out = aifVsEmpty()
     out = aif_vs_union(out, aifSitesOfChain(e.child1, fnId, scope))
     out = aif_vs_union(out, aifSitesOfChain(e.child2, fnId, scope))
     out = aif_vs_union(out, aifSitesOfChain(e.child3, fnId, scope))
     return out
+}
+
+// A call through a trait object: a call of the method's dispatcher (aif.dynamic), with the
+// object's value as the first argument. Where there is none, every argument is taken to be
+// kept for the life of the program and the result to be anything.
+private fn aifDynCallSites(callPtr: Ptr, fnId: Int, scope: Int) -> Int {
+    let e = ptr_to_node(callPtr)
+    let target = aifDispatchTarget(vtableCallTrait(e), e.i1)
+
+    let base = aif_argv_begin()
+    let mut named: Vec<Bool> = []
+    aif_argv_push(aifSitesOf(e.child1, fnId, scope))
+    named.push(true)
+    let mut aPtr = e.child2
+    while (nodeExists(aPtr)) {
+        let a = ptr_to_node(aPtr)
+        aif_argv_push(aifSitesOf(aPtr, fnId, scope))
+        named.push(aifArgIsTemporary(a) == false)
+        aPtr = a.next
+    }
+    let argc = aif_argv_count(base)
+    aif_note_call_args(callPtr, target)
+
+    let mut all = aifVsEmpty()
+    for i in 0..<argc {
+        let av = aif_argv_get(base, i)
+        all = aif_vs_union(all, av)
+        if (target < 0) {
+            aif_note_arg_retained(callPtr, i)
+            aif_con_escape_global(av)
+        } else if (named[i]) {
+            aif_con_arg_named(aif_key_param(target, i), av)
+        } else {
+            aif_con_arg(aif_key_param(target, i), av)
+        }
+    }
+    aif_argv_end(base)
+
+    if (target < 0) {
+        aif_call_opaque(fnId, scope)
+        return all
+    }
+    aif_call_edge(fnId, target, scope)
+    let result = aifVsOfKey(aif_key_ret(target))
+    aif_note_call_result(callPtr, result, target)
+    return result
 }
 
 private fn aifSitesOfChain(head: Ptr, fnId: Int, scope: Int) -> Int {
@@ -370,6 +420,7 @@ private fn aifCallSites(callPtr: Ptr, fnId: Int, scope: Int) -> Int {
     if (plain.equals("drop")) {
         if (argc > 0) {
             aif_con_no_stack(aif_argv_get(base, 0))
+            aif_con_dropped(aif_argv_get(base, 0))
         }
     }
 
@@ -842,7 +893,7 @@ private fn aifWalk(nodePtr: Ptr, fnId: Int, scope: Int) {
             if (nodeExists(n.child1)) {
                 let tgt = ptr_to_node(n.child1)
                 if (tgt.kind == NodeKind.IDENTIFIER_EXPR) {
-                    aif_con_bind(aif_key_var(fnId, tgt.s1), val)
+                    aif_con_bind(aifNameKey(fnId, tgt.s1, aifNodeType(tgt)), val)
                     // E-BIND against the *variable's* scope, not the assignment's.
                     // A value created in a loop body and assigned to a binding
                     // declared outside it survives the iteration, so its escape has
@@ -950,6 +1001,23 @@ private fn aifWalk(nodePtr: Ptr, fnId: Int, scope: Int) {
     aifWalkChildren(n.child1, fnId, scope)
     aifWalkChildren(n.child2, fnId, scope)
     aifWalkChildren(n.child3, fnId, scope)
+}
+
+// The location a name stands for. A module-level `let` this function did not shadow
+// has one, shared by every function, so what one stores is what another reads: with a
+// location per function, a push in `grow` never reached the Vec `main` assigned, and
+// the element it pushed was uncounted in a Vec that retains what it is given.
+//
+// Not for a String or a raw pointer, whose stores into a global do not escape them
+// (aifStoredIntoGlobal): sharing would hand a reader a site it might release.
+private fn aifNameKey(fnId: Int, name: String, ty: String) -> Int {
+    if (aif_var_scope(fnId, name) < 0 and aif_var_scope(0 - 1, name) >= 0) {
+        let base = aifBaseType(ty)
+        if (base.equals("String") == false and base.equals("Ptr") == false) {
+            return aif_key_var(0 - 1, name)
+        }
+    }
+    return aif_key_var(fnId, name)
 }
 
 // Is this expression a module-level `let`, or a field or element of one? A store
@@ -1386,6 +1454,7 @@ internal fn aifDeclare(module: ASTNode) {
 
         p = d.next
     }
+    aifDispatchDeclare(module)
 }
 
 internal fn aifBuild(module: ASTNode) {
@@ -1464,4 +1533,5 @@ internal fn aifBuild(module: ASTNode) {
         }
         q = d.next
     }
+    aifDispatchBuild()
 }

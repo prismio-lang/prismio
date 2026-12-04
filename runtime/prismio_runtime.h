@@ -88,6 +88,7 @@
 void* aif_verify_alloc(size_t size);
 void* aif_verify_realloc(void* p, size_t size);
 size_t aif_verify_usable_size(void* p);
+int    aif_verify_is_live(const void* p);
 void  aif_verify_release(void* p);
 // Arms the ledger. Declared here with the other two rather than beside the one
 // caller, so the whole seam is one block that swaps together.

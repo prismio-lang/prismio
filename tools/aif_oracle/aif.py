@@ -135,6 +135,7 @@ FFI_CONTRACTS = {
     # Compiler builtins remain call-shaped in the AST even though codegen emits
     # no call. They borrow for the duration of the operation and retain nothing.
     '__builtin_string_len': {0: 'borrow'},
+    '__builtin_array_len': {0: 'borrow'},
     '__builtin_string_byte_at': {0: 'borrow'},
     '__builtin_assume': {0: 'borrow'},
     '__builtin_string_put_byte': {0: 'borrow'},
@@ -474,6 +475,52 @@ def escape_le(scopes, x, y):
     return escape_join(scopes, x, y) == y
 
 
+def dispatch_name(call):
+    """The dispatcher a `DYN_CALL` goes to: its receiver's trait and the method's slot."""
+    trait = call['c1'][0]['ty'].replace('dyn ', '', 1).replace('dyn$', '', 1)
+    return 'dyn$%s#%d' % (trait, call['i1'])
+
+
+def find_dispatchers(decls, functions, sealed):
+    """One dispatcher per method of each trait an object is built of, with the
+    implementations it forwards to. A method with an implementation that cannot be
+    seen has none, and its calls are opaque. Mirrors src/aif/dynamic.psm."""
+    makes = {}
+
+    def collect(node):
+        if node['k'] == 'DYN_MAKE':
+            makes.setdefault(node['s2'], node)
+        for slot in ('c1', 'c2', 'c3'):
+            for child in node.get(slot, []):
+                collect(child)
+
+    for d in decls:
+        collect(d)
+
+    traits = {d['s1']: d for d in decls if d['k'] == 'TRAIT_DECL'}
+    where = {(d['fi'], d['ln'], d['co']): (d['s2'] or d['s1']) for d in decls if d['k'] == 'FUNCTION'}
+    targets, broken = {}, set()
+    for table, make in makes.items():
+        trait = make['s1'][4:]
+        if trait not in traits:
+            continue
+        impl = next((d for d in decls if d['k'] == 'IMPL_DECL' and d['s2'] == trait
+                     and 'vtable$%s$%s' % (trait, d['s1']) == table), None)
+        for index, signature in enumerate(traits[trait]['c1']):
+            name = 'dyn$%s#%d' % (trait, index)
+            symbol = None
+            if impl is not None:
+                for record in impl['c2']:
+                    if record['k'] == 'IMPL_METHOD' and record['s1'] == signature['s1']:
+                        symbol = where.get((record['fi'], record['ln'], record['co']))
+                        break
+            if symbol is None or symbol not in functions or symbol in sealed:
+                broken.add(name)
+            else:
+                targets.setdefault(name, []).append((symbol, len(signature['c1'])))
+    return {name: t for name, t in targets.items() if name not in broken}
+
+
 def ann_leaf_name(ann):
     """The type an annotation refers to: `[T]` and `List<T>` hang T off c1,
     and their own name is '' or 'List'. Mirrors aif_annotation_leaf_name."""
@@ -556,6 +603,7 @@ class Model:
                 self.fn_name[sym] = d['s1']
                 self.fn_file[sym] = d['fi']
 
+        self.dispatchers = find_dispatchers(dump['decls'], self.functions, self.sealed)
         self._compute_type_acyclic()
 
     # -- type classification -------------------------------------------------
@@ -791,6 +839,20 @@ class Engine:
             self.constraint_fn.extend(
                 [sym] * (len(self.constraints) - len(self.constraint_fn)))
 
+        # Each dispatcher forwards to every implementation: `return implementation(...)`.
+        for name, targets in self.m.dispatchers.items():
+            for target, arity in targets:
+                root = self.m.scopes.new(None, name)
+                self.call_edges.append((name, target, root))
+                for p_i in range(arity):
+                    self.constraints.append(('arg', ('param', target, p_i),
+                                             self.ref(('param', name, p_i)), True))
+                result = self.ref(('ret', target))
+                self.constraints.append(('bind', ('ret', name), result))
+                self.constraints.append(('escape_caller', result, name))
+            self.constraint_fn.extend(
+                [name] * (len(self.constraints) - len(self.constraint_fn)))
+
     def arg_is_temporary(self, a):
         """A value only the call holds: a struct built here, or the result of
         a call this compilation can see. Mirrors aifArgIsTemporary."""
@@ -863,7 +925,7 @@ class Engine:
             return VS_EMPTY
 
         if k == 'IDENTIFIER_EXPR':
-            return self.ref(self.var_key(fn, e['s1'])) if self.m.is_ref(ty) else VS_EMPTY
+            return self.ref(self.name_key(fn, e['s1'], ty)) if self.m.is_ref(ty) else VS_EMPTY
 
         if k == 'MEMBER_ACCESS_EXPR':
             obj = e['c1'][0] if e['c1'] else None
@@ -924,6 +986,24 @@ class Engine:
         # `join t` yields an Int, and the handle it consumes was never a site.
         if k == 'JOIN_EXPR':
             return VS_EMPTY
+
+        # A call through a trait object: a call of the method's dispatcher, the object's
+        # value first. Mirrors aifDynCallSites and src/aif/dynamic.psm.
+        if k == 'DYN_CALL':
+            values = [self.sites_of(a, fn, scope) for a in e['c1'] + e['c2']]
+            target = dispatch_name(e)
+            if target not in self.m.dispatchers:
+                everything = VS_EMPTY
+                for av in values:
+                    self.constraints.append(('escape_global', av))
+                    everything = vs_union(everything, av)
+                self.call_edges.append((fn, None, scope))
+                return everything
+            self.call_edges.append((fn, target, scope))
+            for i, av in enumerate(values):
+                named = i == 0 or not self.arg_is_temporary(e['c2'][i - 1])
+                self.constraints.append(('arg', ('param', target, i), av, named))
+            return self.ref(('ret', target))
 
         if k == 'CALL_EXPR':
             callee = e['s2'] or (e['c1'][0]['s1'] if e['c1'] else '')
@@ -1171,6 +1251,16 @@ class Engine:
                 return key
         return ('var', fn, name)
 
+    def name_key(self, fn, name, ty):
+        """The location a name stands for. A module-level `let` the function did not
+        shadow has one, shared by every function, except for a String or a raw
+        pointer. Mirrors aifNameKey."""
+        key = self.var_key(fn, name)
+        if (name in self.m.globals and key not in self.var_scope
+                and not self.stored_unmanaged(ty)):
+            return ('var', -1, name)
+        return key
+
     def rooted_in_global(self, e, fn):
         """Is this expression a module-level `let`, or a field or element of one?
 
@@ -1399,7 +1489,8 @@ class Engine:
             val = self.sites_of(n['c2'][0], fn, scope) if n['c2'] else VS_EMPTY
             if tgt is not None:
                 if tgt['k'] == 'IDENTIFIER_EXPR':
-                    self.constraints.append(('bind', self.var_key(fn, tgt['s1']), val))
+                    self.constraints.append(
+                        ('bind', self.name_key(fn, tgt['s1'], tgt['ty']), val))
                     self.constraints.append(
                         ('live_in', val, self.holder_scope(fn, tgt['s1'], scope), fn))
                     # ...and for a global that is not all there is to say: it lives past
@@ -1738,10 +1829,11 @@ class Engine:
                     _, val, scope, fn = c
                     for s in self.resolve(val):
                         site = self.m.sites[s]
-                        # Cross-function flow does not extend a lifetime; only a
-                        # binding in the site's own function can (see module docs).
-                        tgt = ('R', scope) if site.fn == fn else CALLER
-                        j = escape_join(scopes, self.E[s], tgt)
+                        # Only a binding in the site's own function extends a
+                        # lifetime. Mirrors src/aifcore/solver.psm.
+                        if site.fn != fn:
+                            continue
+                        j = escape_join(scopes, self.E[s], ('R', scope))
                         if j != self.E[s]:
                             self.E[s] = j
                             changed = self.moved(s)
@@ -1768,7 +1860,9 @@ class Engine:
                     # E-STORE / A-STORE against a container reached through a
                     # call rather than a field assignment.
                     _, val, holder, copies = c
-                    hs = self.resolve(holder)
+                    # A Slice has no sites of its own: a store through one puts
+                    # the value in what it views. Mirrors vsResolveHolders.
+                    hs = self.resolve(holder) or self.resolve_views(holder)
                     for s in self.resolve(val):
                         for h in hs:
                             j = escape_join(scopes, self.E[s], self.E[h])
@@ -2145,7 +2239,7 @@ def bracket_masks(model, eng):
     spread = True
     while spread:
         spread = False
-        for g in model.functions:
+        for g in list(model.functions) + list(model.dispatchers):
             if allocs_reach[g]:
                 continue
             if any(allocs_reach[h] for h in callees[g]):
