@@ -1,0 +1,93 @@
+// A counted element put where it outlives the statement -- a field of a struct or an enum payload, a
+// module-level value, a function's result -- takes a count of it. None did, so a struct that releases
+// its fields gave back a count it never had: `return Box { item: v[0] }` freed `v[0]` when the Box
+// died, with nothing stored over the index. The others freed it under the holder once the index was
+// stored over. Each case allocates and then asserts what is read, because `--verify` does not see a
+// read of a freed block; tools/sanitizer_smoke.py runs this file too.
+
+import std.string
+
+struct Node { id: Int, name: String }
+struct Box { item: Node, pad: String }
+enum Slot { Full(Node), Empty }
+
+fn text(n: Int) -> String { return "a node name past twelve bytes ".concat(n.toString()) }
+fn node(n: Int) -> Node { return Node { id: n, name: text(n) } }
+fn pad() -> String { return "a padding string past twelve".concat("!") }
+
+let mut held: Vec<Node>
+let mut kept: Node
+
+// The element type is counted: each element is also pushed into a second Vec, which dies here.
+fn setup() {
+    let mut other: Vec<Node> = []
+    let mut v: Vec<Node> = []
+    v.push(node(5))
+    other.push(v[0])
+    held = v
+}
+
+fn reads(n: Node, id: Int) -> Bool {
+    let filler = node(900)
+    return n.id == id and n.name.equals(text(id)) and filler.id == 900
+}
+
+fn boxed() -> Box { return Box { item: held[0], pad: pad() } }
+fn boxedBinding() -> Box {
+    let e = held[0]
+    return Box { item: e, pad: pad() }
+}
+fn assigned() -> Box {
+    let mut b = Box { item: node(2), pad: pad() }
+    b.item = held[0]
+    return b
+}
+fn payload() -> Slot { return Slot.Full(held[0]) }
+fn first() -> Node { return held[0] }
+fn firstOf(v: Vec<Node>) -> Node { return v[0] }
+fn firstBound() -> Node {
+    let e = held[0]
+    return e
+}
+
+// The holder dies, again and again, and the Vec still has the element.
+fn holderDies() -> Bool {
+    setup()
+    for i in 0..<10 {
+        let a = boxed()
+        let b = boxedBinding()
+        let c = assigned()
+        if (a.item.id + b.item.id + c.item.id != 15) { return false }
+        match (payload()) {
+            Slot.Full(n) => { if (n.id != 5) { return false } }
+            Slot.Empty => { return false }
+        }
+    }
+    return reads(held[0], 5)
+}
+
+// The index is stored over, and the holder still has the element it took.
+fn outlivesTheIndex() -> Bool {
+    setup()
+    let a = boxed()
+    let s = payload()
+    let r = first()
+    let p = firstOf(held)
+    let q = firstBound()
+    kept = held[0]
+    held[0] = node(9)
+    let filler = node(77)
+    let mut full = false
+    match (s) {
+        Slot.Full(n) => { full = reads(n, 5) }
+        Slot.Empty => { }
+    }
+    return full and reads(a.item, 5) and reads(r, 5) and reads(p, 5) and reads(q, 5) and reads(kept, 5)
+        and reads(held[0], 9) and filler.id == 77
+}
+
+fn main() -> Int {
+    if (holderDies() == false) { return 1 }
+    if (outlivesTheIndex() == false) { return 2 }
+    return 0
+}

@@ -132,36 +132,33 @@ fn run() { let mut v: Vec<N> = []  v.push(mk(5))  word = v[0].name }
 fn main() -> Int { run()  let x = mk(77)  println(word)  return x.id - 77 }
 ```
 
-### A counted element stored or returned is freed under what keeps it
+### A counted element chosen by `??` and stored takes no count
 
-Run 2026-12-05 under AddressSanitizer: heap-use-after-free, and the plain build segfaults, at `1252e51` too. A struct
-field, a module-level value or a function's result takes no count of an element put into it, so the next store over the
-index frees it. Besides the program below: `let b = Box { item: g[0] }`; a module-level `N?` assigned `g[0]`; and
-`fn first() -> N { return g[0] }`, or the same over a parameter, with the result read after `g[0] = x`. A call holds an
-element it is *passed* (`PIR_PLAN.md` §20.3b); none of these passes it.
+Run 2026-12-05 under AddressSanitizer: heap-use-after-free. A struct field, a module-level value or a function's
+result takes a count of an element put into it where the element is read there, or bound and then put there
+(`PIR_PLAN.md` §20.3c). The right side of `??` is not looked into: `return Box { item: maybe() ?? g[0] }` frees `g[0]`
+when the `Box` dies.
 
 ```prismio
 import std.io
 import std.string
 struct N { id: Int, name: String }
+struct Box { item: N, pad: String }
 fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
 let mut g: Vec<N>
-let mut slot: N
-fn counted() -> Vec<N> {
-    let mut other: Vec<N> = []
-    let mut v: Vec<N> = []
-    v.push(mk(5))
-    other.push(v[0])
-    return v
-}
+fn nothing() -> N? { return none }
+fn setup() { let mut other: Vec<N> = []  let mut v: Vec<N> = []  v.push(mk(5))  other.push(v[0])  g = v }
+fn make() -> Box { return Box { item: nothing() ?? g[0], pad: "a padding string past twelve".concat("!") } }
+fn once() -> Int { let b = make()  return b.item.id }
 fn main() -> Int {
-    g = counted()
-    slot = g[0]
+    setup()
+    let t = once()
     g[0] = mk(9)
-    let filler = mk(1)
-    println(slot.name)
+    let filler = mk(66)
+    let b = make()
+    println(b.item.name)
     println(filler.name)
-    return 0
+    return t - 5
 }
 ```
 
@@ -286,6 +283,13 @@ likewise not released (`total(made()[0..<2])`, `tests/test_522_slice_lifetimes.p
 
 Run 2026-12-05: `let mut last = make(100)  for step in 0..<40 { last = slots[step % 4] }`, where `make` builds a struct
 holding a `Vec`, leaks the 3 blocks of the first value ([`GRAPH_CHURN_FINDINGS.md`](GRAPH_CHURN_FINDINGS.md)).
+
+### A counted element put into a field, a global or a result may never be released
+
+Each such store takes a count (`PIR_PLAN.md` §20.3c). A struct on the heap gives it back when it releases the field.
+A struct on the frame releases no counted field, a module-level value releases nothing it replaces, and no caller
+releases a returned element, so the element's own block then outlives its Vec. The compiler's own build takes such a
+count in 4 places; no program of `tests/` or the hosted benchmarks did before `test_543`.
 
 ### A counted element keeps what its fields own
 

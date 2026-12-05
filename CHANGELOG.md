@@ -170,8 +170,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   element until it returns; a parameter that is not the view above reads the element it was passed. A `spawn` holds
   it too. Only such calls
   change: 13 in the compiler's own build, none in the hosted benchmarks. A task, and a callee that returns the held
-  element, a view into it, or may keep it, leave one struct unreleased. Not covered: an element stored into a field
-  or a global, or returned, with no call holding it (`docs/KNOWN_ISSUES.md`). `tests/test_539`, `tests/test_540`.
+  element, a view into it, or may keep it, leave one struct unreleased. An element stored or returned
+  with no call holding it is fixed below. `tests/test_539`, `tests/test_540`.
 - **A struct held inside a boxed `Vec` element, and an element read through a slice, follow the index too (SPEC
   §8.4).** `let p = v[0].pos`, `let q = e.pos` for a binding or `for` binder `e`, `let e = v[a..<b][i]`, and
   `for e in v[a..<b]` kept the address they had read. **Fixes a use-after-free** in safe code where the element type
@@ -182,6 +182,14 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   read. No program in `tests/` before these fixtures, in the hosted benchmarks or in the compiler had one of these
   shapes: their IR is unchanged.
   `tests/test_541`, `test_542`.
+- **Fixed a use-after-free: a reference-counted `Vec` element put into a struct, a global or a result.** Where the
+  element type is counted, `return Box { item: v[0] }` (or an enum payload, or `box.item = v[0]`) took no count of the
+  element, and the `Box` gave one back when it died: `v[0]` was freed with nothing stored over it. A module-level value
+  and a returned element took none either, and were freed by the next store over the index. Each such store takes a
+  count now, also where the element comes through a binding. The same at the 0.3 tag and under `--pir=off`;
+  `--verify` did not report it. Where the holder releases nothing (a struct on the frame, a global, a result), the
+  element's block is now never released: 4 places in the compiler's own build, none in the hosted benchmarks. Not
+  covered: an element chosen by `??`. `tests/test_543`.
 - **PIR stage P5, first slice: a replaced value that is still read ends with its block.** Where a reassigned local's old
   value, or a view of it, is read later in the block that holds the assignment and nowhere past it, it is released when
   that block is left, instead of never (`tests/test_536`: its two new cases and `fieldViewOfTheOld` release every block;

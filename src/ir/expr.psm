@@ -3759,7 +3759,7 @@ private fn generateStructLiteralFields(expr: ASTNode, structName: String, destPt
             }
         } else {
             let init = ptr_to_node(field.child1)
-            let declaredVal = storeAsDeclared(generateExpression(init), storageType(getExprType(init)),
+            let declaredVal = storeAsDeclared(irGenerateStoredValue(init), storageType(getExprType(init)),
                                               fieldStorageType(ir_get_struct_field_type(structName, field.s1)))
             // A closure's capture is a `[T]` field, and what it captures may state its length.
             let fieldVal = irValueForPlace(init, declaredVal, fieldType.clone())
@@ -6491,6 +6491,18 @@ private fn irHoldArgument(argument: ASTNode, origin: ViewOrigin, kept: Bool, hol
 private fn irGenerateHeldArgument(argument: ASTNode, kept: Bool, holds: ArgumentHolds) -> String {
     let origin = irGenerateViewRoot(irCountedViewRoot(argument))
     return irHoldArgument(argument, origin, kept, holds)
+}
+
+// The value of `value`, which is put where it outlives this statement: a struct or enum
+// field, a module-level binding, or the function's result. None of those takes a count of
+// an element read out of a counted Vec, and a field's release gives one back, so the store
+// takes it. Where nothing releases what is stored, the element is never released.
+internal fn irGenerateStoredValue(value: ASTNode) -> String {
+    if (irArgumentViewsCounted(value) == false) { return generateExpression(value) }
+    let elements: Vec<String> = []
+    let modes: Vec<String> = []
+    let holds = ArgumentHolds { elements: elements, modes: modes }
+    return irGenerateHeldArgument(value, true, holds)
 }
 
 // Whether `argument` can be passed with its Vec: a boxed element read where it stands, or

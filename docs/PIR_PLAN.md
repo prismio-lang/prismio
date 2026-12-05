@@ -1152,8 +1152,7 @@ in a scratch build:
 
 **Left in P5:**
 
-- a counted element stored into a field or a global, or returned, which takes no count of it and is a
-  use-after-free with no call holding it, older than PIR (P6, holders);
+- the releases for the counts §20.3c takes (P6, `delegate`);
 - what a boxed element points to, and `String` element views (measured above). Both lean on a leak: a counted element
   that released its fields would free them under such a binding, so that fix needs the delay repair (§7.4) first. The
   delay would also turn P4's "keep" from a leak into a drop;
@@ -1161,6 +1160,32 @@ in a scratch build:
 - the parameters the fourth slice leaves: those of a function that stores, returns or may hand back part of them;
 - the exit criterion of §20's table. The AST passes it names (`overwritesMark`, `semaRemovalVerdict`,
   `columnsMark`) are all still there.
+
+### 20.3c · P6, first slice: a store of a counted element takes a count (2026-12-05)
+
+Found by P6's reproducer table, and worse than what was on file: a struct field's release gives back a count that no
+store ever took. `return Box { item: v[0] }`, an enum payload built the same way, or `box.item = v[0]`, and `v[0]`
+was freed when the `Box` died, with nothing stored over the index; at `1252e51` and under `--pir=off` too. A global
+and a function's result took none either, and freed the element under them once the index was stored over.
+
+An element read out of a counted `Vec`, or a binding of one, that is put into a struct or enum field, a module-level
+value or a result now takes a count from its Vec (`irGenerateStoredValue`, the third slice's hold with no matching
+drop). A binding put into a literal or returned is tracked for it, where the type is counted. The interpreter needs
+nothing: it keeps the object.
+
+| Measure (2026-12-05) | Result |
+|---|---|
+| Reproducers under AddressSanitizer, release and `--pir=off`: element into a field literal, a field assignment, an enum payload, a module-level value, a result (direct, through a parameter, through a binding) | use-after-free before, clean after. `??` is not covered (`docs/KNOWN_ISSUES.md`) |
+| Still use-after-free, and no element hold: a field pushed into a `Vec`; a field of an element copied into a global; a field moved out of an element view | unchanged (a field given two owners; §7.6, and a language decision for the third) |
+| IR of `tests/` and the hosted benchmarks | only the new `test_543` has these shapes |
+| The compiler's own build | 4 more holds (`testingCase`, `UmsParser.current` and `.next`, `UmsWorkspace.target`), each a returned element, never released |
+| IR of `tests/` and the benchmarks at `--pir=off` and `--debug` | only `test_543`, which is new |
+| Interpreter, AIF oracle, sanitizer gate | `test_287` still the one mismatch; 24 of 24 sources agree, plan and off; 49 programs clean, plan and off |
+| Leak ledger | 5,789 -> 5,877 blocks, all `test_543`'s; 0 violations, plan and off |
+| Two-generation fixpoint, `prismio suite full` | holds; 988 of 988 |
+
+What it costs is a release the next slice has to place: the count is never given back where the holder releases
+nothing (`docs/KNOWN_ISSUES.md`).
 
 ### 20.4 · What 0.3 measured
 

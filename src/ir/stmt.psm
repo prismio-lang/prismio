@@ -752,6 +752,8 @@ private fn generateAssignment(stmt: ASTNode) {
         if (consumedOld == false) {
             if (viewsTracks(varName)) {
                 val = viewsAssign(varName, ptr_to_node(stmt.child2))
+            } else if (ir_var_is_global(varName) == 1) {
+                val = irGenerateStoredValue(ptr_to_node(stmt.child2))
             } else {
                 val = generateExpression(ptr_to_node(stmt.child2))
             }
@@ -856,8 +858,14 @@ private fn generateAssignment(stmt: ASTNode) {
         let structName = memberObjectStructName(objectNode)
         let fieldIndex = ir_get_struct_field_index(structName, targetNode.s1)
         let fieldType = fieldStorageType(ir_get_struct_field_type(structName, targetNode.s1))
-        let declaredVal = storeAsDeclared(generateExpression(ptr_to_node(stmt.child2)),
-                                          storageType(getExprType(ptr_to_node(stmt.child2))),
+        // A field held inline takes a copy; any other takes the value.
+        let mut stored = ""
+        if (isStructTypeKey(fieldType) and isValueStructKey(fieldType) == false) {
+            stored = generateExpression(ptr_to_node(stmt.child2))
+        } else {
+            stored = irGenerateStoredValue(ptr_to_node(stmt.child2))
+        }
+        let declaredVal = storeAsDeclared(stored, storageType(getExprType(ptr_to_node(stmt.child2))),
                                           fieldType.clone())
         let val = irValueForPlace(ptr_to_node(stmt.child2), declaredVal, fieldType.clone())
         if (frameFieldAssignmentNeedsOwner(objectNode, structName)) {
@@ -943,7 +951,7 @@ private fn generateReturn(stmt: ASTNode) {
     let kept = pirPlanKeptSlot(node_to_ptr(stmt))
     if (kept.equals("") == false) { keep = kept }
     if (nodeExists(stmt.child1)) {
-        let mut retVal = generateExpression(ptr_to_node(stmt.child1))
+        let mut retVal = irGenerateStoredValue(ptr_to_node(stmt.child1))
         let mut retType = storageType(getExprType(ptr_to_node(stmt.child1)))
         // `-> String?` returning a String: the declared type is the ABI.
         if (nodeExists(irFunctionDecl) and isFatStringKey(retType)

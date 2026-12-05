@@ -22,6 +22,7 @@ import std.collections.vec
 import std.collections.map
 import std.string
 import ast.nodes
+import aifcore.ownership
 import ast.types
 import ir.bridge
 import symbols.bindings
@@ -217,11 +218,29 @@ internal fn viewsDeclNeeds(stmt: ASTNode) -> Bool {
     let name = stmt.s1
     if (nodeExists(stmt.child2) and viewsIsView(ptr_to_node(stmt.child2))) {
         let boxed = viewsKindOf(ptr_to_node(stmt.child2)) == VIEW_BOXED
-        return astAnyChain(stmt.next, |n: ASTNode| viewsHazard(n, name, boxed))
+        if (astAnyChain(stmt.next, |n: ASTNode| viewsHazard(n, name, boxed))) { return true }
+        // A counted element stored or returned takes a count from its Vec
+        // (irGenerateStoredValue), so the binding has to know which Vec that is.
+        let value = ptr_to_node(stmt.child2)
+        if (boxed == false or nodeHasType(value) == false or nodeGetType(value).kind != TypeKind.STRUCT
+                or aif_type_is_counted(nodeGetType(value).name) != 1) {
+            return false
+        }
+        return astAnyChain(stmt.next, |n: ASTNode| viewsStores(n, name))
     }
     // Declared with a value that is no view, and given one later.
     if (nodeHasType(stmt) == false or nodeGetType(stmt).kind != TypeKind.STRUCT) { return false }
     return astAnyChain(stmt.next, |n: ASTNode| viewsStoresViewInto(n, name))
+}
+
+// Whether `n` puts the binding `name` in a literal's field, or returns it.
+private fn viewsStores(n: ASTNode, name: String) -> Bool {
+    if ((n.kind != NodeKind.STRUCT_FIELD and n.kind != NodeKind.RETURN_STATEMENT)
+            or nodeIsNull(n.child1)) {
+        return false
+    }
+    let value = ptr_to_node(n.child1)
+    return value.kind == NodeKind.IDENTIFIER_EXPR and value.s1.equals(name)
 }
 
 private fn viewsStoresViewInto(n: ASTNode, name: String) -> Bool {
