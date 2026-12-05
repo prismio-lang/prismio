@@ -162,11 +162,16 @@ fn main() -> Int {
 
 ### A value stored again by a holder that took no count is freed with that holder
 
-Run 2026-12-05 under AddressSanitizer: heap-use-after-free, also under `--pir=off` and with the compiler at `c95e063`.
+Run 2026-12-05 under AddressSanitizer: heap-use-after-free, also under `--pir=off` and with the 0.3 baseline;
+`--debug` passes.
 A struct field's store takes no count and its struct's release gives one back (`PIR_PLAN.md` §20.3c). An element passed
 to a call, or stored, takes one; where the receiver then stores it more than once, each extra struct gives back a count
-the `Vec` still needs. A binding of a field read out of such a struct does the same. Only a count at every field store
-closes it (`delegate`, P6).
+the `Vec` still needs. A binding of a field read out of such a struct does the same, and so does a field read that
+reaches a result through a binding or the value of an `if` or `match`, which the pin below does not see.
+
+Two things would close it, and which is not decided: a count at every field store (`delegate`, P6), or refusing
+these stores. A struct literal takes a borrowed parameter, or one binding twice, where `push` refuses both; that is
+the same decision as moving out of a borrow (the next entries). The sites that do it are not yet counted.
 
 ```prismio
 import std.io
@@ -365,14 +370,16 @@ compile error (§3.3), not a repaired view.
 
 ### What the test suite still leaks
 
-`python3 docs/pir_impact/audit.py`, 2026-12-05: **5,545 leaked blocks in 45 programs, 0 violations**.
+`python3 docs/pir_impact/audit.py`, 2026-12-05: **6,025 leaked blocks in 48 programs, 0 violations**.
 
 | Program | Leaked | Cause |
 |---|---|---|
 | `test_511_global_vec_across_functions` | 4,232 | [A module-level value](#a-module-level-value-releases-nothing). |
 | `test_321_field_store_parks` | 300 | A field store whose displaced value a view may still be reading keeps it, on purpose. |
+| `test_541_element_parts_follow` | 244 | Elements of a counted type shared with a global, and the entries on counted elements above. |
 | `factory_shared_once` (probe) | 200 | One shared element makes a whole factory leak (P6). |
 | `test_407_drops_declined` | 146 | The shapes the PIR plan must decline (pinned). |
+| `test_544_counted_field_stored`, `test_543_counted_element_stored` | 134, 102 | [A field read into a second holder](#a-field-read-into-a-second-holder-is-never-freed) is pinned; [a stored element](#a-counted-element-put-into-a-field-a-global-or-a-result-may-never-be-released) keeps its count. |
 | `test_58_region_serves` | 100 | Values that escape their `region` fall back to the heap and are not released (pinned). |
 | `test_539_counted_element_arguments` | 112 | Counted elements shared with a global, and the two entries on counted elements above. |
 | `test_537_boxed_element_views` | 84 | Elements of a counted type shared with a global. |

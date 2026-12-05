@@ -1214,8 +1214,10 @@ into two literals, a callee storing its argument called twice, and a binding of 
 | Two-generation fixpoint, `prismio suite full` | holds; 989 of 989 |
 | Compiling the compiler | 83.57G -> 83.63G instructions (+0.08%), peak memory unchanged (median of 5, both compilers on the `c95e063` sources) |
 
-Still freed under a holder: an element, or a binding of a field, stored again by holders that took nothing
-(`docs/KNOWN_ISSUES.md`); a `String` field copied into a global; a field moved out of an element view; a `Vec<N?>`.
+Still freed under a holder: an element, or a binding of a field, stored again by holders that took nothing, and a
+field read that reaches a result through a binding or the value of an `if` or `match` (`docs/KNOWN_ISSUES.md`; all
+of these also at `1252e51`); a `String` field copied into a global; a field moved out of an element view; a `Vec<N?>`.
+A direct read, either side of a `??`, and an optional or enum field are pinned.
 
 ### 20.4 · What 0.3 measured
 
