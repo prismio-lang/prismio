@@ -43,6 +43,8 @@ fn assigned() -> Box {
     return b
 }
 fn payload() -> Slot { return Slot.Full(held[0]) }
+fn nothing() -> Node? { return none }
+fn fallback() -> Box { return Box { item: nothing() ?? held[0], pad: pad() } }
 fn first() -> Node { return held[0] }
 fn firstOf(v: Vec<Node>) -> Node { return v[0] }
 fn firstBound() -> Node {
@@ -57,7 +59,8 @@ fn holderDies() -> Bool {
         let a = boxed()
         let b = boxedBinding()
         let c = assigned()
-        if (a.item.id + b.item.id + c.item.id != 15) { return false }
+        let d = fallback()
+        if (a.item.id + b.item.id + c.item.id + d.item.id != 20) { return false }
         match (payload()) {
             Slot.Full(n) => { if (n.id != 5) { return false } }
             Slot.Empty => { return false }
@@ -75,6 +78,7 @@ fn outlivesTheIndex() -> Bool {
     let p = firstOf(held)
     let q = firstBound()
     kept = held[0]
+    let f = fallback()
     held[0] = node(9)
     let filler = node(77)
     let mut full = false
@@ -82,7 +86,7 @@ fn outlivesTheIndex() -> Bool {
         Slot.Full(n) => { full = reads(n, 5) }
         Slot.Empty => { }
     }
-    return full and reads(a.item, 5) and reads(r, 5) and reads(p, 5) and reads(q, 5) and reads(kept, 5)
+    return full and reads(f.item, 5) and reads(a.item, 5) and reads(r, 5) and reads(p, 5) and reads(q, 5) and reads(kept, 5)
         and reads(held[0], 9) and filler.id == 77
 }
 

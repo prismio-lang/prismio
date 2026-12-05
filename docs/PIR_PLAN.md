@@ -1170,12 +1170,12 @@ and a function's result took none either, and freed the element under them once 
 
 An element read out of a counted `Vec`, or a binding of one, that is put into a struct or enum field, a module-level
 value or a result now takes a count from its Vec (`irGenerateStoredValue`, the third slice's hold with no matching
-drop). A binding put into a literal or returned is tracked for it, where the type is counted. The interpreter needs
+drop); either side of a `??` stored that way does too. A binding put into a literal or returned is tracked for it, where the type is counted. The interpreter needs
 nothing: it keeps the object.
 
 | Measure (2026-12-05) | Result |
 |---|---|
-| Reproducers under AddressSanitizer, release and `--pir=off`: element into a field literal, a field assignment, an enum payload, a module-level value, a result (direct, through a parameter, through a binding) | use-after-free before, clean after. `??` is not covered (`docs/KNOWN_ISSUES.md`) |
+| Reproducers under AddressSanitizer, release and `--pir=off`: element into a field literal, a field assignment, an enum payload, a module-level value, a result (direct, through a parameter, through a binding), and chosen by `??`, `if` or `match` | use-after-free before, clean after, at release, `--pir=off` and `--debug`. A `Vec<N?>` is not covered: its elements are no element views at all (`docs/KNOWN_ISSUES.md`) |
 | Still use-after-free, and no element hold: a field pushed into a `Vec`; a field of an element copied into a global; a field moved out of an element view | unchanged (a field given two owners; §7.6, and a language decision for the third) |
 | IR of `tests/` and the hosted benchmarks | only the new `test_543` has these shapes |
 | The compiler's own build | 4 more holds (`testingCase`, `UmsParser.current` and `.next`, `UmsWorkspace.target`), each a returned element, never released |
@@ -1183,6 +1183,12 @@ nothing: it keeps the object.
 | Interpreter, AIF oracle, sanitizer gate | `test_287` still the one mismatch; 24 of 24 sources agree, plan and off; 49 programs clean, plan and off |
 | Leak ledger | 5,789 -> 5,877 blocks, all `test_543`'s; 0 violations, plan and off |
 | Two-generation fixpoint, `prismio suite full` | holds; 988 of 988 |
+
+The new trigger in `viewsDeclNeeds` reads the analysis (is the type counted), which the rule for anything a program
+prints forbids. It cannot change what one prints: it only tracks a binding that no hazard separates from its reads,
+so each re-read answers the address it would have kept. A global store of an element makes its type counted, and a
+returned element is released by no caller (100 calls leave one block). Compiling the compiler: instructions and peak
+memory unchanged (median of 5).
 
 What it costs is a release the next slice has to place: the count is never given back where the holder releases
 nothing (`docs/KNOWN_ISSUES.md`).
@@ -1257,10 +1263,11 @@ In order:
 3. **P7, AIF on PIR**, retiring the AST walk.
 4. **P8, the fact engine**, one domain at a time, each byte for byte against its AST pass before that pass is
    deleted.
-5. **Compile cost, last:** bring the default under +5% compile instructions over `--pir=off`. It shipped at +8.7%
-   (§20.4); at `1252e51` it is +7.7% (79.78 G against 74.09 G), with 13% more wall time (3.91 s against 3.45 s)
-   and a 15% larger peak memory footprint (2,026 MiB against 1,754 MiB), median of 5, 2026-12-04, not re-measured
-   since P5. A measured change, gated like any codegen change. In 0.3's profile the PIR build alone (138 ms) was
+5. **Compile cost, last:** bring the default under +5% compile instructions over `--pir=off`. After P5's fifth slice
+   (2026-12-05, one packaged compiler, median of 5): +7.9% instructions (83.4 G against 77.3 G), +15.2% peak
+   footprint, +14% wall. It shipped at +8.7%
+   (§20.4); at `1252e51` it was +7.7% (79.78 G against 74.09 G), 13% more wall time and a 15% larger peak footprint
+   (median of 5, 2026-12-04). A measured change, gated like any codegen change. In 0.3's profile the PIR build alone (138 ms) was
    over budget, so tuning the passes cannot do it; build PIR for fewer functions:
    - pick candidates from the AST (a field read of a local built here, a `let` of a call that a
      `return` may carry, a call on the right of `and`/`or`, and since P4 and P5 an assignment to a local) and build

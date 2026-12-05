@@ -132,33 +132,31 @@ fn run() { let mut v: Vec<N> = []  v.push(mk(5))  word = v[0].name }
 fn main() -> Int { run()  let x = mk(77)  println(word)  return x.id - 77 }
 ```
 
-### A counted element chosen by `??` and stored takes no count
+### An element of a `Vec` of optional structs is no element view
 
-Run 2026-12-05 under AddressSanitizer: heap-use-after-free. A struct field, a module-level value or a function's
-result takes a count of an element put into it where the element is read there, or bound and then put there
-(`PIR_PLAN.md` §20.3c). The right side of `??` is not looked into: `return Box { item: maybe() ?? g[0] }` frees `g[0]`
-when the `Box` dies.
+Run 2026-12-05 under AddressSanitizer: heap-use-after-free, also under `--pir=off`; `--debug` passes. Nothing that
+makes an element read the `Vec` and the index, or holds a counted one for a call or a store (`PIR_PLAN.md` §20.3b,
+§20.3c), looks at a `Vec<N?>`.
 
 ```prismio
 import std.io
 import std.string
 struct N { id: Int, name: String }
-struct Box { item: N, pad: String }
+struct Box { item: N?, pad: String }
 fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
-let mut g: Vec<N>
-fn nothing() -> N? { return none }
-fn setup() { let mut other: Vec<N> = []  let mut v: Vec<N> = []  v.push(mk(5))  other.push(v[0])  g = v }
-fn make() -> Box { return Box { item: nothing() ?? g[0], pad: "a padding string past twelve".concat("!") } }
-fn once() -> Int { let b = make()  return b.item.id }
+let mut g: Vec<N?>
+fn setup() { let mut other: Vec<N?> = []  let mut v: Vec<N?> = []  v.push(mk(5))  other.push(v[0])  g = v }
+fn make() -> Box { return Box { item: g[0], pad: "a padding string past twelve".concat("!") } }
+fn once() -> Int { let b = make()  return 1 }
 fn main() -> Int {
     setup()
     let t = once()
+    let b = make()
     g[0] = mk(9)
     let filler = mk(66)
-    let b = make()
-    println(b.item.name)
+    println(b.item.expect("kept").name)
     println(filler.name)
-    return t - 5
+    return t - 1
 }
 ```
 

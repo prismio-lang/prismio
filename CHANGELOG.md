@@ -189,7 +189,7 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   count now, also where the element comes through a binding. The same at the 0.3 tag and under `--pir=off`;
   `--verify` did not report it. Where the holder releases nothing (a struct on the frame, a global, a result), the
   element's block is now never released: 4 places in the compiler's own build, none in the hosted benchmarks. Not
-  covered: an element chosen by `??`. `tests/test_543`.
+  covered: elements of a `Vec` of optional structs (`docs/KNOWN_ISSUES.md`). `tests/test_543`.
 - **PIR stage P5, first slice: a replaced value that is still read ends with its block.** Where a reassigned local's old
   value, or a view of it, is read later in the block that holds the assignment and nowhere past it, it is released when
   that block is left, instead of never (`tests/test_536`: its two new cases and `fieldViewOfTheOld` release every block;
