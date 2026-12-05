@@ -1117,16 +1117,47 @@ three test stores. The other parks are about views that can live in another func
 row parks in the binary: a closed column (`src/ir/columns.psm`) releases some, which this count did not subtract.
 Field stores were not measured.
 
+**Fifth slice: a part of an element, and an element read through a slice.** A struct held inside a boxed element
+(`v[i].pos`, `e.pos` of a binding) is part of the element, and `s[i]` of a slice is an element, so a binding of either
+is the Vec and the index too, with the offset an inline element's field already had. Both kept an address before,
+which a store over the index freed where the type is counted: a use-after-free at `1252e51` and under `--pir=off`,
+in a `let`, a `for` over a Vec or a slice, and a call passed such a binding (which took no hold, because the binding's
+type is not the element's; it now asks the Vec at run time). A binding holding such a part is passed without its Vec,
+asked by its offset. A binding that is assigned and may hold a part can take one from a Vec that stores inline and
+one that stores boxed, which the analysis decides and so differs with `--debug`: it is read through `list_get_inline`,
+which answers for both, and is not passed with a Vec. The interpreter follows a part where the field's struct is plain
+data whatever the analysis counts, as codegen lays it out. Both of those last two were found by probes after the
+fixtures passed. A slice element passed to a call is the view wherever `v[i]` would be.
+
+| Measure (2026-12-05) | Result |
+|---|---|
+| Bindings of these shapes before the change | none in the `src/main.psm` build, the hosted benchmarks or `tests/` |
+| IR of `tests/`, the probes and the hosted benchmarks, at release, `--debug` and `--pir=off` | only `test_541` and `test_542` move (new) |
+| IR of the compiler, built by the compiler before and after | identical but for the toolchain's path |
+| Two-generation fixpoint | holds |
+| AddressSanitizer, release and `--pir=off` | every probe of these shapes clean; `test_541`, `test_542` clean, the first added to `tools/sanitizer_smoke.py` |
+| Interpreter | matches on both fixtures and on the probes; `test_287` is still the one mismatch; view hazards over `tests/` are 26 site pairs in 8 programs, 4 of them new with `test_541` |
+| Leak ledger | no program that existed before moves, 0 violations, plan and off. 5,555 -> 5,789 blocks, the new ones all `test_541`'s: counted elements never release their fields, nor a global its old value. Each call hold lets go: a probe of one leaks what a plain store does |
+| Compile cost, the compiler building itself, median of 5 | +0.12% instructions, +0.08% peak footprint |
+| `prismio suite full` | 987 of 987 |
+
+**Measured and not built (2026-12-05).** Bindings the compiler could be asked to follow or delay, counted by a trace
+in a scratch build:
+
+| Shape | Compiler | `tests/` | Hosted benchmarks | Why left |
+|---|---:|---:|---:|---|
+| a `String`, `Vec` or struct a boxed element points to | 3 (1 counted type) | 3 | 0 | an object of its own, not part of the element. Safe: the element is parked, or counted and never releasing its fields. The delay would only turn that into a release, and the displaced-element count below found no store that waits on it |
+| a `String` element (`let s = names[i]`) | 178 | 27 | 7 | safe, parked; following the index would change what this much code reads |
+| an element held inline, passed to a call as a copy: whole elements / fields | 0 / 0 | 5 sites and 1 in `std` / 6 | 0 / 0 | the copy differs from the view only if the element is written after it crossed |
+
 **Left in P5:**
 
 - a counted element stored into a field or a global, or returned, which takes no count of it and is a
   use-after-free with no call holding it, older than PIR (P6, holders);
-- slices of a boxed `Vec`, fields and binders read out of a boxed element, and `String` element views. Resolving
-  at each read covers the element binding and parameter only; what is read out of the old element needs the delay
-  repair (§7.4), which would also turn P4's "keep" from a leak into a drop, and would let a counted element release
-  the fields it leaks today;
-- an inline element across a call, which crosses as a copy: passing it as a view means dropping the copy sema writes
-  and the release of that temporary;
+- what a boxed element points to, and `String` element views (measured above). Both lean on a leak: a counted element
+  that released its fields would free them under such a binding, so that fix needs the delay repair (§7.4) first. The
+  delay would also turn P4's "keep" from a leak into a drop;
+- an inline element across a call (measured above);
 - the parameters the fourth slice leaves: those of a function that stores, returns or may hand back part of them;
 - the exit criterion of §20's table. The AST passes it names (`overwritesMark`, `semaRemovalVerdict`,
   `columnsMark`) are all still there.
@@ -1182,8 +1213,9 @@ tag (`1252e51`), not `c6d7432`; the cycle's baseline was taken there on 2026-12-
 
 In order:
 
-1. **The rest of P5** (§20.3b): slices and fields of boxed elements and `String` element views (the §7.4 delay on
-   what is read out of an element), the field inside a counted element, then inline elements across calls. A global
+1. **The rest of P5** (§20.3b): parts of an element and slice elements are built (fifth slice). What a boxed element
+   points to, `String` element views and inline elements across calls are safe today and were measured, not built; the
+   delay repair on the first comes with the fix that lets a counted element release its fields. A global
    `Vec` element held across a growth was unsound for a second reason, fixed in the analysis on 2026-12-03: a
    module-level `let` had a location per function, so a push in one never reached the Vec another assigned. P7's
    constraints from PIR have to keep one location per global (`aifNameKey` in `src/aif/walk.psm`).

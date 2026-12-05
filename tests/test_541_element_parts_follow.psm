@@ -1,0 +1,212 @@
+// A struct held inside a Vec's element is part of the element, and an element read through a slice is
+// an element: both are the Vec and an index (SPEC 8.4). A binding of either used to keep the address it
+// took, which a store over the index freed where the element type is counted. Each case stores over the
+// index, allocates and then asserts what is read, because `--verify` does not see a read of a freed
+// block; tools/sanitizer_smoke.py runs this file too. A parameter that takes no view keeps what it was
+// passed, and the call holds the element for it.
+
+import std.string
+
+struct Pos { a: Int, b: Int }
+struct Deep { pos: Pos, c: Int }
+struct Node { id: Int, pos: Pos, deep: Deep, name: String }
+
+fn text(n: Int) -> String { return "a node name past twelve bytes ".concat(n.toString()) }
+fn node(n: Int) -> Node {
+    return Node { id: n, pos: Pos { a: n, b: n }, deep: Deep { pos: Pos { a: n, b: n }, c: n }, name: text(n) }
+}
+
+let mut held: Vec<Node>
+
+fn plain() -> Vec<Node> {
+    let mut v: Vec<Node> = []
+    v.push(node(5))
+    v.push(node(6))
+    return v
+}
+
+// The element type is counted: each element is also pushed into a second Vec, which dies here.
+fn counted() -> Vec<Node> {
+    let mut other: Vec<Node> = []
+    let mut v: Vec<Node> = []
+    v.push(node(5))
+    v.push(node(6))
+    other.push(v[0])
+    other.push(v[1])
+    return v
+}
+
+fn field(v: Vec<Node>) -> Bool {
+    held = v
+    let p = held[0].pos
+    held[0] = node(9)
+    let filler = node(77)
+    return p.a == 9 and p.b == 9 and filler.id == 77
+}
+
+fn nested(v: Vec<Node>) -> Bool {
+    held = v
+    let p = held[0].deep.pos
+    let d = held[0].deep
+    held[0] = node(9)
+    let filler = node(77)
+    return p.a == 9 and d.pos.b == 9 and d.c == 9 and filler.id == 77
+}
+
+fn throughBinding(v: Vec<Node>) -> Bool {
+    held = v
+    let e = held[0]
+    let p = e.pos
+    let q = p
+    held[0] = node(9)
+    let filler = node(77)
+    return p.a == 9 and q.b == 9 and e.id == 9 and filler.id == 77
+}
+
+fn reassigned(v: Vec<Node>) -> Bool {
+    held = v
+    let mut p = held[0].pos
+    held[0] = node(9)
+    let first = p.a
+    p = held[1].pos
+    held[1] = node(11)
+    let filler = node(77)
+    return first == 9 and p.a == 11 and filler.id == 77
+}
+
+fn overVec(v: Vec<Node>) -> Bool {
+    held = v
+    let mut seen = 0
+    for e in held {
+        let p = e.pos
+        held[0] = node(9)
+        let filler = node(77)
+        seen = seen * 100 + p.a
+    }
+    return seen == 906
+}
+
+fn overSlice(v: Vec<Node>) -> Bool {
+    held = v
+    let mut seen = 0
+    for e in held[0..<2] {
+        held[0] = node(9)
+        let filler = node(77)
+        seen = seen * 100 + e.id
+    }
+    return seen == 906
+}
+
+fn sliceElement(v: Vec<Node>) -> Bool {
+    held = v
+    let e = held[0..<2][0]
+    let p = held[0..<2][1].pos
+    held[0] = node(9)
+    held[1] = node(11)
+    let filler = node(77)
+    return e.id == 9 and e.name.equals(text(9)) and p.a == 11 and filler.id == 77
+}
+
+fn replaceThen(p: Pos, expected: Int) -> Bool {
+    held[0] = node(9)
+    let filler = node(77)
+    return p.a == expected and filler.id == 77
+}
+
+fn replaceThenNode(n: Node, expected: Int) -> Bool {
+    held[0] = node(9)
+    let filler = node(77)
+    return n.id == expected and filler.id == 77
+}
+
+// A parameter that takes no view keeps what it was passed: the call holds the element.
+fn passedField(v: Vec<Node>) -> Bool {
+    held = v
+    return replaceThen(held[0].pos, 5)
+}
+
+fn passedBound(v: Vec<Node>) -> Bool {
+    held = v
+    let p = held[0].pos
+    return replaceThen(p, 5) and p.a == 9
+}
+
+fn passedSliceField(v: Vec<Node>) -> Bool {
+    held = v
+    return replaceThen(held[0..<2][0].pos, 5)
+}
+
+// A parameter that takes the view form reads what is at the index, however the element was read.
+fn passedSliceElement(v: Vec<Node>) -> Bool {
+    held = v
+    return replaceThenNode(held[0..<2][0], 9)
+}
+
+fn replacePos(p: Pos, inout v: Vec<Pos>) -> Int {
+    v[0] = Pos { a: 9, b: 9 }
+    return p.a
+}
+
+// `Pos` is counted here too, which changes nothing about where a Node holds one. One name holds a whole
+// element of a Vec of them and then a part of a Node: each call gets a copy of the plain struct, since it
+// can change the Vec the argument views, and the binding goes on reading its index.
+fn mixedName() -> Bool {
+    let mut other: Vec<Pos> = []
+    let mut ps: Vec<Pos> = []
+    ps.push(Pos { a: 5, b: 5 })
+    other.push(ps[0])
+    held = counted()
+    let mut p = ps[0]
+    let whole = replacePos(p, ps)
+    let after = p.a
+    p = held[0].pos
+    let part = replaceThen(p, 5)
+    return whole == 5 and after == 9 and part and p.a == 9
+}
+
+// One binding takes a whole element of a Vec of plain structs, which stores them inline unless the
+// analysis counts the type (it does not under `--debug`), and then a part of a boxed element.
+fn inlineThenPart(v: Vec<Node>) -> Bool {
+    let mut places: Vec<Pos> = []
+    places.push(Pos { a: 3, b: 3 })
+    held = v
+    let mut p = places[0]
+    places[0] = Pos { a: 4, b: 4 }
+    let first = p.a
+    p = held[0].pos
+    held[0] = node(9)
+    let second = p.a
+    p = places[0]
+    places[0] = Pos { a: 8, b: 8 }
+    let filler = node(77)
+    return first == 4 and second == 9 and p.a == 8 and filler.id == 77
+}
+
+fn main() -> Int {
+    if (field(plain()) == false) { return 1 }
+    if (field(counted()) == false) { return 2 }
+    if (nested(plain()) == false) { return 3 }
+    if (nested(counted()) == false) { return 4 }
+    if (throughBinding(plain()) == false) { return 5 }
+    if (throughBinding(counted()) == false) { return 6 }
+    if (reassigned(plain()) == false) { return 7 }
+    if (reassigned(counted()) == false) { return 8 }
+    if (overVec(plain()) == false) { return 9 }
+    if (overVec(counted()) == false) { return 10 }
+    if (overSlice(plain()) == false) { return 11 }
+    if (overSlice(counted()) == false) { return 12 }
+    if (sliceElement(plain()) == false) { return 13 }
+    if (sliceElement(counted()) == false) { return 14 }
+    if (passedField(plain()) == false) { return 15 }
+    if (passedField(counted()) == false) { return 16 }
+    if (passedBound(plain()) == false) { return 17 }
+    if (passedBound(counted()) == false) { return 18 }
+    if (passedSliceField(plain()) == false) { return 19 }
+    if (passedSliceField(counted()) == false) { return 20 }
+    if (passedSliceElement(plain()) == false) { return 21 }
+    if (passedSliceElement(counted()) == false) { return 22 }
+    if (mixedName() == false) { return 23 }
+    if (inlineThenPart(plain()) == false) { return 24 }
+    if (inlineThenPart(counted()) == false) { return 25 }
+    return 0
+}

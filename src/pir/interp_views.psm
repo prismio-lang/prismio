@@ -4,12 +4,15 @@
 // its index now, and an index the Vec no longer has stops the run (SPEC 8.4). A Vec of
 // boxed elements holds whatever object was last stored: a view of one pins the Vec and the
 // index, and is read again before a use once the Vec has been written (pir.interp_nodes).
-// What was read out of the element before that stays a view of the old one, and a hazard.
+// A struct held inside such an element is pinned through it and read again the same way. A
+// String, a Vec or a struct the element points to stays what was read, and a hazard.
 
 import std.collections.vec
 import std.collections.map
 import std.string
 import aifcore.ownership
+import ast.nodes
+import ast.types
 import pir.types
 import pir.builder
 import pir.interp_types
@@ -56,6 +59,16 @@ internal fn pirVecIsBoxedStructs(program: PirProgram, shapes: PirShapes, heap: P
     let element = program.types.child[type]
     if (element < 0 or program.types.kind[element] != PirTypeKind.STRUCT) { return false }
     return pirInlineStruct(program, shapes, element, 0) == false
+}
+
+// Whether a value of `type`, read out of what `pin` views, is a struct held inside a boxed
+// element, which follows the element's index.
+internal fn pirFieldFollows(program: PirProgram, shapes: PirShapes, heap: PirHeap, pin: Int, type: Int) -> Bool {
+    if (pin == 0 or heap.pins.element[pin] < 0) { return false }
+    if (type < 0 or program.types.kind[type] != PirTypeKind.STRUCT) { return false }
+    // Held inside its owner where it is plain data, whatever the analysis counts
+    // (ir/module.psm `fieldTypeFor`).
+    return structDeclIsPodIn(ptr_to_node(program.module), program.types.name[type], 0, true)
 }
 
 // Whether slot `i` of an object of `type` holds a nested object: a struct's or an array's

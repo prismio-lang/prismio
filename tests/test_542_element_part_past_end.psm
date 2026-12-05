@@ -1,0 +1,34 @@
+// expect-trap: field => index 0 is out of range for a Vec of length 0
+// expect-trap: slice => index 1 is out of range for a Vec of length 1
+// A binding of a struct held inside a boxed element, or of an element read through a slice, is the Vec
+// and an index (SPEC 8.4): once the Vec has lost that index, reading it stops the program.
+
+import std.process
+import std.string
+
+struct Pos { a: Int, b: Int }
+struct Node { id: Int, pos: Pos, name: String }
+
+fn node(n: Int) -> Node {
+    return Node { id: n, pos: Pos { a: n, b: n }, name: "a node name past twelve bytes ".concat(n.toString()) }
+}
+
+fn main() -> Int {
+    let mut v: Vec<Node> = []
+    v.push(node(0))
+    v.push(node(1))
+    if (process.args.count > 1 and process.args[1] == "field") {
+        let p = v[0].pos
+        v.clear()
+        return p.a
+    }
+    if (process.args.count > 1 and process.args[1] == "slice") {
+        let e = v[0..<2][1]
+        v.truncate(1)
+        return e.id
+    }
+    let p = v[1].pos
+    let e = v[0..<2][0]
+    v.push(node(2))
+    return p.a + e.id - 1
+}

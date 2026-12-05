@@ -3093,9 +3093,16 @@ private fn irIsStructElement(container: ASTNode) -> Bool {
     return isStructTypeKey(key) and isValueStructKey(key) == false and optIsWide(key) == false
 }
 
-// Whether `expr` reads `v[i]` of a struct the Vec stores boxed: the read answers the
-// element's own pointer, which another store over the index replaces (ir/views.psm).
+// Whether `expr` reads `v[i]`, or `s[i]` of a slice, of a struct the Vec stores boxed: the
+// read answers the element's own pointer, which another store over the index replaces
+// (ir/views.psm).
 internal fn irIsBoxedElementView(expr: ASTNode) -> Bool {
+    if (expr.kind == NodeKind.INDEX_EXPR) {
+        if (nodeIsNull(expr.child1)) { return false }
+        let base = ptr_to_node(expr.child1)
+        if (nodeHasType(base) == false or nodeGetType(base).kind != TypeKind.SLICE) { return false }
+        return base.kind != NodeKind.CALL_EXPR and irIsStructElement(base) and inlineElemSizeOfSlice(base) == 0
+    }
     if (expr.kind != NodeKind.CALL_EXPR or nodeIsNull(expr.child1)) { return false }
     if (isStaticBoxedListGet(expr, ptr_to_node(expr.child1).s1) == false) { return false }
     let list = ptr_to_node(expr.child2)
@@ -3104,6 +3111,23 @@ internal fn irIsBoxedElementView(expr: ASTNode) -> Bool {
 
 // The element read of `expr` (irIsBoxedElementView), with the Vec and index it used.
 internal fn irGenerateBoxedElementView(expr: ASTNode) -> ViewOrigin {
+    if (expr.kind == NodeKind.INDEX_EXPR) {
+        // The read checks the index against the slice; later ones check it against the Vec.
+        let view = generateExpression(ptr_to_node(expr.child1))
+        let index = generateExpression(ptr_to_node(expr.child2))
+        let handle = ir_get_temp_name(ir_extract_value("struct:prismio.slice", view, 0))
+        let offset = ir_get_temp_name(ir_extract_value("struct:prismio.slice", view, 1))
+        let length = ir_get_temp_name(ir_extract_value("struct:prismio.slice", view, 2))
+        ir_call_begin()
+        ir_call_arg("ptr", handle)
+        ir_call_arg("i32", offset)
+        ir_call_arg("i32", length)
+        ir_call_arg("i32", index)
+        let address = ir_get_temp_name(ir_call_end("ptr", "list_slice_get"))
+        let absolute = ir_get_temp_name(ir_add("i32", offset, index))
+        return ViewOrigin { handle: handle, index: absolute, offset: "0".clone(), address: address,
+                            boxed: true }
+    }
     let listNode = ptr_to_node(expr.child2)
     let handle = generateExpression(listNode)
     let index = generateExpression(ptr_to_node(listNode.next))
@@ -6414,6 +6438,9 @@ private fn irIsHeldElementRead(expr: ASTNode) -> Bool {
 
 private fn irArgumentViewsCounted(argument: ASTNode) -> Bool {
     let root = irCountedViewRoot(argument)
+    // A binding that holds a struct inside an element: the element's type is not its own,
+    // so the Vec is asked at run time.
+    if (viewsIsShifted(root)) { return true }
     if (irIsHeldElementRead(root) == false and viewsIsBoxed(root) == false) { return false }
     if (nodeHasType(root) == false or nodeGetType(root).kind != TypeKind.STRUCT) { return false }
     // A type no site counts has no count to take: its Vec parks what it displaces.
@@ -6446,12 +6473,14 @@ private fn irGenerateViewRoot(root: ASTNode) -> ViewOrigin {
 // statement ends.
 private fn irHoldArgument(argument: ASTNode, origin: ViewOrigin, kept: Bool, holds: ArgumentHolds) -> String {
     let root = irCountedViewRoot(argument)
+    let mut element = origin.address.clone()
+    if (viewsIsShifted(root)) { element = viewsElementOf(origin) }
     ir_call_begin()
     ir_call_arg("ptr", origin.handle)
-    ir_call_arg("ptr", origin.address)
+    ir_call_arg("ptr", element)
     let mode = ir_get_temp_name(ir_call_end("i32", "list_elem_hold"))
     if (kept == false) {
-        holds.elements.push(origin.address.clone())
+        holds.elements.push(element.clone())
         holds.modes.push(mode)
     }
     return irFieldWithin(argument, root, origin.address)
@@ -6468,7 +6497,17 @@ private fn irGenerateHeldArgument(argument: ASTNode, kept: Bool, holds: Argument
 // a binding of one. A read through another element passes none, since its Vec is itself an
 // element the callee may replace.
 private fn irPassesView(argument: ASTNode) -> Bool {
-    return irIsBoxedElementView(argument) or viewsIsBoxed(argument)
+    if (irIsBoxedElementView(argument)) { return true }
+    return argument.kind == NodeKind.IDENTIFIER_EXPR and viewsIsBoxed(argument)
+}
+
+// The Vec to pass beside `argument`, which `origin` views. A binding that may hold a
+// struct inside an element passes none while it does: the parameter's type is not the
+// element's there.
+private fn irPassedHandle(argument: ASTNode, origin: ViewOrigin) -> String {
+    if (viewsIsShifted(argument) == false) { return origin.handle.clone() }
+    let whole = ir_get_temp_name(ir_icmp_eq("i32", origin.offset, "0"))
+    return ir_get_temp_name(ir_select("ptr", whole, origin.handle, "null"))
 }
 
 private fn irReleaseHeldArguments(holds: ArgumentHolds, result: String) {
@@ -6736,7 +6775,7 @@ private fn generateCall(expr: ASTNode) -> String {
         if (held or passes) {
             let origin = irGenerateViewRoot(irCountedViewRoot(argNode))
             if (passes) {
-                viewHandleArgs.push(origin.handle.clone())
+                viewHandleArgs.push(irPassedHandle(argNode, origin))
                 viewIndexArgs.push(origin.index.clone())
             }
             if (held) {

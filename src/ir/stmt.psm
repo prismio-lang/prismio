@@ -509,7 +509,7 @@ private fn generateVariableDecl(stmt: ASTNode) {
     // A view of an element that something later may move: the binding keeps where it
     // came from, and each read looks it up again (ir/views.psm).
     if (tracksView) {
-        initVal = viewsDeclare(slot, stmt.child2)
+        initVal = viewsDeclare(varName, slot, stmt.child2)
         if (hasInit == false) { ir_store(storeType, initVal, slot) }
     }
 

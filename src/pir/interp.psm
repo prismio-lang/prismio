@@ -180,7 +180,8 @@ private fn pirExecute(program: PirProgram, shapes: PirShapes, heap: PirHeap, tab
                     // any other holds the element it was handed.
                     let operand = pirOperandAt(program.funcs[func], node, i)
                     if (aifParamViewFollows(program.funcs[x].name, i)
-                            and pirReadThroughElement(program.funcs[func], operand) == false) {
+                            and pirReadThroughElement(program.funcs[func], operand) == false
+                            and heap.pins.member[m.pins[argument]] < 0) {
                         m.pins[port] = m.pins[argument]
                     } else {
                         m.pins[port] = pirPinHeld(heap, m.pins[argument])

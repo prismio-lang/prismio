@@ -102,6 +102,12 @@ public fn aifParamViewFollows(symbol: String, ordinal: Int) -> Bool {
 // A read of a struct element of a Vec, which is a view where the Vec stores the element boxed. Whether it
 // does is codegen's to say, at the call: elsewhere it passes no Vec.
 private fn paramViewsElementRead(expr: ASTNode) -> Bool {
+    if (expr.kind == NodeKind.INDEX_EXPR) {
+        if (nodeIsNull(expr.child1) or nodeHasType(expr) == false) { return false }
+        let base = ptr_to_node(expr.child1)
+        if (nodeHasType(base) == false or nodeGetType(base).kind != TypeKind.SLICE) { return false }
+        return nodeGetType(expr).kind == TypeKind.STRUCT
+    }
     if (expr.kind != NodeKind.CALL_EXPR or nodeIsNull(expr.child1) or nodeIsNull(expr.child2)) { return false }
     if (ptr_to_node(expr.child1).s1.equals("list_get") == false or nodeHasType(expr) == false) { return false }
     return nodeGetType(expr).kind == TypeKind.STRUCT
@@ -187,11 +193,11 @@ private fn paramViewsWalk(scan: ParamViewScan, f: Int, head: Ptr) {
     let mut p = head
     while (nodeExists(p)) {
         let n = ptr_to_node(p)
+        if (paramViewsElementRead(n)) {
+            let name = nodeGetType(n).name.clone()
+            if (scan.elements.contains(name) == false) { scan.elements.push(name) }
+        }
         if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)) {
-            if (paramViewsElementRead(n)) {
-                let name = nodeGetType(n).name.clone()
-                if (scan.elements.contains(name) == false) { scan.elements.push(name) }
-            }
             scan.callers.push(f)
             scan.calls.push(p)
             paramViewsOwnWrites(scan, f, n)

@@ -60,6 +60,7 @@ FIXTURES = [
     ("test_537_boxed_element_views.psm", False),
     ("test_539_counted_element_arguments.psm", False),
     ("test_540_counted_element_indirect_calls.psm", False),
+    ("test_541_element_parts_follow.psm", False),
 ]
 
 

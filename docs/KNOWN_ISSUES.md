@@ -171,31 +171,6 @@ Run 2026-12-04 under AddressSanitizer. `shared.push(b.node)` followed by `shared
 still names; reading `b.node.name` afterwards reads freed memory. No view is held across anything: the field is not
 counted as a holder.
 
-### A field held inside a counted element is read after it is freed
-
-Run 2026-12-05 under AddressSanitizer: heap-use-after-free, the same with the 0.3 baseline. The parameter form
-declines a function that reads such a field. Where the element type is counted, a store over the index frees the displaced element at once,
-and a binding of a struct field held inside it still points there.
-
-```prismio
-import std.io
-struct Pos { a: Int, b: Int }
-struct N { id: Int, pos: Pos }
-fn mk(i: Int) -> N { return N { id: i, pos: Pos { a: i, b: i } } }
-fn main() -> Int {
-    let mut other: Vec<N> = []
-    let mut v: Vec<N> = []
-    v.push(mk(5))
-    other.push(v[0])
-    other.clear()
-    let p = v[0].pos
-    v[0] = mk(9)
-    let filler = mk(77)
-    println(p.a.toString())
-    return filler.id - 77
-}
-```
-
 ### A slice of a global is not followed into the function that reassigns it
 
 Re-run 2026-12-05. Slice lifetimes are checked inside one function (plan §3.3). `let s = g[0..<1]`, then a call that assigns the
@@ -216,18 +191,22 @@ stored in a struct field or a `Vec` is not. A `--verify` build stops the later a
 The rule is [SPEC 8.4](aif/spec/SPEC.md): a view of an element is the Vec and an index, and reads what is
 at that index now. A `Vec` that stores its elements inline (a struct of plain data) follows it since 0.3.
 
-### A slice of a boxed `Vec`, and a field of a boxed element, keep what they were taken from
+### A field a boxed element points to keeps what was read
 
-Re-run 2026-12-05. A binding of `v[i]` follows the index for both storage kinds. `v[a..<b][i]` of a `Vec` that stores its elements
-boxed, and a struct field read out of a boxed element (`v[i].inner`), still keep the pointer they read: after a store
-over the index they name the old element, which is parked until the `Vec` dies, or, where the element type is counted,
-freed ([memory safety](#a-field-held-inside-a-counted-element-is-read-after-it-is-freed)).
+Run 2026-12-05. A struct held inside an element follows the index (`v[i].pos`); a `String`, a `Vec` or a struct the
+element only points to is read once. After `let name = v[0].name` and a store over the index, `name` is the old one;
+so is the binder of `match (v[0].shape)`.
+Safe, for two reasons that are both leaks: an element that is not counted is parked until the `Vec` dies, and a counted
+one is released at once but never releases what its fields own ([below](#a-counted-element-keeps-what-its-fields-own)). Whoever fixes that second
+leak has to give these bindings the delay repair first (`PIR_PLAN.md` §7.4), or `name` is freed under them. The
+compiler's own build binds such a field in 3 places, `tests/` in 3, the hosted benchmarks in none.
 
 ### A view of a `String` element keeps its text
 
 SPEC 8.4 makes every element view the Vec and an index. A `String` is a value that views a block, and `let s = names[0]`
 keeps the text it read: after `names[0] = x` it still prints the old one, which is parked until the `Vec` dies. Safe.
-Thirteen of the interpreter's view hazards over `tests/` (2026-12-05) were this and one field.
+Measured 2026-12-05: the compiler's own build binds an element of a `Vec<String>` in 178 places, `tests/` in 27 and the
+hosted benchmarks in 7, so following the index here changes what far more code reads than the struct cases did.
 
 ### A view crosses a call as a copy, or as an address
 
@@ -242,6 +221,9 @@ passes it an element or a binding of one, and its function:
 - only reads fields of it, or passes it on to a function of the program: it is not stored, returned, handed to the
   runtime, to a trait object or to a task;
 - reads no struct, array or other field that lives inside it.
+
+A struct held inside an element (`f(v[i].pos)`, or a binding while it holds one) is passed without its Vec, and so
+is a binding that is both assigned and, anywhere under its name, given such a part.
 
 A trait object's method, a `spawn` target, an export and a library function never take it, and an element read
 through another (`rows[i][j]`) is passed without its Vec. Where an element a Vec holds inline would cross a call the

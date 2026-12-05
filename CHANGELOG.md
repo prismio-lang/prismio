@@ -151,9 +151,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   `v[i]` where elements are boxed (structs that own memory, and types the analysis counts) kept the pointer it had read;
   it is now the `Vec` and the index, read again at each use, as an inline element already was. **Behaviour change:**
   after `let held = v[0]` and `v[0] = x`, `held` reads `x`; after a removal it reads what moved into the index, and an
-  index past the end stops the program. **Fixes a use-after-free** where the element type was counted. A field or
-  slice of a boxed element still keeps what it was taken from
-  (`docs/KNOWN_ISSUES.md`). Hosted benchmarks unchanged within noise (geomean 0.994 against two baseline runs at
+  index past the end stops the program. **Fixes a use-after-free** where the element type was counted. A struct held
+  inside an element and an element read through a slice follow too (below). Hosted benchmarks unchanged within noise (geomean 0.994 against two baseline runs at
   0.998 of each other; `graph_churn`, the one affected, same time and peak memory). `tests/test_537`; `test_317` and
   `vec_element_replace_probe` now expect the new element.
 - **A struct `Vec` element passed to a function that only reads it is the `Vec` and the index there too (SPEC §8.4).**
@@ -173,6 +172,16 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   change: 13 in the compiler's own build, none in the hosted benchmarks. A task, and a callee that returns the held
   element, a view into it, or may keep it, leave one struct unreleased. Not covered: an element stored into a field
   or a global, or returned, with no call holding it (`docs/KNOWN_ISSUES.md`). `tests/test_539`, `tests/test_540`.
+- **A struct held inside a boxed `Vec` element, and an element read through a slice, follow the index too (SPEC
+  §8.4).** `let p = v[0].pos`, `let q = e.pos` for a binding or `for` binder `e`, `let e = v[a..<b][i]`, and
+  `for e in v[a..<b]` kept the address they had read. **Fixes a use-after-free** in safe code where the element type
+  was reference-counted: a store over the index freed the struct under the binding (the same at the 0.3 tag and under
+  `--pir=off`; `--verify` did not see it). **Behaviour change:** such a binding reads what is at the index now, and
+  stops the program once the `Vec` no longer has it; an element read through a slice, passed to a function that only
+  reads it, is the view there too. A `String`, a `Vec` or a struct the element only points to still keeps what was
+  read. No program in `tests/` before these fixtures, in the hosted benchmarks or in the compiler had one of these
+  shapes: their IR is unchanged.
+  `tests/test_541`, `test_542`.
 - **PIR stage P5, first slice: a replaced value that is still read ends with its block.** Where a reassigned local's old
   value, or a view of it, is read later in the block that holds the assignment and nowhere past it, it is released when
   that block is left, instead of never (`tests/test_536`: its two new cases and `fieldViewOfTheOld` release every block;

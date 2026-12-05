@@ -358,6 +358,27 @@ internal fn pirUsesEnded(program: PirProgram, shapes: PirShapes, heap: PirHeap, 
     return false
 }
 
+// What `pin`, a view of a boxed element or of a struct held inside one, reads now: the
+// pin on it, with the object appended to `out`. 0 where the index is gone.
+private fn pirViewNow(heap: PirHeap, m: PirMachine, pin: Int, inout out: Vec<I64>) -> Int {
+    let vec = heap.pins.object[pin]
+    let at = heap.pins.element[pin]
+    if (heap.pins.member[pin] < 0) {
+        if (at >= heap.objects[vec].slots.length) {
+            pirIndexFail(m, "a Vec", at, heap.objects[vec].slots.length)
+            return 0
+        }
+        out.push(heap.objects[vec].slots[at])
+        return pirPinElement(heap, vec, at, heap.pins.site[pin], heap.pins.parent[pin], 0)
+    }
+    let outer = pirViewNow(heap, m, heap.pins.parent[pin], out)
+    if (outer == 0) { return 0 }
+    let slot = heap.pins.member[pin]
+    let holder = out[out.length - 1] as Int
+    out.push(heap.objects[holder].slots[slot])
+    return pirPinMember(heap, outer, slot, heap.pins.site[pin], 0)
+}
+
 // Reads again each operand of `node` that is a view of a boxed element of a Vec written
 // since (SPEC 8.4). True where the index is gone, which stops the run.
 internal fn pirRefreshElements(shapes: PirShapes, heap: PirHeap, m: PirMachine, f: PirFunc, base: Int, node: Int) -> Bool {
@@ -367,13 +388,11 @@ internal fn pirRefreshElements(shapes: PirShapes, heap: PirHeap, m: PirMachine, 
         if (pin == 0 or heap.pins.element[pin] < 0 or shapes.class[f.valType[value]] != PirClass.REF) { continue }
         let vec = heap.pins.object[pin]
         if (pirPinVersion(heap, vec, -1) <= heap.pins.version[pin]) { continue }
-        let at = heap.pins.element[pin]
-        if (at >= heap.objects[vec].slots.length) {
-            pirIndexFail(m, "a Vec", at, heap.objects[vec].slots.length)
-            return true
-        }
-        m.regs[base + value] = heap.objects[vec].slots[at]
-        m.pins[base + value] = pirPinElement(heap, vec, at, heap.pins.site[pin], heap.pins.parent[pin], 0)
+        let mut read: Vec<I64> = []
+        let made = pirViewNow(heap, m, pin, read)
+        if (made == 0) { return true }
+        m.regs[base + value] = read[read.length - 1]
+        m.pins[base + value] = made
     }
     return false
 }
@@ -481,7 +500,13 @@ internal fn pirRunNode(program: PirProgram, shapes: PirShapes, heap: PirHeap, ta
             let value = heap.objects[object].slots[detail]
             let result = pirResultAt(f, node, 0)
             let parent = m.pins[base + pirOperandAt(f, node, 0)]
-            let pin = pirReadPin(shapes, program, heap, code, step, f, result, object, detail, parent, site)
+            let mut pin = 0
+            if (f.valMode[result] == PirMode.VIEW and pirFieldFollows(program, shapes, heap, parent, f.valType[result])) {
+                pin = pirPinMember(heap, parent, detail, site, code.lastPin[step])
+                code.lastPin[step] = pin
+            } else {
+                pin = pirReadPin(shapes, program, heap, code, step, f, result, object, detail, parent, site)
+            }
             pirSet(m, f, base, node, value, pin)
         }
         PirOp.ELEM => {
@@ -495,7 +520,8 @@ internal fn pirRunNode(program: PirProgram, shapes: PirShapes, heap: PirHeap, ta
             let parent = m.pins[base + pirOperandAt(f, node, 0)]
             let handle = pirOperandWord(m, f, base, node, 0) as Int
             let mut pin = 0
-            if (f.valMode[result] == PirMode.VIEW and heap.objects[handle].kind == PirObjectKind.VEC
+            if (f.valMode[result] == PirMode.VIEW and (heap.objects[handle].kind == PirObjectKind.VEC
+                    or heap.objects[handle].kind == PirObjectKind.SLICE)
                     and shapes.class[f.valType[result]] == PirClass.REF
                     and pirVecIsBoxedStructs(program, shapes, heap, found[0])) {
                 pin = pirPinElement(heap, found[0], found[1], site, parent, code.lastPin[step])

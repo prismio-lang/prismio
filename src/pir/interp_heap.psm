@@ -56,6 +56,9 @@ public struct PirPins {
     public site: Vec<Int>,
     public parent: Vec<Int>,
     public element: Vec<Int>,
+    // For a view of a struct held inside such an element, its field slot in what `parent`
+    // views; -1 otherwise.
+    public member: Vec<Int>,
     // For such a view, the pin it has once it is handed to another function; 0 until asked.
     public held: Vec<Int>
 }
@@ -82,7 +85,7 @@ public fn pirHeapNew() -> PirHeap {
         objects: [],
         globals: [],
         globalVersions: [],
-        pins: PirPins { object: [0], slot: [0], version: [0], site: [0], parent: [0], element: [-1], held: [0] },
+        pins: PirPins { object: [0], slot: [0], version: [0], site: [0], parent: [0], element: [-1], member: [-1], held: [0] },
         hazardIds: HashMap<I64, Int>(),
         hazardPin: [], hazardRead: [], hazardCount: [],
         ends: 0,
@@ -189,6 +192,19 @@ public fn pirPinElement(heap: PirHeap, object: Int, index: Int, site: Int, paren
     return pirPinMake(heap, object, -1, index, pirPinVersion(heap, object, -1), site, parent, last)
 }
 
+// A pin on the view of the struct held in field `slot` of what the element pin `parent`
+// views, which follows the same index.
+public fn pirPinMember(heap: PirHeap, parent: Int, slot: Int, site: Int, last: Int) -> Int {
+    let vec = heap.pins.object[parent]
+    if (last != 0 and heap.pins.object[last] == vec and heap.pins.parent[last] == parent
+            and heap.pins.member[last] == slot) {
+        return last
+    }
+    let made = pirPinMake(heap, vec, -1, heap.pins.element[parent], heap.pins.version[parent], site, parent, 0)
+    heap.pins.member[made] = slot
+    return made
+}
+
 // `pin` as a parameter or a result has it: another function holds the element it was handed,
 // so it does not follow the index.
 public fn pirPinHeld(heap: PirHeap, pin: Int) -> Int {
@@ -205,7 +221,7 @@ private fn pirPinMake(heap: PirHeap, object: Int, slot: Int, element: Int, versi
         last: Int) -> Int {
     if (last != 0 and heap.pins.object[last] == object and heap.pins.slot[last] == slot
             and heap.pins.version[last] == version and heap.pins.parent[last] == parent
-            and heap.pins.element[last] == element) {
+            and heap.pins.element[last] == element and heap.pins.member[last] == -1) {
         return last
     }
     let id = heap.pins.object.length
@@ -215,6 +231,7 @@ private fn pirPinMake(heap: PirHeap, object: Int, slot: Int, element: Int, versi
     heap.pins.site.push(site)
     heap.pins.parent.push(parent)
     heap.pins.element.push(element)
+    heap.pins.member.push(-1)
     heap.pins.held.push(0)
     return id
 }
