@@ -1193,6 +1193,30 @@ memory unchanged (median of 5).
 What it costs is a release the next slice has to place: the count is never given back where the holder releases
 nothing (`docs/KNOWN_ISSUES.md`).
 
+**A field read into a second holder pins it** (second slice, 2026-12-05). `shared.push(b.node)` then
+`shared.clear()` freed the struct `b.node` still named, and so did the same read put into a field, a module-level value
+or a result. `irCountedFieldRead` (`ir/expr.psm`) finds a read of a field that is released with `rc_release`, put into
+one of those, or passed to a call that may keep or return it, and codegen pins the value (`rc_pin`). A field PIR moves
+out of a dead value hands its own count over and is left alone.
+
+Counting it instead was built first and rejected on measurement. At zero `rc_release` does nothing, and that is all
+that keeps a holder that never took a count safe, so any count taken makes every such release real: a parameter stored
+into two literals, a callee storing its argument called twice, and a binding of a field stored twice were safe at
+`c95e063` and freed under their owner with two counts taken per store. A pin only ever removes frees.
+
+| Measure (2026-12-05) | Result |
+|---|---|
+| 95 probes (a field into a `Vec` by push, store and insert; into a local, global, parameter or field `Vec`; a field, global or result; through calls, closures and methods) under AddressSanitizer at release, `--pir=off` and `--debug` | every one that builds is clean, except the open shapes below |
+| IR of `tests/` and the hosted benchmarks against `c95e063` | only the new `test_544` |
+| The compiler's own build | no such read: no retain or pin in its IR |
+| Leak ledger | 5,891 -> 6,025 blocks at release, 9,997 -> 10,131 at `--pir=off`, all `test_544`'s; 0 violations |
+| Interpreter, AIF oracle, sanitizer gate | `test_287` still the one mismatch; 24 of 24 sources agree; 50 programs clean, plan and off |
+| Two-generation fixpoint, `prismio suite full` | holds; 989 of 989 |
+| Compiling the compiler | 83.57G -> 83.63G instructions (+0.08%), peak memory unchanged (median of 5, both compilers on the `c95e063` sources) |
+
+Still freed under a holder: an element, or a binding of a field, stored again by holders that took nothing
+(`docs/KNOWN_ISSUES.md`); a `String` field copied into a global; a field moved out of an element view; a `Vec<N?>`.
+
 ### 20.4 · What 0.3 measured
 
 When this was measured (2026-11-28), PIR was P0–P3: the builder and verifier, the interpreter (`--pir-run`) with its differential
@@ -1252,9 +1276,8 @@ In order:
    constraints from PIR have to keep one location per global (`aifNameKey` in `src/aif/walk.psm`).
 2. **P6, signatures, witnesses and `delegate`.** It owns the stores into a global's `Vec`, or one reached through a
    parameter, that park (§20.3b: 34 of the compiler's 45 element stores), which need to know what callers still
-   view. It owns a use-after-free with no view in it: `shared.push(b.node)`
-   then `shared.clear()` frees the struct `b.node` still names, because the field is no counted holder (§7.6, §8.2;
-   `docs/KNOWN_ISSUES.md`, "A field pushed into a `Vec`"). It unblocks the probes `factory_shared_once` and
+   view. It owns counting every holder: a struct field's store takes no count while its release gives one back
+   (§20.3c; `docs/KNOWN_ISSUES.md`, "A value stored again by a holder that took no count"). It unblocks the probes `factory_shared_once` and
    `mixed_frame_heap_binding`, `test_269`, `test_58`, `binder_rewrap_probe`, and the takes P2 refused
    because the base is passed to a call (a signature can say the call does not retain it). It is also
    what lets the compiler's own code take part: of the 6,069 allocations PIR would drop in `src/main.psm`'s build,

@@ -2057,16 +2057,15 @@ void aif_verify_release(void* p) {
 // inside the object, and avoided entirely by putting it in front. The struct type
 // LLVM sees is unchanged and every field index still means what it meant.
 // **The count starts at zero, not one**, and that is the whole design rather than
-// an off-by-one. What is counted here is *container edges*, because they are the
-// only holder class this compiler both tracks and releases: a T3 value's escape is
-// Caller or Global by definition of the tier, so aif_frees_at_scope_node can never
-// admit its binding, and a struct field has no teardown yet. A value in no
-// container is therefore held by nothing that will ever release, and counting the
+// an off-by-one. What is counted here is *holders that release*: a T3 value's escape
+// is Caller or Global by definition of the tier, so aif_frees_at_scope_node can never
+// admit its binding. A value nothing holds is released by nothing, and counting the
 // creating expression would put every such value permanently at one. At zero it
 // simply leaks, which is exactly what it did before this existed.
-// So: one container is one count, the teardown decrements, and the value dies with
-// the last container that held it. A release without a matching retain cannot
-// happen -- only a container retains, and only the same container releases.
+// A container retains as it stores and releases at its teardown. A struct releases a
+// counted field with itself and **a store into the field takes no count**: at zero that
+// release does nothing. Where a second holder reads the field codegen pins the value
+// (rc_pin), because taking a count would make every unpaid release real.
 // **An OPAQUE site is never refcounted.** The pointer came back from a function
 // this compilation cannot see, so there is no header in front of it and reading
 // one is reading whatever the allocator put there. That excludes all 37 of the
@@ -2146,13 +2145,29 @@ void rc_retain(void* p) {
 #if defined(_MSC_VER) && !defined(__clang__)
 #define PRISMIO_ATOMIC_INC(p) ((size_t)_InterlockedIncrement64((volatile __int64*)(p)))
 #define PRISMIO_ATOMIC_DEC(p) ((size_t)_InterlockedDecrement64((volatile __int64*)(p)))
+#define PRISMIO_ATOMIC_STORE(p, v) _InterlockedExchange64((volatile __int64*)(p), (__int64)(v))
 #else
 #define PRISMIO_ATOMIC_INC(p) __atomic_add_fetch((p), 1, __ATOMIC_RELAXED)
 #define PRISMIO_ATOMIC_DEC(p) __atomic_sub_fetch((p), 1, __ATOMIC_ACQ_REL)
+#define PRISMIO_ATOMIC_STORE(p, v) __atomic_store_n((p), (v), __ATOMIC_RELAXED)
 #endif
 
 void rc_retain_atomic(void* p) {
     if (p) PRISMIO_ATOMIC_INC(rc_slot(p));
+}
+
+// A value read out of a counted field into a second holder. Which holders pay is not
+// tracked -- a field store takes no count and its struct's release gives one back -- so
+// no finite count is safe: from here on no run of releases reaches zero, and the value
+// is never freed.
+#define RC_PINNED (SIZE_MAX / 2)
+
+void rc_pin(void* p) {
+    if (p) *rc_slot(p) = RC_PINNED;
+}
+
+void rc_pin_atomic(void* p) {
+    if (p) PRISMIO_ATOMIC_STORE(rc_slot(p), RC_PINNED);
 }
 
 void rc_release_atomic(void* p) {

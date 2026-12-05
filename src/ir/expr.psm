@@ -6504,11 +6504,50 @@ internal fn irGenerateStoredValue(value: ASTNode) -> String {
     if (value.kind == NodeKind.CALL_EXPR and irCallIsCoalesce(value) and nodeExists(value.child2)) {
         return generateCoalesce(value, true)
     }
+    let field = irCountedFieldRead(value)
+    if (field != AIF_ELEM_NONE) {
+        let read = generateExpression(value)
+        irPinFieldRead(read, field)
+        return read
+    }
     if (irArgumentViewsCounted(value) == false) { return generateExpression(value) }
     let elements: Vec<String> = []
     let modes: Vec<String> = []
     let holds = ArgumentHolds { elements: elements, modes: modes }
     return irGenerateHeldArgument(value, true, holds)
+}
+
+// How the release of the field `value` reads gives back a count, or AIF_ELEM_NONE: the
+// field's owner releases it with `rc_release`, and no store into the field takes a count.
+// A second holder of what is read there pins it (rc_pin). A count would not do: the same
+// holder may be stored again, or released by a struct that never took one, and each such
+// release does nothing only while the count is zero. A field PIR moves out of a dead
+// value hands its own over.
+private fn irCountedFieldRead(value: ASTNode) -> Int {
+    if (value.kind != NodeKind.MEMBER_ACCESS_EXPR or nodeIsNull(value.child1)) { return AIF_ELEM_NONE }
+    let object = ptr_to_node(value.child1)
+    if (nodeHasType(object) == false or nodeGetType(object).kind != TypeKind.STRUCT) { return AIF_ELEM_NONE }
+    // Only a reference to a struct or an enum is counted, and the lookups below walk the sites.
+    if (nodeHasType(value) == false) { return AIF_ELEM_NONE }
+    let kind = nodeGetType(value).kind
+    if (kind != TypeKind.STRUCT and kind != TypeKind.ENUM and kind != TypeKind.OPTIONAL) { return AIF_ELEM_NONE }
+    if (pirPlanIsTake(node_to_ptr(value))) { return AIF_ELEM_NONE }
+    let structName = memberObjectStructName(object)
+    // An inline field is its owner's own storage, and a String is no counted value.
+    if (isStructTypeKey(ir_get_struct_field_type(structName, value.s1))) { return AIF_ELEM_NONE }
+    let disposition = aif_field_release(structName, value.s1)
+    if (disposition != AIF_ELEM_RC and disposition != AIF_ELEM_RC_ATOMIC) { return AIF_ELEM_NONE }
+    return disposition
+}
+
+private fn irPinFieldRead(read: String, disposition: Int) {
+    ir_call_begin()
+    ir_call_arg("ptr", read)
+    if (disposition == AIF_ELEM_RC_ATOMIC) {
+        ir_call_end("void", "rc_pin_atomic")
+    } else {
+        ir_call_end("void", "rc_pin")
+    }
 }
 
 // Whether `argument` can be passed with its Vec: a boxed element read where it stands, or
@@ -6804,7 +6843,12 @@ private fn generateCall(expr: ASTNode) -> String {
                 argVal = origin.address.clone()
             }
         } else {
+            // A field the callee keeps or hands back: a second holder of it (irCountedFieldRead).
+            let field = irCountedFieldRead(argNode)
+            let keeps = field != AIF_ELEM_NONE and (aif_call_arg_escapes(node_to_ptr(expr), argIndex) == 1
+                or irCallMayReturnView(expr, calledSymbol))
             argVal = generateExpression(argNode)
+            if (keeps) { irPinFieldRead(argVal, field) }
         }
         if (follows and passes == false) {
             viewHandleArgs.push("null".clone())

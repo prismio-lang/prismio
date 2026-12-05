@@ -62,6 +62,7 @@ FIXTURES = [
     ("test_540_counted_element_indirect_calls.psm", False),
     ("test_541_element_parts_follow.psm", False),
     ("test_543_counted_element_stored.psm", False),
+    ("test_544_counted_field_stored.psm", False),
 ]
 
 

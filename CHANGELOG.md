@@ -190,6 +190,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   `--verify` did not report it. Where the holder releases nothing (a struct on the frame, a global, a result), the
   element's block is now never released: 4 places in the compiler's own build, none in the hosted benchmarks. Not
   covered: elements of a `Vec` of optional structs (`docs/KNOWN_ISSUES.md`). `tests/test_543`.
+- **Fixed a use-after-free: a reference-counted struct read out of a field and held a second time.** `s.push(b.node)`
+  followed by `s.clear()` freed the struct `b.node` named, and so did the same read put into another field, a
+  module-level value or a result. Such a value is now never released: no count is right while a field's store takes none.
+  The compiler's own build and the hosted benchmarks have no such read. `tests/test_544`.
 - **PIR stage P5, first slice: a replaced value that is still read ends with its block.** Where a reassigned local's old
   value, or a view of it, is read later in the block that holds the assignment and nowhere past it, it is released when
   that block is left, instead of never (`tests/test_536`: its two new cases and `fieldViewOfTheOld` release every block;

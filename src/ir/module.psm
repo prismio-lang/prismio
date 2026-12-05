@@ -945,6 +945,7 @@ private fn irPrimitiveIsSettled(name: String) -> Bool {
     if (name.equals("list_len")) { return true }
     if (name.equals("list_capacity")) { return true }
     if (name.equals("rc_retain")) { return true }
+    if (name.equals("rc_pin")) { return true }
     return false
 }
 

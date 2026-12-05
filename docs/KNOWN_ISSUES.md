@@ -160,11 +160,37 @@ fn main() -> Int {
 }
 ```
 
-### A field pushed into a `Vec` is freed with the Vec's element
+### A value stored again by a holder that took no count is freed with that holder
 
-Run 2026-12-04 under AddressSanitizer. `shared.push(b.node)` followed by `shared.clear()` frees the struct `b.node`
-still names; reading `b.node.name` afterwards reads freed memory. No view is held across anything: the field is not
-counted as a holder.
+Run 2026-12-05 under AddressSanitizer: heap-use-after-free, also under `--pir=off` and with the compiler at `c95e063`.
+A struct field's store takes no count and its struct's release gives one back (`PIR_PLAN.md` §20.3c). An element passed
+to a call, or stored, takes one; where the receiver then stores it more than once, each extra struct gives back a count
+the `Vec` still needs. A binding of a field read out of such a struct does the same. Only a count at every field store
+closes it (`delegate`, P6).
+
+```prismio
+import std.io
+import std.string
+struct N { id: Int, name: String }
+struct Box { item: N, pad: String }
+fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
+fn pad() -> String { return "a padding string past twelve".concat("!") }
+// a `Box` owns the element it is given, so its release gives back a count
+fn box(i: Int) -> Box { return Box { item: mk(i), pad: pad() } }
+let mut g: Vec<N>
+fn setup() { let v: Vec<N> = []  g = v  g.push(mk(2)) }
+fn one(n: N) -> Int { let p = Box { item: n, pad: pad() }  return p.item.id }
+fn two(n: N) -> Int { return one(n) + one(n) }
+fn go() -> Int { return two(g[0]) }
+fn main() -> Int {
+    setup()
+    let t = go() + go()
+    let filler = mk(66)
+    println(g[0].name)
+    println(filler.name)
+    return t - 8
+}
+```
 
 ### A slice of a global is not followed into the function that reassigns it
 
@@ -288,6 +314,13 @@ Each such store takes a count (`PIR_PLAN.md` §20.3c). A struct on the heap give
 A struct on the frame releases no counted field, a module-level value releases nothing it replaces, and no caller
 releases a returned element, so the element's own block then outlives its Vec. The compiler's own build takes such a
 count in 4 places; no program of `tests/` or the hosted benchmarks did before `test_543`.
+
+### A field read into a second holder is never freed
+
+Where a reference-counted struct is read out of a field and put into a `Vec`, a field, a module-level value or a
+result, or passed to a call that may keep or return it, it is pinned: no release reaches it afterwards
+(`PIR_PLAN.md` §20.3c). A count would turn the releases of holders that never took one into real frees. The compiler's
+own build and the hosted benchmarks have no such read; in `tests/` only `test_544` does.
 
 ### A counted element keeps what its fields own
 
