@@ -80,3 +80,24 @@ fn anElementReadThroughTheFieldIsHeld() {
     assert(first.line + l.doc.notes.length == 3)
     assert(notes[0].text.equals(text(2)))
 }
+
+struct Cursor {
+    borrow notes: Vec<Note>,
+    at: Int
+}
+
+impl Cursor {
+    // What the caller lent outlives the call, so a getter may hand part of it back.
+    fn current(self) -> Note { return self.notes[self.at] }
+}
+
+@test
+fn aGetterHandsBackWhatTheCallerLent() {
+    for round in 0..<20 {
+        let notes = list(round)
+        let cursor = Cursor { notes: notes, at: 0 }
+        assert(cursor.current().text.equals(text(round)))
+        assert(cursor.current().line == round)
+        assert(notes.length == 1)
+    }
+}

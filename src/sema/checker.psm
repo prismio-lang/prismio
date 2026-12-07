@@ -3995,7 +3995,10 @@ private fn semaReturn(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInfo) 
         semaSlicesReturn(module, ptr_to_node(stmt.child1), expectedReturn)
         semaViewsCopyReturned(module, ptr_to_node(stmt.child1))
         semaViewsStoreFlat(module, ptr_to_node(stmt.child1))
-        semaBorrowRefuseKeep(module, ptr_to_node(stmt.child1))
+        // What a caller lent outlives this function, so a getter may hand part of it back.
+        if (semaSlicesLentDies(module, ptr_to_node(stmt.child1))) {
+            semaBorrowRefuseKeep(module, ptr_to_node(stmt.child1))
+        }
     } else {
         semaExpectAssignable(stmt, "return", expectedReturn, typeVoid())
     }

@@ -793,6 +793,18 @@ internal fn semaSlicesTargetDone() {
     assignedTarget = ptr_null()
 }
 
+// Whether what `value` reaches through a `borrow` field is released by this function: the
+// struct views one of its locals, `sink` parameters or temporaries.
+internal fn semaSlicesLentDies(module: ASTNode, value: ASTNode) -> Bool {
+    let mut roots: Vec<Int> = []
+    sliceLentRoots(module, value, roots)
+    for p in roots {
+        let kind = placeKind[p]
+        if (kind != SLICE_ROOT_PARAM and kind != SLICE_ROOT_GLOBAL) { return true }
+    }
+    return false
+}
+
 // `return lender.list[0]`: a String read through a `borrow` field views what the lender owns,
 // which a local or a `sink` lender releases on the way out. A Vec or a struct reached that way
 // is refused already (semaBorrowRefuseKeep).

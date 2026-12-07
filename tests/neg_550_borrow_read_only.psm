@@ -97,3 +97,11 @@ fn returnsANameOfIt() -> String {
     let first = through.list[0]
     return first
 }
+
+@expect("P4135", message: "cannot keep a value reached through a `borrow` field")
+fn returnsALocalsList() -> Vec<Int> {
+    let own: Vec<Int> = [1]
+    let doc = Doc { lines: [1], count: 0 }
+    let r = Read { list: own, doc: doc }
+    return r.list
+}

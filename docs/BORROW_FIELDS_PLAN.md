@@ -55,6 +55,15 @@ field was not tied to the lender. Rules 6 and 9 close those (`tests/test_549_bor
 Not done before the cut: trying `borrow mut` on the `ums` lexer, parser and constants sites, to count the lenders
 that cannot change what they would lend.
 
+## Tried on the shipped sites (2026-12-08)
+
+In a scratch copy `ums` takes `borrow mut diagnostics` and `document`, and `borrow tokens`; `ir/tiling.psm`,
+`ir/nowrap.psm` and `lsp/locator.psm` take `borrow` forms; `std` `map`/`filter` and the `Process.arguments` sites take
+`sink`. The trial found that a getter could not hand back what its caller lent (`return self.tokens[i]`): a return is
+now refused only where the lent value dies with the function. Nothing else needs the compiler. Left for the
+migration: temporaries lent in `ir/nowrap.psm` (161, 205) and `lsp/server.psm` (958) bound to a name first, and
+`sites` made changeable at `ir/nowrap.psm:216`. The `std` change was not built.
+
 ## Then the refusal
 
 A struct literal, field, element or global store of a borrowed parameter, or of a field reached through a borrow, is an
