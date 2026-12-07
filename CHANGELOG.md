@@ -199,8 +199,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   `word = node.name`, `word = s` for a borrowed parameter `s`, or a binding of one of these, named bytes that were
   freed with their owner. The `String` is now copied at the store, and the copy is never released, as nothing a
   global holds is. The compiler's own build has 4 such stores, in 3 functions. `tests/test_545`.
-- **PIR builds a function that calls through a function value** (5,499 of the compiler's 5,501 functions; 11 were
-  refused). It takes no decision there, so emitted code does not change.
+- **PIR covers every function of the compiler** (5,500 of 5,500). A method named like a local, `self.current()`
+  beside `let current`, was taken for a call through a function value and left 11 functions out.
 - **Fixed a use-after-free: a reference-counted element of a `Vec` of optional structs.** Bound, passed, stored or
   returned, and the index then stored over, it was freed under whoever held it. It is held now. `tests/test_546`.
 - **PIR stage P5, first slice: a replaced value that is still read ends with its block.** Where a reassigned local's old

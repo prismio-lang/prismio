@@ -2,7 +2,7 @@
 
 **Status (audited 2026-12-05 at `b3d6ba4`):** stages P0–P4 and the first two slices of P5 (two more since, §20.3b) are built and ship in
 0.3 (§20). PIR is a stage of the compiler: its plan runs on every build, `aif` and `dump-ast` (`--pir=off` leaves
-it out, for comparisons). It covers 5,499 of the 5,501 functions of the compiler's own build (2026-12-07), and its interpreter agrees with
+it out, for comparisons). It covers all 5,500 functions of the compiler's own build (2026-12-07), and its interpreter agrees with
 390 programs of `tests/` and disagrees with one (`test_287`).
 §2–§19 are the design; what is built is §14 ("As built") and §20.1–§20.3b. What 0.3 measured is §20.4, and
 **what to do next is §20.5**. The design was revised
@@ -616,6 +616,40 @@ scalar or void return needs no contract). A sealed function's signature is its p
 (`aif/spec/PIR.md` §5.1). A `.plib` ships signatures as a **cache** over the bodies, never as
 content: deleting them changes compile time only.
 
+### 10.1a · The signature P6 builds (design, 2026-12-07)
+
+Only what a P6 decision reads. `pir/signatures.psm`, one record a function, in the order of `program.funcs`:
+
+| Field | Meaning | Read by |
+|---|---|---|
+| `keeps[i]` | parameter `i`, or a view of it, may be reachable after the call other than through the result | takes at calls, `settle`, `delegate` |
+| `answers[i]` | the result may be parameter `i` or a view of it | `settle`, takes |
+| `exact` | every `return` answers a whole parameter, and nothing else | `settle` |
+
+Parked stores need the other direction (does any caller hold a view of the Vec's elements across the call), which is
+designed with that slice.
+
+**Computed** after the view fixed point and before `pirFindFresh` and the takes, over the built PIR, as a least fixed
+point: every field starts false (`exact` starts true), a function is re-read when a callee's record changes, and bits
+only ever turn on (`exact` only off). No function is rebuilt.
+
+**Unknown** is every bit set and not exact: a function not covered, an extern, and a builtin not listed. The listed
+builtins that keep an argument are `list_push`, `list_set` and `list_insert` (their element). A call of a function
+value is a call of the generated `call`, which has a body and gets its record from the closures it dispatches to.
+
+A parameter is **kept** where it, or a view derived from it, is stored into a field, element, global, literal or
+payload; passed to a `sink`; passed to a callee that keeps that argument; or returned inside a new value. It is
+**answered** where it or a view of it is returned, directly or through a callee that answers it.
+
+**First consumer: `settle` (§7.5), a PIR node** with an `eq` witness, so the verifier counts the consume and the
+interpreter and differential see it. A call of an `exact`, nothing-`keeps` function whose struct arguments are locals
+built in this function, distinct and dead after the call (`pirBaseDecline`'s alias and view walk): after the call each
+argument that is not the result is released with the site's own disposition. Declined: counted sites (`rc_release`
+at zero does nothing), and any shape where a store also ends the replaced value (P4/P5), so one of the two owns the
+release. Tested as `test_269`'s four shapes, `pick(a, a)`, a callee returning a field of a parameter, and a result
+stored into a counted holder, under AddressSanitizer at release, `--pir=off` and `--debug`.
+Expected compile cost: under 0.5% instructions.
+
 ### 10.2 · Specialisation contexts
 
 A lambda instance is a function compiled for one **context**: per parameter, its storage class and
@@ -1226,11 +1260,10 @@ A direct read, either side of a `??`, and an optional or enum field are pinned.
   stores. One chosen by `??`, `if` or `match`, or handed back by a call, is not seen.
 - A counted element of a `Vec<N?>` is held by whoever keeps it. SPEC §8.4 would have it follow the index like any
   element reference; that is not built.
-- A call through a function value is built: every argument lent, every place written, a result that may be a view of
-  anything. The function holding one is covered and **unplanned**: no decision, not interpreted, and its callers read
-  it as one not covered. Coverage of the compiler's build goes from 11 refused to 2 (a carried local moved in a loop,
-  and a local with no value, both hidden by the first refusal). Signatures (§10) must treat such a call as retaining
-  every argument.
+- Coverage of the compiler's build is complete, 5,500 of 5,500 (`7a5adf6`). Its 11 refusals were never indirect
+  calls: sema rewrites a call of a function value into `call(value, ...)`, whose generated body PIR builds like any
+  other, and the builder took a method named like a local for one. The "unplanned" support first built for them
+  (`a01c218`) is removed. The compiler's emitted code is identical function for function.
 
 | Measure (2026-12-07, against `7981c4a`) | Result |
 |---|---|
