@@ -496,6 +496,13 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A `String` kept past the local that owns it read freed memory**.
+  `let o = [..]; return o[0]`, a struct field or an outer binding given `o[0]` or `o.name`, and `same(o[0])` named
+  text released with `o`. The text is now copied where it leaves. A returned element, a struct that stays local
+  and an outer binding leak their copy (`docs/KNOWN_ISSUES.md`). `drop(o)` with a
+  String bound out of `o` still read is refused (P4129).
+- **An element argument could point at moved storage.** `h(g.v[0], g)`, where `h` pushes to `g.v`, now passes a copy,
+  decided from the callee's source. A call that cannot grow the `Vec`, such as a map probe, copies nothing more.
 - **Each profile of this repository is a toolchain of its own.** `debug` and `release` laid their runtime and
   standard library into one shared `.prismio/build/{lib,stdlib}`, so switching profiles rebuilt all of it (about 6 s
   each way; 0.2 s now with nothing changed). They are in the profile's directory. A compiler now looks for `lib/` and

@@ -3766,7 +3766,7 @@ private fn generateStructLiteralFields(expr: ASTNode, structName: String, destPt
             }
         } else {
             let init = ptr_to_node(field.child1)
-            let declaredVal = storeAsDeclared(irGenerateStoredValue(init), storageType(getExprType(init)),
+            let declaredVal = storeAsDeclared(irKeptString(init, irGenerateStoredValue(init)), storageType(getExprType(init)),
                                               fieldStorageType(ir_get_struct_field_type(structName, field.s1)))
             // A closure's capture is a `[T]` field, and what it captures may state its length.
             let fieldVal = irValueForPlace(init, declaredVal, fieldType.clone())
@@ -6584,14 +6584,101 @@ private fn irStringIsHeld(value: ASTNode) -> Bool {
     return false
 }
 
-// A binding of a `String` something else owns is itself one.
+// A binding of a `String` something else owns is itself one. A binding read out of a local,
+// of any type, remembers which.
 internal fn irNoteHeldString(name: String, value: ASTNode) {
     if (irStringIsHeld(value)) { irBorrowedStrings = irBorrowedStrings.concat(name).concat(";") }
+    if (value.kind != NodeKind.IDENTIFIER_EXPR and value.kind != NodeKind.MEMBER_ACCESS_EXPR
+            and value.kind != NodeKind.INDEX_EXPR and value.kind != NodeKind.CALL_EXPR) {
+        return
+    }
+    if (value.kind == NodeKind.CALL_EXPR
+            and (nodeIsNull(value.child1) or ptr_to_node(value.child1).s1.equals("list_get") == false)) {
+        return
+    }
+    let root = irHeldRoot(value)
+    if (root.equals("") == false) { irHeldRoots = irHeldRoots.concat(name, "=", root, ";") }
+}
+
+// The binding the place `value` is read out of, followed through the bindings above. A name
+// read out of nothing is its own root; anything else has none.
+private fn irHeldRoot(value: ASTNode) -> String {
+    let mut at = value
+    loop {
+        if (at.kind == NodeKind.IDENTIFIER_EXPR) { break }
+        if ((at.kind == NodeKind.MEMBER_ACCESS_EXPR or at.kind == NodeKind.INDEX_EXPR
+                or at.kind == NodeKind.CAST_EXPR) and nodeExists(at.child1)) {
+            at = ptr_to_node(at.child1)
+        } else if (at.kind == NodeKind.CALL_EXPR and nodeExists(at.child1)
+                and ptr_to_node(at.child1).s1.equals("list_get") and nodeExists(at.child2)) {
+            at = ptr_to_node(at.child2)
+        } else {
+            return "".clone()
+        }
+    }
+    let key = ";".concat(at.s1, "=")
+    let found = irHeldRoots.lastIndexOf(key)
+    if (found < 0) { return at.s1.clone() }
+    let from = found + key.length
+    return irHeldRoots.substring(from, irHeldRoots.indexOf(";", from) - from)
+}
+
+// Whether `value` is a String owned by a local this function releases, so that it cannot be
+// kept anywhere that lasts longer than that local.
+private fn irStringDiesWith(value: ASTNode) -> Bool {
+    if (irStringIsHeld(value) == false) { return irHandedBackString(value).equals("") == false }
+    let root = irHeldRoot(value)
+    return root.equals("") == false and ir_has_var_type(root) == 1 and ir_var_is_global(root) == 0
+        and ir_binding_is_droppable(root) == 1
+}
+
+// `id(o[0])`: the root of an argument that dies with a local, where the callee may hand it
+// back. "" when there is none.
+private fn irHandedBackString(value: ASTNode) -> String {
+    if (value.kind != NodeKind.CALL_EXPR or nodeHasType(value) == false
+            or nodeGetType(value).kind != TypeKind.STRING or value.s2.equals("")) {
+        return "".clone()
+    }
+    if (aif_fn_may_return_param(value.s2) == 0 and aif_fn_may_return_view_of_param(value.s2) == 0) {
+        return "".clone()
+    }
+    let mut p = value.child2
+    while (nodeExists(p)) {
+        let argument = ptr_to_node(p)
+        if (nodeHasType(argument) and nodeGetType(argument).kind == TypeKind.STRING
+                and irStringDiesWith(argument)) {
+            let root = irHeldRoot(argument)
+            if (root.equals("")) { return irHandedBackString(argument) }
+            return root
+        }
+        p = argument.next
+    }
+    return "".clone()
+}
+
+// `read`, copied where it leaves for somewhere its owner's release does not reach: a result,
+// a field, or a binding of an outer block.
+internal fn irKeptString(value: ASTNode, read: String) -> String {
+    if (irStringDiesWith(value) == false) { return read }
+    return irDetachedString(value, read)
+}
+
+// The same for an assignment to the local `name`: copied only where `name` was declared
+// outside the block that owns the value.
+internal fn irAssignedString(name: String, value: ASTNode, read: String) -> String {
+    if (irStringDiesWith(value) == false) { return read }
+    let mut root = irHeldRoot(value)
+    if (root.equals("")) { root = irHandedBackString(value) }
+    if (ir_binding_depth(name) >= ir_binding_depth(root)) {
+        irNoteHeldString(name, value)
+        return read
+    }
+    return irDetachedString(value, read)
 }
 
 // `read`, copied where it goes into a module-level value, which outlives its owner.
 internal fn irDetachedString(value: ASTNode, read: String) -> String {
-    if (irStringIsHeld(value) == false) { return read }
+    if (irStringIsHeld(value) == false and irHandedBackString(value).equals("")) { return read }
     let data = ir_get_temp_name(ir_str_data(read))
     let word = ir_get_temp_name(ir_extract_value("struct:prismio.str", read, 1))
     ir_call_begin()

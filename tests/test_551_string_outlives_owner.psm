@@ -1,0 +1,127 @@
+// A `String` read out of a local `Vec` or struct, and kept where it outlives that local, is
+// copied; an element argument is copied when the call can grow its `Vec` through another
+// argument. Each case allocates before it asserts, because `--verify` does not see a read of a
+// freed block; tools/sanitizer_smoke.py runs this file too.
+
+import std.collections.vec
+import std.string
+
+struct Named { name: String, list: Vec<String> }
+struct Kept { k: String }
+struct Point { x: Int, y: Int }
+struct Grid { points: Vec<Point> }
+
+fn text(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+fn named(n: Int) -> Named { return Named { name: text(n), list: [text(n + 1)] } }
+fn same(t: String) -> String { return t }
+fn keep(sink t: String) -> String { return t }
+
+fn reads(t: String, n: Int) -> Bool {
+    let filler = text(900)
+    return t.equals(text(n)) and filler.equals(text(900))
+}
+
+fn returnedElement() -> String {
+    let o: Vec<String> = [text(1)]
+    return o[0]
+}
+
+fn returnedName() -> String {
+    let o: Vec<String> = [text(2)]
+    let a = o[0]
+    let b = a
+    return b
+}
+
+fn returnedField() -> String {
+    let o = named(3)
+    return o.name
+}
+
+fn returnedPart() -> String {
+    let o = named(4)
+    return o.list[0]
+}
+
+fn returnedStruct() -> Kept {
+    let o: Vec<String> = [text(6)]
+    return Kept { k: o[0] }
+}
+
+fn returnedIf(c: Bool) -> String {
+    let o: Vec<String> = [text(7)]
+    return if c { o[0] } else { text(0) }
+}
+
+fn returnedMatch() -> String {
+    let o: Vec<String> = [text(8)]
+    return match o.length { 1 => o[0], _ => text(0) }
+}
+
+fn handedBack() -> String {
+    let o: Vec<String> = [text(9)]
+    return same(o[0])
+}
+
+fn handedOn() -> String {
+    let o: Vec<String> = [text(10)]
+    return keep(o[0])
+}
+
+@test
+fn aReturnedStringOutlivesItsOwner() {
+    for round in 0..<20 {
+        assert(reads(returnedElement(), 1))
+        assert(reads(returnedName(), 2))
+        assert(reads(returnedField(), 3))
+        assert(reads(returnedPart(), 5))
+        assert(reads(returnedStruct().k, 6))
+        assert(reads(returnedIf(true), 7))
+        assert(reads(returnedMatch(), 8))
+        assert(reads(handedBack(), 9))
+        assert(reads(handedOn(), 10))
+    }
+}
+
+@test
+fn anOuterHolderOutlivesTheBlock() {
+    let mut name = text(0)
+    let mut field = Kept { k: text(0) }
+    for i in 0..<20 {
+        let o: Vec<String> = [text(i)]
+        let n = named(i + 100)
+        name = o[0]
+        field.k = n.name
+    }
+    assert(reads(name, 19))
+    assert(reads(field.k, 119))
+}
+
+fn grown(point: Point, grid: Grid) -> Int {
+    for i in 0..<200 { grid.points.push(Point { x: i, y: i }) }
+    return point.x + point.y
+}
+
+fn grownByName(point: Point, points: Vec<Point>) -> Int {
+    let mut same = points
+    for i in 0..<200 { same.push(Point { x: i, y: i }) }
+    return point.x + point.y
+}
+
+@test
+fn anElementArgumentOutlivesAPushThroughAnotherArgument() {
+    let mut grid = Grid { points: [] }
+    grid.points.push(Point { x: 1, y: 2 })
+    assert(grown(grid.points[0], grid) == 3)
+    let mut points: Vec<Point> = []
+    points.push(Point { x: 3, y: 4 })
+    assert(grownByName(points[0], points) == 7)
+}
+
+@test
+fn aSecondNameOfTheVecIsFollowedToo() {
+    let mut grid = Grid { points: [] }
+    grid.points.push(Point { x: 5, y: 6 })
+    let points = grid.points
+    assert(grownByName(grid.points[0], points) == 11)
+}

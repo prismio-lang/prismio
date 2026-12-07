@@ -176,6 +176,7 @@ internal fn semaViewsCopyArguments(module: ASTNode, call: ASTNode, fnNode: ASTNo
             let changeable = ir_var_is_global(root) == 1
                 or semaViewsPassedInout(call, fnNode, root, argPtr)
                 or semaViewsLentMut(module, call, argPtr)
+                or semaViewsGrownBeside(module, call, fnNode, argPtr, nodeGetType(argument).name)
             if (writes) {
                 if (changeable) { semaViewsRefuseInout(argument, root) }
             } else if (changeable or semaViewsReturnsType(module, fnNode, argument)) {
@@ -185,6 +186,165 @@ internal fn semaViewsCopyArguments(module: ASTNode, call: ASTNode, fnNode: ASTNo
         argPtr = following
         paramPtr = ptr_to_node(paramPtr).next
     }
+}
+
+// Whether an argument other than `except` can reach a Vec of `element` and the callee may grow
+// a Vec through that parameter: a push moves the elements the view names. Read off the
+// source, so that every build decides alike (SPEC 7.1).
+private fn semaViewsGrownBeside(module: ASTNode, call: ASTNode, fnNode: ASTNode, except: Ptr,
+                                element: String) -> Bool {
+    let mut argPtr = call.child2
+    let mut ordinal = 0
+    while (nodeExists(argPtr)) {
+        let argument = ptr_to_node(argPtr)
+        if (argPtr != except and nodeHasType(argument)
+                and semaViewsReachesVecOf(module, nodeGetType(argument), element, 0)) {
+            let mut walked: Vec<String> = []
+            if (semaViewsMayGrow(module, fnNode, ordinal, 0, walked)) { return true }
+        }
+        argPtr = argument.next
+        ordinal = ordinal + 1
+    }
+    return false
+}
+
+// Whether `fnNode` may reallocate a Vec reached from its parameter `ordinal`: it applies a
+// growing method to a place rooted at it or at a name bound from one, or passes such a place
+// to a function that may. The body may not be checked yet, so calls are matched by name and
+// every function of that name is asked. A call of a parameter, and a chain too deep to
+// follow, answer yes.
+private fn semaViewsMayGrow(module: ASTNode, fnNode: ASTNode, ordinal: Int, depth: Int,
+                            inout walked: Vec<String>) -> Bool {
+    if (depth > 8) { return true }
+    if (nodeIsNull(fnNode.child2)) { return false }
+    let mut paramPtr = fnNode.child1
+    let mut at = 0
+    while (nodeExists(paramPtr) and at < ordinal) {
+        paramPtr = ptr_to_node(paramPtr).next
+        at = at + 1
+    }
+    if (nodeIsNull(paramPtr)) { return false }
+    let key = fnNode.s1.concat(":", fnNode.s2, ":", fnNode.line.toString(), "#", ordinal.toString())
+    if (walked.contains(key)) { return false }
+    walked.push(key)
+    let mut names: Vec<String> = []
+    names.push(ptr_to_node(paramPtr).s1.clone())
+    return semaViewsGrows(module, fnNode, fnNode.child2, depth, names, walked)
+}
+
+private fn semaViewsGrows(module: ASTNode, fnNode: ASTNode, head: Ptr, depth: Int,
+                          inout names: Vec<String>, inout walked: Vec<String>) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.VARIABLE_DECL and nodeExists(n.child2)
+                and names.contains(semaViewsPlaceRoot(ptr_to_node(n.child2)))) {
+            names.push(n.s1.clone())
+        }
+        if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)
+                and semaViewsCallGrows(module, fnNode, n, depth, names, walked)) {
+            return true
+        }
+        if (semaViewsGrows(module, fnNode, n.child1, depth, names, walked)
+                or semaViewsGrows(module, fnNode, n.child2, depth, names, walked)
+                or semaViewsGrows(module, fnNode, n.child3, depth, names, walked)) {
+            return true
+        }
+        p = n.next
+    }
+    return false
+}
+
+private fn semaViewsCallGrows(module: ASTNode, fnNode: ASTNode, call: ASTNode, depth: Int,
+                              inout names: Vec<String>, inout walked: Vec<String>) -> Bool {
+    let callee = ptr_to_node(call.child1)
+    let method = callee.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(callee.child1)
+    let name = callee.s1.clone()
+    // The arguments rooted at the parameter, by ordinal; a method's receiver is the first.
+    let mut given: Vec<Int> = []
+    let mut ordinal = 0
+    if (method) {
+        if (names.contains(semaViewsPlaceRoot(ptr_to_node(callee.child1)))) { given.push(0) }
+        ordinal = 1
+    }
+    let mut argPtr = call.child2
+    while (nodeExists(argPtr)) {
+        let argument = ptr_to_node(argPtr)
+        if (names.contains(semaViewsPlaceRoot(argument))) { given.push(ordinal) }
+        argPtr = argument.next
+        ordinal = ordinal + 1
+    }
+    if (given.length == 0) { return false }
+    if (method == false and semaViewsIsParameter(fnNode, name)) { return true }
+    if (given.contains(0) and (name.equals("push") or name.equals("insert") or name.equals("append")
+            or name.equals("extend") or name.equals("reserve") or name.equals("shrinkToFit")
+            or name.startsWith("list_push") or name.startsWith("list_insert") or name.equals("list_reserve")
+            or name.equals("list_shrink_to_fit"))) {
+        return true
+    }
+    let mut d = module.child1
+    while (nodeExists(d)) {
+        let decl = ptr_to_node(d)
+        d = decl.next
+        if (decl.kind != NodeKind.FUNCTION or decl.s1.equals(name) == false) { continue }
+        for at in given {
+            if (semaViewsMayGrow(module, decl, at, depth + 1, walked)) { return true }
+        }
+    }
+    return false
+}
+
+private fn semaViewsIsParameter(fnNode: ASTNode, name: String) -> Bool {
+    let mut p = fnNode.child1
+    while (nodeExists(p)) {
+        if (ptr_to_node(p).s1.equals(name)) { return true }
+        p = ptr_to_node(p).next
+    }
+    return false
+}
+
+private fn semaViewsPlaceRoot(value: ASTNode) -> String {
+    let mut at = value
+    loop {
+        if (at.kind == NodeKind.IDENTIFIER_EXPR) { return at.s1.clone() }
+        if (semaIsElementRead(at)) {
+            at = ptr_to_node(at.child2)
+        } else if ((at.kind == NodeKind.MEMBER_ACCESS_EXPR or at.kind == NodeKind.INDEX_EXPR
+                or at.kind == NodeKind.SLICE_EXPR or at.kind == NodeKind.CAST_EXPR) and nodeExists(at.child1)) {
+            at = ptr_to_node(at.child1)
+        } else {
+            return "".clone()
+        }
+    }
+}
+
+private fn semaViewsReachesVecOf(module: ASTNode, t: TypeInfo, element: String, depth: Int) -> Bool {
+    if (depth > 6) { return true }
+    if (t.kind == TypeKind.OPTIONAL and nodeExists(t.child)) {
+        return semaViewsReachesVecOf(module, ptr_to_type(t.child), element, depth + 1)
+    }
+    if (t.kind == TypeKind.LIST) {
+        if (nodeIsNull(t.child)) { return false }
+        let held = ptr_to_type(t.child)
+        if (held.kind == TypeKind.STRUCT and held.name.equals(element)) { return true }
+        return semaViewsReachesVecOf(module, held, element, depth + 1)
+    }
+    if (t.kind != TypeKind.STRUCT) { return false }
+    // An enum's payloads are not walked, so one answers yes.
+    if (semaHasEnum(module, t.name)) { return true }
+    let decl = findStructDeclNamed(module, t.name)
+    if (nodeIsNull(node_to_ptr(decl)) or decl.kind != NodeKind.STRUCT_DECL) { return false }
+    let mut f = decl.child1
+    while (nodeExists(f)) {
+        let field = ptr_to_node(f)
+        f = field.next
+        if (nodeExists(field.child1)
+                and semaViewsReachesVecOf(module, semaAnnotationType(module, ptr_to_node(field.child1)),
+                    element, depth + 1)) {
+            return true
+        }
+    }
+    return false
 }
 
 // Whether an argument other than `except` can reach a `borrow mut` field: the callee may

@@ -1,0 +1,25 @@
+// `drop` releases here, so a String bound out of what is dropped is dead.
+
+import std.collections.vec
+import std.string
+
+struct Named { name: String }
+
+fn text() -> String { return "a string longer than twelve bytes ".concat("!") }
+
+@expect("P4129", message: "since been dropped")
+fn element() -> Int {
+    let o: Vec<String> = [text()]
+    let e = o[0]
+    drop(o)
+    return e.length
+}
+
+@expect("P4129", message: "since been dropped")
+fn fieldByAnotherName() -> Int {
+    let o = Named { name: text() }
+    let e = o.name
+    let f = e
+    drop(o)
+    return f.length
+}

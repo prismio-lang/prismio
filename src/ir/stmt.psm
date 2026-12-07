@@ -761,7 +761,7 @@ private fn generateAssignment(stmt: ASTNode) {
             } else if (ir_var_is_global(varName) == 1) {
                 val = irGenerateStoredValue(ptr_to_node(stmt.child2))
             } else {
-                val = irGenerateBoundValue(ptr_to_node(stmt.child2))
+                val = irAssignedString(varName, ptr_to_node(stmt.child2), irGenerateBoundValue(ptr_to_node(stmt.child2)))
             }
         }
         // The same clone the declaration makes, for the same reason and it
@@ -870,7 +870,7 @@ private fn generateAssignment(stmt: ASTNode) {
         if (isStructTypeKey(fieldType) and isValueStructKey(fieldType) == false) {
             stored = generateExpression(ptr_to_node(stmt.child2))
         } else {
-            stored = irGenerateStoredValue(ptr_to_node(stmt.child2))
+            stored = irKeptString(ptr_to_node(stmt.child2), irGenerateStoredValue(ptr_to_node(stmt.child2)))
         }
         let declaredVal = storeAsDeclared(stored, storageType(getExprType(ptr_to_node(stmt.child2))),
                                           fieldType.clone())
@@ -958,7 +958,7 @@ private fn generateReturn(stmt: ASTNode) {
     let kept = pirPlanKeptSlot(node_to_ptr(stmt))
     if (kept.equals("") == false) { keep = kept }
     if (nodeExists(stmt.child1)) {
-        let mut retVal = irGenerateStoredValue(ptr_to_node(stmt.child1))
+        let mut retVal = irKeptString(ptr_to_node(stmt.child1), irGenerateStoredValue(ptr_to_node(stmt.child1)))
         let mut retType = storageType(getExprType(ptr_to_node(stmt.child1)))
         // `-> String?` returning a String: the declared type is the ABI.
         if (nodeExists(irFunctionDecl) and isFatStringKey(retType)

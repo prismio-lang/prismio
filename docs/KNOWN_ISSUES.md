@@ -116,11 +116,12 @@ fn main() -> Int {
 }
 ```
 
-### A `String` chosen or handed back on its way into a global outlives its owner
+### A `String` handed back from a borrowed value into a global
 
-2026-12-07. A field, an element, a borrowed parameter or a binding of one is copied when it is put into a module-level
-value. One that gets there as the value of `??`, `if` or `match`, or as what a call hands back, is not seen, and the
-global names bytes its owner releases. Not measured under AddressSanitizer for these three forms.
+Run 2026-12-07, release and `--pir=off` (AddressSanitizer). A field, an element, a borrowed parameter or a binding of
+one is copied when it is put into a module-level value, and so is a local's text that gets there through `if`, `match`
+or a call. Over a borrowed parameter the last three are not seen: with `fn set(p: Vec<String>)`, `word = same(p[0])`,
+`word = if c { p[0] } else { .. }` and the `match` form leave `word` naming bytes the caller releases.
 
 ### An element of a `Vec` of optional structs keeps what was read
 
@@ -170,23 +171,19 @@ fn main() -> Int {
 }
 ```
 
-### A `String` read off a `Vec` element outlives a `Vec` that is released
+### Two forms of a `String` or a literal that do not build
 
-Run 2026-12-07, also at 7a5adf6. `let e = names[0]` views the element's text. `drop(names)` and then reading `e`,
-returning `names[0]` or `e` from the function that owns `names`, and assigning `names[0]` to a binding declared
-outside the block that owns `names` each read freed memory (AddressSanitizer), also with the 0.3 tag's compiler.
-Reassigning `names` is safe: the old `Vec` is kept. A value read through a `borrow` field is refused in all three
-(P4129, P4130). Not fixed with the borrow fields: closing it for every `Vec` is either a copy where the text leaves or
-a refusal, and the sites it touches have not been counted. The compiler's own build binds an element of a
-`Vec<String>` in 178 places.
+Run 2026-12-07, also with the 0.3 tag's compiler. `return o[0] ?? other` where `o` is a local `Vec<String?>` fails PIR
+verification (P1140, an arm's port differs); under `--pir=off` it builds and reads freed memory. A `Vec` literal
+passed straight to a parameter inside a function that imports no collections, `first([s(3)])`, does not link
+(`_vecOf` undefined).
 
-### An inline element passed to a call that grows its `Vec` another way
+### An element argument is not followed into a value the callee builds
 
-Run 2026-12-07, also with the 0.3 tag's compiler. An element argument is copied when another argument is the `Vec` passed `inout`, or
-the `Vec` is a global. It is not when the callee pushes through a field (`h(g.v[0], g)` where `h` pushes to `g.v`) or
-through a `let mut` copy of a plain parameter (`let mut w = v` then `w.push(x)`, which changes the caller's `Vec`
-although `v.push(x)` is refused). The push moves the elements, and the callee reads the old address. Closing it means
-deciding what a plain parameter may change, which refuses code the compiler's own source uses.
+2026-12-07. An element argument is copied when another argument reaches its `Vec` and the callee may grow a `Vec`
+through that parameter: a growing method on it or on a name bound from it, or a call that may, matched by name. A
+callee that first puts the `Vec` into a struct of its own and pushes through that is not followed. A plain
+parameter's `let mut` copy can still push where `v.push(x)` is refused.
 
 ### A slice of a global is not followed into the function that reassigns it
 
@@ -221,8 +218,8 @@ compiler's own build binds such a field in 3 places, `tests/` in 3, the hosted b
 ### A view of a `String` element keeps its text
 
 SPEC 8.4 makes every element view the Vec and an index. A `String` is a value that views a block, and `let s = names[0]`
-keeps the text it read: after `names[0] = x` it still prints the old one, which is parked until the `Vec` dies. Safe
-while the `Vec` lives; [not once it is released](#a-string-read-off-a-vec-element-outlives-a-vec-that-is-released).
+keeps the text it read: after `names[0] = x` it still prints the old one, which is parked until the `Vec` dies. Safe:
+text that is kept past the `Vec` is copied.
 Measured 2026-12-05: the compiler's own build binds an element of a `Vec<String>` in 178 places, `tests/` in 27 and the
 hosted benchmarks in 7, so following the index here changes what far more code reads than the struct cases did.
 
@@ -270,6 +267,15 @@ leaked / violations`; `PRISMIO_VERIFY_TRACE=1` prints where each leaked block wa
 allocated (`aif_trace_print` in `../runtime/lang_runtime.c`; symbolise with `atos -o
 <exe> -l 0x100000000`, or build with `--verify -g`). **Probe with strings longer than
 twelve bytes**: a shorter one is stored inline, never reaches the ledger, and reads clean.
+
+### A `String` copied where it leaves its owner is not always released
+
+Run 2026-12-07, `--verify`, 1,000 passes each. A `String` read out of a local `Vec` or struct is copied where it
+outlives that local. The copy is leaked, one block per pass, when it is returned as `o[0]`, returned through a call
+that hands it back, or put in a struct that does not leave; two per pass when an outer binding is given `o[0]` (the
+copy and the value it replaced). Returned as a field (`o.name`) or inside a returned struct it leaks nothing. The
+result's owner is decided by the analysis, which still sees a view there; `materialise` as a PIR node would give the
+copy an owner.
 
 ### A module-level value releases nothing
 
@@ -362,13 +368,14 @@ compile error (§3.3), not a repaired view.
 
 ### What the test suite still leaks
 
-`python3 docs/pir_impact/audit.py`, 2026-12-07: **6,061 leaked blocks in 50 programs, 0 violations**.
+`python3 docs/pir_impact/audit.py`, 2026-12-07: **6,262 leaked blocks in 51 programs, 0 violations**.
 
 | Program | Leaked | Cause |
 |---|---|---|
 | `test_511_global_vec_across_functions` | 4,232 | [A module-level value](#a-module-level-value-releases-nothing). |
 | `test_321_field_store_parks` | 300 | A field store whose displaced value a view may still be reading keeps it, on purpose. |
 | `test_541_element_parts_follow` | 244 | Elements of a counted type shared with a global, and the entries on counted elements above. |
+| `test_551_string_outlives_owner` | 201 | [Copies of a `String` that left its owner](#a-string-copied-where-it-leaves-its-owner-is-not-always-released). |
 | `factory_shared_once` (probe) | 200 | One shared element makes a whole factory leak (P6). |
 | `test_407_drops_declined` | 146 | The shapes the PIR plan must decline (pinned). |
 | `test_544_counted_field_stored`, `test_543_counted_element_stored` | 134, 102 | [A field read into a second holder](#a-field-read-into-a-second-holder-is-never-freed) is pinned; [a stored element](#a-counted-element-put-into-a-field-a-global-or-a-result-may-never-be-released) keeps its count. |

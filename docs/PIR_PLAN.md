@@ -428,7 +428,7 @@ outlive the view. Where Rust would reject a program, Prismio repairs it, choosin
 | **delay** a displaced value's drop past the last use of any view of its old version | `set` or `remove` while a view is live, all in one function | nothing | parking until the Vec dies |
 | **transfer** the dependency to the new holder | the base is moved into a place while the view is live | nothing; the view now pins that place's version | none |
 | **park** the displaced value with its container | a view of the old version escapes the function, or crosses a call whose signature may retain it | memory until the container dies | parking |
-| **materialise** the view (`clone`, copy-on-escape) | a view leaves its base's extent (returned, stored in a field, carried out of a loop) and the base cannot follow | one copy | F18, not built |
+| **materialise** the view (`clone`, copy-on-escape) | a view leaves its base's extent (returned, stored in a field, carried out of a loop) and the base cannot follow | one copy | F18; `String` only, in codegen (`irKeptString`), until PIR does it |
 | **raise** the base's storage to the view's destination | as above, when the copy is dearer than the base | the base sinks a tier | `E-VIEW`, today's only answer |
 | **settle** at run time | the view's base is one of several values, decided at run time | one compare per candidate | the `test_269` proposal |
 

@@ -42,6 +42,10 @@ const SLICE_ROOT_TEMPORARY = 4
 // everything inside it (an assignment, a move); `INSIDE` only what is strictly
 // inside it, which an `inout` borrow or a mutating method may replace while the
 // place itself stays the Vec it was.
+// The third kind of fact, beside a holder (0) and an alias (1): a String bound to a field or
+// an element reads the place's text.
+const SLICE_FACT_TEXT = 2
+
 const SLICE_DROP_REPLACE = 0
 const SLICE_DROP_INSIDE = 1
 
@@ -100,6 +104,7 @@ private let mut matchStart: Vec<Int>
 
 private let mut pendingRoots: Vec<Int>
 private let mut pendingAlias: Vec<Int>
+private let mut pendingText: Vec<Int>
 
 internal fn semaSlicesReset() {
     placeName = []
@@ -130,6 +135,7 @@ internal fn semaSlicesReset() {
     matchStart = []
     pendingRoots = []
     pendingAlias = []
+    pendingText = []
 }
 
 // Once for the module, before anything in it is checked.
@@ -462,6 +468,8 @@ private fn sliceDrop(name: String, slot: String, path: String, mode: Int, at: AS
         if (placeSlot[place].equals(slot) == false or sliceReaches(placePath[place], path, mode) == false) {
             continue
         }
+        // A String read out of a binding dies only when that binding is dropped by name.
+        if (factAlias[i] == SLICE_FACT_TEXT) { continue }
         // A parameter that holds slices views what the caller gave it, under its own name.
         if (factHolder[i].equals(slot) and placePath[place].length == 0) { continue }
         let holder = ir_binding_name_of_slot(factHolder[i])
@@ -479,6 +487,44 @@ private fn sliceDrop(name: String, slot: String, path: String, mode: Int, at: AS
         ir_mark_moved(sliceDeadKey(factHolder[i]))
         deadHolder.push(factHolder[i].clone())
         deadDrop.push(drop)
+    }
+}
+
+// `drop(name)` releases here, so a String bound out of `name` is dead. A move or a
+// reassignment leaves its text alive, and codegen copies what outlives the block.
+internal fn semaSlicesDropped(name: String, at: ASTNode) {
+    let slot = sliceSlotOf(name)
+    if (slot.equals("")) { return }
+    let mut recorded = false
+    for i in 0..<factHolder.length {
+        if (factAlias[i] != SLICE_FACT_TEXT or placeSlot[factPlace[i]].equals(slot) == false) { continue }
+        if (ir_binding_name_of_slot(factHolder[i]).equals("")) { continue }
+        if (recorded == false) {
+            recorded = true
+            dropSlot.push(slot.clone())
+            dropPath.push("".clone())
+            dropMode.push(SLICE_DROP_REPLACE)
+            dropNode.push(node_to_ptr(at))
+            dropWhat.push("dropped".clone())
+            dropLoops.push(sliceLoopsText())
+        }
+        ir_mark_moved(sliceDeadKey(factHolder[i]))
+        deadHolder.push(factHolder[i].clone())
+        deadDrop.push(dropSlot.length - 1)
+    }
+}
+
+// The places a String bound to `value` reads its text from.
+private fn sliceTextPlaces(module: ASTNode, value: ASTNode, inout into: Vec<Int>) {
+    if (nodeHasType(value) == false or nodeGetType(value).kind != TypeKind.STRING) { return }
+    if (value.kind == NodeKind.IDENTIFIER_EXPR) {
+        let slot = sliceSlotOf(value.s1)
+        if (slot.equals("") == false) { sliceFacts(slot, SLICE_FACT_TEXT, into) }
+        return
+    }
+    if (value.kind == NodeKind.MEMBER_ACCESS_EXPR or value.kind == NodeKind.INDEX_EXPR
+            or semaIsElementRead(value)) {
+        slicePlaces(module, value, "", into)
     }
 }
 
@@ -569,6 +615,8 @@ internal fn semaSlicesParam(module: ASTNode, name: String, t: TypeInfo, owned: B
 internal fn semaSlicesValue(module: ASTNode, value: ASTNode) {
     pendingRoots = []
     pendingAlias = []
+    pendingText = []
+    sliceTextPlaces(module, value, pendingText)
     if (sliceNodeViews(module, value)) {
         sliceRoots(module, value, pendingRoots)
         return
@@ -605,8 +653,14 @@ internal fn semaSlicesBind(name: String, at: ASTNode, declared: Bool) {
     if (declared or ir_binding_depth(name) == ir_scope_depth()) { sliceForget(slot) }
     sliceAcquire(name, slot, pendingRoots, at)
     for p in pendingAlias { sliceAddFact(slot, p, 1) }
+    for p in pendingText {
+        if (placeKind[p] != SLICE_ROOT_TEMPORARY and placeSlot[p].equals(slot) == false) {
+            sliceAddFact(slot, p, SLICE_FACT_TEXT)
+        }
+    }
     pendingRoots = []
     pendingAlias = []
+    pendingText = []
 }
 
 // A `match` is about to check its arms: what is matched is read now, before a

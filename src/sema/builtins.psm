@@ -747,6 +747,7 @@ private fn semaCheckBuiltinCore(module: ASTNode, call: ASTNode, name: String, ar
         }
         semaCheckDropOperand(arg)
         semaConsumeOperand(arg)
+        if (arg.kind == NodeKind.IDENTIFIER_EXPR) { semaSlicesDropped(arg.s1, arg) }
         return true
     }
 
