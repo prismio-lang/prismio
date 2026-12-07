@@ -122,33 +122,12 @@ fn main() -> Int {
 value. One that gets there as the value of `??`, `if` or `match`, or as what a call hands back, is not seen, and the
 global names bytes its owner releases. Not measured under AddressSanitizer for these three forms.
 
-### An element of a `Vec` of optional structs is no element view
+### An element of a `Vec` of optional structs keeps what was read
 
-Run 2026-12-05 under AddressSanitizer: heap-use-after-free, also under `--pir=off`; `--debug` passes. Nothing that
-makes an element read the `Vec` and the index, or holds a counted one for a call or a store (`PIR_PLAN.md` §20.3b,
-§20.3c), looks at a `Vec<N?>`.
-
-```prismio
-import std.io
-import std.string
-struct N { id: Int, name: String }
-struct Box { item: N?, pad: String }
-fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
-let mut g: Vec<N?>
-fn setup() { let mut other: Vec<N?> = []  let mut v: Vec<N?> = []  v.push(mk(5))  other.push(v[0])  g = v }
-fn make() -> Box { return Box { item: g[0], pad: "a padding string past twelve".concat("!") } }
-fn once() -> Int { let b = make()  return 1 }
-fn main() -> Int {
-    setup()
-    let t = once()
-    let b = make()
-    g[0] = mk(9)
-    let filler = mk(66)
-    println(b.item.expect("kept").name)
-    println(filler.name)
-    return t - 1
-}
-```
+2026-12-07. Where the other struct elements are a view of the `Vec` and the index (SPEC §8.4), an element of a
+`Vec<N?>` is not: a binding or a parameter keeps the one it read, in debug, release and under `--pir-run` alike.
+Where `N` is reference counted a count is taken, never given back for a binding, a field, a result or a kept
+argument. Whether such an element should follow the index instead is not decided.
 
 ### A value stored again by a holder that took no count is freed with that holder
 

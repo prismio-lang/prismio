@@ -488,7 +488,7 @@ private fn generateVariableDecl(stmt: ASTNode) {
     let hasInit = nodeExists(stmt.child2)
     let tracksView = viewsDeclNeeds(stmt)
     if (hasInit and tracksView == false) {
-        initVal = generateExpression(ptr_to_node(stmt.child2))
+        initVal = irGenerateBoundValue(ptr_to_node(stmt.child2))
         // `let b = a` for an array whose length is known: storage of b's own,
         // not a second name for a's. A literal already is fresh storage.
         let declT = nodeGetType(stmt)
@@ -756,7 +756,7 @@ private fn generateAssignment(stmt: ASTNode) {
             } else if (ir_var_is_global(varName) == 1) {
                 val = irGenerateStoredValue(ptr_to_node(stmt.child2))
             } else {
-                val = generateExpression(ptr_to_node(stmt.child2))
+                val = irGenerateBoundValue(ptr_to_node(stmt.child2))
             }
         }
         // The same clone the declaration makes, for the same reason and it

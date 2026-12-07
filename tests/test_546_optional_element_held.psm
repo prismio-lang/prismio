@@ -1,0 +1,56 @@
+// An element of a `Vec` of optional structs is no element view: a binding or a parameter keeps the one it
+// read. Where the element type is counted, whoever keeps it takes a count, so it is still readable once
+// the index is stored over. Each case allocates and then asserts what is read, because `--verify` does
+// not see a read of a freed block; tools/sanitizer_smoke.py runs this file too.
+
+import std.string
+
+struct Node { id: Int, name: String }
+struct Box { item: Node?, pad: String }
+
+fn text(n: Int) -> String { return "a node name past twelve bytes ".concat(n.toString()) }
+fn node(n: Int) -> Node { return Node { id: n, name: text(n) } }
+fn pad() -> String { return "a padding string past twelve".concat("!") }
+
+let mut held: Vec<Node?>
+
+// The element type is counted: each element is also pushed into a second Vec, which dies here.
+fn setup() {
+    let mut other: Vec<Node?> = []
+    let mut v: Vec<Node?> = []
+    v.push(node(5))
+    other.push(v[0])
+    held = v
+}
+
+fn reads(n: Node?, id: Int) -> Bool {
+    let filler = node(900)
+    let kept = n.expect("kept")
+    return kept.id == id and kept.name.equals(text(id)) and filler.id == 900
+}
+
+fn boxed() -> Box { return Box { item: held[0], pad: pad() } }
+fn first() -> Node? { return held[0] }
+fn storedOver(n: Node?) -> Bool {
+    held[0] = node(9)
+    return reads(n, 5)
+}
+
+@test
+fn aHolderKeepsTheElementItTook() {
+    setup()
+    let a = boxed()
+    let r = first()
+    let e = held[0]
+    held[0] = node(9)
+    assert(reads(a.item, 5))
+    assert(reads(r, 5))
+    assert(reads(e, 5))
+    assert(reads(held[0], 9))
+}
+
+@test
+fn aParameterKeepsTheElementItWasPassed() {
+    setup()
+    assert(storedOver(held[0]))
+}

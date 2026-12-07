@@ -6510,11 +6510,52 @@ internal fn irGenerateStoredValue(value: ASTNode) -> String {
         irPinFieldRead(read, field)
         return read
     }
-    if (irArgumentViewsCounted(value) == false) { return generateExpression(value) }
+    if (irArgumentViewsCounted(value) == false) { return irGenerateBoundValue(value) }
     let elements: Vec<String> = []
     let modes: Vec<String> = []
     let holds = ArgumentHolds { elements: elements, modes: modes }
     return irGenerateHeldArgument(value, true, holds)
+}
+
+// An element of a `Vec` of optional structs the analysis counts. Such an element is no
+// element view: a binding or a parameter keeps the one it read, in debug, release and the
+// interpreter alike. So whoever keeps it takes a count of it, which keeps it readable
+// after the index is stored over.
+private fn irIsCountedOptionalRead(value: ASTNode) -> Bool {
+    if (value.kind != NodeKind.CALL_EXPR or nodeIsNull(value.child1)) { return false }
+    if (isTypedListGet(value, ptr_to_node(value.child1).s1) == false) { return false }
+    let list = ptr_to_node(value.child2)
+    // The Vec is named a second time for the hold, so naming it must do nothing else.
+    if (list.kind != NodeKind.IDENTIFIER_EXPR and list.kind != NodeKind.MEMBER_ACCESS_EXPR) { return false }
+    let child = nodeGetType(list).child
+    if (nodeIsNull(child)) { return false }
+    let element = ptr_to_type(child)
+    if (element.kind != TypeKind.OPTIONAL) { return false }
+    let inner = typeOptionalInner(element)
+    return inner.kind == TypeKind.STRUCT and aif_type_is_counted(inner.name) == 1
+}
+
+private fn irHoldOptionalRead(value: ASTNode, kept: Bool, holds: ArgumentHolds) -> String {
+    let handle = generateExpression(ptr_to_node(value.child2))
+    let element = generateExpression(value)
+    ir_call_begin()
+    ir_call_arg("ptr", handle)
+    ir_call_arg("ptr", element)
+    let mode = ir_get_temp_name(ir_call_end("i32", "list_elem_hold"))
+    if (kept == false) {
+        holds.elements.push(element.clone())
+        holds.modes.push(mode)
+    }
+    return element
+}
+
+// A binding's value: a counted optional element is held for as long as the program runs.
+internal fn irGenerateBoundValue(value: ASTNode) -> String {
+    if (irIsCountedOptionalRead(value) == false) { return generateExpression(value) }
+    let elements: Vec<String> = []
+    let modes: Vec<String> = []
+    let holds = ArgumentHolds { elements: elements, modes: modes }
+    return irHoldOptionalRead(value, true, holds)
 }
 
 // Whether something else owns the `String` `value` reads: a field, an element, a borrowed
@@ -6875,6 +6916,10 @@ private fn generateCall(expr: ASTNode) -> String {
             } else {
                 argVal = origin.address.clone()
             }
+        } else if (isForeign == false and irIsCountedOptionalRead(argNode)) {
+            let kept = aif_call_arg_escapes(node_to_ptr(expr), argIndex) == 1
+                or irCallMayReturnView(expr, calledSymbol)
+            argVal = irHoldOptionalRead(argNode, kept, holds)
         } else {
             // A field the callee keeps or hands back: a second holder of it (irCountedFieldRead).
             let field = irCountedFieldRead(argNode)

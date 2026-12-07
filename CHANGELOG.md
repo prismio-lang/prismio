@@ -199,6 +199,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   `word = node.name`, `word = s` for a borrowed parameter `s`, or a binding of one of these, named bytes that were
   freed with their owner. The `String` is now copied at the store. No `String` global of the compiler, the hosted
   benchmarks or `tests/` was assigned this way before. `tests/test_545`.
+- **Fixed a use-after-free: a reference-counted element of a `Vec` of optional structs.** Bound, passed, stored or
+  returned, and the index then stored over, it was freed under whoever held it. It is held now. `tests/test_546`.
 - **PIR stage P5, first slice: a replaced value that is still read ends with its block.** Where a reassigned local's old
   value, or a view of it, is read later in the block that holds the assignment and nowhere past it, it is released when
   that block is left, instead of never (`tests/test_536`: its two new cases and `fieldViewOfTheOld` release every block;
