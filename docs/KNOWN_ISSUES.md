@@ -174,12 +174,15 @@ fn main() -> Int {
 
 Run 2026-12-07, also at 7a5adf6. `let e = names[0]` views the element's text. `drop(names)` and then reading `e`,
 returning `names[0]` or `e` from the function that owns `names`, and assigning `names[0]` to a binding declared
-outside the block that owns `names` each read freed memory (AddressSanitizer). Reassigning `names` is safe: the old
-`Vec` is kept. A value read through a `borrow` field is refused in the first and third (P4129, P4130).
+outside the block that owns `names` each read freed memory (AddressSanitizer), also with the 0.3 tag's compiler.
+Reassigning `names` is safe: the old `Vec` is kept. A value read through a `borrow` field is refused in all three
+(P4129, P4130). Not fixed with the borrow fields: closing it for every `Vec` is either a copy where the text leaves or
+a refusal, and the sites it touches have not been counted. The compiler's own build binds an element of a
+`Vec<String>` in 178 places.
 
 ### An inline element passed to a call that grows its `Vec` another way
 
-Run 2026-12-07, also at 7a5adf6. An element argument is copied when another argument is the `Vec` passed `inout`, or
+Run 2026-12-07, also with the 0.3 tag's compiler. An element argument is copied when another argument is the `Vec` passed `inout`, or
 the `Vec` is a global. It is not when the callee pushes through a field (`h(g.v[0], g)` where `h` pushes to `g.v`) or
 through a `let mut` copy of a plain parameter (`let mut w = v` then `w.push(x)`, which changes the caller's `Vec`
 although `v.push(x)` is refused). The push moves the elements, and the callee reads the old address. Closing it means
@@ -218,7 +221,8 @@ compiler's own build binds such a field in 3 places, `tests/` in 3, the hosted b
 ### A view of a `String` element keeps its text
 
 SPEC 8.4 makes every element view the Vec and an index. A `String` is a value that views a block, and `let s = names[0]`
-keeps the text it read: after `names[0] = x` it still prints the old one, which is parked until the `Vec` dies. Safe.
+keeps the text it read: after `names[0] = x` it still prints the old one, which is parked until the `Vec` dies. Safe
+while the `Vec` lives; [not once it is released](#a-string-read-off-a-vec-element-outlives-a-vec-that-is-released).
 Measured 2026-12-05: the compiler's own build binds an element of a `Vec<String>` in 178 places, `tests/` in 27 and the
 hosted benchmarks in 7, so following the index here changes what far more code reads than the struct cases did.
 

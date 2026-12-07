@@ -14,8 +14,33 @@ import symbols.bindings
 import std.collections.vec
 import sema.ownership
 
+// Whether the program declares any `borrow` field, asked once. Every check below is behind it,
+// so a program without one pays nothing.
+private let mut anyAskedOf: Ptr
+private let mut anyBorrow = false
+
+internal fn semaBorrowAny(module: ASTNode) -> Bool {
+    if (anyAskedOf == node_to_ptr(module)) { return anyBorrow }
+    anyAskedOf = node_to_ptr(module)
+    anyBorrow = false
+    let mut d = module.child1
+    while (nodeExists(d)) {
+        let decl = ptr_to_node(d)
+        d = decl.next
+        if (decl.kind != NodeKind.STRUCT_DECL) { continue }
+        let mut f = decl.child1
+        while (nodeExists(f)) {
+            let field = ptr_to_node(f)
+            if (fieldDeclBorrows(field)) { anyBorrow = true }
+            f = field.next
+        }
+    }
+    return anyBorrow
+}
+
 // Whether `place` is a field declared `borrow`: `x.items` of such a struct.
 internal fn semaBorrowFieldPlace(module: ASTNode, place: ASTNode) -> Bool {
+    if (semaBorrowAny(module) == false) { return false }
     if (place.kind != NodeKind.MEMBER_ACCESS_EXPR or nodeIsNull(place.child1)) { return false }
     let object = ptr_to_node(place.child1)
     if (nodeHasType(object) == false or nodeGetType(object).kind != TypeKind.STRUCT) { return false }
@@ -67,6 +92,7 @@ internal fn semaReadsThroughBorrow(module: ASTNode, value: ASTNode) -> Bool {
 internal fn semaBorrowIsReadOnly(place: ASTNode) -> Bool {
     if (nodeIsNull(borrowModule)) { return false }
     let module = ptr_to_node(borrowModule)
+    if (semaBorrowAny(module) == false) { return false }
     let mut at = place
     loop {
         if (semaBorrowFieldPlace(module, at)) {
@@ -103,7 +129,7 @@ internal fn semaBorrowLender(module: ASTNode, value: ASTNode) -> Ptr {
 // Whether a value of type `t` can reach a `borrow mut` field, through which a callee given it
 // may change what was lent.
 internal fn semaTypeLendsMut(module: ASTNode, t: TypeInfo, depth: Int) -> Bool {
-    if (t.kind != TypeKind.STRUCT or depth > 8) { return false }
+    if (t.kind != TypeKind.STRUCT or depth > 8 or semaBorrowAny(module) == false) { return false }
     let decl = findStructDeclNamed(module, t.name)
     if (nodeIsNull(node_to_ptr(decl)) or decl.kind != NodeKind.STRUCT_DECL) { return false }
     let mut f = decl.child1

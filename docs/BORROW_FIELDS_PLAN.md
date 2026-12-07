@@ -23,7 +23,8 @@ struct Lexer {
    from the caller; and it is dead once what it borrows is moved, reassigned or released.
 5. A call whose result is such a struct may have borrowed any argument that is not `sink`.
 6. A value read through a borrowing field is borrowed. A name given one dies when what the struct views is moved,
-   reassigned or released.
+   reassigned or released. A
+   `String` read through the field is not returned from the function whose local the struct views.
 7. `borrow` is read-only: nothing reached through it can be pushed to, stored into, assigned a field, passed `inout`
    or lent on as `borrow mut`, and a name given such a value is read-only too. This is stricter than a plain
    parameter, whose struct fields can be assigned and whose `Vec` a `let mut` copy of the name can push to.

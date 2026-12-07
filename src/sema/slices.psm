@@ -739,11 +739,33 @@ internal fn semaSlicesTargetDone() {
     assignedTarget = ptr_null()
 }
 
+// `return lender.list[0]`: a String read through a `borrow` field views what the lender owns,
+// which a local or a `sink` lender releases on the way out. A Vec or a struct reached that way
+// is refused already (semaBorrowRefuseKeep).
+private fn sliceRefuseLentReturn(module: ASTNode, value: ASTNode) {
+    if (nodeHasType(value) == false) { return }
+    let mut t = nodeGetType(value)
+    if (t.kind == TypeKind.OPTIONAL and nodeExists(t.child)) { t = ptr_to_type(t.child) }
+    if (t.kind != TypeKind.STRING) { return }
+    let mut roots: Vec<Int> = []
+    sliceLentRoots(module, value, roots)
+    for p in roots {
+        if (placeKind[p] == SLICE_ROOT_LOCAL or placeKind[p] == SLICE_ROOT_SINK) {
+            sliceRefuseEscape(value, "cannot return what ".concat(diagQuote(slicePlaceShown(p)),
+                " lends, which is gone when the function returns"), "return a `.clone()` of it")
+            return
+        }
+    }
+}
+
 internal fn semaSlicesReturn(module: ASTNode, value: ASTNode, expected: TypeInfo) {
     // A closure body being typed in place; its `return`s are checked again in the
     // function it is lowered to, where its parameters are parameters.
     if (typeIsValid(expected) == false) { return }
-    if (sliceNodeViews(module, value) == false) { return }
+    if (sliceNodeViews(module, value) == false) {
+        sliceRefuseLentReturn(module, value)
+        return
+    }
     let mut roots: Vec<Int> = []
     sliceRoots(module, value, roots)
     for p in roots {

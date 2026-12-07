@@ -82,3 +82,18 @@ fn readPastTheLender() -> Int {
     }
     return out.length
 }
+
+@expect("P4130", message: "`names` lends")
+fn returnsWhatALocalLends() -> String {
+    let mut names: Vec<String> = ["a name longer than twelve bytes".concat("!")]
+    let through = Names { list: names }
+    return through.list[0]
+}
+
+@expect("P4130", message: "`names` lends")
+fn returnsANameOfIt() -> String {
+    let mut names: Vec<String> = ["a name longer than twelve bytes".concat("!")]
+    let through = Names { list: names }
+    let first = through.list[0]
+    return first
+}
