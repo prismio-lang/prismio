@@ -197,8 +197,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   first, or chosen by a value `if` or `match` (`docs/KNOWN_ISSUES.md`). `tests/test_544`.
 - **Fixed a use-after-free: a `String` something else owns put into a module-level value.** `word = v[0].name`,
   `word = node.name`, `word = s` for a borrowed parameter `s`, or a binding of one of these, named bytes that were
-  freed with their owner. The `String` is now copied at the store. No `String` global of the compiler, the hosted
-  benchmarks or `tests/` was assigned this way before. `tests/test_545`.
+  freed with their owner. The `String` is now copied at the store, and the copy is never released, as nothing a
+  global holds is. The compiler's own build has 4 such stores, in 3 functions. `tests/test_545`.
 - **Fixed a use-after-free: a reference-counted element of a `Vec` of optional structs.** Bound, passed, stored or
   returned, and the index then stored over, it was freed under whoever held it. It is held now. `tests/test_546`.
 - **PIR stage P5, first slice: a replaced value that is still read ends with its block.** Where a reassigned local's old

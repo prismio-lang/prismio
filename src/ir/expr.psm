@@ -6526,7 +6526,9 @@ private fn irIsCountedOptionalRead(value: ASTNode) -> Bool {
     if (isTypedListGet(value, ptr_to_node(value.child1).s1) == false) { return false }
     let list = ptr_to_node(value.child2)
     // The Vec is named a second time for the hold, so naming it must do nothing else.
-    if (list.kind != NodeKind.IDENTIFIER_EXPR and list.kind != NodeKind.MEMBER_ACCESS_EXPR) { return false }
+    let mut root = ptr_to_node(value.child2)
+    while (root.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(root.child1)) { root = ptr_to_node(root.child1) }
+    if (root.kind != NodeKind.IDENTIFIER_EXPR) { return false }
     let child = nodeGetType(list).child
     if (nodeIsNull(child)) { return false }
     let element = ptr_to_type(child)

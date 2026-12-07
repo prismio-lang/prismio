@@ -124,10 +124,10 @@ global names bytes its owner releases. Not measured under AddressSanitizer for t
 
 ### An element of a `Vec` of optional structs keeps what was read
 
-2026-12-07. Where the other struct elements are a view of the `Vec` and the index (SPEC §8.4), an element of a
-`Vec<N?>` is not: a binding or a parameter keeps the one it read, in debug, release and under `--pir-run` alike.
-Where `N` is reference counted a count is taken, never given back for a binding, a field, a result or a kept
-argument. Whether such an element should follow the index instead is not decided.
+2026-12-07. SPEC §8.4 makes a reference to an element the `Vec` and the index. An element of a `Vec<N?>` is not: a
+binding or a parameter keeps the one it read, in debug, release and under `--pir-run` alike. The use-after-free that
+followed is closed by taking a count where `N` is reference counted, never given back for a binding, a field, a result
+or a kept argument; making these elements follow the index is not built.
 
 ### A value stored again by a holder that took no count is freed with that holder
 
