@@ -101,9 +101,6 @@ public struct PirFunc {
     public library: Bool,
     // Why the function is not covered; "" when it is, and then the graph is complete.
     public refusal: String,
-    // Why a covered function takes no decision and is not interpreted; "" when it does.
-    // Its callers read it as they read one not covered.
-    public unplanned: String,
     // The Prismio functions this one calls, by symbol: whose summaries it was built on.
     public callees: Vec<String>,
 
@@ -202,7 +199,6 @@ public fn pirFuncNew(name: String, file: Int, line: Int, library: Bool) -> PirFu
         line: line,
         library: library,
         refusal: "".clone(),
-        unplanned: "".clone(),
         callees: [],
         op: [], nodeFlags: [], nodeRegion: [], nodeNext: [], nodeName: [],
         opStart: [], opCount: [], resStart: [], resCount: [],

@@ -422,42 +422,13 @@ private fn pirCallResult(program: PirProgram, f: PirFunc, call: Int, declIndex: 
     return pirResult(f, call, resultType, mode, "")
 }
 
-// A call through a function value. Its body is not known, so every argument is lent, any
-// place may be written and a result that owns anything may be a view of anything. The
-// function it is in takes no decision and is not interpreted (`unplanned`).
-private fn pirIndirectCall(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode, callee: ASTNode) -> Int {
-    let mut operands: Vec<Int> = []
-    operands.push(pirOperandExpr(program, f, s, callee))
-    if (pirOk(s) == false) { return -1 }
-    let mut argPtr = node.child2
-    while (nodeExists(argPtr)) {
-        let arg = ptr_to_node(argPtr)
-        operands.push(pirOperandExpr(program, f, s, arg))
-        if (pirOk(s) == false) { return -1 }
-        argPtr = arg.next
-    }
-    let resultType = pirTypeIntern(program.types, nodeGetType(node))
-    if (pirTypeIsValid(program.types, resultType) == false) {
-        pirRefuse(s, "untyped expression")
-        return -1
-    }
-    f.unplanned = "indirect call".clone()
-    let call = pirNodeNew(f, PirOp.CALL, "@indirect", node)
-    for i in 0..<operands.length { pirOperand(f, call, operands[i], PirUse.BORROW) }
-    pirAppend(f, s.reg, call)
-    pirStateClobber(f, s.state, call)
-    if (program.types.kind[resultType] == PirTypeKind.VOID) { return -1 }
-    if (program.types.moveOnly[resultType] == false) {
-        return pirResult(f, call, resultType, PirMode.COPY, "")
-    }
-    f.nodeFlags[call] = f.nodeFlags[call] | PIR_UNKNOWN_BASE
-    return pirResult(f, call, resultType, PirMode.VIEW, "")
-}
-
 private fn pirCall(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode) -> Int {
     let callee = ptr_to_node(node.child1)
-    if (callee.kind != NodeKind.IDENTIFIER_EXPR or pirLookup(s, callee.s1) >= 0) {
-        return pirIndirectCall(program, f, s, node, callee)
+    // Sema rewrites a call of a function value into `call(value, ...)`, so a resolved call
+    // is direct even where a local has its name (`self.current()` beside `let current`).
+    if (callee.kind != NodeKind.IDENTIFIER_EXPR or (node.s2.equals("") and pirLookup(s, callee.s1) >= 0)) {
+        pirRefuse(s, "indirect call")
+        return -1
     }
     // `a ?? b` is a call to sema and a branch here: the fallback runs only when `a` is absent.
     if (langNameIsInstance(callee.s1, LangItem.OPTION_COALESCE) and chainLength(node.child2) == 2) {

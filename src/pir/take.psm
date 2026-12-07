@@ -349,7 +349,7 @@ public fn pirFindFresh(program: PirProgram) {
         changed = false
         for i in 0..<program.funcs.length {
             let f = program.funcs[i]
-            if (f.refusal.equals("") == false or f.unplanned.equals("") == false or f.hasResult == false) { continue }
+            if (f.refusal.equals("") == false or f.hasResult == false) { continue }
             if (program.types.moveOnly[f.returnTypes[0]] == false) { continue }
             if (program.freshResults.contains(f.name.clone())) { continue }
             if (pirReturnsFresh(program, f) == false) { continue }

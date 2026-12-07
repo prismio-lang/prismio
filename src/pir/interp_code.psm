@@ -319,9 +319,7 @@ private fn pirLayCall(program: PirProgram, tables: PirTables, f: PirFunc, code: 
     let symbol = f.nodeName[node].clone()
     let target = tables.funcByName.getOr(symbol.clone(), -1)
     if (target >= 0 and pirIsIntrinsic(f, node) == false) {
-        if (program.funcs[target].unplanned.equals("") == false) {
-            pirIneligible(tables, code, node, "refused ".concat(program.funcs[target].unplanned, " in ", symbol))
-        } else if (program.funcs[target].refusal.equals("")) {
+        if (program.funcs[target].refusal.equals("")) {
             pirEmit(code, PirStep.CALL, node, target, 0)
         } else {
             pirIneligible(tables, code, node, "refused ".concat(program.funcs[target].refusal, " in ", symbol))
