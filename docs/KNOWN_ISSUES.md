@@ -140,7 +140,11 @@ reaches a result through a binding or the value of an `if` or `match`, which the
 
 Two things would close it, and which is not decided: a count at every field store (`delegate`, P6), or refusing
 these stores. A struct literal takes a borrowed parameter, or one binding twice, where `push` refuses both; that is
-the same decision as moving out of a borrow (the next entries). The sites that do it are not yet counted.
+the same decision as moving out of a borrow (the next entries). Measured 2026-12-07 by refusing a store of a borrowed parameter, or of a field of one, into a struct literal, field,
+element or global: 16 lines in shipped code (`src` 2, `std` 2, `ums` 6, `lsp` 4, `tools` 2) and about 100 in tests and
+probes. Several of the shipped ones keep a caller's `Vec` in a struct for the length of a call, as the `diagnostics`
+of the `ums` lexer, parser and constant resolver; `sink` cannot express that and `.clone()` loses what is appended.
+That rule does not reach a binding of an element or field read stored twice, nor a field moved out of an element view.
 
 ```prismio
 import std.io

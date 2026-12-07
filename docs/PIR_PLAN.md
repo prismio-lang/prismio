@@ -1391,6 +1391,13 @@ Decided in 0.3 and not to be reopened without a measurement:
   Rust's full rule (every non-`Copy` move out of a borrow) was measured at 188 places in `src/`, `std/`
   and `ums/`, 56 in `tests/` and 5 website examples, and deferred; revisit it with P6's signatures,
   which can say which of those are a view handed back rather than a move.
+- The narrower rule for P6 (a borrowed parameter, or a field of one, stored: P6's alternative to `delegate`) was
+  swept 2026-12-07 and not landed: 16 shipped lines, among them structs that hold a caller's accumulator
+  (`ums`), which neither `sink` nor a clone expresses. It needs the maintainer's word.
+- `settle` (§10.1a), measured 2026-12-07: `src/` has 3 functions that answer only whole parameters, one of them with
+  two to choose from, and `std`, `ums`, the hosted benchmarks and the website examples none. Of `test_269`'s 9
+  leaks it would reach the losers of three shapes; the winners of the loop and outer shapes need the binding to own
+  its result, and the pushed shape's loser is a counted site, which only P7 can change.
 - Leaks left by 0.3's drops, by what the analysis answers: a site counted as shared or a result it
   says is held (another holder may exist), a result with no allocation site, a container whose
   element release is unknown, a local allocation returned under another name, and a field read off a
