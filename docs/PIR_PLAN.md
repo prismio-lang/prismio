@@ -1307,6 +1307,22 @@ In order:
    what lets the compiler's own code take part: of the 6,069 allocations PIR would drop in `src/main.psm`'s build,
    today's code does not release 4,973 (4,968 in the program; 2026-12-05), mostly because the analysis says another
    holder may exist, which PIR cannot disprove while AST nodes are held by raw pointer.
+
+   **Measured before designing the signatures (2026-12-07, `be248ee`).** Of the 5,092 allocations of the compiler's
+   own functions that PIR would drop and nothing releases, by the analysis's answer for each:
+
+   | Allocations | Why not released | Could a signature change it? |
+   |---:|---|---|
+   | 3,445 | the site is tier 3, counted as shared | no: the tier is the analysis's, and joins every caller (SPEC, context) |
+   | 1,333 | held: reaches a holder after being bound or passed | in part, not yet separated |
+   | 192 | no allocation site (an opaque result) | no |
+   | 90 | no call record (`ir_get_temp_name`, `list_new`, `compiler_plib_*`) | no |
+   | 25 | the callee's result has another holder | no |
+   | 7 | struct literal, or no disposition | no |
+
+   Takes declined with "may be held somewhere else (not built fresh, or passed to a call)": 7 in the compiler, none in
+   `tests/`, the probes or the hosted benchmarks. So signatures as written in §10.1 reach little; what holds the
+   releases back is the analysis's precision, mostly its tier.
 3. **P7, AIF on PIR**, retiring the AST walk.
 4. **P8, the fact engine**, one domain at a time, each byte for byte against its AST pass before that pass is
    deleted.
