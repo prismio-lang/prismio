@@ -24,33 +24,33 @@ struct Names {
 
 fn change(inout list: Vec<Int>) { list.push(1) }
 
-@expect("P4135", message: "it is read-only")
+@expect("P4136", message: "it is read-only")
 fn pushes(r: Read) { r.list.push(1) }
 
-@expect("P4135", message: "it is read-only")
+@expect("P4136", message: "it is read-only")
 fn storesAnElement(r: Read) { r.list[0] = 1 }
 
-@expect("P4135", message: "it is read-only")
+@expect("P4136", message: "it is read-only")
 fn storesAField(r: Read) { r.doc.count = 1 }
 
-@expect("P4135", message: "it is read-only")
+@expect("P4136", message: "it is read-only")
 fn pushesDeeper(r: Read) { r.doc.lines.push(1) }
 
-@expect("P4135", message: "it is read-only")
+@expect("P4136", message: "it is read-only")
 fn passesInout(r: Read) { change(r.list) }
 
-@expect("P4135", message: "it is read-only")
+@expect("P4136", message: "it is read-only")
 fn pushesByName(r: Read) {
     let mut held = r.list
     held.push(1)
 }
 
-@expect("P4135", message: "it is read-only")
+@expect("P4136", message: "it is read-only")
 fn lendsOnAsMutable(r: Read) {
     let w = Write { list: r.list }
 }
 
-@expect("P4135", message: "cannot replace `held`")
+@expect("P4137", message: "cannot replace `held`")
 fn replacesAChangeableName(r: Read) {
     let mut own: Vec<Int> = []
     let mut held = own

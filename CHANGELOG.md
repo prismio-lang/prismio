@@ -84,7 +84,7 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   only reads it; `borrow mut notes: Vec<Note>` may also change it, and takes only a value that may be changed where it
   is given. The struct releases nothing of it, no count is added, and it is checked as a `Slice` is: it cannot outlive
   what it borrows (P4129, P4130), and what the field reaches cannot be kept elsewhere or, through `borrow`, changed
-  (P4135). `src/`, `std/` and `ums/` do not use it until a seed that reads it is published.
+  (P4135, P4136). `src/`, `std/` and `ums/` do not use it until a seed that reads it is published.
 
 - **`prismio build` and `run` skip a target whose inputs are unchanged** (`src/project/fresh.psm`). Beside each
   output, `<output>.inputs` records the compiler's bytes, `build.ums`, the profile, the steering environment, every

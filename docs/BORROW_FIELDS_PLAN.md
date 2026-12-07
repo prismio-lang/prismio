@@ -35,7 +35,7 @@ struct Lexer {
 ## Built (2026-12-07)
 
 - `src/sema/borrow_fields.psm`: the field's type check, and refusing to keep a value reached through a borrow field
-  (a struct literal, field, element, global, `push`, `sink` argument or return), by name or by field chain (P4135).
+  (a struct literal, field, element, global, `push`, `sink` argument or return), by name or by field chain (P4135). A change through `borrow` is P4136.
 - `src/sema/slices.psm`: such a struct is a view; a call's result may view arguments of the borrowed type.
 - AIF: the store has no owner, so the value takes none of the struct's lifetime; the field has no release.
 - Codegen: assigning a borrow field is no alias that takes the source binding's release.

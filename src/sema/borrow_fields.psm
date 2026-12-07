@@ -107,7 +107,7 @@ internal fn semaBorrowIsReadOnly(place: ASTNode) -> Bool {
 }
 
 internal fn semaBorrowRefuseChange(place: ASTNode) {
-    diag_error_at_code(DIAG_SEMA_BORROW_FIELD, place.file, place.line, place.col, place.len,
+    diag_error_at_code(DIAG_SEMA_BORROW_READ_ONLY, place.file, place.line, place.col, place.len,
         "cannot change what a `borrow` field lends: it is read-only")
     diag_note("declare the field `borrow mut`, which takes only a value its lender may change")
 }
@@ -156,7 +156,7 @@ internal fn semaBorrowBind(module: ASTNode, name: String, value: ASTNode, declar
     if (kind != TypeKind.LIST and kind != TypeKind.STRUCT and kind != TypeKind.OPTIONAL) { return }
     // A change written earlier in a loop body would otherwise run through the new value.
     if (declared == false and ir_var_is_mutable(name) == 1 and readOnlyThrough.contains(slot) == false) {
-        diag_error_at_code(DIAG_SEMA_BORROW_FIELD, value.file, value.line, value.col, value.len,
+        diag_error_at_code(DIAG_SEMA_BORROW_REPLACES, value.file, value.line, value.col, value.len,
             "a value lent read-only cannot replace ".concat(diagQuote(name), ", which can be changed"))
         diag_note("bind it to a new name")
         return
@@ -175,7 +175,7 @@ internal fn semaBorrowRefuseKeep(module: ASTNode, value: ASTNode) {
             or (semaHasEnum(module, t.name) == false and structDeclIsPodIn(module, t.name, 0, true)))) {
         return
     }
-    diag_error_at_code(DIAG_SEMA_BORROW_FIELD, value.file, value.line, value.col, value.len,
+    diag_error_at_code(DIAG_SEMA_BORROW_KEPT, value.file, value.line, value.col, value.len,
         "cannot keep a value reached through a `borrow` field")
     diag_note("it belongs to whoever lent it: put it in another `borrow` field, or keep a `.clone()`")
 }
@@ -189,7 +189,7 @@ internal fn semaCheckBorrowFields(module: ASTNode, decl: ASTNode) {
         if (fieldDeclBorrows(field) == false or nodeIsNull(field.child1)) { continue }
         let ann = ptr_to_node(field.child1)
         if (decl.s2.equals("") == false) {
-            diag_error_at_code(DIAG_SEMA_BORROW_FIELD, ann.file, ann.line, ann.col, ann.len,
+            diag_error_at_code(DIAG_SEMA_BORROW_GENERIC, ann.file, ann.line, ann.col, ann.len,
                 "a generic struct cannot declare a `borrow` field yet")
             continue
         }
@@ -200,7 +200,7 @@ internal fn semaCheckBorrowFields(module: ASTNode, decl: ASTNode) {
                 or structDeclIsPodIn(module, t.name, 0, true) == false)) {
             continue
         }
-        diag_error_at_code(DIAG_SEMA_BORROW_FIELD, ann.file, ann.line, ann.col, ann.len,
+        diag_error_at_code(DIAG_SEMA_BORROW_TYPE, ann.file, ann.line, ann.col, ann.len,
             "a `borrow` field holds a `Vec`, an enum or a struct held by pointer, not ".concat(typeDisplay(t)))
         diag_note("a value of this type is copied into the field, so remove `borrow`")
     }

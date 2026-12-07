@@ -17,7 +17,7 @@ struct Keep {
 
 fn doc() -> Doc { return Doc { lines: [1] } }
 
-@expect("P4135", message: "held by pointer, not Int")
+@expect("P4138", message: "held by pointer, not Int")
 struct Scalar {
     borrow n: Int
 }
