@@ -323,6 +323,8 @@ internal fn fieldReleaseOf(typeName: Int, name: Int, declaredType: Int) -> Int {
     // has always known this; saying it here is the *end* of one rule, because this answer is also what `siteInReleasedField`
     // reads.
     if (fieldIsInline(typeName, name) != 0) { return AIF_ELEM_NONE }
+    // A `borrow` field's value is someone else's to release.
+    if (fieldIsBorrow(typeName, name)) { return AIF_ELEM_NONE }
 
     // **A field that may hold a view of an enum's payload does not own it.** `Option<String>.Some(e)` for a payload binder
     // `e` stores a value that still belongs to the enum it was read out of, and an enum's release always frees its payload.

@@ -286,6 +286,7 @@ private fn pirStructLiteral(program: PirProgram, f: PirFunc, s: PirScope, node: 
     let resultType = pirNodeType(program, s, node)
     if (pirOk(s) == false) { return -1 }
     let mut values: Vec<Int> = []
+    let mut borrowed: Vec<Int> = []
     let mut name = node.s1.concat("{")
     let mut p = node.child1
     while (nodeExists(p)) {
@@ -306,10 +307,13 @@ private fn pirStructLiteral(program: PirProgram, f: PirFunc, s: PirScope, node: 
         if (declared >= 0) { value = pirCoerce(program, f, s, value, declared, source) }
         if (values.length > 0) { name = name.concat(",") }
         name = name.concat(field.s1)
+        if (pirFieldBorrows(program, node.s1, field.s1)) { borrowed.push(values.length) }
         values.push(value)
         p = field.next
     }
-    return pirBuildObject(program, f, s, PirOp.STRUCT, name.concat("}"), values, resultType, node)
+    let built = pirBuildObject(program, f, s, PirOp.STRUCT, name.concat("}"), values, resultType, node)
+    for at in borrowed { f.operandUse[f.opStart[f.valDef[built]] + at] = PirUse.BORROW }
+    return built
 }
 
 // ---------------------------------------------------------------------------

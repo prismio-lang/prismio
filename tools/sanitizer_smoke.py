@@ -65,6 +65,7 @@ FIXTURES = [
     ("test_544_counted_field_stored.psm", False),
     ("test_545_string_into_global_copied.psm", False),
     ("test_546_optional_element_held.psm", False),
+    ("test_547_borrow_fields.psm", False),
 ]
 
 

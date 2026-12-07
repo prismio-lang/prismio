@@ -1,0 +1,86 @@
+// `borrow name: T` in a struct (docs/BORROW_FIELDS_PLAN.md): the field holds what someone else owns. It is
+// not released with the struct, giving it a value moves nothing, and src/sema/slices.psm treats the struct as
+// a view of what it was given.
+
+import std.string
+import ast.nodes
+import ast.types
+import symbols.declarations
+import common.diagnostics
+import common.diag_codes
+import ir.bridge
+import symbols.bindings
+import std.collections.vec
+
+// Whether `place` is a field declared `borrow`: `x.items` of such a struct.
+internal fn semaBorrowFieldPlace(module: ASTNode, place: ASTNode) -> Bool {
+    if (place.kind != NodeKind.MEMBER_ACCESS_EXPR or nodeIsNull(place.child1)) { return false }
+    let object = ptr_to_node(place.child1)
+    if (nodeHasType(object) == false or nodeGetType(object).kind != TypeKind.STRUCT) { return false }
+    return structFieldBorrows(findStructDeclNamed(module, nodeGetType(object).name), place.s1)
+}
+
+// The slots of the current function's bindings read through a `borrow` field.
+private let mut borrowedThrough: Vec<String>
+
+internal fn semaBorrowReset() {
+    borrowedThrough = []
+}
+
+// Whether `value` is reached through a `borrow` field: `x.items`, a field of it, or a name given one.
+private fn semaReadsThroughBorrow(module: ASTNode, value: ASTNode) -> Bool {
+    let mut at = value
+    while (at.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(at.child1)) {
+        if (semaBorrowFieldPlace(module, at)) { return true }
+        at = ptr_to_node(at.child1)
+    }
+    return at.kind == NodeKind.IDENTIFIER_EXPR and ir_has_var_type(at.s1) == 1
+        and ir_var_is_global(at.s1) == 0 and borrowedThrough.contains(ir_get_var_slot(at.s1))
+}
+
+// A `let` or an assignment gave `name` this value.
+internal fn semaBorrowBind(module: ASTNode, name: String, value: ASTNode) {
+    if (semaReadsThroughBorrow(module, value)) { borrowedThrough.push(ir_get_var_slot(name)) }
+}
+
+// `value` goes somewhere that keeps and releases it. What a `borrow` field reaches belongs to
+// someone else, so that would release it twice. A String is copied when kept, and plain data
+// is the holder's own.
+internal fn semaBorrowRefuseKeep(module: ASTNode, value: ASTNode) {
+    if (nodeHasType(value) == false or semaReadsThroughBorrow(module, value) == false) { return }
+    let mut t = nodeGetType(value)
+    if (t.kind == TypeKind.OPTIONAL and nodeExists(t.child)) { t = ptr_to_type(t.child) }
+    if (t.kind != TypeKind.LIST and (t.kind != TypeKind.STRUCT
+            or (semaHasEnum(module, t.name) == false and structDeclIsPodIn(module, t.name, 0, true)))) {
+        return
+    }
+    diag_error_at_code(DIAG_SEMA_BORROW_FIELD, value.file, value.line, value.col, value.len,
+        "cannot keep a value reached through a `borrow` field")
+    diag_note("it belongs to whoever lent it: put it in another `borrow` field, or keep a `.clone()`")
+}
+
+// A borrowing field points at its value, so the value has to be one held by pointer.
+internal fn semaCheckBorrowFields(module: ASTNode, decl: ASTNode) {
+    let mut f = decl.child1
+    while (nodeExists(f)) {
+        let field = ptr_to_node(f)
+        f = field.next
+        if (fieldDeclBorrows(field) == false or nodeIsNull(field.child1)) { continue }
+        let ann = ptr_to_node(field.child1)
+        if (decl.s2.equals("") == false) {
+            diag_error_at_code(DIAG_SEMA_BORROW_FIELD, ann.file, ann.line, ann.col, ann.len,
+                "a generic struct cannot declare a `borrow` field yet")
+            continue
+        }
+        let t = semaAnnotationType(module, ann)
+        if (typeIsValid(t) == false) { continue }
+        if (t.kind == TypeKind.LIST) { continue }
+        if (t.kind == TypeKind.STRUCT and (semaHasEnum(module, t.name)
+                or structDeclIsPodIn(module, t.name, 0, true) == false)) {
+            continue
+        }
+        diag_error_at_code(DIAG_SEMA_BORROW_FIELD, ann.file, ann.line, ann.col, ann.len,
+            "a `borrow` field holds a `Vec`, an enum or a struct held by pointer, not ".concat(typeDisplay(t)))
+        diag_note("a value of this type is copied into the field, so remove `borrow`")
+    }
+}

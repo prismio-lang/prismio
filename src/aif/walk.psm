@@ -61,8 +61,11 @@ private fn aifSitesOf(nodePtr: Ptr, fnId: Int, scope: Int) -> Int {
                     // E-STORE / A-STORE: a field initialiser is a store into the
                     // field, and the literal is the container it is stored into.
                     aif_field_access(sname, f.s1, aifLoopDepth)
+                    // A `borrow` field points at its value and is no owner of it: the
+                    // value flows to the field, and takes none of the holder's lifetime.
+                    let held = if (aif_field_borrows(sname, f.s1)) { aifVsEmpty() } else { owner }
                     aif_con_store(aif_key_field(sname, f.s1),
-                                  aifSitesOf(f.child1, fnId, scope), owner)
+                                  aifSitesOf(f.child1, fnId, scope), held)
                     // SPEC 5.2.1's obligation 2. The owner here is this literal's
                     // own site and so is provably local -- recorded anyway, because
                     // a clause that is exempted by an argument in a comment is a
@@ -921,7 +924,8 @@ private fn aifWalk(nodePtr: Ptr, fnId: Int, scope: Int) {
                         owner = aifSitesOf(tgt.child1, fnId, scope)
                     }
                     aif_field_access(base, tgt.s1, aifLoopDepth)
-                    aif_con_store(aif_key_field(base, tgt.s1), val, owner)
+                    let held = if (aif_field_borrows(base, tgt.s1)) { aifVsEmpty() } else { owner }
+                    aif_con_store(aif_key_field(base, tgt.s1), val, held)
                     // SPEC 5.2.1's obligation 2, and the case that can actually
                     // fail it: `param.field = Foo{}` stores into an object this
                     // function did not allocate, so the Foo outlives any region a
@@ -1399,6 +1403,7 @@ internal fn aifDeclare(module: ASTNode) {
                         width = aifTypeBytes(ptr_to_node(f.child1))
                     }
                     aif_struct_add_field(d.s1, f.s1, aifFieldTypeName(f), width)
+                    if (fieldDeclBorrows(f)) { aif_struct_field_borrows(d.s1, f.s1) }
                     // The same question `fieldTypeFor` asks in src/ir/module.psm,
                     // from the same definition, so the analysis and the layout
                     // cannot disagree about which fields own a pointer. An inline

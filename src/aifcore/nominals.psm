@@ -62,6 +62,8 @@ internal let mut fieldHasRange: Vec<Vec<Int>>
 // 1 when the field's storage is the object's own: a struct value copied in rather than a pointer
 // stored. An inline field **owns nothing**, so the analysis has to be told.
 internal let mut fieldInline: Vec<Vec<Int>>
+// Declared `borrow`: the struct holds it and releases nothing of it.
+private let mut fieldBorrow: Vec<Vec<Int>>
 
 // Interned "workload:NAME", or -1 for the static estimate.
 private let mut profileSource = -1
@@ -97,6 +99,7 @@ internal fn nominalsOpen() {
     fieldHigh = []
     fieldHasRange = []
     fieldInline = []
+    fieldBorrow = []
 }
 
 // Cleared with the engine, and the ordering is the reason it is safe to clear the profile: it is loaded
@@ -150,6 +153,7 @@ private fn nominalIntern(name: String, isEnum: Int) -> Int {
     fieldHigh.push(freshWide())
     fieldHasRange.push(freshInts())
     fieldInline.push(freshInts())
+    fieldBorrow.push(freshInts())
     nominalByName.set(id, nominalCount)
     nominalCount = nominalCount + 1
     return nominalCount - 1
@@ -193,6 +197,7 @@ public fn aif_struct_add_field(name: String, field: String, type: String, bytes:
     fieldHigh[t].push(0)
     fieldHasRange[t].push(0)
     fieldInline[t].push(0)
+    fieldBorrow[t].push(0)
     nominalNFields[t] = index + 1
 }
 
@@ -221,6 +226,28 @@ internal fn fieldIsInline(typeName: Int, name: Int) -> Int {
         if (fieldName[id][i] == name) { return fieldInline[id][i] }
     }
     return 0
+}
+
+public fn aif_struct_field_borrows(name: String, field: String) {
+    let id = nominalFind(name)
+    if (id < 0) { return }
+    let f = irNameId(field)
+    for i in 0..<nominalNFields[id] {
+        if (fieldName[id][i] == f) { fieldBorrow[id][i] = 1 }
+    }
+}
+
+public fn aif_field_borrows(typeName: String, field: String) -> Bool {
+    return fieldIsBorrow(irNameId(typeName), irNameId(field))
+}
+
+internal fn fieldIsBorrow(typeName: Int, name: Int) -> Bool {
+    let id = nominalFindId(typeName)
+    if (id < 0) { return false }
+    for i in 0..<nominalNFields[id] {
+        if (fieldName[id][i] == name) { return fieldBorrow[id][i] == 1 }
+    }
+    return false
 }
 
 // The declaration index of `field` in nominal `id`, or -1.

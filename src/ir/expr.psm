@@ -25,6 +25,7 @@ import aifcore.call_results
 import aifcore.constraints
 import aifcore.dispositions
 import aifcore.keys
+import aifcore.nominals
 import aifcore.ownership
 import aifcore.param_views
 import aifcore.structure
@@ -601,7 +602,13 @@ internal fn chainRetainsAliasOf(head: Ptr, name: String) -> Bool {
 private fn nodeAssignsAliasOf(n: ASTNode, name: String) -> Bool {
     if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)) {
         let target = ptr_to_node(n.child1)
-        let other = target.kind != NodeKind.IDENTIFIER_EXPR or target.s1.equals(name) == false
+        let mut other = target.kind != NodeKind.IDENTIFIER_EXPR or target.s1.equals(name) == false
+        // A `borrow` field takes nothing: the binding stays the one owner.
+        if (target.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(target.child1)
+                and nodeHasType(ptr_to_node(target.child1))
+                and aif_field_borrows(structTypeName(getExprType(ptr_to_node(target.child1))), target.s1)) {
+            other = false
+        }
         if (other and irValueAliasesName(n.child2, name, 0)) { return true }
     }
     return false

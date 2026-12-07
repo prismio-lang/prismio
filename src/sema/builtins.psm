@@ -1,5 +1,6 @@
 // The calls the compiler knows the shape of without a declaration.
 
+import sema.borrow_fields
 import symbols.bindings
 import symbols.declarations
 import ast.nodes
@@ -1258,7 +1259,7 @@ private fn semaCheckBuiltinVecOps(module: ASTNode, call: ASTNode, name: String, 
         // it must be stored; that representation has an address and preserves
         // E-VIEW through the field store.
         if (semaSliceCarries(module, elemT)) {
-            semaErrorAt(valueNode, "a Vec cannot hold a Slice, or a value holding one: it could outlive what the slice views")
+            semaErrorAt(valueNode, "a Vec cannot hold a Slice, or a value holding one or a `borrow` field: it could outlive what is viewed")
         }
         if (elemT.kind == TypeKind.DATAVIEW) {
             semaErrorAt(valueNode, "a DataView cannot be stored directly in a Vec")
@@ -1273,6 +1274,7 @@ private fn semaCheckBuiltinVecOps(module: ASTNode, call: ASTNode, name: String, 
         // already refuses a move that repeats on the next iteration, which is the
         // same double release written differently.
         semaViewsStoreFlat(module, ptr_to_node(a0.next))
+        semaBorrowRefuseKeep(module, ptr_to_node(a0.next))
         semaConsumeOperand(ptr_to_node(a0.next))
         return true
     }
@@ -1292,7 +1294,7 @@ private fn semaCheckBuiltinVecOps(module: ASTNode, call: ASTNode, name: String, 
         semaCheckValue(module, valueNode, elemT, "list_set value")
         semaSlicesStorePlace(module, a0, "[]", call)
         if (semaSliceCarries(module, elemT)) {
-            semaErrorAt(valueNode, "a Vec cannot hold a Slice, or a value holding one: it could outlive what the slice views")
+            semaErrorAt(valueNode, "a Vec cannot hold a Slice, or a value holding one or a `borrow` field: it could outlive what is viewed")
         }
         if (elemT.kind == TypeKind.DATAVIEW) {
             semaErrorAt(valueNode, "a DataView cannot be stored directly in a Vec")
@@ -1376,12 +1378,13 @@ private fn semaCheckBuiltinVecOps(module: ASTNode, call: ASTNode, name: String, 
         let elemT = semaListElementType(lt)
         semaCheckValue(module, valueNode, elemT, "insert value")
         if (semaSliceCarries(module, elemT)) {
-            semaErrorAt(valueNode, "a Vec cannot hold a Slice, or a value holding one: it could outlive what the slice views")
+            semaErrorAt(valueNode, "a Vec cannot hold a Slice, or a value holding one or a `borrow` field: it could outlive what is viewed")
         }
         if (elemT.kind == TypeKind.DATAVIEW) {
             semaErrorAt(valueNode, "a DataView cannot be stored directly in a Vec")
         }
         semaViewsStoreFlat(module, valueNode)
+        semaBorrowRefuseKeep(module, valueNode)
         semaConsumeOperand(valueNode)
         return true
     }

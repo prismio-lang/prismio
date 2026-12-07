@@ -155,6 +155,13 @@ private fn pirIndexCallable(program: PirProgram, decl: ASTNode) {
 }
 
 // The declared type of a struct's field, or -1.
+// Whether the field is declared `borrow`: what goes into it is not consumed.
+internal fn pirFieldBorrows(program: PirProgram, structName: String, field: String) -> Bool {
+    let index = program.structByName.getOr(structName.clone(), -1)
+    if (index < 0) { return false }
+    return structFieldBorrows(ptr_to_node(program.declNodes[index]), field)
+}
+
 internal fn pirFieldType(program: PirProgram, structName: String, field: String) -> Int {
     let index = program.structByName.getOr(structName.clone(), -1)
     if (index < 0) { return -1 }

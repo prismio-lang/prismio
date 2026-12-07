@@ -40,7 +40,7 @@ fn pointerReturned() -> Ptr<mut Int> {
     return block.pointer
 }
 
-@expect("P4130", message: "this slice views a temporary")
+@expect("P4130", message: "this views a temporary")
 fn pointerOfATemporary() -> Int {
     let p = allocOf<Int>(1).pointer
     return p.load()

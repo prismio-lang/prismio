@@ -28,6 +28,7 @@ import symbols.declarations
 import common.diagnostics
 import common.diag_codes
 import common.lang_items
+import sema.borrow_fields
 
 // Where the binding a view is rooted at lives. What is not `PARAM` or `GLOBAL`
 // dies with this call.
@@ -177,7 +178,10 @@ private fn sliceStructHas(module: ASTNode, name: String, wanted: TypeKind, depth
     let mut fieldPtr = decl.child1
     while (nodeExists(fieldPtr) and found == false) {
         let field = ptr_to_node(fieldPtr)
-        if (field.kind == NodeKind.STRUCT_FIELD and nodeExists(field.child1)) {
+        if (wanted == TypeKind.SLICE and fieldDeclBorrows(field)) {
+            // A `borrow` field views what it holds, as a Slice does.
+            found = true
+        } else if (field.kind == NodeKind.STRUCT_FIELD and nodeExists(field.child1)) {
             found = sliceTypeHas(module, semaAnnotationType(module, ptr_to_node(field.child1)), wanted, depth + 1)
         }
         fieldPtr = field.next
@@ -384,10 +388,15 @@ private fn sliceRoots(module: ASTNode, node: ASTNode, inout into: Vec<Int>) {
         return
     }
     if (node.kind == NodeKind.STRUCT_LITERAL_EXPR) {
+        let decl = findStructDeclNamed(module, node.s1)
         let mut fieldPtr = node.child1
         while (nodeExists(fieldPtr)) {
             let field = ptr_to_node(fieldPtr)
-            if (nodeExists(field.child1)) { sliceRoots(module, ptr_to_node(field.child1), into) }
+            if (nodeExists(field.child1)) {
+                // What a `borrow` field is given is viewed itself, with what it views.
+                if (structFieldBorrows(decl, field.s1)) { slicePlaces(module, ptr_to_node(field.child1), "", into) }
+                sliceRoots(module, ptr_to_node(field.child1), into)
+            }
             fieldPtr = field.next
         }
         return
@@ -631,8 +640,8 @@ private fn sliceAcquire(name: String, slot: String, roots: Vec<Int>, at: ASTNode
     for p in roots {
         let kind = placeKind[p]
         if (kind == SLICE_ROOT_TEMPORARY) {
-            sliceRefuseEscape(at, "this slice views a temporary, which is gone at the end of the statement",
-                "bind the value to a name first, and slice that")
+            sliceRefuseEscape(at, "this views a temporary, which is gone at the end of the statement",
+                "bind the value to a name first, and slice or lend that")
             continue
         }
         if (kind != SLICE_ROOT_PARAM and kind != SLICE_ROOT_GLOBAL) {
@@ -669,7 +678,8 @@ private fn sliceRefuseEscape(at: ASTNode, message: String, note: String) {
 
 // A value holding slices stored into `target`, which is not a plain local name.
 internal fn semaSlicesStore(module: ASTNode, target: ASTNode, value: ASTNode) {
-    if (sliceNodeCarries(module, value) == false) { return }
+    let borrows = semaBorrowFieldPlace(module, target)
+    if (borrows == false and sliceNodeCarries(module, value) == false) { return }
     let mut root = ptr_to_node(node_to_ptr(target))
     while ((root.kind == NodeKind.MEMBER_ACCESS_EXPR or root.kind == NodeKind.INDEX_EXPR)
             and nodeExists(root.child1)) {
@@ -677,6 +687,7 @@ internal fn semaSlicesStore(module: ASTNode, target: ASTNode, value: ASTNode) {
     }
     if (root.kind != NodeKind.IDENTIFIER_EXPR) { return }
     let mut roots: Vec<Int> = []
+    if (borrows) { slicePlaces(module, value, "", roots) }
     sliceRoots(module, value, roots)
     if (ir_var_is_global(root.s1) == 1) {
         sliceRefuseGlobal(value, root.s1)
@@ -772,7 +783,10 @@ internal fn semaSlicesCall(module: ASTNode, call: ASTNode, fnNode: ASTNode, retT
     if (holdsResult or stores) {
         let mut given: Vec<Int> = []
         sliceGiven(module, call, fnNode, ptr_null(), given)
-        if (holdsResult) { sliceRecordResult(call, given) }
+        if (holdsResult) {
+            sliceGivenBorrowed(module, call, fnNode, retT, given)
+            sliceRecordResult(call, given)
+        }
         if (stores) { sliceCallStores(module, call, fnNode) }
     }
 
@@ -828,6 +842,32 @@ private fn sliceCheckArgument(module: ASTNode, argument: ASTNode, mark: Int) {
                     dropWhat[d], " by the same call"))
                 return
             }
+        }
+    }
+}
+
+// The arguments a result's `borrow` fields could hold: a struct of such a field's type that
+// owns no Vec, which `sliceGiven` passes over.
+private fn sliceGivenBorrowed(module: ASTNode, call: ASTNode, fnNode: ASTNode, retT: TypeInfo, inout into: Vec<Int>) {
+    if (retT.kind != TypeKind.STRUCT) { return }
+    let decl = findStructDeclNamed(module, retT.name)
+    if (decl.kind != NodeKind.STRUCT_DECL) { return }
+    let mut fieldPtr = decl.child1
+    while (nodeExists(fieldPtr)) {
+        let field = ptr_to_node(fieldPtr)
+        fieldPtr = field.next
+        if (fieldDeclBorrows(field) == false or nodeIsNull(field.child1)) { continue }
+        let wanted = semaAnnotationType(module, ptr_to_node(field.child1))
+        let mut argPtr = call.child2
+        let mut paramPtr = fnNode.child1
+        while (nodeExists(argPtr) and nodeExists(paramPtr)) {
+            let argument = ptr_to_node(argPtr)
+            if (ptr_to_node(paramPtr).s2.equals("sink") == false and nodeHasType(argument)
+                    and typeEquals(nodeGetType(argument), wanted)) {
+                slicePlaces(module, argument, "", into)
+            }
+            argPtr = argument.next
+            paramPtr = ptr_to_node(paramPtr).next
         }
     }
 }

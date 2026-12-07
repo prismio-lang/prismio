@@ -136,7 +136,16 @@ internal fn pirFieldStore(program: PirProgram, f: PirFunc, s: PirScope, target: 
     base = pirSettled(f, s, base, object)
     let operands: Vec<Int> = [base, value]
     let place = pirFieldPlace(program, f, objectType, target.s1)
+    let written = f.op.length
     pirWriteNode(program, f, s, PirOp.FIELD_SET, target.s1, operands, place, stored, target)
+    // A `borrow` field takes nothing, and what it held before is not the writer's.
+    if (pirFieldBorrows(program, pirTypeText(program.types, objectType), target.s1)) {
+        for node in written..<f.op.length {
+            if (f.op[node] != PirOp.FIELD_SET) { continue }
+            f.operandUse[f.opStart[node] + 1] = PirUse.BORROW
+            for i in 0..<f.resCount[node] { f.valMode[pirResultAt(f, node, i)] = PirMode.VIEW }
+        }
+    }
 }
 
 private fn pirIsContainer(program: PirProgram, valueType: Int) -> Bool {

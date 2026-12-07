@@ -29,7 +29,7 @@ fn ofSink(sink items: Vec<Int>) -> Slice<Int> {
 
 fn made() -> Vec<Int> { return [1, 2] }
 
-@expect("P4130", message: "this slice views a temporary")
+@expect("P4130", message: "this views a temporary")
 fn ofTemporary() -> Int {
     let s = made()[0..<1]
     return s[0]

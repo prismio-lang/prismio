@@ -33,7 +33,7 @@ let vocabularyContextualContexts = [
     "visibility marker before a declaration", "visibility marker before a declaration", "visibility marker before a declaration",
     "trait object type", "the receiver type inside impl and trait", "declaration of a type alias, or an associated type of an impl or trait", "expression",
     "statement", "annotation",
-    "FFI ownership contract on an extern", "FFI ownership contract on an extern", "FFI ownership contract on an extern", "FFI ownership contract on an extern",
+    "FFI ownership contract on an extern", "FFI ownership contract on an extern, or a marker before a struct field", "FFI ownership contract on an extern", "FFI ownership contract on an extern",
     "loop statement", "import statement", "for header",
     "declaration of a property", "function marker before fn", "function marker before fn", "function marker before fn", "function marker before fn", "function marker before fn", "before fn or a declaration name",
     "function marker before fn", "before a name", "before a block", "before a name",

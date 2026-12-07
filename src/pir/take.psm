@@ -283,6 +283,7 @@ private fn pirFieldDecline(program: PirProgram, structName: String, field: Strin
     while (nodeExists(p)) {
         let member = ptr_to_node(p)
         if (member.kind == NodeKind.STRUCT_FIELD and member.s1.equals(field) and nodeExists(member.child1)) {
+            if (fieldDeclBorrows(member)) { return "a borrowed field" }
             let annotation = ptr_to_node(member.child1)
             if (typeAnnIsPodIn(ptr_to_node(program.module), annotation, 0, true)) {
                 return "a field stored inside its owner"

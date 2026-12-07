@@ -1,0 +1,57 @@
+// What a `borrow` field refuses (docs/BORROW_FIELDS_PLAN.md): a value not held by pointer, a
+// temporary, a view that outlives its source, and keeping what the field reaches.
+
+import std.collections.vec
+
+struct Doc {
+    lines: Vec<Int>
+}
+
+struct View {
+    borrow doc: Doc
+}
+
+struct Keep {
+    doc: Doc
+}
+
+fn doc() -> Doc { return Doc { lines: [1] } }
+
+@expect("P4135", message: "held by pointer, not Int")
+struct Scalar {
+    borrow n: Int
+}
+
+@expect("P4130", message: "views a temporary")
+fn temporary() {
+    let v = View { doc: doc() }
+}
+
+@expect("P4130", message: "a local")
+fn escapes() -> View {
+    let d = doc()
+    return View { doc: d }
+}
+
+fn eat(sink d: Doc) {}
+
+@expect("P4129", message: "since been moved")
+fn moved() -> Int {
+    let d = doc()
+    let v = View { doc: d }
+    eat(d)
+    return v.doc.lines.length
+}
+
+@expect("P4135", message: "cannot keep a value reached through a `borrow` field")
+fn kept(v: View) -> Int {
+    let k = Keep { doc: v.doc }
+    return k.doc.lines.length
+}
+
+@expect("P4135", message: "cannot keep a value reached through a `borrow` field")
+fn keptByName(v: View) -> Int {
+    let held = v.doc
+    let k = Keep { doc: held }
+    return k.doc.lines.length
+}

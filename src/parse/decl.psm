@@ -2490,6 +2490,12 @@ impl Parser {
                 if (word.equals("internal")) { field.i2 = 2 }
                 self.advance()
             }
+            // `borrow items: Vec<T>`: the field holds what someone else owns (docs/BORROW_FIELDS_PLAN.md).
+            if (self.check(TokenType.IDENTIFIER) and self.current().value.equals("borrow")
+                    and self.peek().type == TokenType.IDENTIFIER) {
+                field.i3 = 1
+                self.advance()
+            }
             let fieldName = self.current()
             field.s1 = fieldName.value
             self.expectToken(TokenType.IDENTIFIER, "field name")

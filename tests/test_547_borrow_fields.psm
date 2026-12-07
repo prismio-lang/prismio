@@ -1,0 +1,82 @@
+// A `borrow` field holds what its caller owns (docs/BORROW_FIELDS_PLAN.md): the struct appends
+// to it and reads it, the caller still has it afterwards, and it is released once, by the caller.
+
+import std.collections.vec
+import std.string
+
+struct Note {
+    line: Int,
+    text: String
+}
+
+struct Doc {
+    notes: Vec<Note>,
+    title: String
+}
+
+struct Lexer {
+    borrow doc: Doc,
+    borrow notes: Vec<Note>,
+    count: Int
+}
+
+fn text(i: Int) -> String { return "a note longer than twelve bytes ".concat(i.toString()) }
+
+fn note(i: Int) -> Note { return Note { line: i, text: text(i) } }
+
+fn list(i: Int) -> Vec<Note> {
+    let mut v: Vec<Note> = []
+    v.push(note(i))
+    return v
+}
+
+fn doc() -> Doc { return Doc { notes: list(1), title: text(9) } }
+
+fn lexer(d: Doc, notes: Vec<Note>) -> Lexer { return Lexer { doc: d, notes: notes, count: 0 } }
+
+fn report(inout l: Lexer, i: Int) {
+    l.notes.push(note(i))
+    l.count = l.count + 1
+}
+
+@test
+fn theCallerSeesWhatWasAppended() {
+    for round in 0..<20 {
+        let d = doc()
+        let notes: Vec<Note> = list(round)
+        let mut l = lexer(d, notes)
+        for i in 0..<3 { report(l, i) }
+        assert(l.count == 3)
+        assert(notes.length == 4)
+        assert(notes[3].text.equals(text(2)))
+        assert(l.doc.title.equals(d.title))
+    }
+}
+
+@test
+fn theFieldCanBeGivenAnother() {
+    for round in 0..<20 {
+        let d = doc()
+        let first = list(2)
+        let second = list(3)
+        let mut l = Lexer { doc: d, notes: first, count: round }
+        l.notes.push(note(4))
+        l.notes = second
+        l.notes.push(note(5))
+        drop(l)
+        assert(first.length == 2)
+        assert(second.length == 2)
+        assert(first[1].text.equals(text(4)))
+        assert(second[1].text.equals(text(5)))
+    }
+}
+
+@test
+fn anElementReadThroughTheFieldIsHeld() {
+    let d = doc()
+    let notes = list(2)
+    let l = Lexer { doc: d, notes: notes, count: 0 }
+    let first = l.notes[0]
+    assert(first.line + l.doc.notes.length == 3)
+    assert(notes[0].text.equals(text(2)))
+}

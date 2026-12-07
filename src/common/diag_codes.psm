@@ -225,6 +225,7 @@ public const DIAG_SEMA_SLICE_DROPPED_IN_LOOP = "P4131"
 public const DIAG_SEMA_DROP_NOT_OWNED = "P4132"
 // A `[T]` in the signature of an `extern fn` or an `export fn`.
 public const DIAG_SEMA_FOREIGN_ARRAY = "P4133"
+public const DIAG_SEMA_BORROW_FIELD = "P4135"
 // --- P5xxx: the memory analysis (AIF) --------------------------------------
 
 public const DIAG_AIF_PROFILE_MATCHED_NOTHING = "P5001"
