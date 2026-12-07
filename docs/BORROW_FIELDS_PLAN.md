@@ -60,9 +60,10 @@ that cannot change what they would lend.
 In a scratch copy `ums` takes `borrow mut diagnostics` and `document`, and `borrow tokens`; `ir/tiling.psm`,
 `ir/nowrap.psm` and `lsp/locator.psm` take `borrow` forms; `std` `map`/`filter` and the `Process.arguments` sites take
 `sink`. The trial found that a getter could not hand back what its caller lent (`return self.tokens[i]`): a return is
-now refused only where the lent value dies with the function. Nothing else needs the compiler. Left for the
-migration: temporaries lent in `ir/nowrap.psm` (161, 205) and `lsp/server.psm` (958) bound to a name first, and
-`sites` made changeable at `ir/nowrap.psm:216`. The `std` change was not built.
+now refused only where the lent value dies with the function. With that, `src/`, `lsp/`, `tools/toolchain_layout.psm`
+and the tests that use `map`/`filter` build with the compiler the seed was cut from, so the migration needs no second
+cut. The changes are source only: temporaries bound to names before they are lent, and `mut` or `inout` where a
+`borrow mut` field is given. The refusal itself has not been swept over the migrated tree.
 
 ## Then the refusal
 
