@@ -339,7 +339,7 @@ compile error (§3.3), not a repaired view.
 
 ### What the test suite still leaks
 
-`python3 docs/pir_impact/audit.py`, 2026-12-05: **6,025 leaked blocks in 48 programs, 0 violations**.
+`python3 docs/pir_impact/audit.py`, 2026-12-07: **6,061 leaked blocks in 50 programs, 0 violations**.
 
 | Program | Leaked | Cause |
 |---|---|---|
@@ -357,6 +357,7 @@ compile error (§3.3), not a repaired view.
 | `mixed_frame_heap_binding` (probe) | 50 | A binding that holds a frame value and heap values (P6). |
 | `test_536_reassigned_view_dies` | 38 | The shapes whose release must be declined. |
 | `test_540_counted_element_indirect_calls` | 34 | The same, through a trait object, a function value and a task. |
+| `test_546_optional_element_held`, `test_545_string_into_global_copied` | 28, 8 | A held element of a `Vec<N?>` keeps its count; a `String` copied into a global is never released. |
 | `test_269_struct_pass_through_escapes` | 9 | [The argument a pass-through function does not return](#the-argument-a-pass-through-function-does-not-return-is-leaked). |
 | `test_185_view_outlives_binding`, `test_186_view_pushed_directly`, `test_53_aif_views` | 8, 8, 7 | A view that outlives its base's binding keeps the base unreleased. |
 | `test_453_string_binding_aliased` | 8 | A reassigned binding something else may hold. |

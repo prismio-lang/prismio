@@ -2,8 +2,8 @@
 
 **Status (audited 2026-12-05 at `b3d6ba4`):** stages P0–P4 and the first two slices of P5 (two more since, §20.3b) are built and ship in
 0.3 (§20). PIR is a stage of the compiler: its plan runs on every build, `aif` and `dump-ast` (`--pir=off` leaves
-it out, for comparisons). It covers 5,403 of the 5,415 functions of the compiler's own build (all 12 refusals are
-indirect calls), and its interpreter agrees with 382 programs of `tests/` and disagrees with one (`test_287`).
+it out, for comparisons). It covers 5,499 of the 5,501 functions of the compiler's own build (2026-12-07), and its interpreter agrees with
+390 programs of `tests/` and disagrees with one (`test_287`).
 §2–§19 are the design; what is built is §14 ("As built") and §20.1–§20.3b. What 0.3 measured is §20.4, and
 **what to do next is §20.5**. The design was revised
 2026-11-27: the first version (2026-11-22) proposed a pure affine RVSDG. This revision keeps its
@@ -1219,6 +1219,28 @@ field read that reaches a result through a binding or the value of an `if` or `m
 of these also at `1252e51`); a `String` field copied into a global; a field moved out of an element view; a `Vec<N?>`.
 A direct read, either side of a `??`, and an optional or enum field are pinned.
 
+**Third slice (2026-12-07).**
+
+- A `String` something else owns, put into a module-level value, is copied at the store (`irDetachedString`,
+  `str_detach`): a field, an element, a borrowed parameter or a binding of one. The compiler's build has 4 such
+  stores. One chosen by `??`, `if` or `match`, or handed back by a call, is not seen.
+- A counted element of a `Vec<N?>` is held by whoever keeps it. SPEC §8.4 would have it follow the index like any
+  element reference; that is not built.
+- A call through a function value is built: every argument lent, every place written, a result that may be a view of
+  anything. The function holding one is covered and **unplanned**: no decision, not interpreted, and its callers read
+  it as one not covered. Coverage of the compiler's build goes from 11 refused to 2 (a carried local moved in a loop,
+  and a local with no value, both hidden by the first refusal). Signatures (§10) must treat such a call as retaining
+  every argument.
+
+| Measure (2026-12-07, against `7981c4a`) | Result |
+|---|---|
+| 151 probes under AddressSanitizer at release, `--pir=off` and `--debug` | 14 that read freed memory are clean; 3 still do (two open shapes above and the moved field); none newly fails |
+| IR of `tests/` and the hosted benchmarks | only `test_545` and `test_546` (at `--debug`, only `test_545`) |
+| Leak ledger, plan and off | only those two move; 0 violations |
+| Interpreter, AIF oracle, sanitizer gate | `test_287` still the one mismatch; 24 of 24 agree; clean at plan, off and debug |
+| Two-generation fixpoint, `prismio gate` | holds; 1010 of 1010 |
+| Compiling `7981c4a` | 83.76 G -> 83.72 G instructions; plan against `--pir=off`: +8.0% instructions, +15.5% peak |
+
 ### 20.4 · What 0.3 measured
 
 When this was measured (2026-11-28), PIR was P0–P3: the builder and verifier, the interpreter (`--pir-run`) with its differential
@@ -1288,7 +1310,8 @@ In order:
 3. **P7, AIF on PIR**, retiring the AST walk.
 4. **P8, the fact engine**, one domain at a time, each byte for byte against its AST pass before that pass is
    deleted.
-5. **Compile cost, last:** bring the default under +5% compile instructions over `--pir=off`. After P5's fifth slice
+5. **Compile cost, last:** bring the default under +5% compile instructions over `--pir=off` (+8.0% on
+   2026-12-07). After P5's fifth slice
    (2026-12-05, one packaged compiler, median of 5): +7.9% instructions (83.4 G against 77.3 G), +15.2% peak
    footprint, +14% wall. It shipped at +8.7%
    (§20.4); at `1252e51` it was +7.7% (79.78 G against 74.09 G), 13% more wall time and a 15% larger peak footprint
