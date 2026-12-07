@@ -2490,11 +2490,14 @@ impl Parser {
                 if (word.equals("internal")) { field.i2 = 2 }
                 self.advance()
             }
-            // `borrow items: Vec<T>`: the field holds what someone else owns (docs/BORROW_FIELDS_PLAN.md).
+            // `borrow items: Vec<T>`: the field holds what someone else owns, read-only;
+            // `borrow mut` may change it (docs/BORROW_FIELDS_PLAN.md).
             if (self.check(TokenType.IDENTIFIER) and self.current().value.equals("borrow")
-                    and self.peek().type == TokenType.IDENTIFIER) {
+                    and (self.peek().type == TokenType.IDENTIFIER
+                        or (self.peek().type == TokenType.KEYWORD and self.peek().value.equals("mut")))) {
                 field.i3 = 1
                 self.advance()
+                if (self.matchVal(TokenType.KEYWORD, "mut")) { field.i3 = 2 }
             }
             let fieldName = self.current()
             field.s1 = fieldName.value

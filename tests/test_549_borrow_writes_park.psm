@@ -1,0 +1,62 @@
+// A store through a `borrow mut` field leaves what it displaces alive: other names of the
+// lender may still be reading it. An element handed to a call that can change its Vec through
+// such a field is passed as a copy.
+
+import std.collections.vec
+import std.string
+
+struct Point {
+    x: Int,
+    y: Int
+}
+
+struct Names {
+    borrow mut list: Vec<String>
+}
+
+struct Points {
+    borrow mut list: Vec<Point>
+}
+
+fn text(i: Int) -> String { return "a name longer than twelve bytes ".concat(i.toString()) }
+
+fn grow(point: Point, points: Points) -> Int {
+    for i in 0..<200 { points.list.push(Point { x: i, y: i }) }
+    return point.x + point.y
+}
+
+@test
+fn aStoreKeepsTheElementTheLenderRead() {
+    for round in 0..<20 {
+        let mut names: Vec<String> = [text(round), text(1)]
+        let first = names[0]
+        let through = Names { list: names }
+        through.list[0] = text(500)
+        assert(first.equals(text(round)))
+        assert(names[0].equals(text(500)))
+    }
+}
+
+@test
+fn aStoreKeepsWhatAnotherBorrowerRead() {
+    for round in 0..<20 {
+        let mut names: Vec<String> = [text(round)]
+        let one = Names { list: names }
+        let two = Names { list: names }
+        let first = two.list[0]
+        one.list[0] = text(9)
+        assert(first.equals(text(round)))
+    }
+}
+
+@test
+fn anElementArgumentOutlivesAPushThroughTheField() {
+    let mut list: Vec<Point> = []
+    list.push(Point { x: 1, y: 2 })
+    let points = Points { list: list }
+    assert(grow(list[0], points) == 3)
+    assert(grow(points.list[0], points) == 3)
+    let first = list[0]
+    assert(grow(first, points) == 3)
+    assert(list.length == 601)
+}

@@ -18,6 +18,7 @@ import symbols.declarations
 import common.diagnostics
 import common.diag_codes
 import common.lang_items
+import sema.borrow_fields
 
 // The bindings of the function being checked that hold a view, and the Vec each is
 // rooted at: parallel columns, the latest declaration of a name last.
@@ -174,6 +175,7 @@ internal fn semaViewsCopyArguments(module: ASTNode, call: ASTNode, fnNode: ASTNo
             let writes = ptr_to_node(paramPtr).s2.equals("inout")
             let changeable = ir_var_is_global(root) == 1
                 or semaViewsPassedInout(call, fnNode, root, argPtr)
+                or semaViewsLentMut(module, call, argPtr)
             if (writes) {
                 if (changeable) { semaViewsRefuseInout(argument, root) }
             } else if (changeable or semaViewsReturnsType(module, fnNode, argument)) {
@@ -183,6 +185,21 @@ internal fn semaViewsCopyArguments(module: ASTNode, call: ASTNode, fnNode: ASTNo
         argPtr = following
         paramPtr = ptr_to_node(paramPtr).next
     }
+}
+
+// Whether an argument other than `except` can reach a `borrow mut` field: the callee may
+// change a Vec through it, as through an `inout` argument.
+private fn semaViewsLentMut(module: ASTNode, call: ASTNode, except: Ptr) -> Bool {
+    let mut argPtr = call.child2
+    while (nodeExists(argPtr)) {
+        let argument = ptr_to_node(argPtr)
+        if (argPtr != except and nodeHasType(argument)
+                and semaTypeLendsMut(module, nodeGetType(argument), 0)) {
+            return true
+        }
+        argPtr = argument.next
+    }
+    return false
 }
 
 private fn semaViewsReturnsType(module: ASTNode, fnNode: ASTNode, argument: ASTNode) -> Bool {

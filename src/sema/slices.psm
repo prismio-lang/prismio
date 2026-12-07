@@ -573,10 +573,26 @@ internal fn semaSlicesValue(module: ASTNode, value: ASTNode) {
         sliceRoots(module, value, pendingRoots)
         return
     }
+    sliceLentRoots(module, value, pendingRoots)
     // A borrow: `let row = grid[0]`. Slicing it slices the place.
     if (semaBindingIsBorrow(value) and nodeHasType(value) and sliceTypeCanOwnVec(module, nodeGetType(value))) {
         slicePlaces(module, value, "", pendingAlias)
     }
+}
+
+// What a `borrow` field reaches belongs to its lender, so a name given part of it holds what
+// the struct views, and dies when that is moved, reassigned or released.
+private fn sliceLentRoots(module: ASTNode, value: ASTNode, inout into: Vec<Int>) {
+    if (nodeHasType(value) == false or typeOwnsNothing(nodeGetType(value))) { return }
+    let lender = semaBorrowLender(module, value)
+    if (nodeIsNull(lender)) { return }
+    let holder = ptr_to_node(lender)
+    if (holder.kind == NodeKind.IDENTIFIER_EXPR) {
+        let slot = sliceSlotOf(holder.s1)
+        if (slot.equals("") == false) { sliceFacts(slot, 0, into) }
+        return
+    }
+    sliceRoots(module, holder, into)
 }
 
 // `let name = value`, and every later `name = value`.

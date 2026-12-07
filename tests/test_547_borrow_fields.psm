@@ -1,5 +1,5 @@
 // A `borrow` field holds what its caller owns (docs/BORROW_FIELDS_PLAN.md): the struct appends
-// to it and reads it, the caller still has it afterwards, and it is released once, by the caller.
+// to it (`borrow mut`) and reads it, the caller still has it afterwards, and it is released once, by the caller.
 
 import std.collections.vec
 import std.string
@@ -16,7 +16,7 @@ struct Doc {
 
 struct Lexer {
     borrow doc: Doc,
-    borrow notes: Vec<Note>,
+    borrow mut notes: Vec<Note>,
     count: Int
 }
 
@@ -32,7 +32,7 @@ fn list(i: Int) -> Vec<Note> {
 
 fn doc() -> Doc { return Doc { notes: list(1), title: text(9) } }
 
-fn lexer(d: Doc, notes: Vec<Note>) -> Lexer { return Lexer { doc: d, notes: notes, count: 0 } }
+fn lexer(d: Doc, inout notes: Vec<Note>) -> Lexer { return Lexer { doc: d, notes: notes, count: 0 } }
 
 fn report(inout l: Lexer, i: Int) {
     l.notes.push(note(i))
@@ -43,7 +43,7 @@ fn report(inout l: Lexer, i: Int) {
 fn theCallerSeesWhatWasAppended() {
     for round in 0..<20 {
         let d = doc()
-        let notes: Vec<Note> = list(round)
+        let mut notes: Vec<Note> = list(round)
         let mut l = lexer(d, notes)
         for i in 0..<3 { report(l, i) }
         assert(l.count == 3)
@@ -57,8 +57,8 @@ fn theCallerSeesWhatWasAppended() {
 fn theFieldCanBeGivenAnother() {
     for round in 0..<20 {
         let d = doc()
-        let first = list(2)
-        let second = list(3)
+        let mut first = list(2)
+        let mut second = list(3)
         let mut l = Lexer { doc: d, notes: first, count: round }
         l.notes.push(note(4))
         l.notes = second
@@ -74,7 +74,7 @@ fn theFieldCanBeGivenAnother() {
 @test
 fn anElementReadThroughTheFieldIsHeld() {
     let d = doc()
-    let notes = list(2)
+    let mut notes = list(2)
     let l = Lexer { doc: d, notes: notes, count: 0 }
     let first = l.notes[0]
     assert(first.line + l.doc.notes.length == 3)

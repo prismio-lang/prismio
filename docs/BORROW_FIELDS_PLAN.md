@@ -6,13 +6,14 @@ value is refused. No count is added at run time.
 ```prismio
 struct Lexer {
     source: String
-    borrow diagnostics: Vec<Diagnostic>   // the caller's list; appended to, never released
+    borrow mut diagnostics: Vec<Diagnostic>   // the caller's list; appended to, never released
+    borrow options: Options                   // read, never changed
 }
 ```
 
 ## Rules
 
-1. `borrow name: T`, with `public`/`internal` before it. `T` is a `Vec` or a struct held by pointer; a scalar, a
+1. `borrow name: T` or `borrow mut name: T`, with `public`/`internal` before it. `T` is a `Vec` or a struct held by pointer; a scalar, a
    `String`, a `Slice` or a plain-data struct is refused (they are copied, or are views already).
 2. The field is stored as today's field is. The struct's release leaves it alone, nothing moves out of it, and
    assigning it releases nothing.
@@ -21,7 +22,14 @@ struct Lexer {
    `Slice` is: it cannot go into a global, a `Vec`, a channel or a task; it is returned only when what it borrows came
    from the caller; and it is dead once what it borrows is moved, reassigned or released.
 5. A call whose result is such a struct may have borrowed any argument that is not `sink`.
-6. A value read through a borrowing field is borrowed.
+6. A value read through a borrowing field is borrowed. A name given one dies when what the struct views is moved,
+   reassigned or released.
+7. `borrow` is read-only: nothing reached through it can be pushed to, stored into, assigned a field, passed `inout`
+   or lent on as `borrow mut`, and a name given such a value is read-only too. This is stricter than a plain
+   parameter, whose struct fields can be assigned and whose `Vec` a `let mut` copy of the name can push to.
+8. `borrow mut` takes only a value that may be changed where it is given, as an `inout` argument does.
+9. A store through a borrowing field keeps what it displaces until the `Vec` dies: other names of the lender may be
+   reading it. An element argument of a call that is also given a `borrow mut` field is passed as a copy.
 
 ## Built (2026-12-07)
 
@@ -32,14 +40,19 @@ struct Lexer {
 - Codegen: assigning a borrow field is no alias that takes the source binding's release.
 - PIR: the store is a borrow, not a consume, and nothing is taken out of the field.
 
-Not tracked: a `match` binder read through a borrow field, and a `sink` parameter of a `dyn` call. A name bound from a
-borrow field and later reassigned releases none of its values.
+Not tracked: a `match` binder read through a borrow field, a `sink` parameter of a `dyn` call, and a plain parameter
+that is given a lent struct and assigns its fields. A name bound from a borrow field and later reassigned releases
+none of its values.
 
-## Open before the seed cut: may a borrow change what it was lent
+## Decided: two forms (2026-12-07)
 
-A struct appends to a `Vec` through a borrow field even where the lender holds it as a plain parameter or a `let`
-without `mut`, which a direct `push` refuses. Either `borrow` becomes read-only with a mutable form beside it, or its
-value must be changeable like an `inout` argument. The syntax follows from the answer, so it comes before the cut.
+`borrow` is read-only and `borrow mut` may change. Building the split found that the first form had freed values
+other names still read: a store through a borrow field released the old element at once, and a name read through the
+field was not tied to the lender. Rules 6 and 9 close those (`tests/test_549_borrow_writes_park.psm`,
+`tests/neg_550_borrow_read_only.psm`).
+
+Not done before the cut: trying `borrow mut` on the `ums` lexer, parser and constants sites, to count the lenders
+that cannot change what they would lend.
 
 ## Then the refusal
 

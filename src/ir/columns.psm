@@ -46,6 +46,7 @@ import std.string
 import symbols.declarations
 import aifcore.call_results
 import common.lang_items
+import ir.overwrites
 
 // One line per closed column: `\nType.field\n`. Rebuilt by columnsMark before each
 // emission of the module.
@@ -126,7 +127,7 @@ internal fn columnsAny() -> Bool {
 // Whether `list` -- the first argument of a `list_set`, `list_truncate` or `list_remove_at` --
 // is a closed column.
 internal fn columnIsClosed(list: ASTNode) -> Bool {
-    if (columnTable.equals("")) { return false }
+    if (columnTable.equals("") or irPlaceIsLent(list)) { return false }
     let key = columnKeyOf(list)
     if (key.equals("")) { return false }
     return columnTable.indexOf("\n".concat(key, "\n")) >= 0

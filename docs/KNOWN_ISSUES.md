@@ -170,6 +170,21 @@ fn main() -> Int {
 }
 ```
 
+### A `String` read off a `Vec` element outlives a `Vec` that is released
+
+Run 2026-12-07, also at 7a5adf6. `let e = names[0]` views the element's text. `drop(names)` and then reading `e`,
+returning `names[0]` or `e` from the function that owns `names`, and assigning `names[0]` to a binding declared
+outside the block that owns `names` each read freed memory (AddressSanitizer). Reassigning `names` is safe: the old
+`Vec` is kept. A value read through a `borrow` field is refused in the first and third (P4129, P4130).
+
+### An inline element passed to a call that grows its `Vec` another way
+
+Run 2026-12-07, also at 7a5adf6. An element argument is copied when another argument is the `Vec` passed `inout`, or
+the `Vec` is a global. It is not when the callee pushes through a field (`h(g.v[0], g)` where `h` pushes to `g.v`) or
+through a `let mut` copy of a plain parameter (`let mut w = v` then `w.push(x)`, which changes the caller's `Vec`
+although `v.push(x)` is refused). The push moves the elements, and the callee reads the old address. Closing it means
+deciding what a plain parameter may change, which refuses code the compiler's own source uses.
+
 ### A slice of a global is not followed into the function that reassigns it
 
 Re-run 2026-12-05. Slice lifetimes are checked inside one function (plan §3.3). `let s = g[0..<1]`, then a call that assigns the

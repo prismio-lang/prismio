@@ -1,0 +1,84 @@
+// `borrow` is read-only, and `borrow mut` takes only what its lender may change
+// (docs/BORROW_FIELDS_PLAN.md).
+
+import std.collections.vec
+import std.string
+
+struct Doc {
+    lines: Vec<Int>,
+    count: Int
+}
+
+struct Read {
+    borrow list: Vec<Int>,
+    borrow doc: Doc
+}
+
+struct Write {
+    borrow mut list: Vec<Int>
+}
+
+struct Names {
+    borrow mut list: Vec<String>
+}
+
+fn change(inout list: Vec<Int>) { list.push(1) }
+
+@expect("P4135", message: "it is read-only")
+fn pushes(r: Read) { r.list.push(1) }
+
+@expect("P4135", message: "it is read-only")
+fn storesAnElement(r: Read) { r.list[0] = 1 }
+
+@expect("P4135", message: "it is read-only")
+fn storesAField(r: Read) { r.doc.count = 1 }
+
+@expect("P4135", message: "it is read-only")
+fn pushesDeeper(r: Read) { r.doc.lines.push(1) }
+
+@expect("P4135", message: "it is read-only")
+fn passesInout(r: Read) { change(r.list) }
+
+@expect("P4135", message: "it is read-only")
+fn pushesByName(r: Read) {
+    let mut held = r.list
+    held.push(1)
+}
+
+@expect("P4135", message: "it is read-only")
+fn lendsOnAsMutable(r: Read) {
+    let w = Write { list: r.list }
+}
+
+@expect("P4135", message: "cannot replace `held`")
+fn replacesAChangeableName(r: Read) {
+    let mut own: Vec<Int> = []
+    let mut held = own
+    held = r.list
+}
+
+@expect("P4001", message: "not declared `mut`")
+fn lendsAParameter(list: Vec<Int>) {
+    let w = Write { list: list }
+}
+
+@expect("P4129", message: "since been reassigned")
+fn lenderReplaced() -> Int {
+    let mut names: Vec<String> = []
+    names.push("a name longer than twelve bytes".concat("!"))
+    let through = Names { list: names }
+    let first = through.list[0]
+    names = []
+    return first.length
+}
+
+@expect("P4130", message: "would outlive")
+fn readPastTheLender() -> Int {
+    let mut out = "a name longer than twelve bytes".concat("!")
+    if (out.length > 0) {
+        let mut names: Vec<String> = [out.concat("?")]
+        let through = Names { list: names }
+        out = through.list[0]
+    }
+    return out.length
+}

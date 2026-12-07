@@ -1326,7 +1326,7 @@ public fn findStructField(structNode: ASTNode, name: String) -> ASTNode {
 // Whether a struct declaration's field is declared `borrow`. Only of a declaration's field: the
 // same node kind and slot carry other things elsewhere.
 public fn fieldDeclBorrows(field: ASTNode) -> Bool {
-    return field.kind == NodeKind.STRUCT_FIELD and field.i3 == 1
+    return field.kind == NodeKind.STRUCT_FIELD and field.i3 >= 1
 }
 
 // Whether `structNode`'s field `name` is declared `borrow`.
@@ -1334,6 +1334,11 @@ public fn structFieldBorrows(structNode: ASTNode, name: String) -> Bool {
     if (nodeIsNull(node_to_ptr(structNode)) or structNode.kind != NodeKind.STRUCT_DECL) { return false }
     let field = findStructField(structNode, name)
     return nodeExists(node_to_ptr(field)) and fieldDeclBorrows(field)
+}
+
+// Whether `structNode`'s field `name` is declared `borrow mut`.
+public fn structFieldBorrowsMut(structNode: ASTNode, name: String) -> Bool {
+    return structFieldBorrows(structNode, name) and findStructField(structNode, name).i3 == 2
 }
 
 public fn typeAnnIsPod(module: ASTNode, ann: ASTNode, depth: Int) -> Bool {

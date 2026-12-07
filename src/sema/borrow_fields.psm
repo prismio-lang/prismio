@@ -1,6 +1,7 @@
 // `borrow name: T` in a struct (docs/BORROW_FIELDS_PLAN.md): the field holds what someone else owns. It is
 // not released with the struct, giving it a value moves nothing, and src/sema/slices.psm treats the struct as
-// a view of what it was given.
+// a view of what it was given. Nothing reached through it can be changed; `borrow mut` allows that, and takes
+// only a value its lender may change.
 
 import std.string
 import ast.nodes
@@ -11,6 +12,7 @@ import common.diag_codes
 import ir.bridge
 import symbols.bindings
 import std.collections.vec
+import sema.ownership
 
 // Whether `place` is a field declared `borrow`: `x.items` of such a struct.
 internal fn semaBorrowFieldPlace(module: ASTNode, place: ASTNode) -> Bool {
@@ -20,27 +22,120 @@ internal fn semaBorrowFieldPlace(module: ASTNode, place: ASTNode) -> Bool {
     return structFieldBorrows(findStructDeclNamed(module, nodeGetType(object).name), place.s1)
 }
 
-// The slots of the current function's bindings read through a `borrow` field.
+// The slots of the current function's bindings read through a `borrow` field, and of those
+// read through a read-only one.
 private let mut borrowedThrough: Vec<String>
+private let mut readOnlyThrough: Vec<String>
+private let mut borrowModule: Ptr
 
-internal fn semaBorrowReset() {
+internal fn semaBorrowReset(module: ASTNode) {
+    borrowModule = node_to_ptr(module)
     borrowedThrough = []
+    readOnlyThrough = []
 }
 
-// Whether `value` is reached through a `borrow` field: `x.items`, a field of it, or a name given one.
-private fn semaReadsThroughBorrow(module: ASTNode, value: ASTNode) -> Bool {
-    let mut at = value
-    while (at.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(at.child1)) {
-        if (semaBorrowFieldPlace(module, at)) { return true }
-        at = ptr_to_node(at.child1)
+// What `place` is a part of: the holder of a field, the container of an element or a slice.
+// Null for anything else.
+private fn semaBorrowOuter(place: ASTNode) -> Ptr {
+    if (place.kind == NodeKind.MEMBER_ACCESS_EXPR or place.kind == NodeKind.INDEX_EXPR
+            or place.kind == NodeKind.SLICE_EXPR or place.kind == NodeKind.CAST_EXPR) {
+        return place.child1
     }
-    return at.kind == NodeKind.IDENTIFIER_EXPR and ir_has_var_type(at.s1) == 1
-        and ir_var_is_global(at.s1) == 0 and borrowedThrough.contains(ir_get_var_slot(at.s1))
+    if (semaIsElementRead(place)) { return place.child2 }
+    return ptr_null()
 }
 
-// A `let` or an assignment gave `name` this value.
-internal fn semaBorrowBind(module: ASTNode, name: String, value: ASTNode) {
-    if (semaReadsThroughBorrow(module, value)) { borrowedThrough.push(ir_get_var_slot(name)) }
+private fn semaBorrowNamed(slots: Vec<String>, node: ASTNode) -> Bool {
+    return node.kind == NodeKind.IDENTIFIER_EXPR and ir_has_var_type(node.s1) == 1
+        and ir_var_is_global(node.s1) == 0 and slots.contains(ir_get_var_slot(node.s1))
+}
+
+// Whether `value` is reached through a `borrow` field: `x.items`, a part of it, or a name given one.
+internal fn semaReadsThroughBorrow(module: ASTNode, value: ASTNode) -> Bool {
+    let mut at = value
+    loop {
+        if (semaBorrowFieldPlace(module, at)) { return true }
+        let outer = semaBorrowOuter(at)
+        if (nodeIsNull(outer)) { break }
+        at = ptr_to_node(outer)
+    }
+    return semaBorrowNamed(borrowedThrough, at)
+}
+
+// Whether `place` is reached through a `borrow` field that is not `mut`, so nothing may
+// change it here.
+internal fn semaBorrowIsReadOnly(place: ASTNode) -> Bool {
+    if (nodeIsNull(borrowModule)) { return false }
+    let module = ptr_to_node(borrowModule)
+    let mut at = place
+    loop {
+        if (semaBorrowFieldPlace(module, at)) {
+            let holder = nodeGetType(ptr_to_node(at.child1))
+            if (structFieldBorrowsMut(findStructDeclNamed(module, holder.name), at.s1) == false) { return true }
+        }
+        let outer = semaBorrowOuter(at)
+        if (nodeIsNull(outer)) { break }
+        at = ptr_to_node(outer)
+    }
+    return semaBorrowNamed(readOnlyThrough, at)
+}
+
+internal fn semaBorrowRefuseChange(place: ASTNode) {
+    diag_error_at_code(DIAG_SEMA_BORROW_FIELD, place.file, place.line, place.col, place.len,
+        "cannot change what a `borrow` field lends: it is read-only")
+    diag_note("declare the field `borrow mut`, which takes only a value its lender may change")
+}
+
+// The value a `borrow` field is reached from in `value`: the struct that lends it, or the name
+// that was given something lent. Null when there is none.
+internal fn semaBorrowLender(module: ASTNode, value: ASTNode) -> Ptr {
+    let mut at = value
+    loop {
+        if (semaBorrowFieldPlace(module, at)) { return at.child1 }
+        let outer = semaBorrowOuter(at)
+        if (nodeIsNull(outer)) { break }
+        at = ptr_to_node(outer)
+    }
+    if (semaBorrowNamed(borrowedThrough, at)) { return node_to_ptr(at) }
+    return ptr_null()
+}
+
+// Whether a value of type `t` can reach a `borrow mut` field, through which a callee given it
+// may change what was lent.
+internal fn semaTypeLendsMut(module: ASTNode, t: TypeInfo, depth: Int) -> Bool {
+    if (t.kind != TypeKind.STRUCT or depth > 8) { return false }
+    let decl = findStructDeclNamed(module, t.name)
+    if (nodeIsNull(node_to_ptr(decl)) or decl.kind != NodeKind.STRUCT_DECL) { return false }
+    let mut f = decl.child1
+    while (nodeExists(f)) {
+        let field = ptr_to_node(f)
+        f = field.next
+        if (fieldDeclBorrows(field) and field.i3 == 2) { return true }
+        if (nodeExists(field.child1)
+                and semaTypeLendsMut(module, semaAnnotationType(module, ptr_to_node(field.child1)), depth + 1)) {
+            return true
+        }
+    }
+    return false
+}
+
+// A `let` or an assignment gave `name` this value. A name given what a read-only borrow
+// reaches is read-only too.
+internal fn semaBorrowBind(module: ASTNode, name: String, value: ASTNode, declared: Bool) {
+    if (semaReadsThroughBorrow(module, value) == false) { return }
+    let slot = ir_get_var_slot(name)
+    borrowedThrough.push(slot.clone())
+    if (nodeHasType(value) == false or semaBorrowIsReadOnly(value) == false) { return }
+    let kind = nodeGetType(value).kind
+    if (kind != TypeKind.LIST and kind != TypeKind.STRUCT and kind != TypeKind.OPTIONAL) { return }
+    // A change written earlier in a loop body would otherwise run through the new value.
+    if (declared == false and ir_var_is_mutable(name) == 1 and readOnlyThrough.contains(slot) == false) {
+        diag_error_at_code(DIAG_SEMA_BORROW_FIELD, value.file, value.line, value.col, value.len,
+            "a value lent read-only cannot replace ".concat(diagQuote(name), ", which can be changed"))
+        diag_note("bind it to a new name")
+        return
+    }
+    readOnlyThrough.push(slot)
 }
 
 // `value` goes somewhere that keeps and releases it. What a `borrow` field reaches belongs to

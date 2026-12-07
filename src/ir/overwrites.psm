@@ -53,6 +53,7 @@ import ast.nodes
 import ast.types
 import std.string
 import aifcore.call_results
+import aifcore.nominals
 
 // One line per store that may release now: `\n<function symbol>@<line>:<col>`. Rebuilt
 // by overwritesMark before each emission of the module.
@@ -117,6 +118,7 @@ internal fn overwritesMark(module: ASTNode) {
 // Whether the active function's store `call` was proved to release now.
 internal fn overwriteReleasesNow(call: ASTNode) -> Bool {
     if (overwriteTable.equals("") or nodeIsNull(irFunctionDecl)) { return false }
+    if (nodeExists(call.child2) and irPlaceIsLent(ptr_to_node(call.child2))) { return false }
     let key = overwriteKey(ptr_to_node(irFunctionDecl), call)
     return overwriteTable.indexOf(key.concat("\n")) >= 0
 }
@@ -125,8 +127,34 @@ internal fn overwriteReleasesNow(call: ASTNode) -> Bool {
 // displaces now.
 internal fn overwriteFieldStoreReleasesNow(stmt: ASTNode) -> Bool {
     if (overwriteTable.equals("") or nodeIsNull(irFunctionDecl)) { return false }
+    if (nodeExists(stmt.child1) and irPlaceIsLent(ptr_to_node(stmt.child1))) { return false }
     let key = overwriteKey(ptr_to_node(irFunctionDecl), stmt)
     return overwriteTable.indexOf(key.concat("!\n")) >= 0
+}
+
+// Whether `place` is reached through a `borrow` field. What it holds is the lender's, which
+// other names reach, so no walk of this function's names shows that nothing views it: a
+// store there parks what it displaces.
+internal fn irPlaceIsLent(place: ASTNode) -> Bool {
+    let mut at = place
+    loop {
+        let mut outer = ptr_null()
+        if (at.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(at.child1)) {
+            let holder = ptr_to_node(at.child1)
+            if (nodeHasType(holder) and nodeGetType(holder).kind == TypeKind.STRUCT
+                    and aif_field_borrows(nodeGetType(holder).name, at.s1)) {
+                return true
+            }
+            outer = at.child1
+        } else if (at.kind == NodeKind.INDEX_EXPR or at.kind == NodeKind.CAST_EXPR) {
+            outer = at.child1
+        } else if (at.kind == NodeKind.CALL_EXPR and nodeExists(at.child1)
+                and ptr_to_node(at.child1).s1.equals("list_get")) {
+            outer = at.child2
+        }
+        if (nodeIsNull(outer)) { return false }
+        at = ptr_to_node(outer)
+    }
 }
 
 // Whether any store in the module releases now: the entry points it calls are declared

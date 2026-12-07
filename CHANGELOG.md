@@ -80,12 +80,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
-- **`borrow` struct fields** (`docs/BORROW_FIELDS_PLAN.md`): `borrow notes: Vec<Note>` holds what its caller owns. The
-  struct reads and appends to it and releases nothing of it, no count is added, and the struct is checked as a `Slice`
-  is: it cannot outlive what it borrows (P4129, P4130), and what the field reaches cannot be kept elsewhere (P4135).
-  Whether such a field may change what it was lent as a plain parameter is still being decided, so the syntax may
-  change before 0.3. `src/`, `std/` and `ums/` do not use it until a seed that reads it is published. Compiling the
-  compiler takes 0.1% more instructions.
+- **`borrow` struct fields** (`docs/BORROW_FIELDS_PLAN.md`): `borrow notes: Vec<Note>` holds what its caller owns and
+  only reads it; `borrow mut notes: Vec<Note>` may also change it, and takes only a value that may be changed where it
+  is given. The struct releases nothing of it, no count is added, and it is checked as a `Slice` is: it cannot outlive
+  what it borrows (P4129, P4130), and what the field reaches cannot be kept elsewhere or, through `borrow`, changed
+  (P4135). `src/`, `std/` and `ums/` do not use it until a seed that reads it is published.
 
 - **`prismio build` and `run` skip a target whose inputs are unchanged** (`src/project/fresh.psm`). Beside each
   output, `<output>.inputs` records the compiler's bytes, `build.ums`, the profile, the steering environment, every
