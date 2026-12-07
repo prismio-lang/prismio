@@ -6517,6 +6517,39 @@ internal fn irGenerateStoredValue(value: ASTNode) -> String {
     return irGenerateHeldArgument(value, true, holds)
 }
 
+// Whether something else owns the `String` `value` reads: a field, an element, a borrowed
+// parameter or a binding of one of these. Read off the syntax and the types alone. One
+// chosen by `??`, `if` or `match`, or handed back by a call, is not seen (KNOWN_ISSUES). A
+// field PIR moves out of a dead value is the reader's own.
+private fn irStringIsHeld(value: ASTNode) -> Bool {
+    if (nodeHasType(value) == false or nodeGetType(value).kind != TypeKind.STRING) { return false }
+    if (value.kind == NodeKind.INDEX_EXPR) { return true }
+    if (value.kind == NodeKind.MEMBER_ACCESS_EXPR) { return pirPlanIsTake(node_to_ptr(value)) == false }
+    if (value.kind == NodeKind.CALL_EXPR and nodeExists(value.child1)) {
+        return ptr_to_node(value.child1).s1.equals("list_get")
+    }
+    if (value.kind == NodeKind.IDENTIFIER_EXPR) {
+        return irBorrowedStrings.contains(";".concat(value.s1).concat(";"))
+    }
+    return false
+}
+
+// A binding of a `String` something else owns is itself one.
+internal fn irNoteHeldString(name: String, value: ASTNode) {
+    if (irStringIsHeld(value)) { irBorrowedStrings = irBorrowedStrings.concat(name).concat(";") }
+}
+
+// `read`, copied where it goes into a module-level value, which outlives its owner.
+internal fn irDetachedString(value: ASTNode, read: String) -> String {
+    if (irStringIsHeld(value) == false) { return read }
+    let data = ir_get_temp_name(ir_str_data(read))
+    let word = ir_get_temp_name(ir_extract_value("struct:prismio.str", read, 1))
+    ir_call_begin()
+    ir_call_arg("ptr", data)
+    ir_call_arg("i64", word)
+    return fatFromPtr(ir_get_temp_name(ir_call_end("ptr", "str_detach")))
+}
+
 // How the release of the field `value` reads gives back a count, or AIF_ELEM_NONE: the
 // field's owner releases it with `rc_release`, and no store into the field takes a count.
 // A second holder of what is read there pins it (rc_pin). A count would not do: the same

@@ -195,6 +195,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   module-level value or a result. Such a value is now never released: no count is right while a field's store takes none.
   The compiler's own build and the hosted benchmarks have no such read. Not covered: the read taken into a binding
   first, or chosen by a value `if` or `match` (`docs/KNOWN_ISSUES.md`). `tests/test_544`.
+- **Fixed a use-after-free: a `String` something else owns put into a module-level value.** `word = v[0].name`,
+  `word = node.name`, `word = s` for a borrowed parameter `s`, or a binding of one of these, named bytes that were
+  freed with their owner. The `String` is now copied at the store. No `String` global of the compiler, the hosted
+  benchmarks or `tests/` was assigned this way before. `tests/test_545`.
 - **PIR stage P5, first slice: a replaced value that is still read ends with its block.** Where a reassigned local's old
   value, or a view of it, is read later in the block that holds the assignment and nowhere past it, it is released when
   that block is left, instead of never (`tests/test_536`: its two new cases and `fieldViewOfTheOld` release every block;

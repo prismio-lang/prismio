@@ -116,21 +116,11 @@ fn main() -> Int {
 }
 ```
 
-### A field of an element copied into a global outlives its Vec
+### A `String` chosen or handed back on its way into a global outlives its owner
 
-Run 2026-12-05 under AddressSanitizer: heap-use-after-free, the same with the 0.3 baseline. The global names the
-element's `String`, which is released with the local `Vec`. The same happens where a called function is passed the
-element and stores its field.
-
-```prismio
-import std.io
-import std.string
-struct N { id: Int, name: String }
-fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
-let mut word: String
-fn run() { let mut v: Vec<N> = []  v.push(mk(5))  word = v[0].name }
-fn main() -> Int { run()  let x = mk(77)  println(word)  return x.id - 77 }
-```
+2026-12-07. A field, an element, a borrowed parameter or a binding of one is copied when it is put into a module-level
+value. One that gets there as the value of `??`, `if` or `match`, or as what a call hands back, is not seen, and the
+global names bytes its owner releases. Not measured under AddressSanitizer for these three forms.
 
 ### An element of a `Vec` of optional structs is no element view
 

@@ -506,6 +506,7 @@ private fn generateVariableDecl(stmt: ASTNode) {
     let slot = ir_get_var_slot(varName)
     let storeType = storageType(varType)
     ir_alloca(storeType, slot)
+    if (nodeExists(stmt.child2)) { irNoteHeldString(varName, ptr_to_node(stmt.child2)) }
     // A view of an element that something later may move: the binding keeps where it
     // came from, and each read looks it up again (ir/views.psm).
     if (tracksView) {
@@ -767,6 +768,7 @@ private fn generateAssignment(stmt: ASTNode) {
             val = generateOwnedStringLiteral(val, stmt.child2)
         }
         if (ir_var_is_global(varName) == 1) {
+            val = irDetachedString(ptr_to_node(stmt.child2), val)
             ir_store_global(storeType, val, varName)
         } else {
             if (releasesOld and delayedTo.equals("") == false and viewsKeepsList(varName) == false

@@ -438,6 +438,7 @@ private fn generateFunction(func: ASTNode) {
     ir_clear_local_var_types()
     ir_clear_returned()
     irCoalesceSpills = ";"
+    irBorrowedStrings = ";"
 
     // After ir_function_body_start, which is where the LLVM function is
     // materialised -- the subprogram's signature is read off it -- and before any
@@ -465,6 +466,9 @@ private fn generateFunction(func: ASTNode) {
         let pSlot = ir_get_var_slot(paramNode.s1)
         ir_alloca(pStoreType, pSlot)
         ir_store(pStoreType, "%p_".concat(paramNode.s1), pSlot)
+        if (isFatStringKey(pStoreType) and paramNode.s2.equals("")) {
+            irBorrowedStrings = irBorrowedStrings.concat(paramNode.s1).concat(";")
+        }
 
         // The German-string representation, resolved once in the entry block --
         // which dominates the whole body, so every byte read in it can index a

@@ -1,0 +1,85 @@
+// A `String` something else owns -- a field, an element, a borrowed parameter or a binding of one -- put
+// into a module-level value is copied. The global named the owner's bytes, which were freed with the
+// owner. Each case allocates and then asserts what is read, because `--verify` does not see a read of a
+// freed block; tools/sanitizer_smoke.py runs this file too.
+
+import std.string
+
+struct Node { id: Int, name: String }
+struct Box { item: Node, pad: String }
+
+fn text(n: Int) -> String { return "a node name past twelve bytes ".concat(n.toString()) }
+fn node(n: Int) -> Node { return Node { id: n, name: text(n) } }
+
+let mut word: String
+
+fn reads(n: Int) -> Bool {
+    let filler = text(900)
+    return word.equals(text(n)) and filler.equals(text(900))
+}
+
+fn ofAnElement() {
+    let mut v: Vec<Node> = []
+    v.push(node(1))
+    word = v[0].name
+}
+
+fn ofALocal() {
+    let n = node(2)
+    word = n.name
+}
+
+fn ofANestedField() {
+    let b = Box { item: node(3), pad: text(0) }
+    word = b.item.name
+}
+
+fn keepName(n: Node) { word = n.name }
+fn ofAParameter() {
+    let n = node(4)
+    keepName(n)
+}
+
+fn keep(s: String) { word = s }
+fn aParameterItself() {
+    let s = text(5)
+    keep(s)
+}
+
+fn aStringElement() {
+    let mut v: Vec<String> = []
+    v.push(text(6))
+    word = v[0]
+}
+
+fn throughABinding() {
+    let n = node(7)
+    let s = n.name
+    word = s
+}
+
+fn ofATemporary() { word = node(8).name }
+
+@test
+fn aFieldPutIntoAGlobalOutlivesItsOwner() {
+    ofAnElement()
+    assert(reads(1))
+    ofALocal()
+    assert(reads(2))
+    ofANestedField()
+    assert(reads(3))
+    ofAParameter()
+    assert(reads(4))
+    ofATemporary()
+    assert(reads(8))
+}
+
+@test
+fn aBorrowedStringPutIntoAGlobalOutlivesItsOwner() {
+    aParameterItself()
+    assert(reads(5))
+    aStringElement()
+    assert(reads(6))
+    throughABinding()
+    assert(reads(7))
+}

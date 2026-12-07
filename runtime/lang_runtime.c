@@ -1426,6 +1426,12 @@ char* str_clone_n(const char* s, int n) {
     return result;
 }
 
+// A copy of the string `data` and `word` describe, owned by nobody else: codegen takes one
+// where a String some value owns is put into a module-level value.
+char* str_detach(const char* data, long long word) {
+    return str_clone_n(data, (int)(word & 0x7FFFFFFFLL));
+}
+
 // Equality by length rather than by terminator.
 //
 // `str_equals` is a `strcmp`, and a view has no terminator to stop at. Codegen
