@@ -65,6 +65,8 @@ and the tests that use `map`/`filter` build with the compiler the seed was cut f
 cut. The changes are source only: temporaries bound to names before they are lent, and `mut` or `inout` where a
 `borrow mut` field is given. The refusal itself has not been swept over the migrated tree.
 
+Seed `375e4ead` was cut from 996ee5f and published on 2026-12-08, so step 3 below is next.
+
 ## Then the refusal
 
 A struct literal, field, element or global store of a borrowed parameter, or of a field reached through a borrow, is an

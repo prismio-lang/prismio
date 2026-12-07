@@ -1,8 +1,8 @@
 {
-  "seed": "sha256:8ff06f60f6ae29dc3874a9172a731e2010546ec1538ffd9af340709bc04e11db",
-  "size": 43283895,
-  "built_from": "c935eb579bdd11a82f1497081852473b492bea05",
-  "cut": "2026-12-05",
+  "seed": "sha256:375e4ead6be59a7c747aa83f6a0e3ecfcd93ed6e40e7ab6e48364e5e4da2be3f",
+  "size": 43861829,
+  "built_from": "996ee5fb76f11125d1fd907f39356a832813719e",
+  "cut": "2026-12-08",
   "host": "darwin-arm64",
   "mirrors": [
     "https://bootstrap.prismio.org/seed/",
