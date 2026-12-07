@@ -458,6 +458,8 @@ public fn pirInterpret(program: PirProgram, module: ASTNode, argv0: String, leak
         let entry = tables.funcByName.getOr(entries[i], -1)
         if (entry < 0) {
             pirStop(m, "no ".concat(entries[i]))
+        } else if (program.funcs[entry].unplanned.equals("") == false) {
+            pirStop(m, "refused ".concat(program.funcs[entry].unplanned, " in ", entries[i]))
         } else if (program.funcs[entry].refusal.equals("") == false) {
             pirStop(m, "refused ".concat(program.funcs[entry].refusal, " in ", entries[i]))
         } else if (m.halted == false) {

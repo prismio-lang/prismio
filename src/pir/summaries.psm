@@ -18,7 +18,7 @@ import pir.drops
 import pir.rebind
 
 private fn pirReturnsView(types: PirTypes, f: PirFunc) -> Bool {
-    if (f.refusal.equals("") == false) { return true }
+    if (f.refusal.equals("") == false or f.unplanned.equals("") == false) { return true }
     if (f.hasResult == false or types.moveOnly[f.returnTypes[0]] == false) { return false }
     for node in 0..<f.op.length {
         if (f.op[node] != PirOp.EXIT or f.nodePort[node] != PirPort.RETURN as Int) { continue }
@@ -95,9 +95,14 @@ public fn pirBuildProgram(module: ASTNode, overflowChecks: Bool, takes: Bool) ->
     if (takes) {
         pirFindFresh(program)
         let counted = pirTakesNew()
-        for i in 0..<program.funcs.length { pirTakeAtLastUse(program, program.funcs[i], counted) }
-        for i in 0..<program.funcs.length { pirDropAtLastUse(program, program.funcs[i]) }
         for i in 0..<program.funcs.length {
+            if (program.funcs[i].unplanned.equals("")) { pirTakeAtLastUse(program, program.funcs[i], counted) }
+        }
+        for i in 0..<program.funcs.length {
+            if (program.funcs[i].unplanned.equals("")) { pirDropAtLastUse(program, program.funcs[i]) }
+        }
+        for i in 0..<program.funcs.length {
+            if (program.funcs[i].unplanned.equals("") == false) { continue }
             pirPinReplaced(program.funcs[i])
             pirEndReplaced(program, program.funcs[i])
         }
