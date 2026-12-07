@@ -1,0 +1,220 @@
+// Shared CLI command table and lightweight argument cursor.
+//
+// `cliBuiltinSpecs()` is the single source of truth for every built-in verb:
+// `main.psm` dispatches on it, and `project/commands.psm` reserves the exact
+// same set so a manifest command never silently collides with a toolchain verb.
+
+import std.collections.vec
+import std.string
+import std.process
+import common.diagnostics
+
+public enum CliCommandKind {
+    INIT,
+    BUILD,
+    RUN,
+    TEST,
+    CLEAN,
+    CHECK,
+    AIF,
+    DUMP_AST,
+    RUNTIME_HASH,
+    LSP,
+    FMT,
+    DUMP_TOKENS,
+    DUMP_TAGS,
+    LIBRARY_SOURCE,
+    LIBRARY_MODULES,
+    UNKNOWN
+}
+
+public struct CliCommandSpec {
+    public name: String,
+    public kind: CliCommandKind
+}
+
+private fn cliBuiltinSpecs() -> Vec<CliCommandSpec> {
+    let mut specs: Vec<CliCommandSpec> = []
+    specs.push(CliCommandSpec { name: "init", kind: CliCommandKind.INIT })
+    specs.push(CliCommandSpec { name: "build", kind: CliCommandKind.BUILD })
+    specs.push(CliCommandSpec { name: "run", kind: CliCommandKind.RUN })
+    specs.push(CliCommandSpec { name: "test", kind: CliCommandKind.TEST })
+    specs.push(CliCommandSpec { name: "clean", kind: CliCommandKind.CLEAN })
+    specs.push(CliCommandSpec { name: "check", kind: CliCommandKind.CHECK })
+    specs.push(CliCommandSpec { name: "aif", kind: CliCommandKind.AIF })
+    specs.push(CliCommandSpec { name: "dump-ast", kind: CliCommandKind.DUMP_AST })
+    specs.push(CliCommandSpec { name: "runtime-hash", kind: CliCommandKind.RUNTIME_HASH })
+    specs.push(CliCommandSpec { name: "lsp", kind: CliCommandKind.LSP })
+    specs.push(CliCommandSpec { name: "fmt", kind: CliCommandKind.FMT })
+    specs.push(CliCommandSpec { name: "dump-tokens", kind: CliCommandKind.DUMP_TOKENS })
+    specs.push(CliCommandSpec { name: "dump-tags", kind: CliCommandKind.DUMP_TAGS })
+    specs.push(CliCommandSpec { name: "library-source", kind: CliCommandKind.LIBRARY_SOURCE })
+    specs.push(CliCommandSpec { name: "library-modules", kind: CliCommandKind.LIBRARY_MODULES })
+    return specs
+}
+
+public fn cliBuiltinCommandNames() -> Vec<String> {
+    let specs = cliBuiltinSpecs()
+    let mut names: Vec<String> = []
+    for i in 0..<specs.length {
+        names.push(specs[i].name.clone())
+    }
+    return names
+}
+
+public fn cliLookupCommand(name: String) -> CliCommandKind {
+    let specs = cliBuiltinSpecs()
+    for i in 0..<specs.length {
+        if (specs[i].name.equals(name)) { return specs[i].kind }
+    }
+    return CliCommandKind.UNKNOWN
+}
+
+// Lightweight cursor over `process.args` without copying argv.
+public struct ArgParser {
+    public index: Int
+}
+
+public fn argParser(startIndex: Int) -> ArgParser {
+    return ArgParser { index: startIndex }
+}
+
+impl ArgParser {
+    public fn hasNext(self) -> Bool {
+        return self.index < process.args.count
+    }
+
+    public fn remaining(self) -> Int {
+        return process.args.count - self.index
+    }
+
+    public fn peek(self) -> String {
+        return process.args[self.index]
+    }
+
+    public fn peekAt(self, offset: Int) -> String {
+        return process.args[self.index + offset]
+    }
+
+    public fn advance(self) {
+        self.index = self.index + 1
+    }
+
+    public fn advanceBy(self, count: Int) {
+        self.index = self.index + count
+    }
+
+    // Matches `--flag` or `--flag=<value>` with no allocation.
+    public fn matchesOption(self, flag: String) -> Bool {
+        let arg = process.args[self.index]
+        if (arg.equals(flag)) { return true }
+        return arg.startsWith(flag) and arg.length > flag.length and arg.byteAt(flag.length) == 61
+    }
+
+    // Reads the value for `--flag <value>` or `--flag=<value>`.
+    public fn consumeOptionValue(self, flag: String, code: String,
+                                  message: String) -> String? {
+        let arg = process.args[self.index]
+        if (arg.equals(flag)) {
+            if (self.index + 1 >= process.args.count) {
+                diag_error_code(code, message)
+                return none
+            }
+            let value = process.args[self.index + 1].clone()
+            self.index = self.index + 2
+            return value
+        }
+        let prefixLen = flag.length + 1
+        let value = arg.substring(prefixLen, arg.length - prefixLen)
+        if (value.equals("")) {
+            diag_error_code(code, message)
+            return none
+        }
+        self.index = self.index + 1
+        return value
+    }
+
+    // Reads a space-separated value following the current flag token.
+    public fn consumeValue(self, code: String, message: String) -> String? {
+        if (self.index + 1 >= process.args.count) {
+            diag_error_code(code, message)
+            return none
+        }
+        let value = process.args[self.index + 1].clone()
+        self.index = self.index + 2
+        return value
+    }
+
+    // Reads the value after `--prefix=` and rejects an empty suffix.
+    public fn consumeEqValue(self, prefix: String, code: String,
+                              message: String) -> String? {
+        let arg = process.args[self.index]
+        let value = arg.substring(prefix.length, arg.length - prefix.length)
+        if (value.equals("")) {
+            diag_error_code(code, message)
+            return none
+        }
+        self.index = self.index + 1
+        return value
+    }
+
+    // Verifies `count` arguments follow the current flag token.
+    public fn requireValues(self, count: Int, code: String, message: String) -> Bool {
+        if (self.index + count >= process.args.count) {
+            diag_error_code(code, message)
+            return false
+        }
+        return true
+    }
+}
+
+// True if `flag` (or `flag=...`) appears before `--`.
+public fn cliHasFlag(startIndex: Int, flag: String) -> Bool {
+    for i in startIndex..<process.args.count {
+        let arg = process.args[i]
+        if (arg.equals("--")) { return false }
+        if (arg.equals(flag)) { return true }
+        if (arg.startsWith(flag) and arg.length > flag.length and arg.byteAt(flag.length) == 61) {
+            return true
+        }
+    }
+    return false
+}
+
+private fn optionValueArity(arg: String) -> Int {
+    if (arg.equals("--overlay")) { return 2 }
+    if (arg.equals("--complete") or arg.equals("--type-of")) { return 3 }
+    if (arg.equals("-o") or arg.equals("--target") or arg.equals("--sysroot")
+        or arg.equals("--link-arg") or arg.equals("--native") or arg.equals("--native-flag")
+        or arg.equals("--target-features") or arg.equals("--code-model")
+        or arg.equals("--module") or arg.equals("--emit")
+        or arg.equals("--freestanding-target") or arg.equals("--emit-index")
+        or arg.equals("--profile")) {
+        return 1
+    }
+    return 0
+}
+
+// Locates the first positional `.psm` (or `.ums` when `allowUms`) before `--`,
+// skipping known option values so flags before the source still work.
+public fn cliFindSourceIndex(startIndex: Int, allowUms: Bool) -> Int {
+    let mut i = startIndex
+    while (i < process.args.count) {
+        let arg = process.args[i]
+        if (arg.equals("--")) { break }
+        let skip = optionValueArity(arg)
+        if (skip > 0) {
+            i = i + 1 + skip
+            continue
+        }
+        if (arg.startsWith("-")) {
+            i = i + 1
+            continue
+        }
+        if (arg.endsWith(".psm") or (allowUms and arg.endsWith(".ums"))) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}

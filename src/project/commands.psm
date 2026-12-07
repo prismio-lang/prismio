@@ -20,26 +20,16 @@ import project.host
 import std.fs
 import common.native
 import common.diag_codes
+import common.cli
 
 // The verbs `main` dispatches before it looks for a project command, and so the
-// names a manifest cannot take. `main.psm`'s dispatch is the other half of this
-// list: every name it tests before calling runUmsProjectCommand is here, and
-// this is the list the P1039 note and the P1062 check both read. The hidden
-// `--internal-host-abi` and the flags need no entry, because a command name must
-// start with a letter, a digit or `_` (UMS2601); a name ending `.psm` is caught below,
-// since `prismio x.psm` builds that file.
+// names a manifest cannot take. `common.cli` holds the single table shared by
+// `main.psm` and this list, so P1039 and P1062 always agree with dispatch. The
+// hidden `--internal-host-abi` and the flags need no entry, because a command name
+// must start with a letter, a digit or `_` (UMS2601); a name ending `.psm` is
+// caught below, since `prismio x.psm` builds that file.
 public fn prismioBuiltinCommands() -> Vec<String> {
-    let mut names: Vec<String> = []
-    names.push("init")
-    names.push("build")
-    names.push("run")
-    names.push("test")
-    names.push("clean")
-    names.push("check")
-    names.push("aif")
-    names.push("dump-ast")
-    names.push("runtime-hash")
-    return names
+    return cliBuiltinCommandNames()
 }
 
 private fn umsReservedCommandName(name: String) -> Bool {

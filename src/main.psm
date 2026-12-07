@@ -1,27 +1,16 @@
 import std.collections.vec
-import parse.*
-import ir.*
-import sema.*
-import aif.*
-import ums.ums
+import ir.bridge
+import aif.model
+import aifcore.layout_search
+import build.BUILD_VERSION
 
 import {ums_cli, host, commands, test_run} from project
 import {compile, imports, library_source, plib} from driver
 import fmt.command
-import {scanner, token, dump_tokens} from lexer
-
-import {text, diagnostics, terminal, target, prelude_needs} from common
-import std.string
-import build.BUILD_VERSION
-import aifcore.layout_search
-
-from std import {io, string, process, fs, platform}
-from std.core import {option}
-from ast import {nodes, dump}
-import common.native
-import common.diag_codes
-import common.build_deps
+import lexer.dump_tokens
+import {diagnostics, terminal, target, native, diag_codes, build_deps, cli} from common
 import sema.tags
+from std import {io, string, process, fs, platform}
 
 // The compiler's version is `project.version` in build.ums, read through
 // `import build`: bumped there per release, and nowhere else. The LLVM major version
@@ -40,7 +29,8 @@ let USAGE =
                                                  build, then run the executable target
       prismio test [--release] [name...]         build and run the test targets
       prismio test <source.psm> [name...]        run the `@test` functions of one file
-      prismio clean [--release]                  remove this profile's build output
+      prismio clean [--release | --profile <name>]
+                                                 remove this profile's build output
       prismio <name> [args...]                   run a command the manifest declares
 
     Single-file commands -- these name a source and need no manifest:
@@ -146,6 +136,11 @@ private fn printUsage() { diag_print_help(USAGE) }
 // help after every typo buried the one line that said what was wrong.
 private fn pointAtUsage() { diag_note("run `prismio --help` for usage") }
 
+struct ForcedLayout {
+    typeName: String,
+    hot: Int
+}
+
 // LAYOUT 8's forced candidate: `--force-layout=<Type>:<hot>`.
 //
 // Accepted by `build` as well as `aif`, and that is the point rather than a
@@ -158,33 +153,28 @@ private fn pointAtUsage() { diag_note("run `prismio --help` for usage") }
 // can ask for. Forcing the full field count is "no split", which is a candidate
 // like any other and is how a split type is measured against its own baseline.
 //
-// Returns false on a malformed value, and the caller turns that into an error
+// Returns none on a malformed value, and the caller turns that into an error
 // rather than a warning: a mistyped force that carried on would measure the argmin
 // twice and report it as two candidates.
-private fn parseForceLayout(flag: String) -> Bool {
+private fn parseForceLayout(flag: String) -> ForcedLayout? {
     let value = flag.substring(15, flag.length - 15)
     let colon = value.indexOf(":")
-    if (colon < 1) { return false }
+    if (colon < 1) { return none }
     let typeName = value.substring(0, colon)
     let hotText = value.substring(colon + 1, value.length - colon - 1)
-    if (hotText.equals("")) { return false }
-    // str_to_int answers 0 for a non-numeric string, which is also the value a
-    // hot count can never legally take -- field 0 is pinned hot, so every real
+    if (hotText.equals("")) { return none }
+    // parseInt answers none for a non-numeric string, and 0 is the value a hot
+    // count can never legally take -- field 0 is pinned hot, so every real
     // candidate keeps at least one field. One check covers both.
     let hot = hotText.parseInt().unwrapOr(0)
-    if (hot < 1) { return false }
-    aif_layout_force(typeName, hot)
-    return true
+    if (hot < 1) { return none }
+    return ForcedLayout { typeName: typeName, hot: hot }
 }
 
-// Every force has to match a candidate, and a force that matched nothing is the
-// one failure this flag can have that looks like success -- the build would emit
-// the argmin and the measurement would compare a layout against itself. So it is
-// a warning per unmatched force, named, rather than a silent fallback.
-//
-// A warning rather than an error because the same flag is legitimately passed to a
-// whole corpus by a search script, where most programs do not declare the type
-// being forced. The check that matters is that *nothing* matched silently.
+private fn consumeEmitEqPath(parser: ArgParser, prefix: String, flagName: String) -> String? {
+    return parser.consumeEqValue(prefix, DIAG_CLI_EMIT_FILE_NEEDS_PATH,
+                                 "`".concat(flagName, "=` takes a file to write"))
+}
 
 // Reports the LLVM actually loaded rather than the one built against, so a
 // version mismatch is visible without having to provoke it.
@@ -241,51 +231,69 @@ private fn cliHostAbi() -> Int {
 // `prismio --internal-file-hash <file>...`: each file's content hash, one `<hash> <file>` line.
 // Hidden, for a build step that keys a cache on files -- the compiler binary among them.
 private fn cliFileHash() -> Int {
-    for i in 2..<process.args.count {
-        let hash = compiler_file_hash(process.args[i])
+    let parser = argParser(2)
+    while (parser.hasNext()) {
+        let path = parser.peek()
+        let hash = compiler_file_hash(path)
         if (hash.equals("")) {
-            diag_error_code(DIAG_CLI_FILE_HASH_UNREADABLE, "cannot read ".concat(process.args[i]))
+            diag_error_code(DIAG_CLI_FILE_HASH_UNREADABLE, "cannot read ".concat(path))
             return 1
         }
-        println(hash.concat(" ", process.args[i]))
+        println(hash.concat(" ", path))
+        parser.advance()
     }
     return 0
 }
 
 // `prismio build <module.psm> --emit plib --module <name> ...` (driver/plib.psm).
-private fn cliEmitLibrary(path: String) -> Int {
+private fn cliEmitLibrary(sourceIndex: Int) -> Int {
+    let path = process.args[sourceIndex]
     let mut module = ""
     let mut output = ""
     let mut targets: Vec<String> = []
     let mut freestandingTargets: Vec<String> = []
-    let mut at = 3
-    while (at < process.args.count) {
-        let option = process.args[at]
-        if (at + 1 >= process.args.count) {
-            diag_error_code(DIAG_CLI_EMIT_OPTION_NEEDS_VALUE, "`".concat(option, "` requires a value"))
-            return 1
+    let parser = argParser(2)
+    while (parser.hasNext()) {
+        if (parser.index == sourceIndex) {
+            parser.advance()
+            continue
         }
-        let value = process.args[at + 1]
-        if (option.equals("--emit")) {
-            if (value.equals("plib") == false) {
-                diag_error_code(DIAG_CLI_UNKNOWN_EMIT_KIND, "`--emit` takes `plib`, not ".concat(diagQuote(value)))
-                return 1
-            }
-        } else if (option.equals("--module")) {
-            module = value.clone()
-        } else if (option.equals("--target")) {
-            targets.push(value.clone())
-        } else if (option.equals("--freestanding-target")) {
-            freestandingTargets.push(value.clone())
+        let option = parser.peek()
+        let mut flagName = ""
+        if (parser.matchesOption("--emit")) {
+            flagName = "--emit".clone()
+        } else if (parser.matchesOption("--module")) {
+            flagName = "--module".clone()
+        } else if (parser.matchesOption("--target")) {
+            flagName = "--target".clone()
+        } else if (parser.matchesOption("--freestanding-target")) {
+            flagName = "--freestanding-target".clone()
         } else if (option.equals("-o")) {
-            output = value.clone()
+            flagName = "-o".clone()
         } else {
             diag_error_code(DIAG_CLI_EMIT_UNKNOWN_ARGUMENT, "unknown argument ".concat(diagQuote(option),
                 " for `--emit plib`"))
             pointAtUsage()
             return 1
         }
-        at = at + 2
+        let value = parser.consumeOptionValue(flagName, DIAG_CLI_EMIT_OPTION_NEEDS_VALUE,
+                                              "`".concat(flagName, "` requires a value"))
+        if (value == none) { return 1 }
+        let val = expect(value)
+        if (flagName.equals("--emit")) {
+            if (val.equals("plib") == false) {
+                diag_error_code(DIAG_CLI_UNKNOWN_EMIT_KIND, "`--emit` takes `plib`, not ".concat(diagQuote(val)))
+                return 1
+            }
+        } else if (flagName.equals("--module")) {
+            module = val
+        } else if (flagName.equals("--target")) {
+            targets.push(val)
+        } else if (flagName.equals("--freestanding-target")) {
+            freestandingTargets.push(val)
+        } else {
+            output = val
+        }
     }
     if (module.equals("") or output.equals("")) {
         diag_error_code(DIAG_CLI_EMIT_NEEDS_MODULE_AND_OUTPUT, "`--emit plib` needs `--module <name>` and `-o <out.plib>`")
@@ -296,14 +304,10 @@ private fn cliEmitLibrary(path: String) -> Int {
 }
 
 private fn cliEmitRequested() -> Bool {
-    for i in 3..<process.args.count {
-        if (process.args[i].equals("--emit")) { return true }
-        if (process.args[i].equals("--")) { return false }
-    }
-    return false
+    return cliHasFlag(2, "--emit")
 }
 
-// The hash of the runtime sources on disk. tools/package.sh records it beside
+// The hash of the runtime sources on disk. tools/package.py records it beside
 // the packaged libraries so a later build can detect drift, which keeps the
 // hash defined in exactly one place -- in C -- rather than reimplemented in the
 // packaging script.
@@ -337,11 +341,19 @@ private fn cliLsp() -> Int {
 }
 
 private fn cliCheck() -> Int {
-    if (process.args.count <= 2) {
+    // Enable JSON diagnostics before validating arguments so a missing source
+    // or bad flag is formatted as JSON when `--diagnostic-format=json` is present.
+    if (cliHasFlag(2, "--diagnostic-format=json")) {
+        diag_set_json_mode(1)
+    }
+
+    let sourceIndex = cliFindSourceIndex(2, true)
+    if (sourceIndex < 0) {
         diag_error_code(DIAG_CLI_CHECK_MISSING_SOURCE, "missing source file")
         pointAtUsage()
         return 1
     }
+    let sourcePath = process.args[sourceIndex]
 
     let mut overlays: Vec<String> = []
     let mut module = ""
@@ -350,115 +362,158 @@ private fn cliCheck() -> Int {
     let mut cursorLine = 0
     let mut cursorCol = 0
     let mut query = TypeQuery { path: "", line: 0, col: 0 }
-    let mut checkArg = 3
-    while (checkArg < process.args.count) {
-        let option = process.args[checkArg]
+    let mut partial = false
+    let mut expectHeaders = false
+    let mut allowExperimental = false
+    let parser = argParser(2)
+    while (parser.hasNext()) {
+        if (parser.index == sourceIndex) {
+            parser.advance()
+            continue
+        }
+        let option = parser.peek()
         if (option.equals("--diagnostic-format=json")) {
-            diag_set_json_mode(1)
+            parser.advance()
         } else if (option.equals("--expect-headers")) {
-            checkHonoursHeaders()
+            expectHeaders = true
+            parser.advance()
         } else if (option.equals("--partial")) {
-            diag_set_partial(true)
+            partial = true
+            parser.advance()
         } else if (option.equals("--experimental")) {
-            tagsAllowExperimental()
+            allowExperimental = true
+            parser.advance()
         } else if (option.equals("--overlay")) {
-            if (checkArg + 2 >= process.args.count) {
-                diag_error_code(DIAG_CLI_CHECK_OVERLAY_NEEDS_FILES, "`--overlay` needs the file and the file holding its text")
+            if (parser.requireValues(2, DIAG_CLI_CHECK_OVERLAY_NEEDS_FILES,
+                                     "`--overlay` needs the file and the file holding its text") == false) {
                 pointAtUsage()
                 return 1
             }
-            overlays.push(process.args[checkArg + 1].clone())
-            overlays.push(process.args[checkArg + 2].clone())
-            checkArg = checkArg + 2
-        } else if (option.equals("--emit-index")) {
-            if (checkArg + 1 >= process.args.count) {
-                diag_error_code(DIAG_CLI_CHECK_EMIT_INDEX_NEEDS_FILE, "`--emit-index` needs the file to write the index to")
+            overlays.push(parser.peekAt(1).clone())
+            overlays.push(parser.peekAt(2).clone())
+            parser.advanceBy(3)
+        } else if (parser.matchesOption("--emit-index")) {
+            let value = parser.consumeOptionValue("--emit-index", DIAG_CLI_CHECK_EMIT_INDEX_NEEDS_FILE,
+                                                  "`--emit-index` needs the file to write the index to")
+            if (value == none) {
                 pointAtUsage()
                 return 1
             }
-            indexPath = process.args[checkArg + 1].clone()
-            checkArg = checkArg + 1
+            indexPath = expect(value)
         } else if (option.equals("--complete")) {
-            if (checkArg + 3 >= process.args.count) {
-                diag_error_code(DIAG_CLI_CHECK_COMPLETE_NEEDS_POSITION, "`--complete` needs the file, the line and the column of the placeholder")
+            let mut valid = parser.remaining() >= 4
+            if (valid) {
+                cursorLine = parser.peekAt(2).parseInt().unwrapOr(0)
+                cursorCol = parser.peekAt(3).parseInt().unwrapOr(0)
+                if (cursorLine < 1 or cursorCol < 1) { valid = false }
+            }
+            if (valid == false) {
+                diag_error_code(DIAG_CLI_CHECK_COMPLETE_NEEDS_POSITION,
+                                "`--complete` needs the file, and 1-based line and column numbers")
                 pointAtUsage()
                 return 1
             }
-            cursorPath = process.args[checkArg + 1].clone()
-            cursorLine = process.args[checkArg + 2].parseIntOr(0)
-            cursorCol = process.args[checkArg + 3].parseIntOr(0)
-            checkArg = checkArg + 3
+            cursorPath = parser.peekAt(1).clone()
+            parser.advanceBy(4)
         } else if (option.equals("--type-of")) {
-            if (checkArg + 3 >= process.args.count) {
-                diag_error_code(DIAG_CLI_CHECK_TYPE_OF_NEEDS_POSITION, "`--type-of` needs the file, the line and the column")
+            let mut valid = parser.remaining() >= 4
+            if (valid) {
+                query.line = parser.peekAt(2).parseInt().unwrapOr(0)
+                query.col = parser.peekAt(3).parseInt().unwrapOr(0)
+                if (query.line < 1 or query.col < 1) { valid = false }
+            }
+            if (valid == false) {
+                diag_error_code(DIAG_CLI_CHECK_TYPE_OF_NEEDS_POSITION,
+                                "`--type-of` needs the file, and 1-based line and column numbers")
                 pointAtUsage()
                 return 1
             }
-            query.path = process.args[checkArg + 1].clone()
-            query.line = process.args[checkArg + 2].parseIntOr(0)
-            query.col = process.args[checkArg + 3].parseIntOr(0)
-            checkArg = checkArg + 3
-        } else if (option.equals("--module")) {
-            if (checkArg + 1 >= process.args.count) {
-                diag_error_code(DIAG_CLI_CHECK_MODULE_NEEDS_NAME, "`--module` needs the name the file is imported by")
+            query.path = parser.peekAt(1).clone()
+            parser.advanceBy(4)
+        } else if (parser.matchesOption("--module")) {
+            let value = parser.consumeOptionValue("--module", DIAG_CLI_CHECK_MODULE_NEEDS_NAME,
+                                                  "`--module` needs the name the file is imported by")
+            if (value == none) {
                 pointAtUsage()
                 return 1
             }
-            module = process.args[checkArg + 1].clone()
-            checkArg = checkArg + 1
+            module = expect(value)
         } else {
             diag_error_code(DIAG_CLI_CHECK_UNKNOWN_ARGUMENT, "unknown argument ".concat(diagQuote(option)))
             pointAtUsage()
             return 1
         }
-        checkArg = checkArg + 1
     }
 
-    if (process.args[2].endsWith(".ums")) { return checkUmsManifest(process.args[2], overlays) }
-    return checkCommand(process.args[2], overlays, module, indexPath, cursorPath, cursorLine, cursorCol, query)
+    if (expectHeaders) { checkHonoursHeaders() }
+    if (partial) { diag_set_partial(true) }
+    if (allowExperimental) { tagsAllowExperimental() }
+
+    if (sourcePath.endsWith(".ums")) { return checkUmsManifest(sourcePath, overlays) }
+    return checkCommand(sourcePath, overlays, module, indexPath, cursorPath, cursorLine, cursorCol, query)
 }
 
 // `prismio test file.psm [name...]`: the tests of one program.
-private fn cliTestFile() -> Int {
+private fn cliTestFile(sourceIndex: Int) -> Int {
     let mut filters: Vec<String> = []
-    for i in 3..<process.args.count {
-        if (process.args[i].startsWith("--emit-deps=") and process.args[i].length > 12) {
-            depsStart(process.args[i].substring(12, process.args[i].length - 12))
+    let mut depsFile = ""
+    let parser = argParser(2)
+    while (parser.hasNext()) {
+        if (parser.index == sourceIndex) {
+            parser.advance()
             continue
-        } else if (process.args[i].startsWith("-")) {
-            diag_error_code(DIAG_CLI_TEST_UNKNOWN_ARGUMENT, "unknown argument ".concat(diagQuote(process.args[i])))
+        }
+        let arg = parser.peek()
+        if (arg.startsWith("--emit-deps=")) {
+            let path = consumeEmitEqPath(parser, "--emit-deps=", "--emit-deps")
+            if (path == none) { return 1 }
+            depsFile = expect(path)
+        } else if (arg.startsWith("-")) {
+            diag_error_code(DIAG_CLI_TEST_UNKNOWN_ARGUMENT, "unknown argument ".concat(diagQuote(arg)))
             diag_note("`prismio test <file.psm>` takes the names of tests to run")
             return 1
+        } else {
+            filters.push(arg.clone())
+            parser.advance()
         }
-        filters.push(process.args[i].clone())
     }
+    if (depsFile.equals("") == false) { depsStart(depsFile) }
     let options = compileOptions()
     options.overflowChecks = true
-    return testSourceFile(process.args[2], filters, options)
+    return testSourceFile(process.args[sourceIndex], filters, options)
 }
 
 // Emits the post-sema AST as JSON on stdout and stops. Produces no IR and
 // touches no codegen, so it cannot affect what `build` generates. Exists for
 // the AIF memory-model work, which analyses the real AST out-of-process.
 private fn cliDumpAst() -> Int {
-    if (process.args.count <= 2) {
+    let sourceIndex = cliFindSourceIndex(2, false)
+    if (sourceIndex < 0) {
         diag_error_code(DIAG_CLI_DUMP_AST_MISSING_SOURCE, "missing source file")
         pointAtUsage()
         return 1
     }
     let mut plan = true
-    for i in 3..<process.args.count {
-        if (process.args[i].equals("--pir=plan")) {
+    let parser = argParser(2)
+    while (parser.hasNext()) {
+        if (parser.index == sourceIndex) {
+            parser.advance()
+            continue
+        }
+        let flag = parser.peek()
+        if (flag.equals("--pir=plan")) {
             plan = true
-        } else if (process.args[i].equals("--pir=off")) {
+            parser.advance()
+        } else if (flag.equals("--pir=off")) {
             plan = false
+            parser.advance()
         } else {
-            diag_error_code(DIAG_CLI_DUMP_AST_UNKNOWN_ARGUMENT, "unknown argument ".concat(diagQuote(process.args[i])))
+            diag_error_code(DIAG_CLI_DUMP_AST_UNKNOWN_ARGUMENT, "unknown argument ".concat(diagQuote(flag)))
             pointAtUsage()
             return 1
         }
     }
-    return dumpAstCommand(process.args[2], plan)
+    return dumpAstCommand(process.args[sourceIndex], plan)
 }
 
 // The memory model. `--summary` prints the tier distribution in the form
@@ -466,7 +521,8 @@ private fn cliDumpAst() -> Int {
 // comparison is the only real defence against a transfer function that is
 // subtly wrong and yields a silently wrong tier rather than a crash.
 private fn cliAif() -> Int {
-    if (process.args.count <= 2) {
+    let sourceIndex = cliFindSourceIndex(2, false)
+    if (sourceIndex < 0) {
         diag_error_code(DIAG_CLI_AIF_MISSING_SOURCE, "missing source file")
         pointAtUsage()
         return 1
@@ -487,33 +543,46 @@ private fn cliAif() -> Int {
     let mut aifManifest = false
     let mut aifPlan = true
     let mut aifBudgetArg = AIF_DEFAULT_ROUNDS
-    let mut aifArg = 3
+    let mut targetTriple = ""
+    let mut forcedLayouts: Vec<ForcedLayout> = []
 
-    while (aifArg < process.args.count) {
-        let flag = process.args[aifArg]
+    let parser = argParser(2)
+    while (parser.hasNext()) {
+        if (parser.index == sourceIndex) {
+            parser.advance()
+            continue
+        }
+        let flag = parser.peek()
         if (flag.equals("--summary")) {
             aifSummary = true
+            parser.advance()
         } else if (flag.equals("--manifest")) {
             // The stable, compiler-facing form that `prismio aif` printed
             // before the interactive report became the default. CI and
             // manifest diffs opt into it explicitly.
             aifManifest = true
+            parser.advance()
         } else if (flag.equals("--layout")) {
             // LAYOUT 7.2's argmin and 8's ranked top-k. Acted on since
             // 2026-08-17: the `emitted` column says which candidate the binary
             // actually contains, which is what makes the table checkable
             // rather than a ranking nobody can tie to an object.
             aifLayout = true
+            parser.advance()
         } else if (flag.startsWith("--force-layout=")) {
-            if (parseForceLayout(flag) == false) {
+            let forced = parseForceLayout(flag)
+            if (forced == none) {
                 diag_error_code(DIAG_CLI_AIF_FORCE_LAYOUT_SYNTAX, "--force-layout= takes <Type>:<hot-field-count>, e.g. Particle:8")
                 return 1
             }
+            forcedLayouts.push(expect(forced))
+            parser.advance()
         } else if (flag.startsWith("--why=")) {
             // SPEC 6.3's minimal cause for one record. The symbol is the one
             // the manifest prints, so it can be copied straight out of a
             // diff -- which is where a reader will have found it.
             aifWhy = flag.substring(6, flag.length - 6)
+            parser.advance()
         } else if (flag.startsWith("--budget=")) {
             // INFERENCE 5.3's truncation path is unreachable at the default
             // of 200 rounds, and an unreachable path is where a bug lives
@@ -524,6 +593,7 @@ private fn cliAif() -> Int {
                 diag_error_code(DIAG_CLI_AIF_BUDGET_TOO_SMALL, "--budget= must be at least 1 round")
                 return 1
             }
+            parser.advance()
         } else if (flag.equals("--theta-fields")) {
             // Approximate Theta_stack by field count instead of bytes, the
             // way tools/aif_oracle/aif.py must because a JSON dump carries no
@@ -531,46 +601,416 @@ private fn cliAif() -> Int {
             // compared on their inference rather than on a threshold only
             // one of them can evaluate.
             aifThetaFields = true
+            parser.advance()
         } else if (flag.equals("--owned-collections")) {
             // The default since Level 4 made String and List move-only.
             // Accepted so existing scripts keep working, and because saying
             // so explicitly costs nothing.
             aifOwned = true
+            parser.advance()
         } else if (flag.equals("--pir=plan")) {
             aifPlan = true
+            parser.advance()
         } else if (flag.equals("--pir=off")) {
             aifPlan = false
+            parser.advance()
         } else if (flag.equals("--copyable-collections")) {
             // The pre-Level-4 language, where only structs were move-only.
             // Kept because it is the differential's second arm, not because
             // anything still compiles that way -- `prismio build` always
             // analyses with collections owned (see aifRun below).
             aifOwned = false
-        } else if (flag.equals("--target")) {
+            parser.advance()
+        } else if (parser.matchesOption("--target")) {
             // The layout model is target-dependent -- a String field, a
             // reference edge, an `Isize`, a `[T]` and a `List<T>` are all one
             // pointer, and a pointer is four bytes on wasm32. Without this
             // the model could only ever be inspected for the host, while
             // `prismio build --target` compiled against a different one.
-            if (aifArg + 1 >= process.args.count) {
-                diag_error_code(DIAG_CLI_AIF_TARGET_NEEDS_TRIPLE, "`--target` requires an LLVM target triple (e.g. wasm32-unknown-unknown)")
-                return 1
-            }
-            if (targetSelect(process.args[aifArg + 1]) == false) {
-                diag_error_code(DIAG_CLI_AIF_UNKNOWN_TARGET, "unknown target triple ".concat(diagQuote(process.args[aifArg + 1])))
-                return 1
-            }
-            aifArg = aifArg + 1
+            let value = parser.consumeOptionValue("--target", DIAG_CLI_AIF_TARGET_NEEDS_TRIPLE,
+                                                  "`--target` requires an LLVM target triple (e.g. wasm32-unknown-unknown)")
+            if (value == none) { return 1 }
+            targetTriple = expect(value)
         } else {
             diag_error_code(DIAG_CLI_AIF_UNKNOWN_ARGUMENT, "unknown argument ".concat(diagQuote(flag)))
             pointAtUsage()
             return 1
         }
-        aifArg = aifArg + 1
     }
 
-    return aifCommand(process.args[2], aifSummary, aifOwned, aifThetaFields, aifBudgetArg,
+    if (targetTriple.equals("") == false and targetSelect(targetTriple) == false) {
+        diag_error_code(DIAG_CLI_AIF_UNKNOWN_TARGET, "unknown target triple ".concat(diagQuote(targetTriple)))
+        return 1
+    }
+    for i in 0..<forcedLayouts.length {
+        aif_layout_force(forcedLayouts[i].typeName, forcedLayouts[i].hot)
+    }
+
+    return aifCommand(process.args[sourceIndex], aifSummary, aifOwned, aifThetaFields, aifBudgetArg,
         aifWhy, aifLayout, aifManifest, aifPlan)
+}
+
+private fn cliInit() -> Int {
+    if (process.args.count > 3) {
+        diag_error_code(DIAG_CLI_INIT_TAKES_ONE_NAME, "`init` takes at most one name")
+        return 1
+    }
+    if (process.args.count == 3) { return initUmsProject(process.args[2]) }
+    return initUmsProject("")
+}
+
+private fn cliClean(projectMode: Bool) -> Int {
+    if (projectMode == false) {
+        diag_error_code(DIAG_CLI_CLEAN_TAKES_NO_SOURCE, "`clean` acts on the project and takes no source file")
+        return 1
+    }
+    let request = projectRequest(2, "clean")
+    if (request.valid == false) { return 1 }
+    return cleanUmsProject(request.profile)
+}
+
+// Parsed representation of a single-file `build` or `run` invocation.
+// All global C/driver state is deferred until validation succeeds.
+struct BuildCliRequest {
+    valid: Bool,
+    path: String,
+    outputFile: String,
+    command: String,
+    options: CompileOptions,
+    optLevel: Int,
+    targetTriple: String,
+    sysroot: String,
+    freestanding: Bool,
+    noRedZone: Bool,
+    targetFeatures: String,
+    codeModel: String,
+    linkArgs: Vec<String>,
+    nativeSources: Vec<String>,
+    nativeFlags: Vec<String>,
+    depsFile: String,
+    linkKeyFile: String,
+    allowExperimental: Bool,
+    forcedLayouts: Vec<ForcedLayout>,
+    programArgsFrom: Int
+}
+
+private fn parseOptLevel(arg: String) -> Int {
+    if (arg.length != 3) { return -1 }
+    let letter = arg.substring(2, 1)
+    if (letter.equals("s")) { return 4 }
+    if (letter.equals("z")) { return 5 }
+    let level = letter.parseInt().unwrapOr(-1)
+    if (level < 0 or level > 3) { return -1 }
+    return level
+}
+
+private fn parseBuildCliRequest(command: String, path: String, startIndex: Int, skipIndex: Int) -> BuildCliRequest {
+    let options = compileOptions()
+    options.runAfterBuild = command.equals("run")
+    let req = BuildCliRequest {
+        valid: true,
+        path: path,
+        outputFile: "",
+        command: command,
+        options: options,
+        optLevel: -1,
+        targetTriple: "",
+        sysroot: "",
+        freestanding: false,
+        noRedZone: false,
+        targetFeatures: "",
+        codeModel: "",
+        linkArgs: [],
+        nativeSources: [],
+        nativeFlags: [],
+        depsFile: "",
+        linkKeyFile: "",
+        allowExperimental: false,
+        forcedLayouts: [],
+        programArgsFrom: -1
+    }
+
+    let parser = argParser(startIndex)
+    while (parser.hasNext()) {
+        if (parser.index == skipIndex) {
+            parser.advance()
+            continue
+        }
+        let arg = parser.peek()
+
+        if (arg.equals("--")) {
+            // Everything after it belongs to the program `run` starts, verbatim --
+            // a `-o` there is the program's flag, not this command's.
+            if (req.command.equals("run") == false) {
+                diag_error_code(DIAG_CLI_BUILD_REFUSES_PROGRAM_ARGUMENTS,
+                                "`--` passes arguments to the program `run` starts, and `build` starts none")
+                req.valid = false
+                return req
+            }
+            req.programArgsFrom = parser.index + 1
+            break
+        } else if (arg.equals("-o")) {
+            let value = parser.consumeValue(DIAG_CLI_OUTPUT_NEEDS_PATH, "`-o` requires an output path")
+            if (value == none) {
+                req.valid = false
+                return req
+            }
+            req.outputFile = expect(value)
+        } else if (arg.startsWith("-O")) {
+            // -O0..-O3, -Os, -Oz: the level the program's object step runs at
+            // (program_opt_level, runtime/build_driver.c). 4 and 5 are -Os and
+            // -Oz there.
+            let level = parseOptLevel(arg)
+            if (level < 0) {
+                diag_error_code(DIAG_CLI_UNKNOWN_OPT_LEVEL, "unknown optimization level ".concat(diagQuote(arg)))
+                req.valid = false
+                return req
+            }
+            req.optLevel = level
+            req.options.optimized = level > 0
+            parser.advance()
+        } else if (parser.matchesOption("--target")) {
+            let value = parser.consumeOptionValue("--target", DIAG_CLI_TARGET_NEEDS_TRIPLE,
+                                                  "`--target` requires an LLVM target triple (e.g. x86_64-apple-macos)")
+            if (value == none) {
+                req.valid = false
+                return req
+            }
+            req.targetTriple = expect(value)
+        } else if (parser.matchesOption("--sysroot")) {
+            let value = parser.consumeOptionValue("--sysroot", DIAG_CLI_SYSROOT_NEEDS_PATH,
+                                                  "`--sysroot` requires a path to the target's SDK")
+            if (value == none) {
+                req.valid = false
+                return req
+            }
+            req.sysroot = expect(value)
+        } else if (arg.equals("--freestanding")) {
+            // No operating system and no C library under the program. The runtime
+            // is not merged, nothing is linked implicitly, and the program is
+            // static; `main` is still the function the entry stub calls.
+            req.freestanding = true
+            parser.advance()
+        } else if (arg.equals("--no-red-zone")) {
+            req.noRedZone = true
+            parser.advance()
+        } else if (arg.equals("--link-arg") or arg.equals("--native")
+                   or arg.equals("--native-flag")
+                   or arg.equals("--target-features") or arg.equals("--code-model")) {
+            let value = parser.consumeValue(DIAG_CLI_OPTION_NEEDS_VALUE, "`".concat(arg, "` requires a value"))
+            if (value == none) {
+                req.valid = false
+                return req
+            }
+            let val = expect(value)
+            if (arg.equals("--link-arg")) {
+                req.linkArgs.push(val)
+            } else if (arg.equals("--native")) {
+                req.nativeSources.push(val)
+            } else if (arg.equals("--native-flag")) {
+                req.nativeFlags.push(val)
+            } else if (arg.equals("--target-features")) {
+                req.targetFeatures = val
+            } else {
+                req.codeModel = val
+            }
+        } else if (arg.equals("--verify")) {
+            // SPEC 7.3. Slower and heavier by design: the mode exists to be run
+            // by CI, not by users.
+            req.options.verify = true
+            parser.advance()
+        } else if (arg.equals("--emit-pir")) {
+            req.options.emitPir = "-".clone()
+            parser.advance()
+        } else if (arg.startsWith("--emit-pir=")) {
+            let value = parser.consumeEqValue("--emit-pir=", DIAG_CLI_EMIT_PIR_NEEDS_PATH,
+                                              "`--emit-pir=` takes a file to write")
+            if (value == none) {
+                req.valid = false
+                return req
+            }
+            req.options.emitPir = expect(value)
+        } else if (arg.startsWith("--emit-deps=")) {
+            let value = consumeEmitEqPath(parser, "--emit-deps=", "--emit-deps")
+            if (value == none) {
+                req.valid = false
+                return req
+            }
+            req.depsFile = expect(value)
+        } else if (arg.startsWith("--emit-link-key=")) {
+            let value = consumeEmitEqPath(parser, "--emit-link-key=", "--emit-link-key")
+            if (value == none) {
+                req.valid = false
+                return req
+            }
+            req.linkKeyFile = expect(value)
+        } else if (arg.equals("--pir-coverage")) {
+            req.options.pirCoverage = true
+            parser.advance()
+        } else if (arg.equals("--pir=plan")) {
+            req.options.pirPlan = true
+            parser.advance()
+        } else if (arg.equals("--pir=off")) {
+            req.options.pirPlan = false
+            parser.advance()
+        } else if (arg.equals("--pir-run")) {
+            req.options.pirRun = true
+            parser.advance()
+        } else if (arg.equals("--experimental")) {
+            // Uses of `@experimental` declarations are then not warned about.
+            req.allowExperimental = true
+            parser.advance()
+        } else if (arg.equals("--overflow-checks")) {
+            // RFC 0560's model: check in debug, wrap in release. `Int` is signed
+            // 32-bit and wraps -- decided by measurement, RESULTS-int-width.md --
+            // and this is what makes the wrap a diagnostic rather than a silence.
+            // A checked operation is 5.4x-6.0x the plain one, because a branch
+            // per operation defeats vectorization, so a single-file build leaves
+            // it off unless asked. A project's debug profile turns it on.
+            req.options.overflowChecks = true
+            parser.advance()
+        } else if (arg.equals("--strict-float")) {
+            // Float adds keep their sequential order: no loop reduction is reassociated
+            // (ir/reductions.psm). A summation loop then runs scalar, as it does in C
+            // and Rust.
+            req.options.strictFloat = true
+            parser.advance()
+        } else if (arg.equals("--jit")) {
+            req.options.jit = true
+            parser.advance()
+        } else if (arg.equals("-g")) {
+            // Source-level debug info, and nothing else -- not an analysis level
+            // and not an optimisation setting at the Prismio end. Named `-g`
+            // because that is what every compiler in the world spells it; the
+            // neighbouring `--debug` is SPEC 7.1's zero-analysis level and the
+            // collision of names is unfortunate and not worth renaming a
+            // released flag over.
+            req.options.debugInfo = true
+            parser.advance()
+        } else if (arg.equals("--debug")) {
+            // SPEC 7.1/7.2's zero-analysis level. `max` is deliberately not
+            // offered: with today's engine it would be byte-identical to
+            // `release` -- the bounds it raises are never reached and there is no
+            // monomorphization cap to raise -- and a flag whose settings cannot
+            // be told apart is a check that cannot fail.
+            req.options.debug = true
+            parser.advance()
+        } else if (arg.startsWith("--force-layout=")) {
+            let forced = parseForceLayout(arg)
+            if (forced == none) {
+                diag_error_code(DIAG_CLI_FORCE_LAYOUT_SYNTAX,
+                                "--force-layout= takes <Type>:<hot-field-count>, e.g. Particle:8")
+                req.valid = false
+                return req
+            }
+            req.forcedLayouts.push(expect(forced))
+            parser.advance()
+        } else {
+            if (arg.equals("build") or arg.equals("run")) {
+                diag_error_code(DIAG_CLI_BUILD_AND_RUN, "use either `build` or `run`, not both")
+                req.valid = false
+                return req
+            }
+            // `prismio foo.psm out` -- the shorthand's second word is the output.
+            if (skipIndex < 0 and req.command.equals("build") and parser.index == 2) {
+                req.outputFile = arg.clone()
+                parser.advance()
+                continue
+            }
+            diag_error_code(DIAG_CLI_UNKNOWN_BUILD_ARGUMENT, "unknown argument ".concat(diagQuote(arg)))
+            if (req.command.equals("run")) {
+                diag_note("arguments for the program go after `--`: `prismio run file.psm -- ".concat(arg, "`"))
+            }
+            pointAtUsage()
+            req.valid = false
+            return req
+        }
+    }
+    return req
+}
+
+private fn validateAndApplyBuildCli(req: BuildCliRequest) -> Bool {
+    if (req.valid == false) { return false }
+
+    // `--jit` is scoped to `run`, and the JIT runs in this process so it can
+    // only target the host. Checked once here regardless of flag order.
+    if (req.options.jit and req.command.equals("run") == false) {
+        diag_error_code(DIAG_CLI_JIT_NEEDS_RUN, "`--jit` is only meaningful with `prismio run`")
+        diag_note("`build` produces an object; there is nothing to run in this process")
+        return false
+    }
+    if (req.options.jit and req.targetTriple.equals("") == false) {
+        diag_error_code(DIAG_CLI_JIT_WITH_TARGET, "`--jit` and `--target` cannot be combined")
+        diag_note("the JIT runs the module in this process, so it can only ever target the host")
+        return false
+    }
+
+    if (req.targetTriple.equals("") == false) {
+        // The triple is validated by LLVM rather than checked against a list
+        // here: a list would be a second copy of what LLVM knows, and the
+        // failure mode of a stale entry is a miscompile.
+        if (targetSelect(req.targetTriple) == false) {
+            diag_error_code(DIAG_CLI_UNKNOWN_TARGET, "unknown target triple ".concat(diagQuote(req.targetTriple)))
+            return false
+        }
+    }
+
+    if (req.targetFeatures.equals("") == false and ir_set_target_features(req.targetFeatures) != 0) {
+        diag_error_code(DIAG_CLI_TARGET_FEATURES_TOO_LONG,
+                        "the target feature string is too long, or this compiler has no code generation")
+        return false
+    }
+    if (req.codeModel.equals("") == false and ir_set_code_model(req.codeModel) != 0) {
+        diag_error_code(DIAG_CLI_UNKNOWN_CODE_MODEL, "unknown code model ".concat(diagQuote(req.codeModel)))
+        diag_note("the models are small, kernel, medium and large")
+        return false
+    }
+
+    for i in 0..<req.linkArgs.length {
+        if (compiler_link_flag(req.linkArgs[i]) != 0) {
+            diag_error_code(DIAG_CLI_LINK_ARGUMENT_NOT_RECORDED,
+                            "could not record the linker argument ".concat(diagQuote(req.linkArgs[i])))
+            return false
+        }
+    }
+    for i in 0..<req.nativeSources.length {
+        if (compiler_native_source(req.nativeSources[i]) != 0) {
+            diag_error_code(DIAG_CLI_NATIVE_SOURCE_NOT_RECORDED,
+                            "could not record the native source ".concat(diagQuote(req.nativeSources[i])))
+            return false
+        }
+    }
+    for i in 0..<req.nativeFlags.length {
+        if (compiler_native_flag(req.nativeFlags[i]) != 0) {
+            diag_error_code(DIAG_CLI_NATIVE_FLAG_NOT_RECORDED,
+                            "could not record the native flag ".concat(diagQuote(req.nativeFlags[i])))
+            return false
+        }
+    }
+
+    if (req.optLevel >= 0) { ir_set_opt_level(req.optLevel) }
+    if (req.sysroot.equals("") == false) { compiler_set_sysroot(req.sysroot) }
+    if (req.freestanding) {
+        compiler_set_freestanding(1)
+        ir_set_freestanding(1)
+    }
+    if (req.noRedZone) { ir_set_no_red_zone(1) }
+    if (req.depsFile.equals("") == false) { depsStart(req.depsFile) }
+    if (req.linkKeyFile.equals("") == false) { compiler_set_link_key(req.linkKeyFile) }
+    if (req.allowExperimental) { tagsAllowExperimental() }
+
+    for i in 0..<req.forcedLayouts.length {
+        aif_layout_force(req.forcedLayouts[i].typeName, req.forcedLayouts[i].hot)
+    }
+    if (req.programArgsFrom >= 0) {
+        for i in req.programArgsFrom..<process.args.count {
+            compiler_spawn_arg(process.args[i])
+        }
+    }
+    if (req.outputFile.equals("")) {
+        req.outputFile = compiler_default_exe_path(req.path)
+    }
+    return true
 }
 
 fn main() -> Int {
@@ -607,350 +1047,58 @@ fn main() -> Int {
         listUmsProjectCommands()
         return 0
     }
-
-    // Reports the LLVM actually loaded rather than the one built against, so a
-    // version mismatch is visible without having to provoke it.
     if (first.equals("--version") or first.equals("-V")) { return cliVersion() }
-    // Reports the hash of the runtime sources on disk. tools/package.py records it
-    // beside the packaged libraries so later builds can detect drift, and it keeps
-    // that hash defined in exactly one place -- here, in C -- rather than
-    // reimplemented in the packaging script.
-    if (first.equals("runtime-hash")) { return cliRuntimeHash() }
-    if (first.equals("check")) { return cliCheck() }
-    if (first.equals("lsp")) { return cliLsp() }
-    // The lexical vocabulary as JSON, for an editor's lexer and a TextMate grammar to be
-    // generated from rather than copy.
-    if (first.equals("dump-tokens")) { return dumpTokensCommand() }
-    // The built-in tags and where each goes, for a language server's completion after `@`.
-    if (first.equals("dump-tags")) { return dumpTagsCommand() }
-    if (first.equals("fmt")) { return fmtCommand() }
-    // The source inside a compiled library module, for a language server to show a declaration of.
-    if (first.equals("library-source")) { return librarySourceCommand() }
-    // What that library can be imported as, for the same server.
-    if (first.equals("library-modules")) { return libraryModulesCommand() }
-    // Emits the post-sema AST as JSON on stdout and stops. Produces no IR and
-    // touches no codegen, so it cannot affect what `build` generates. Exists for
-    // the AIF memory-model work, which analyses the real AST out-of-process.
-    if (first.equals("dump-ast")) { return cliDumpAst() }
-    // The memory model. `--summary` prints the tier distribution in the form
-    // tools/aif_oracle/aif.py prints it, so the two can be compared directly --
-    // that comparison is the only real defence against a transfer function that
-    // is subtly wrong and yields a silently wrong tier rather than a crash.
-    if (first.equals("aif")) { return cliAif() }
-    if (first.equals("init")) {
-        if (process.args.count > 3) {
-            diag_error_code(DIAG_CLI_INIT_TAKES_ONE_NAME, "`init` takes at most one name")
-            return 1
+
+    let cmd = cliLookupCommand(first)
+    match (cmd) {
+        CliCommandKind.RUNTIME_HASH => { return cliRuntimeHash() }
+        CliCommandKind.CHECK => { return cliCheck() }
+        CliCommandKind.LSP => { return cliLsp() }
+        CliCommandKind.DUMP_TOKENS => { return dumpTokensCommand() }
+        CliCommandKind.DUMP_TAGS => { return dumpTagsCommand() }
+        CliCommandKind.FMT => { return fmtCommand() }
+        CliCommandKind.LIBRARY_SOURCE => { return librarySourceCommand() }
+        CliCommandKind.LIBRARY_MODULES => { return libraryModulesCommand() }
+        CliCommandKind.DUMP_AST => { return cliDumpAst() }
+        CliCommandKind.AIF => { return cliAif() }
+        CliCommandKind.INIT => { return cliInit() }
+        CliCommandKind.TEST => {
+            let sourceIndex = cliFindSourceIndex(2, false)
+            if (sourceIndex < 0) { return testUmsProject(projectRequest(2, "test")) }
+            return cliTestFile(sourceIndex)
         }
-        if (process.args.count == 3) { return initUmsProject(process.args[2]) }
-        return initUmsProject("")
-    }
-
-    // `build`, `run` and `clean` are each two commands wearing one name: with a
-    // source they act on that file, and with none they act on the project
-    // `build.ums` describes. A source is named by its `.psm`, so anything else --
-    // a flag, a target's name, nothing -- is the project command. That is what
-    // lets `prismio build --release` and `prismio run server` read as they do,
-    // and what turned `prismio build app` from "cannot read app" into a build of
-    // the target named app.
-    let projectMode = process.args.count <= 2 or process.args[2].endsWith(".psm") == false
-
-    if (first.equals("test")) {
-        if (projectMode) { return testUmsProject(projectRequest(2, "test")) }
-        return cliTestFile()
-    }
-
-    if (first.equals("clean")) {
-        if (projectMode == false) {
-            diag_error_code(DIAG_CLI_CLEAN_TAKES_NO_SOURCE, "`clean` acts on the project and takes no source file")
-            return 1
+        CliCommandKind.CLEAN => {
+            let sourceIndex = cliFindSourceIndex(2, false)
+            return cliClean(sourceIndex < 0)
         }
-        let request = projectRequest(2, "clean")
-        if (request.valid == false) { return 1 }
-        return cleanUmsProject(request.profile)
-    }
+        CliCommandKind.BUILD => {
+            let sourceIndex = cliFindSourceIndex(2, false)
+            if (sourceIndex < 0) { return buildUmsProject(projectRequest(2, "build"), false) }
+            if (cliEmitRequested()) { return cliEmitLibrary(sourceIndex) }
+            let req = parseBuildCliRequest("build".clone(), process.args[sourceIndex].clone(), 2, sourceIndex)
+            if (validateAndApplyBuildCli(req) == false) { return 1 }
+            return compileSource(req.path, req.outputFile, req.options)
+        }
+        CliCommandKind.RUN => {
+            let sourceIndex = cliFindSourceIndex(2, false)
+            if (sourceIndex < 0) { return buildUmsProject(projectRequest(2, "run"), true) }
+            let req = parseBuildCliRequest("run".clone(), process.args[sourceIndex].clone(), 2, sourceIndex)
+            if (validateAndApplyBuildCli(req) == false) { return 1 }
+            return compileSource(req.path, req.outputFile, req.options)
+        }
+        CliCommandKind.UNKNOWN => {
+            if (first.endsWith(".psm")) {
+                let req = parseBuildCliRequest("build".clone(), process.args[1].clone(), 2, -1)
+                if (validateAndApplyBuildCli(req) == false) { return 1 }
+                return compileSource(req.path, req.outputFile, req.options)
+            }
+            let projectCommand = runUmsProjectCommand(process.args[1], 2)
+            if (projectCommand >= 0) { return projectCommand }
 
-    if ((first.equals("build") or first.equals("run")) and projectMode) {
-        return buildUmsProject(projectRequest(2, first), first.equals("run"))
-    }
-
-    if (first.equals("build") and cliEmitRequested()) { return cliEmitLibrary(process.args[2]) }
-
-    let options = compileOptions()
-    let mut path = ""
-    let mut argIndex = 0
-    let mut command = "build"
-    if (first.equals("build") or first.equals("run")) {
-        command = process.args[1]
-        options.runAfterBuild = first.equals("run")
-        argIndex = 3
-        path = process.args[2]
-    } else if (first.endsWith(".psm")) {
-        // `prismio foo.psm` has always meant `prismio build foo.psm`, and still
-        // does. Narrowed to a path-shaped argument, because the unnarrowed
-        // version is what turned every mistyped command into a file that could
-        // not be read: `prismio test` reported `cannot read test`, sending the
-        // reader to the filesystem when the answer was the command name.
-        path = first
-        argIndex = 2
-    } else {
-        let projectCommand = runUmsProjectCommand(process.args[1], 2)
-        if (projectCommand >= 0) { return projectCommand }
-
-        // `first` is moved into `path` by the branch above, so the name is read
-        // again from argv rather than reused here.
-        diag_error_code(DIAG_CLI_UNKNOWN_COMMAND, "unknown command ".concat(diagQuote(process.args[1])))
-        diag_note("commands: ".concat(prismioBuiltinCommandList()))
-        listUmsProjectCommands()
-        return 1
-    }
-
-    let mut outputFile = compiler_default_exe_path(path)
-
-    while (argIndex < process.args.count) {
-        let mut arg = process.args[argIndex]
-
-        if (arg.equals("--")) {
-            // Everything after it belongs to the program `run` starts, verbatim --
-            // a `-o` there is the program's flag, not this command's.
-            if (command.equals("run") == false) {
-                diag_error_code(DIAG_CLI_BUILD_REFUSES_PROGRAM_ARGUMENTS, "`--` passes arguments to the program `run` starts, and `build` starts none")
-                return 1
-            }
-            for i in (argIndex + 1)..<process.args.count {
-                compiler_spawn_arg(process.args[i])
-            }
-            argIndex = process.args.count
-        } else if (arg.equals("-o")) {
-            if (argIndex + 1 >= process.args.count) {
-                diag_error_code(DIAG_CLI_OUTPUT_NEEDS_PATH, "`-o` requires an output path")
-                return 1
-            }
-            outputFile = process.args[argIndex + 1]
-            argIndex = argIndex + 2
-        } else if (arg.startsWith("-O") and arg.length == 3) {
-            // -O0..-O3, -Os, -Oz: the level the program's object step runs at
-            // (program_opt_level, runtime/build_driver.c). 4 and 5 are -Os and
-            // -Oz there.
-            let letter = arg.substring(2, 1)
-            let mut level = -1
-            if (letter.equals("s")) {
-                level = 4
-            } else if (letter.equals("z")) {
-                level = 5
-            } else {
-                level = letter.parseInt().unwrapOr(-1)
-                if (level > 3) {
-                    level = -1
-                }
-            }
-            if (level < 0) {
-                diag_error_code(DIAG_CLI_UNKNOWN_OPT_LEVEL, "unknown optimization level ".concat(diagQuote(arg)))
-                return 1
-            }
-            ir_set_opt_level(level)
-            options.optimized = level > 0
-            argIndex = argIndex + 1
-        } else if (arg.equals("--target")) {
-            if (argIndex + 1 >= process.args.count) {
-                diag_error_code(DIAG_CLI_TARGET_NEEDS_TRIPLE, "`--target` requires an LLVM target triple (e.g. x86_64-apple-macos)")
-                return 1
-            }
-            // The triple is validated by LLVM rather than checked against a list
-            // here: a list would be a second copy of what LLVM knows, and the
-            // failure mode of a stale entry is a miscompile.
-            if (targetSelect(process.args[argIndex + 1]) == false) {
-                diag_error_code(DIAG_CLI_UNKNOWN_TARGET, "unknown target triple ".concat(diagQuote(process.args[argIndex + 1])))
-                return 1
-            }
-            // A contradiction rather than a combination: the JIT emits code for
-            // *this* process, so a named target could only ever be ignored.
-            // Silently running host code for someone who asked for wasm32 is the
-            // worst of the three available behaviours.
-            if (options.jit) {
-                diag_error_code(DIAG_CLI_JIT_WITH_TARGET, "`--jit` and `--target` cannot be combined")
-                diag_note("the JIT runs the module in this process, so it can only ever target the host")
-                return 1
-            }
-            argIndex = argIndex + 2
-        } else if (arg.equals("--sysroot")) {
-            if (argIndex + 1 >= process.args.count) {
-                diag_error_code(DIAG_CLI_SYSROOT_NEEDS_PATH, "`--sysroot` requires a path to the target's SDK")
-                return 1
-            }
-            compiler_set_sysroot(process.args[argIndex + 1])
-            argIndex = argIndex + 2
-        } else if (arg.equals("--freestanding")) {
-            // No operating system and no C library under the program. The runtime
-            // is not merged, nothing is linked implicitly, and the program is
-            // static; `main` is still the function the entry stub calls.
-            compiler_set_freestanding(1)
-            ir_set_freestanding(1)
-            argIndex = argIndex + 1
-        } else if (arg.equals("--no-red-zone")) {
-            ir_set_no_red_zone(1)
-            argIndex = argIndex + 1
-        } else if (arg.equals("--link-arg") or arg.equals("--native")
-                   or arg.equals("--native-flag")
-                   or arg.equals("--target-features") or arg.equals("--code-model")) {
-            if (argIndex + 1 >= process.args.count) {
-                diag_error_code(DIAG_CLI_OPTION_NEEDS_VALUE, "`".concat(arg).concat("` requires a value"))
-                return 1
-            }
-            let value = process.args[argIndex + 1]
-            let name = process.args[argIndex]
-            if (name.equals("--link-arg")) {
-                if (compiler_link_flag(value) != 0) {
-                    diag_error_code(DIAG_CLI_LINK_ARGUMENT_NOT_RECORDED, "could not record the linker argument ".concat(diagQuote(value)))
-                    return 1
-                }
-            } else if (name.equals("--native")) {
-                if (compiler_native_source(value) != 0) {
-                    diag_error_code(DIAG_CLI_NATIVE_SOURCE_NOT_RECORDED, "could not record the native source ".concat(diagQuote(value)))
-                    return 1
-                }
-            } else if (name.equals("--native-flag")) {
-                if (compiler_native_flag(value) != 0) {
-                    diag_error_code(DIAG_CLI_NATIVE_FLAG_NOT_RECORDED, "could not record the native flag ".concat(diagQuote(value)))
-                    return 1
-                }
-            } else if (name.equals("--target-features")) {
-                if (ir_set_target_features(value) != 0) {
-                    diag_error_code(DIAG_CLI_TARGET_FEATURES_TOO_LONG, "the target feature string is too long, or this compiler has no code generation")
-                    return 1
-                }
-            } else {
-                if (ir_set_code_model(value) != 0) {
-                    diag_error_code(DIAG_CLI_UNKNOWN_CODE_MODEL, "unknown code model ".concat(diagQuote(value)))
-                    diag_note("the models are small, kernel, medium and large")
-                    return 1
-                }
-            }
-            argIndex = argIndex + 2
-        } else if (arg.equals("--verify")) {
-            // SPEC 7.3. Slower and heavier by design: the mode exists to be run
-            // by CI, not by users.
-            options.verify = true
-            argIndex = argIndex + 1
-        } else if (arg.equals("--emit-pir")) {
-            options.emitPir = "-".clone()
-            argIndex = argIndex + 1
-        } else if (arg.startsWith("--emit-pir=")) {
-            options.emitPir = arg.substring(11, arg.length - 11)
-            if (options.emitPir.equals("")) {
-                diag_error_code(DIAG_CLI_EMIT_PIR_NEEDS_PATH, "`--emit-pir=` takes a file to write")
-                return 1
-            }
-            argIndex = argIndex + 1
-        } else if (arg.startsWith("--emit-deps=") or arg.startsWith("--emit-link-key=")) {
-            let equals = arg.indexOf("=")
-            let flag = arg.substring(0, equals)
-            let file = arg.substring(equals + 1, arg.length - equals - 1)
-            if (file.equals("")) {
-                diag_error_code(DIAG_CLI_EMIT_FILE_NEEDS_PATH, "`".concat(flag, "=` takes a file to write"))
-                return 1
-            }
-            if (flag.equals("--emit-deps")) {
-                depsStart(file)
-            } else {
-                compiler_set_link_key(file)
-            }
-            argIndex = argIndex + 1
-        } else if (arg.equals("--pir-coverage")) {
-            options.pirCoverage = true
-            argIndex = argIndex + 1
-        } else if (arg.equals("--pir=plan")) {
-            options.pirPlan = true
-            argIndex = argIndex + 1
-        } else if (arg.equals("--pir=off")) {
-            options.pirPlan = false
-            argIndex = argIndex + 1
-        } else if (arg.equals("--pir-run")) {
-            options.pirRun = true
-            argIndex = argIndex + 1
-        } else if (arg.equals("--experimental")) {
-            // Uses of `@experimental` declarations are then not warned about.
-            tagsAllowExperimental()
-            argIndex = argIndex + 1
-        } else if (arg.equals("--overflow-checks")) {
-            // RFC 0560's model: check in debug, wrap in release. `Int` is signed
-            // 32-bit and wraps -- decided by measurement, RESULTS-int-width.md --
-            // and this is what makes the wrap a diagnostic rather than a silence.
-            // A checked operation is 5.4x-6.0x the plain one, because a branch
-            // per operation defeats vectorization, so a single-file build leaves
-            // it off unless asked. A project's debug profile turns it on.
-            options.overflowChecks = true
-            argIndex = argIndex + 1
-        } else if (arg.equals("--strict-float")) {
-            // Float adds keep their sequential order: no loop reduction is reassociated
-            // (ir/reductions.psm). A summation loop then runs scalar, as it does in C
-            // and Rust.
-            options.strictFloat = true
-            argIndex = argIndex + 1
-        } else if (arg.equals("--jit")) {
-            // `run` without the clang compile and the link. Off by default and
-            // scoped to `run`, so codegen and every emission path are untouched:
-            // this adds a way of executing the module, not a way of producing
-            // one. See ir_jit_run_file in runtime/llvm-api-backend.c.
-            if (command.equals("run") == false) {
-                diag_error_code(DIAG_CLI_JIT_NEEDS_RUN, "`--jit` is only meaningful with `prismio run`")
-                diag_note("`build` produces an object; there is nothing to run in this process")
-                return 1
-            }
-            if (ir_target_is_explicit() == 1) {
-                diag_error_code(DIAG_CLI_JIT_WITH_TARGET_RUN, "`--jit` and `--target` cannot be combined")
-                diag_note("the JIT runs the module in this process, so it can only ever target the host")
-                return 1
-            }
-            options.jit = true
-            argIndex = argIndex + 1
-        } else if (arg.equals("-g")) {
-            // Source-level debug info, and nothing else -- not an analysis level
-            // and not an optimisation setting at the Prismio end. Named `-g`
-            // because that is what every compiler in the world spells it; the
-            // neighbouring `--debug` is SPEC 7.1's zero-analysis level and the
-            // collision of names is unfortunate and not worth renaming a
-            // released flag over.
-            options.debugInfo = true
-            argIndex = argIndex + 1
-        } else if (arg.equals("--debug")) {
-            // SPEC 7.1/7.2's zero-analysis level. `max` is deliberately not
-            // offered: with today's engine it would be byte-identical to
-            // `release` -- the bounds it raises are never reached and there is no
-            // monomorphization cap to raise -- and a flag whose settings cannot
-            // be told apart is a check that cannot fail.
-            options.debug = true
-            argIndex = argIndex + 1
-        } else if (arg.startsWith("--force-layout=")) {
-            // LAYOUT 8 selects the measured winner, so the flag has to reach the
-            // path that produces something to measure.
-            if (parseForceLayout(arg) == false) {
-                diag_error_code(DIAG_CLI_FORCE_LAYOUT_SYNTAX, "--force-layout= takes <Type>:<hot-field-count>, e.g. Particle:8")
-                return 1
-            }
-            argIndex = argIndex + 1
-        } else {
-            if (arg.equals("build") or arg.equals("run")) {
-                diag_error_code(DIAG_CLI_BUILD_AND_RUN, "use either `build` or `run`, not both")
-                return 1
-            }
-            // `prismio foo.psm out` -- the shorthand's second word is the output.
-            if (command.equals("build") and argIndex == 2) {
-                // Re-read rather than `outputFile = arg`: that moves `arg`, and
-                // move state is per name for the whole body, so the diagnostic
-                // below would report a use of a moved value on a path that never ran.
-                outputFile = process.args[argIndex]
-                argIndex = argIndex + 1
-                continue
-            }
-            diag_error_code(DIAG_CLI_UNKNOWN_BUILD_ARGUMENT, "unknown argument ".concat(diagQuote(arg)))
-            if (command.equals("run")) {
-                diag_note("arguments for the program go after `--`: `prismio run file.psm -- ".concat(arg, "`"))
-            }
-            pointAtUsage()
+            diag_error_code(DIAG_CLI_UNKNOWN_COMMAND, "unknown command ".concat(diagQuote(process.args[1])))
+            diag_note("commands: ".concat(prismioBuiltinCommandList()))
+            listUmsProjectCommands()
             return 1
         }
     }
-
-    return compileSource(path, outputFile, options)
 }
