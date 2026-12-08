@@ -507,6 +507,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- A `String` borrowed through a parameter and put into a module-level value through a call, `if`, `match` or `??`
+  was stored as the caller's own bytes, and the global read freed memory once the caller let go (also at `1252e51`).
+  It is copied now (test_558). A call that may either hand back its argument or build new text is copied either way,
+  which leaks the new text when it was the latter (`docs/KNOWN_ISSUES.md`).
 - **A vector literal where `Vec<String?>` was wanted built a `Vec<String>`** (`tests/neg_557_optional_vec_literal.psm`),
   which was then read with the other layout; a branch after it failed PIR verification. The literal is refused for the
   optional of anything but a number: start from `[]` and `push`.

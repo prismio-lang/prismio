@@ -439,6 +439,7 @@ private fn generateFunction(func: ASTNode) {
     ir_clear_returned()
     irCoalesceSpills = ";"
     irBorrowedStrings = ";"
+    irMayHeldStrings = ";"
     irHeldRoots = ";"
 
     // After ir_function_body_start, which is where the LLVM function is

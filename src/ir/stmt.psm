@@ -506,7 +506,10 @@ private fn generateVariableDecl(stmt: ASTNode) {
     let slot = ir_get_var_slot(varName)
     let storeType = storageType(varType)
     ir_alloca(storeType, slot)
-    if (nodeExists(stmt.child2)) { irNoteHeldString(varName, ptr_to_node(stmt.child2)) }
+    if (nodeExists(stmt.child2)) {
+        irNoteHeldString(varName, ptr_to_node(stmt.child2))
+        irNoteMayHeldString(varName, ptr_to_node(stmt.child2))
+    }
     // A view of an element that something later may move: the binding keeps where it
     // came from, and each read looks it up again (ir/views.psm).
     if (tracksView) {

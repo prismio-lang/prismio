@@ -116,13 +116,6 @@ fn main() -> Int {
 }
 ```
 
-### A `String` handed back from a borrowed value into a global
-
-Run 2026-12-07, release and `--pir=off` (AddressSanitizer). A field, an element, a borrowed parameter or a binding of
-one is copied when it is put into a module-level value, and so is a local's text that gets there through `if`, `match`
-or a call. Over a borrowed parameter the last three are not seen: with `fn set(p: Vec<String>)`, `word = same(p[0])`,
-`word = if c { p[0] } else { .. }` and the `match` form leave `word` naming bytes the caller releases.
-
 ### An element of a `Vec` of optional structs keeps what was read
 
 2026-12-07. SPEC §8.4 makes a reference to an element the `Vec` and the index. An element of a `Vec<N?>` is not: a
@@ -258,6 +251,10 @@ that hands it back, or put in a struct that does not leave; two per pass when an
 copy and the value it replaced). Returned as a field (`o.name`) or inside a returned struct it leaks nothing. The
 result's owner is decided by the analysis, which still sees a view there; `materialise` as a PIR node would give the
 copy an owner.
+
+2026-12-08: a global given a call's result is given a copy whenever the callee may hand an argument back and an
+argument may be someone else's text. Where that call built fresh text instead, the original is leaked: one block per
+store, beside the value the global held before.
 
 ### A module-level value releases nothing
 

@@ -6567,10 +6567,39 @@ internal fn irGenerateBoundValue(value: ASTNode) -> String {
     return irHoldOptionalRead(value, true, holds)
 }
 
+// Whether `value` may be a `String` something else owns by any route: as irStringIsHeld, or
+// either side of a `??`, what `expect` unwraps, an argument a callee may hand back, or a
+// binding given one of these (an `if` or `match` value is such a binding). A copy is the
+// whole cost of a wrong yes, so it is asked only where nothing would release the original.
+private fn irStringMayBeOthers(value: ASTNode) -> Bool {
+    if (irStringIsHeld(value)) { return true }
+    if (value.kind == NodeKind.IDENTIFIER_EXPR) {
+        return irMayHeldStrings.contains(";".concat(value.s1).concat(";"))
+    }
+    if (value.kind != NodeKind.CALL_EXPR or nodeIsNull(value.child1) or nodeIsNull(value.child2)) {
+        return false
+    }
+    let expects = ptr_to_node(value.child1).s1.equals("expect") and callTakesOneArgument(value)
+    if (irCallIsCoalesce(value) == false and expects == false and (value.s2.equals("")
+            or (aif_fn_may_return_param(value.s2) == 0 and aif_fn_may_return_view_of_param(value.s2) == 0))) {
+        return false
+    }
+    let mut p = value.child2
+    while (nodeExists(p)) {
+        let argument = ptr_to_node(p)
+        if (irStringMayBeOthers(argument)) { return true }
+        p = argument.next
+    }
+    return false
+}
+
+internal fn irNoteMayHeldString(name: String, value: ASTNode) {
+    if (irStringMayBeOthers(value)) { irMayHeldStrings = irMayHeldStrings.concat(name).concat(";") }
+}
+
 // Whether something else owns the `String` `value` reads: a field, an element, a borrowed
-// parameter or a binding of one of these. Read off the syntax and the types alone. One
-// chosen by `??`, `if` or `match`, or handed back by a call, is not seen (KNOWN_ISSUES). A
-// field PIR moves out of a dead value is the reader's own.
+// parameter or a binding of one of these. Read off the syntax and the types alone; longer
+// routes are irStringMayBeOthers. A field PIR moves out of a dead value is the reader's own.
 private fn irStringIsHeld(value: ASTNode) -> Bool {
     if (nodeHasType(value) == false or nodeGetType(value).kind != TypeKind.STRING) { return false }
     if (value.kind == NodeKind.INDEX_EXPR) { return true }
@@ -6666,6 +6695,7 @@ internal fn irKeptString(value: ASTNode, read: String) -> String {
 // The same for an assignment to the local `name`: copied only where `name` was declared
 // outside the block that owns the value.
 internal fn irAssignedString(name: String, value: ASTNode, read: String) -> String {
+    irNoteMayHeldString(name, value)
     if (irStringDiesWith(value) == false) { return read }
     let mut root = irHeldRoot(value)
     if (root.equals("")) { root = irHandedBackString(value) }
@@ -6678,7 +6708,8 @@ internal fn irAssignedString(name: String, value: ASTNode, read: String) -> Stri
 
 // `read`, copied where it goes into a module-level value, which outlives its owner.
 internal fn irDetachedString(value: ASTNode, read: String) -> String {
-    if (irStringIsHeld(value) == false and irHandedBackString(value).equals("")) { return read }
+    if (nodeHasType(value) == false or nodeGetType(value).kind != TypeKind.STRING) { return read }
+    if (irStringMayBeOthers(value) == false and irHandedBackString(value).equals("")) { return read }
     let data = ir_get_temp_name(ir_str_data(read))
     let word = ir_get_temp_name(ir_extract_value("struct:prismio.str", read, 1))
     ir_call_begin()

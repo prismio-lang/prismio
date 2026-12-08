@@ -1,0 +1,128 @@
+// Text a caller owns is copied on its way into a module-level value, however it gets there: through
+// `if`, `match`, `??`, a call that hands it back, or a binding given one of these. Without the copy the
+// global named bytes released with the caller's Vec. Each case allocates and then asserts the value,
+// because `--verify` does not see the read; tools/sanitizer_smoke.py runs this file too.
+
+import std.string
+
+fn text(n: Int) -> String { return "a string past twelve bytes ".concat(n.toString()) }
+fn same(x: String) -> String { return x }
+
+let mut word: String
+
+fn throughACallSet(p: Vec<String>) {
+    word = same(p[0])
+}
+fn throughACallRun() {
+    let mut v: Vec<String> = []
+    v.push(text(1))
+    throughACallSet(v)
+}
+@test
+fn throughACall() {
+    throughACallRun()
+    let filler = text(99)
+    assert(word.equals(text(1)), "throughACall")
+    assert(filler.equals(text(99)), "filler")
+}
+
+fn throughAnIfSet(p: Vec<String>) {
+    word = if p.length > 0 { p[0] } else { text(2) }
+}
+fn throughAnIfRun() {
+    let mut v: Vec<String> = []
+    v.push(text(1))
+    throughAnIfSet(v)
+}
+@test
+fn throughAnIf() {
+    throughAnIfRun()
+    let filler = text(99)
+    assert(word.equals(text(1)), "throughAnIf")
+    assert(filler.equals(text(99)), "filler")
+}
+
+fn throughAMatchSet(p: Vec<String>) {
+    word = match (p.length) { 1 => p[0], _ => text(2) }
+}
+fn throughAMatchRun() {
+    let mut v: Vec<String> = []
+    v.push(text(1))
+    throughAMatchSet(v)
+}
+@test
+fn throughAMatch() {
+    throughAMatchRun()
+    let filler = text(99)
+    assert(word.equals(text(1)), "throughAMatch")
+    assert(filler.equals(text(99)), "filler")
+}
+
+fn throughACoalesceSet(p: Vec<String>) {
+    let held: String? = p[0]
+    word = held ?? text(2)
+}
+fn throughACoalesceRun() {
+    let mut v: Vec<String> = []
+    v.push(text(1))
+    throughACoalesceSet(v)
+}
+@test
+fn throughACoalesce() {
+    throughACoalesceRun()
+    let filler = text(99)
+    assert(word.equals(text(1)), "throughACoalesce")
+    assert(filler.equals(text(99)), "filler")
+}
+
+fn boundFromAnIfSet(p: Vec<String>) {
+    let chosen = if p.length > 0 { p[0] } else { text(2) }
+    word = chosen
+}
+fn boundFromAnIfRun() {
+    let mut v: Vec<String> = []
+    v.push(text(1))
+    boundFromAnIfSet(v)
+}
+@test
+fn boundFromAnIf() {
+    boundFromAnIfRun()
+    let filler = text(99)
+    assert(word.equals(text(1)), "boundFromAnIf")
+    assert(filler.equals(text(99)), "filler")
+}
+
+fn boundFromACallSet(p: Vec<String>) {
+    let back = same(p[0])
+    word = back
+}
+fn boundFromACallRun() {
+    let mut v: Vec<String> = []
+    v.push(text(1))
+    boundFromACallSet(v)
+}
+@test
+fn boundFromACall() {
+    boundFromACallRun()
+    let filler = text(99)
+    assert(word.equals(text(1)), "boundFromACall")
+    assert(filler.equals(text(99)), "filler")
+}
+
+fn assignedInABranchSet(p: Vec<String>) {
+    let mut chosen = text(3)
+    if p.length > 0 { chosen = p[0] }
+    word = chosen
+}
+fn assignedInABranchRun() {
+    let mut v: Vec<String> = []
+    v.push(text(1))
+    assignedInABranchSet(v)
+}
+@test
+fn assignedInABranch() {
+    assignedInABranchRun()
+    let filler = text(99)
+    assert(word.equals(text(1)), "assignedInABranch")
+    assert(filler.equals(text(99)), "filler")
+}
