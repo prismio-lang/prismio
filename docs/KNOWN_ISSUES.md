@@ -160,13 +160,6 @@ fn main() -> Int {
 }
 ```
 
-### Two forms of a `String` or a literal that do not build
-
-Run 2026-12-07, also with the 0.3 tag's compiler. `return o[0] ?? other` where `o` is a local `Vec<String?>` fails PIR
-verification (P1140, an arm's port differs); under `--pir=off` it builds and reads freed memory. A `Vec` literal
-passed straight to a parameter inside a function that imports no collections, `first([s(3)])`, does not link
-(`_vecOf` undefined).
-
 ### An element argument is not followed into a value the callee builds
 
 2026-12-07. An element argument is copied when another argument reaches its `Vec` and the callee may grow a `Vec`
@@ -987,6 +980,11 @@ lost to the analysis; the gap is the library surface.
 ---
 
 ## Language surface
+
+### A vector literal cannot build a `Vec` of optional references
+
+2026-12-08. `let v: Vec<String?> = [text()]` is refused: the literal lowers to `vecOf`, which needs `T: Copy` and read a
+present value as `T`. Start from `[]` and `push`. `Vec<Int?>` and other optional numbers work.
 
 ### A closure bound to a local that captures a struct's field crashes the compiler
 

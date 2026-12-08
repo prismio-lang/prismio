@@ -1,0 +1,19 @@
+// A vector literal passed to a name with more than one candidate was typed as the array it is written
+// as while the candidates were tried. It then became a `vecOf` call that `semaExpr`, seeing a typed
+// node, never resolved: `_vecOf` did not link.
+
+import std.string
+
+fn size(v: Vec<Int>) -> Int { return v.length }
+fn size(v: Vec<String>) -> Int { return v[0].length }
+fn size(n: Bool) -> Int { return 0 }
+
+fn text(n: Int) -> String { return "a string past twelve bytes ".concat(n.toString()) }
+fn numbers() -> Int { return size([3]) }
+fn words() -> Int { return size([text(3)]) }
+
+@test
+fn aLiteralArgumentOfAnOverloadedName() {
+    assert(numbers() == 1, "a number")
+    assert(words() == text(3).length, "an owned String")
+}

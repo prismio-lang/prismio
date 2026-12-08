@@ -507,6 +507,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A vector literal where `Vec<String?>` was wanted built a `Vec<String>`** (`tests/neg_557_optional_vec_literal.psm`),
+  which was then read with the other layout; a branch after it failed PIR verification. The literal is refused for the
+  optional of anything but a number: start from `[]` and `push`.
+- **A vector literal passed to an overloaded name did not link** (`_vecOf` undefined,
+  `tests/test_556_literal_argument_instantiates.psm`).
 - **A field handed back by a method was released under its owner** (`tests/test_555_returned_field_owner.psm`). With
   `fn all(self) -> Vec<T> { return self.list }`, `h.all()[0]`, `let l = h.all()` and `all(h).length` freed `h.list`;
   also with `--pir=off`, not with `--debug`. A caller no longer owns a result read out of a parameter it still holds.

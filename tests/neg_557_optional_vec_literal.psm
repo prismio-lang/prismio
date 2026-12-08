@@ -1,0 +1,26 @@
+// A vector literal whose element type is the optional of a reference built a `Vec` of the plain type,
+// which was then read with the other layout: wrong bytes, and a PIR verification failure. Refused
+// until such a literal can be built. A number's optional is built as written.
+
+import std.string
+
+fn text() -> String { return "a string past twelve bytes".concat("!") }
+
+@expect("P4001", message: "a vector literal cannot build a `Vec<String?>` yet")
+fn strings() -> Int {
+    let v: Vec<String?> = [text()]
+    return v.length
+}
+
+@expect("P4001", message: "a vector literal cannot build a `Vec<String?>` yet")
+fn mixed() -> Int {
+    let v: Vec<String?> = [none, text()]
+    return v.length
+}
+
+fn numbers() -> Int {
+    let v: Vec<Int?> = [1, none]
+    return v.length
+}
+
+fn main() -> Int { return 0 }

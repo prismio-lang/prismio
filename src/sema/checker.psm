@@ -339,6 +339,16 @@ internal fn semaListLiteral(module: ASTNode, valNode: ASTNode, expected: TypeInf
         return true
     }
 
+    // An element that holds a value is typed `T`, so `vecOf` built a `Vec<T>` that everything
+    // after read as a `Vec<T?>`: another layout. A number's optional is built as written.
+    if (nodeExists(expected.child) and ptr_to_type(expected.child).kind == TypeKind.OPTIONAL
+            and typeIsValueOptional(ptr_to_type(expected.child)) == false) {
+        semaErrorAt(valNode, "a vector literal cannot build a `".concat(typeDisplay(expected), "` yet"))
+        diag_note("start from `[]` and `push` each element")
+        nodeSetType(valNode, typeInvalid())
+        return true
+    }
+
     let mut count = 0
     let mut elemPtr = args
     while (nodeExists(elemPtr)) {
@@ -358,6 +368,9 @@ internal fn semaListLiteral(module: ASTNode, valNode: ASTNode, expected: TypeInf
     }
 
     semaBecomeCall(valNode, literalTable, args)
+    // The node may be typed already, as the array it was written as, and `semaExpr` answers a
+    // typed node without resolving the call it has become: `vecOf` was then not instantiated.
+    valNode.typeInfo = ptr_null()
     semaExpr(module, valNode)
     return true
 }
