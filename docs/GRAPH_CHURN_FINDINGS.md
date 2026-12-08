@@ -3,7 +3,7 @@
 Written 2026-10-16, updated 2026-10-21 and 2026-10-24 (the allocator, below the results table). Five benchmarks were added (`benchmarks/hosted/*/graph_churn.*` and
 `register_pressure_torture` in `adversarial.*`). Writing the Prismio arm of the first four turned up
 seven compiler problems. Five are fixed (the sections headed *Fixed* below, each with a reproducer small enough
-to paste, its cause and its guard); two are open. This file is the record, and `docs/KNOWN_ISSUES.md` points here
+to paste, its cause and its guard); one is open. This file is the record, and `docs/KNOWN_ISSUES.md` points here
 for the two that are open.
 
 ## The benchmarks
@@ -262,23 +262,17 @@ the match statements). It only accepts more programs. `test_319_exclusive_branch
 compile; `neg_313_moved_in_one_branch` holds the one that must not (a move on a path that reaches the use). The ring in
 `graph_churn_transfer` is still prefilled with empty fragments so that all three arms agree.
 
-## Open: moving a field out of an element view releases it twice
+## Fixed: moving a field out of an element view released it twice
 
-Found writing `test_317`; the same with or without the change above.
+Found writing `test_317`.
 
 ```
 let old = slots[k]                                       // a view of the element
 slots[k] = Node { value: old.value + 1, edges: old.edges }
-// --verify: 54 allocated, 54 released, 80 violation(s)  -- a double release
 ```
 
-**Re-run 2026-12-05:** `--verify` now reads 0 violations and AddressSanitizer reports a heap-use-after-free, with the
-current compiler and with `1252e51` (`docs/KNOWN_ISSUES.md`, "A field moved out of an element view").
-
-`old.edges` is moved out of a borrowed view into the new element, so the parked old element and the new one
-both own the edge list. In other shapes the same move leaks instead (`let a = Node { edges: old.edges }`: 2
-leaked). Sema should refuse a move out of a view, as it refuses `list_push(dst, b)` on a parameter ("cannot
-move out of borrowed value"), or copy it; which one is a language decision.
+The parked old element and the new one both owned the edge list: a double release, later a use-after-free. Refused
+since 2026-12-08 (`P4140`, `tests/neg_563_move_out_of_element.psm`).
 
 ## Open: assigning a view to an owning local leaks the value it replaced
 

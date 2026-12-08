@@ -72,6 +72,7 @@ FIXTURES = [
     ("test_559_element_text_leaves_its_owner.psm", False),
     ("test_560_field_outlives_owner.psm", False),
     ("test_561_payload_into_outer_name.psm", False),
+    ("test_562_element_field_kept.psm", False),
     ("test_549_borrow_writes_park.psm", False),
     ("test_551_string_outlives_owner.psm", False),
 ]

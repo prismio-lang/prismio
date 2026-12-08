@@ -586,7 +586,7 @@ private fn semaCheckPayloadArm(module: ASTNode, arm: ASTNode, shadow: ASTNode, s
             semaViewsBindPayload(module, name)
             semaSlicesBindPayload(module, name)
             semaOwnershipBindPayload(name.s1)
-            semaStoredBind(name.s1, scrutinee)
+            semaStoredBindPayload(name.s1, scrutinee)
         }
         payload = ptr_to_node(payload).next
         binder = name.next

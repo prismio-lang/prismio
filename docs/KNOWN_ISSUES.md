@@ -46,8 +46,7 @@ history at `c9f71ef`: `git show c9f71ef:aif/evidence/RESULTS-<name>.md`
 ## Memory safety
 
 **These are unsoundness.** None of the programs writes `import std.raw`, so each breaks the rule in
-[`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md). The moved-field entry was re-filed here on
-2026-12-05 from the lists of leaks and open findings, and has no decided fix yet.
+[`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md). 
 
 ### `--verify` does not see a `String` or `Vec` read of a freed block
 
@@ -60,35 +59,24 @@ assert the value, after allocating a block of the same size so the freed one is 
 instrumented loads (AddressSanitizer on the emitted IR); poisoning freed blocks changes the bytes read but reports
 nothing.
 
-### A field moved out of an element view is read after it is freed
+### A field of an element handed back by a function is read after it is freed
 
-Run 2026-12-05 under AddressSanitizer: heap-use-after-free, the same with the 0.3 baseline and with `--pir=off`.
-`--verify` reads `174 allocated, 174 released, 0 violations`. `old.edges` is moved out of a borrowed view into the
-new element, and the displaced element releases it with itself. Sema should refuse the move, as it refuses one out of a
-parameter, or copy; which one is a language decision ([`GRAPH_CHURN_FINDINGS.md`](GRAPH_CHURN_FINDINGS.md)).
+2026-12-08. Moving a `Vec` or struct field out of a `Vec` element is refused (`P4140`), by name or by `v[i].field`, and so is an enum element's payload bound by `match`. The
+check does not follow a call that hands the field back, and neither does `P4134`. Under AddressSanitizer, release:
 
 ```prismio
 struct Node { value: Int, edges: Vec<Int> }
-fn make(i: Int) -> Node {
-    let mut edges: Vec<Int> = []
-    for k in 0..<3 { edges.push(i + k) }
-    return Node { value: i, edges: edges }
-}
+fn same(e: Vec<Int>) -> Vec<Int> { return e }
 fn main() -> Int {
     let mut slots: Vec<Node> = []
-    for i in 0..<4 { slots.push(make(i)) }
-    let mut total = 0
-    for step in 0..<40 {
-        let k = step % 4
-        let old = slots[k]
-        slots[k] = Node { value: old.value + 1, edges: old.edges }
-        let filler = make(step)
-        total = total + slots[k].edges[2] + filler.value
-    }
-    if (total == 0) { return 1 }
-    return 0
+    slots.push(Node { value: 1, edges: [1, 2, 3] })
+    let old = slots[0]
+    slots[0] = Node { value: 2, edges: same(old.edges) }
+    return slots[0].edges[2] - 3
 }
 ```
+
+Following it needs a summary of what each function hands back (`PIR_PLAN.md` §10.1a, 0.4).
 
 ### An element of a `Vec` of optional structs keeps what was read
 
@@ -297,7 +285,7 @@ compile error (§3.3), not a repaired view.
 
 ### What the test suite still leaks
 
-`python3 docs/pir_impact/audit.py`, 2026-12-08: **9,243 leaked blocks in 55 programs, 0 violations** (13,349 in 60
+`python3 docs/pir_impact/audit.py`, 2026-12-08: **9,249 leaked blocks in 57 programs, 0 violations** (13,355 in 62
 under `--pir=off`). It was 6,262 on 2026-12-07: the difference is almost all fixtures added since, `test_560` (2,820)
 and `test_559` (250), which pin shapes that now leak where they read freed memory.
 

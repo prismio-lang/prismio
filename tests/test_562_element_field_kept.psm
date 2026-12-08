@@ -1,0 +1,101 @@
+// What reading a field of a Vec element still allows, and how to keep one (P4140 refuses
+// moving it out; neg_563).
+import std.string
+
+struct Node { value: Int, name: String, edges: Vec<Int> }
+struct Slab { slots: Vec<Node> }
+struct Out { edges: Vec<Int>, name: String }
+
+struct Row { edges: Vec<Int> }
+let mut table: Vec<Row>
+
+fn make(i: Int) -> Node {
+    let mut edges: Vec<Int> = []
+    for k in 0..<3 { edges.push(i + k) }
+    return Node { value: i, name: "a name past twelve bytes ".concat(i.toString()), edges: edges }
+}
+
+fn slab(i: Int) -> Slab {
+    let mut slots: Vec<Node> = []
+    slots.push(make(i))
+    return Slab { slots: slots }
+}
+
+fn row(i: Int) -> Row {
+    let mut edges: Vec<Int> = []
+    for k in 0..<3 { edges.push(i + k) }
+    return Row { edges: edges }
+}
+
+// A getter hands back part of what its caller owns, or of a global.
+fn edgesOf(s: Slab) -> Vec<Int> { return s.slots[0].edges }
+fn tableEdges() -> Vec<Int> { return table[0].edges }
+fn sum(v: Vec<Int>) -> Int {
+    let mut total = 0
+    for x in v { total = total + x }
+    return total
+}
+
+// A copy of the field, and of a String field, which is copied by itself.
+fn copied(i: Int) -> Out {
+    let mut slots: Vec<Node> = []
+    slots.push(make(i))
+    let old = slots[0]
+    slots[0] = Node { value: 1, name: old.name, edges: old.edges.clone() }
+    return Out { edges: slots[0].edges.clone(), name: slots[0].name }
+}
+
+enum Shape { Poly(Vec<Int>), No }
+
+fn shape(i: Int) -> Shape {
+    let mut points: Vec<Int> = []
+    for k in 0..<3 { points.push(i + k) }
+    return Shape.Poly(points)
+}
+
+// Reading the payload of an element, and copying it out.
+fn payload(i: Int) -> Vec<Int> {
+    let mut shapes: Vec<Shape> = []
+    shapes.push(shape(i))
+    match shapes[0] {
+        Shape.Poly(p) => {
+            assert(sum(p) == 3 * i + 3)
+            return p.clone()
+        }
+        Shape.No => {}
+    }
+    return []
+}
+
+// The element changed where it is: the fields not named stay its own.
+fn changed(i: Int) -> Int {
+    let mut slots: Vec<Node> = []
+    slots.push(make(i))
+    for step in 0..<10 {
+        slots[0].value = slots[0].value + 1
+        let filler = make(step)
+        if filler.value != step { return 0 }
+    }
+    return slots[0].value + sum(slots[0].edges)
+}
+
+@test
+fn readsAndCopies() {
+    table.push(row(7))
+    for i in 0..<20 {
+        let s = slab(i)
+        assert(sum(edgesOf(s)) == 3 * i + 3)
+        assert(sum(s.slots[0].edges) == 3 * i + 3)
+        let view = s.slots[0].edges
+        assert(view[2] == i + 2)
+        assert(sum(tableEdges()) == 24)
+        let c = copied(i)
+        let q = payload(i)
+        assert(changed(i) == i + 10 + 3 * i + 3)
+        let filler = make(1000 + i)
+        assert(sum(c.edges) == 3 * i + 3)
+        assert(sum(q) == 3 * i + 3)
+        assert(c.name.endsWith(i.toString()))
+        assert(filler.edges[0] == 1000 + i)
+    }
+}

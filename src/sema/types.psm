@@ -1,6 +1,7 @@
 // Resolving type annotations, and the assignability rules between the types they
 // name.
 
+import sema.stored_borrows
 import symbols.type_registry
 import symbols.declarations
 import ast.nodes
@@ -819,6 +820,7 @@ private fn semaOmittedField(module: ASTNode, expr: ASTNode, field: ASTNode, stru
         let valueNode = ptr_to_node(value)
         let expected = semaFindStructFieldType(module, synth, structName, field.s1)
         semaCheckValue(module, valueNode, expected, "struct field ".concat(diagQuote(field.s1)))
+        semaElementPartRefuse(module, valueNode, false)
         semaMoveOperand(valueNode)
         return synth
     }

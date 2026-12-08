@@ -84,6 +84,12 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   prints what each function does with its parameters (`keeps`, `answers`, `exact`); no build reads that yet.
   `witness`, `delegate`, AIF over PIR, the fact engine and the compile-cost cut are planned for 0.4
   (`docs/PIR_PLAN.md` §20.5). PIR generates no code.
+- **Moving a `Vec` or struct field, or an enum payload, out of a `Vec` element is refused (`P4140`).** With `let old = slots[k]`, writing
+  `Node { edges: old.edges }` or `return slots[0].edges` compiled and read freed memory (also at `1252e51`), because the
+  element still released the field. Refused in a struct literal, a field, an element, a global, a `push`, a `sink`
+  argument and a `..` base, and in a return where the `Vec` dies with the function; a getter on a caller's or a
+  global's `Vec` is unchanged. Change the element in place or store a copy. No shipped source, test or documented
+  example used it. A field handed back by a function is not followed (`docs/KNOWN_ISSUES.md`). test_562, neg_563.
 
 ### Added
 

@@ -3,6 +3,9 @@
 // either made a second owner that nothing counted and freed the value under the caller
 // (P4134). A `borrow` field is the one place such a value may go.
 //
+// A `Vec` or struct field of an element is the element's, whoever owns the `Vec`: storing one
+// elsewhere, or returning it out of a `Vec` that dies here, made a second owner too (P4140).
+//
 // Followed: parameters that are not `sink`, a field chain of one, an element or a slice of
 // one, an optional narrowed or expected, a name given any of those (an `if` value and a
 // `for` binder are such names) and a `match` binder of one.
@@ -25,9 +28,18 @@ import sema.borrow_fields
 private let mut borrowedValues: Vec<String>
 private let mut borrowedFrom: Vec<String>
 
+// The slots of the names given an element of a `Vec`, or a field of one: whether it is the
+// field, and whether the `Vec` is a global.
+private let mut elementNames: Vec<String>
+private let mut elementIsPart: Vec<Bool>
+private let mut elementIsGlobal: Vec<Bool>
+
 internal fn semaStoredReset() {
     borrowedValues = []
     borrowedFrom = []
+    elementNames = []
+    elementIsPart = []
+    elementIsGlobal = []
 }
 
 internal fn semaStoredParam(name: String) {
@@ -85,10 +97,110 @@ private fn semaStoredIsField(value: ASTNode) -> Bool {
 // A `let` or an assignment gave `name` this value. Never unmarked: an assignment in one
 // branch says nothing about the other.
 internal fn semaStoredBind(name: String, value: ASTNode) {
+    let element = semaElementRead(value)
+    if (element.found) {
+        elementNames.push(ir_get_var_slot(name))
+        elementIsPart.push(element.isPart)
+        elementIsGlobal.push(element.global)
+    }
     let from = semaStoredRoot(value, true)
     if (from.length == 0) { return }
     borrowedValues.push(ir_get_var_slot(name))
     borrowedFrom.push(from)
+}
+
+// A `match` binder: the payload of an element is part of it, as a field is.
+internal fn semaStoredBindPayload(name: String, scrutinee: ASTNode) {
+    semaStoredBind(name, scrutinee)
+    let element = semaElementRead(scrutinee)
+    if (element.found) {
+        elementNames.push(ir_get_var_slot(name))
+        elementIsPart.push(true)
+        elementIsGlobal.push(element.global)
+    }
+}
+
+// What `value` reads out of a `Vec`: an element itself, or with `isPart` a field of one.
+private struct SemaElement {
+    found: Bool,
+    isPart: Bool,
+    global: Bool
+}
+
+private fn semaElementRead(value: ASTNode) -> SemaElement {
+    let mut at = value
+    let mut fields = false
+    loop {
+        if (at.kind == NodeKind.DYN_MAKE and nodeExists(at.child1)) {
+            at = ptr_to_node(at.child1)
+        } else if (at.kind == NodeKind.MEMBER_ACCESS_EXPR and semaStoredIsField(at)) {
+            fields = true
+            at = ptr_to_node(at.child1)
+        } else if (semaStoredIsExpect(at)) {
+            at = ptr_to_node(at.child2)
+        } else {
+            break
+        }
+    }
+    let mut base = at
+    let mut element = false
+    if (semaIsElementRead(at)) {
+        element = true
+        base = ptr_to_node(at.child2)
+    } else if (at.kind == NodeKind.INDEX_EXPR and nodeExists(at.child1)) {
+        let indexed = ptr_to_node(at.child1)
+        if (nodeHasType(indexed) and (nodeGetType(indexed).kind == TypeKind.LIST
+                or nodeGetType(indexed).kind == TypeKind.SLICE or nodeGetType(indexed).kind == TypeKind.ARRAY)) {
+            element = true
+            base = indexed
+        }
+    }
+    if (element) {
+        // The name the `Vec` hangs from, which says whether anything releases it.
+        loop {
+            if ((base.kind == NodeKind.MEMBER_ACCESS_EXPR or base.kind == NodeKind.INDEX_EXPR
+                    or base.kind == NodeKind.SLICE_EXPR) and nodeExists(base.child1)) {
+                base = ptr_to_node(base.child1)
+            } else if (semaIsElementRead(base)) {
+                base = ptr_to_node(base.child2)
+            } else {
+                break
+            }
+        }
+        let global = base.kind == NodeKind.IDENTIFIER_EXPR and ir_has_var_type(base.s1) == 1
+            and ir_var_is_global(base.s1) == 1
+        return SemaElement { found: true, isPart: fields, global: global }
+    }
+    let missing = SemaElement { found: false, isPart: false, global: false }
+    if (at.kind != NodeKind.IDENTIFIER_EXPR or ir_has_var_type(at.s1) == 0 or ir_var_is_global(at.s1) == 1) {
+        return missing
+    }
+    let slot = ir_get_var_slot(at.s1)
+    // The latest binding of the name; never unmarked, as above.
+    let mut i = elementNames.length - 1
+    while (i >= 0) {
+        if (elementNames[i].equals(slot)) {
+            return SemaElement { found: true, isPart: fields or elementIsPart[i], global: elementIsGlobal[i] }
+        }
+        i = i - 1
+    }
+    return missing
+}
+
+// `value` is given to something that releases it, or returned (`returned`), where the caller
+// releases it. A field of an element stays the element's. A getter may hand one back out of
+// a `Vec` its caller or a global owns.
+internal fn semaElementPartRefuse(module: ASTNode, value: ASTNode, returned: Bool) {
+    if (nodeHasType(value) == false or semaStoredOwnsMemory(module, nodeGetType(value)) == false) { return }
+    let element = semaElementRead(value)
+    if (element.found == false or element.isPart == false) { return }
+    if (returned and (element.global or semaStoredRoot(value, true).length > 0
+            or semaReadsThroughBorrow(module, value))) {
+        return
+    }
+    diag_error_at_code(DIAG_SEMA_MOVE_OUT_OF_ELEMENT, value.file, value.line, value.col, value.len,
+        "cannot move a field out of a Vec element".clone())
+    diag_note("the element releases it: change the element in place, or store a copy such as `.clone()`")
 }
 
 // Whether a value of this type is released by whoever holds it: a Vec, or a struct or enum
@@ -112,7 +224,10 @@ internal fn semaStoredRefuse(module: ASTNode, value: ASTNode, elements: Bool) {
     // One diagnostic per store: what a `borrow` field reaches is P4135 already.
     if (semaReadsThroughBorrow(module, value)) { return }
     let root = semaStoredRoot(value, elements)
-    if (root.length == 0) { return }
+    if (root.length == 0) {
+        semaElementPartRefuse(module, value, false)
+        return
+    }
     diag_error_at_code(DIAG_SEMA_STORE_OF_BORROW, value.file, value.line, value.col, value.len,
         "cannot store a value borrowed through ".concat(diagQuote(root)))
     diag_note("it belongs to the caller: take the parameter as `sink`, declare the field `borrow`, or store a copy")

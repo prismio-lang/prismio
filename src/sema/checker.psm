@@ -2390,6 +2390,7 @@ private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         }
         if (paramNode.s2.equals("sink")) {
             semaBorrowRefuseKeep(module, argNode)
+            semaElementPartRefuse(module, argNode, false)
             semaConsumeOperand(argNode)
         } else if (argNode.kind == NodeKind.IDENTIFIER_EXPR
                    and nodeGetType(argNode).kind == TypeKind.LIST) {
@@ -2547,6 +2548,7 @@ private fn semaCheckSpawnedCall(module: ASTNode, site: ASTNode, call: ASTNode, r
         if (semaFnTypeOf(argT) >= 0) {
             semaErrorAt(argNode, "a function value cannot be handed to a spawned task yet")
         }
+        semaElementPartRefuse(module, argNode, false)
         semaConsumeOperand(argNode)
         argc = argc + 1
         argPtr = argNode.next
@@ -4045,6 +4047,7 @@ private fn semaReturn(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInfo) 
         semaSlicesReturn(module, ptr_to_node(stmt.child1), expectedReturn)
         semaViewsCopyReturned(module, ptr_to_node(stmt.child1))
         semaViewsStoreFlat(module, ptr_to_node(stmt.child1))
+        semaElementPartRefuse(module, ptr_to_node(stmt.child1), true)
         // What a caller lent outlives this function, so a getter may hand part of it back.
         if (semaSlicesLentDies(module, ptr_to_node(stmt.child1))) {
             semaBorrowRefuseKeep(module, ptr_to_node(stmt.child1))
@@ -5199,7 +5202,7 @@ private fn semaDynDispatch(module: ASTNode, expr: ASTNode, name: String) -> Type
     // the trait's declaration is the only description of the call there is.
     // The trait's conventions hold as at any call: `inout` needs something changeable and
     // `sink` takes it, the receiver included.
-    if (nodeExists(signature.child1)) { semaDynConvention(receiver, ptr_to_node(signature.child1)) }
+    if (nodeExists(signature.child1)) { semaDynConvention(module, receiver, ptr_to_node(signature.child1)) }
     let rest = receiver.next
     let mut argPtr = rest
     let mut paramPtr = ptr_null()
@@ -5214,7 +5217,7 @@ private fn semaDynDispatch(module: ASTNode, expr: ASTNode, name: String) -> Type
         let paramT = semaAnnotationType(module, ptr_to_node(paramNode.child1))
         semaBuildDynIfNeeded(module, argNode, paramT)
         semaCheckValue(module, argNode, paramT, diagQuote(name).concat(" argument"))
-        semaDynConvention(argNode, paramNode)
+        semaDynConvention(module, argNode, paramNode)
         if (paramT.kind == TypeKind.ARRAY and paramT.length <= 0) {
             if (position < 31) {
                 views = views | (1 << position)
@@ -5244,9 +5247,12 @@ private fn semaDynDispatch(module: ASTNode, expr: ASTNode, name: String) -> Type
     return retT
 }
 
-private fn semaDynConvention(argument: ASTNode, parameter: ASTNode) {
+private fn semaDynConvention(module: ASTNode, argument: ASTNode, parameter: ASTNode) {
     if (parameter.s2.equals("inout")) { semaCheckMutablePlace(argument) }
-    if (parameter.s2.equals("sink")) { semaConsumeOperand(argument) }
+    if (parameter.s2.equals("sink")) {
+        semaElementPartRefuse(module, argument, false)
+        semaConsumeOperand(argument)
+    }
 }
 
 // Where an array's length may be written: at the top of a local `let`'s

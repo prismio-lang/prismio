@@ -1350,7 +1350,7 @@ Measured for 0.3 on 2026-12-08:
 
 | Measure | |
 |---|---|
-| `tests/` + the PIR probes, leaked blocks under `--verify` | 9,243 with the plan, 13,349 under `--pir=off`, 0 violations in both ¹ |
+| `tests/` + the PIR probes, leaked blocks under `--verify` | 9,249 with the plan, 13,355 under `--pir=off`, 0 violations in both ¹ |
 | Compile cost of `src/main.psm`, plan against `--pir=off`, median of 5 | +7.9% instructions (86.52 G / 80.17 G), +15.4% peak (2,212 / 1,917 MiB), +13.0% wall (4.09 / 3.62 s) |
 | `--pir-coverage` on `src/main.psm` | 11,584 allocations, PIR would drop 6,310; released today 1,154, not released 5,156 |
 
@@ -1415,9 +1415,10 @@ In order:
    P6 onwards reads signatures for every function, so the candidate list has to be drawn again from what the stages
    before this one ended up needing.
 
-Open and in no stage yet: a field moved out of an element view is read after it is freed (`docs/KNOWN_ISSUES.md`,
-"Memory safety"). It is older than 0.3 and needs a language decision. The other fault found with it, a `Result` payload
-released twice, no longer reproduces (`tests/test_561_payload_into_outer_name.psm`).
+Both faults found by re-running KNOWN_ISSUES on 2026-12-05 are closed: a `Result` payload released twice no longer
+reproduces (`tests/test_561_payload_into_outer_name.psm`), and moving a field out of a `Vec` element is refused
+(`P4140`, 2026-12-08). The refusal is narrower than the full Rust rule below: fields of elements only, 0 shipped sites.
+Open, for a reader of the signatures in 0.4: the same field handed back by a function.
 
 Decided in 0.3 and not to be reopened without a measurement:
 

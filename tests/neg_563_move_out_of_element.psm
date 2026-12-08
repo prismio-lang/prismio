@@ -1,0 +1,99 @@
+// A `Vec` or struct field of an element stays the element's: giving it a second owner is refused.
+// Each of these compiled and read freed memory, or kept the element's whole value.
+
+struct Part { name: String, ids: Vec<Int> }
+struct Node { value: Int, edges: Vec<Int>, part: Part }
+struct Out { edges: Vec<Int> }
+struct Holder { part: Part }
+enum Shape { Poly(Vec<Int>), No }
+
+let mut kept: Vec<Int>
+
+fn keep(sink e: Vec<Int>) -> Out { return Out { edges: e } }
+
+fn fill(inout slots: Vec<Node>) {
+    slots.push(Node { value: 1, edges: [1], part: Part { name: "n".clone(), ids: [2] } })
+}
+
+@expect("P4140", message: "out of a Vec element")
+fn replaced() {
+    let mut slots: Vec<Node> = []
+    fill(slots)
+    let old = slots[0]
+    slots[0] = Node { value: 2, edges: old.edges, part: Part { name: "m".clone(), ids: [] } }
+}
+
+@expect("P4140", message: "out of a Vec element")
+fn literal() -> Int {
+    let mut slots: Vec<Node> = []
+    fill(slots)
+    let o = Holder { part: slots[0].part }
+    return o.part.ids.length
+}
+
+@expect("P4140", message: "out of a Vec element")
+fn field() {
+    let mut slots: Vec<Node> = []
+    fill(slots)
+    let mut o = Out { edges: [] }
+    o.edges = slots[0].edges
+}
+
+@expect("P4140", message: "out of a Vec element")
+fn pushed(inout out: Vec<Vec<Int>>) {
+    let mut slots: Vec<Node> = []
+    fill(slots)
+    for node in slots {
+        out.push(node.edges)
+    }
+}
+
+@expect("P4140", message: "out of a Vec element")
+fn global() {
+    let mut slots: Vec<Node> = []
+    fill(slots)
+    let edges = slots[0].edges
+    kept = edges
+}
+
+@expect("P4140", message: "out of a Vec element")
+fn sunk() -> Int {
+    let mut slots: Vec<Node> = []
+    fill(slots)
+    let o = keep(slots[0].edges)
+    return o.edges.length
+}
+
+@expect("P4140", message: "out of a Vec element")
+fn returned() -> Vec<Int> {
+    let mut slots: Vec<Node> = []
+    fill(slots)
+    return slots[0].part.ids
+}
+
+@expect("P4140", message: "out of a Vec element")
+fn returnedFromOwned(sink slots: Vec<Node>) -> Part {
+    let first = slots[0]
+    return first.part
+}
+
+@expect("P4140", message: "out of a Vec element")
+fn spread() {
+    let mut slots: Vec<Node> = []
+    fill(slots)
+    let old = slots[0]
+    slots[0] = Node { value: 2, ..old }
+}
+
+@expect("P4140", message: "out of a Vec element")
+fn payload() -> Vec<Int> {
+    let mut shapes: Vec<Shape> = []
+    shapes.push(Shape.Poly([1]))
+    match shapes[0] {
+        Shape.Poly(p) => { return p }
+        Shape.No => {}
+    }
+    return []
+}
+
+fn main() -> Int { return 0 }

@@ -232,6 +232,8 @@ public const DIAG_SEMA_BORROW_READ_ONLY = "P4136"
 public const DIAG_SEMA_BORROW_REPLACES = "P4137"
 public const DIAG_SEMA_BORROW_TYPE = "P4138"
 public const DIAG_SEMA_BORROW_GENERIC = "P4139"
+// A `Vec` or struct field of a Vec element given a second owner.
+public const DIAG_SEMA_MOVE_OUT_OF_ELEMENT = "P4140"
 // --- P5xxx: the memory analysis (AIF) --------------------------------------
 
 public const DIAG_AIF_PROFILE_MATCHED_NOTHING = "P5001"

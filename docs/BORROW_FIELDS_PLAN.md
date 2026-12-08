@@ -93,6 +93,6 @@ published.
 ## Not covered
 
 - A generic field (`borrow inner: I`) is refused.
-- A field read out of a value the function owns and stored twice, and a field moved out of an element view
-  (`docs/KNOWN_ISSUES.md`).
+- A field read out of a value the function owns and stored twice (`docs/KNOWN_ISSUES.md`). A field moved out of a
+  `Vec` element is refused since 2026-12-08 (`P4140`).
 - A callee that reassigns a global is not followed, as for slices.
