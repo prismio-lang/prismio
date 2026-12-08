@@ -1,0 +1,59 @@
+// A closure reads what it captured through a field of its own struct. Where that read sat inside a larger
+// expression nothing typed it again, so an element stored inline was loaded as a pointer (a wrong value,
+// or a read past the Vec), a captured struct had no field to find and a captured optional was compared
+// with null.
+
+import std.string
+
+struct Pos { x: Int, y: Int }
+impl Copy for Pos { fn copyOf(self) -> Self { return Pos { x: self.x, y: self.y } } }
+struct Holder { n: Int, tags: Vec<Int> }
+
+fn second(v: Vec<Int>) -> Int { return v[1] }
+
+@test
+fn aCapturedVecIsIndexedWithItsOwnLayout() {
+    let ints: Vec<Int> = [41, 7]
+    let a = |x: Int| x + ints[1]
+    assert(a(0) == 7, "an Int element")
+    let looped: Vec<Int> = [41, 7]
+    let b = |x: Int| {
+        let mut sum = x
+        for e in looped { sum = sum + e }
+        return sum
+    }
+    assert(b(0) == 48, "a loop over a captured Vec")
+    let flags: Vec<Bool> = [false, true]
+    let c = |x: Int| {
+        if flags[1] { return x + 1 }
+        return x
+    }
+    assert(c(0) == 1, "a Bool element")
+    let reals: Vec<F64> = [1.5, 2.5]
+    let d = |x: Int| x + (reals[1] * 2.0) as Int
+    assert(d(0) == 5, "an F64 element")
+    let mut places: Vec<Pos> = []
+    places.push(Pos { x: 1, y: 2 })
+    places.push(Pos { x: 3, y: 4 })
+    let e = |x: Int| x + places[1].y
+    assert(e(0) == 4, "a field of a struct held inline")
+    let rows: Vec<Vec<Int>> = [[1, 2], [3, 4]]
+    let f = |x: Int| x + rows[1][1]
+    assert(f(0) == 4, "an element of an element")
+    let passed: Vec<Int> = [41, 7]
+    let g = |x: Int| x + second(passed) + passed.length
+    assert(g(0) == 9, "passed on and measured")
+    let shown: Vec<Int> = [3, 1, 2]
+    let h = |x: Int| "${shown[0]}-${shown[1]}"
+    assert(h(0).equals("3-1"), "inside a string")
+}
+
+@test
+fn aCapturedStructAndOptionalAreRead() {
+    let held = Holder { n: 3, tags: [10, 20] }
+    let a = |x: Int| held.n + held.tags[1] + held.tags.length + x
+    assert(a(0) == 25, "fields of a captured struct")
+    let maybe: Int? = 4
+    let b = |x: Int| (maybe ?? 0) + x
+    assert(b(1) == 5, "a captured optional")
+}

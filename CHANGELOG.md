@@ -82,7 +82,7 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 - **Storing a borrowed value is refused (`P4134`).** A parameter that is not `sink`, or a field reached through one,
   cannot go into a struct literal, field, element or global; an element of a borrowed `Vec` cannot go into a literal,
-  field or global. It made a second owner that nothing counted, a use-after-free also on 0.2. `sink`, a `borrow` field
+  field or global. It made a second owner that nothing counted, a use-after-free also at `1252e51`. `sink`, a `borrow` field
   or a value of its own are the ways through. Names bound from one and `match` binders are followed; call results and
   `??` are not. A struct of plain data, a `Copy` type and a `String` are copied and not refused. No shipped source was
   left to change after the `borrow` migration.
@@ -507,6 +507,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A closure reading what it captured inside a larger expression** (`tests/test_554_closure_capture_reads.psm`).
+  `|x| x + v[1]` over a captured `Vec<Int>` answered wrong values or crashed, `held.n` over a captured struct stopped
+  the compiler (`negative struct field index`), and `(maybe ?? 0)` failed LLVM verification; all also at `1252e51`. The
+  read was left untyped. The IR of every other test, benchmark and of the compiler is unchanged.
 - **A `String` kept past the local that owns it read freed memory**.
   `let o = [..]; return o[0]`, a struct field or an outer binding given `o[0]` or `o.name`, and `same(o[0])` named
   text released with `o`. The text is now copied where it leaves. A returned element, a struct that stays local

@@ -6467,7 +6467,13 @@ private fn semaCollectCapturesChain(ptr: Ptr, paramsPtr: Ptr, captures: NodeList
 // `child1`, and the node keeps its `next` link and its span. Building a new node
 // would mean telling whichever slot points at this one to re-point, and those
 // slots belong to eight different kinds.
-private fn semaRewriteCaptures(node: ASTNode, captures: NodeList) {
+//
+// `held` says the node is under an expression the probe already typed. `semaExpr` answers a
+// typed node without visiting what is under it, so nothing will type this read again: it keeps
+// the type it had as the enclosing local, which its field has by construction. Without one,
+// codegen read no struct to find a field in, loaded an inline element as a pointer and
+// compared an optional with null. `owner` is the closure's struct.
+private fn semaRewriteCaptures(node: ASTNode, captures: NodeList, owner: String, held: Bool) {
     if (node.kind == NodeKind.IDENTIFIER_EXPR and semaClosureHasCapture(captures, node.s1)) {
         let receiver = createNode(NodeKind.IDENTIFIER_EXPR)
         receiver.s1 = "self"
@@ -6475,30 +6481,34 @@ private fn semaRewriteCaptures(node: ASTNode, captures: NodeList) {
         node.kind = NodeKind.MEMBER_ACCESS_EXPR
         node.child1 = node_to_ptr(receiver)
         // The probe below typed this as the enclosing local. It is a field read
-        // now and has to be typed again as one.
+        // now and is typed again as one where something visits it.
         //
-        // Except where codegen reads the type to lower what is around it, an index or a
-        // `.length`: whatever holds this node may keep the probe's type and never visit it
-        // again. A captured array's field states no length (monoAnnotationFromType).
+        // A Slice, an array or a Vec keeps the probe's type either way: codegen reads it to
+        // lower an index or a `.length`. A captured array's field states no length
+        // (monoAnnotationFromType).
         let mut probed = typeInvalid()
         if (nodeHasType(node)) { probed = nodeGetType(node) }
         node.typeInfo = ptr_null()
-        if (probed.kind == TypeKind.SLICE) { nodeSetType(node, probed) }
         if (probed.kind == TypeKind.ARRAY and nodeExists(probed.child)) {
             nodeSetType(node, typeArray(ptr_to_type(probed.child)))
+        } else if (probed.kind == TypeKind.SLICE or probed.kind == TypeKind.LIST
+                or (held and typeIsValid(probed))) {
+            nodeSetType(node, probed)
         }
+        if (nodeHasType(node)) { nodeSetType(receiver, typeStruct(owner)) }
         return
     }
-    semaRewriteCapturesChain(node.child1, captures)
-    semaRewriteCapturesChain(node.child2, captures)
-    semaRewriteCapturesChain(node.child3, captures)
+    let typed = nodeHasType(node)
+    semaRewriteCapturesChain(node.child1, captures, owner, typed)
+    semaRewriteCapturesChain(node.child2, captures, owner, typed)
+    semaRewriteCapturesChain(node.child3, captures, owner, typed)
 }
 
-private fn semaRewriteCapturesChain(ptr: Ptr, captures: NodeList) {
+private fn semaRewriteCapturesChain(ptr: Ptr, captures: NodeList, owner: String, held: Bool) {
     let mut p = ptr
     while (nodeExists(p)) {
         let node = ptr_to_node(p)
-        semaRewriteCaptures(node, captures)
+        semaRewriteCaptures(node, captures, owner, held)
         p = node.next
     }
 }
@@ -6616,7 +6626,7 @@ private fn semaLowerClosure(module: ASTNode, expr: ASTNode, check: Bool) -> Type
 
     // The function. `self` first, so that `call(f, x)` and `f.call(x)` are the
     // same call -- a closure is a method like any other.
-    semaRewriteCaptures(ptr_to_node(expr.child2), captures)
+    semaRewriteCaptures(ptr_to_node(expr.child2), captures, name, false)
 
     let callFn = createNode(NodeKind.FUNCTION)
     callFn.s1 = "call"

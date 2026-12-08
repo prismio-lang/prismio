@@ -160,12 +160,6 @@ fn main() -> Int {
 }
 ```
 
-### A closure that indexes a captured `Vec<Int>` reads wrong values
-
-Run 2026-12-08, release and `--debug`, the same with the 0.3 baseline. The closure body reads the element with the
-boxed load while the `Vec` stores it inline: `let c: Vec<Int> = [41, 7]` then `let g = |x: Int| x + c[1]` answers 0,
-and AddressSanitizer reports a heap-buffer-overflow. A struct field and a parameter read correctly.
-
 ### Two forms of a `String` or a literal that do not build
 
 Run 2026-12-07, also with the 0.3 tag's compiler. `return o[0] ?? other` where `o` is a local `Vec<String?>` fails PIR
