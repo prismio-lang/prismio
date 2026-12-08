@@ -94,6 +94,28 @@ fn anElementLeftTheVecThatHeldIt() {
     }
 }
 
+// The same where the name is reassigned, whose releases are decided apart. Types of its own, so
+// that nothing else in the file keeps them.
+struct Leaf { name: String }
+struct Pair { leaf: Leaf, pad: String }
+fn pair(n: Int) -> Pair { return Pair { leaf: Leaf { name: text(n) }, pad: text(n) } }
+fn sameLeaf(l: Leaf) -> Leaf { return l }
+fn reassigned(second: Bool) -> Leaf {
+    let mut c = pair(40)
+    if (second) { c = pair(41) }
+    return sameLeaf(c.leaf)
+}
+
+@test
+fn aFieldLeftAReassignedValue() {
+    for i in 0..<20 {
+        let g = reassigned(false)
+        let filler = pair(700 + i)
+        assert(g.name.equals(text(40)))
+        assert(filler.pad.equals(text(700 + i)))
+    }
+}
+
 @test
 fn aFieldLeftTheValueThatHeldIt() {
     for i in 0..<20 {

@@ -296,6 +296,7 @@ internal fn irOwningAccumulator(name: String) -> Bool {
     if (chainAssignsAliasOf(irFunctionBody, name)) { return false }
     if (chainOutlivesAssignment(irFunctionBody, name)) { return false }
     if (chainReturnsAliasBeyondBare(irFunctionBody, name)) { return false }
+    if (chainLetsFieldLeave(irFunctionBody, name)) { return false }
     if (chainGivesUnsitedValue(irFunctionBody, name) == false) { return true }
     // A workload body has no declaration to name it by.
     if (nodeIsNull(irFunctionDecl)) { return false }
