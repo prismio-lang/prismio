@@ -46,8 +46,8 @@ history at `c9f71ef`: `git show c9f71ef:aif/evidence/RESULTS-<name>.md`
 ## Memory safety
 
 **These are unsoundness.** None of the programs writes `import std.raw`, so each breaks the rule in
-[`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md). The payload and the moved-field entries were re-filed here on
-2026-12-05 from the lists of leaks and open findings, and have no decided fix yet.
+[`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md). The moved-field entry was re-filed here on
+2026-12-05 from the lists of leaks and open findings, and has no decided fix yet.
 
 ### `--verify` does not see a `String` or `Vec` read of a freed block
 
@@ -59,32 +59,6 @@ another String's bytes. A violation appears only when the second holder also rel
 assert the value, after allocating a block of the same size so the freed one is reused. Seeing it would take
 instrumented loads (AddressSanitizer on the emitted IR); poisoning freed blocks changes the bytes read but reports
 nothing.
-
-### A payload matched out of a `Result` into an outer `String` is released twice
-
-Run 2026-12-05 (AddressSanitizer: double free), and the same with `--pir=off` and with the 0.3 baseline compiler
-(`1252e51`). `--verify` reports it: `1 allocated, 1 released, 1 violation(s)`. It does not matter what the other arm
-does (assigns a literal, a `clone`, the `Err` payload, or returns). The same shape returning `Result.Ok(v)` is
-balanced.
-
-```prismio
-import std.io
-import std.string
-fn word(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
-fn run(q: Result<String, String>) -> String {
-    let v: String
-    match (q) { Result.Ok(a) => { v = a } Result.Err(e) => { v = "no".clone() } }
-    return v
-}
-fn main() -> Int {
-    let r = run(Result.Ok(word(1)))
-    println(r)
-    return 0
-}
-```
-
-The binding is a borrow of the scrutinee, and storing it into a variable that outlives the arm gives the payload a
-second owner.
 
 ### A field moved out of an element view is read after it is freed
 
@@ -298,7 +272,8 @@ another function), or where the call starts a task: one struct per such call is 
 
 Most of what is open here is ownership that the analysis decides per name, per type or per function and that
 [`PIR_PLAN.md`](PIR_PLAN.md) decides per value and per path. Fix these there (§20.5), not with another special
-case in `src/aifcore/` or codegen. The stage is the plan's; a row with two names both. Of the
+case in `src/aifcore/` or codegen. The stage is the plan's; a row with two names both. What is left of P5 and P6, and
+P7 and P8, are planned for 0.4 (§20.5). Of the
 [memory safety](#memory-safety) entries, the field inside a counted element is P5's, the pushed field, the field copied
 into a global and the stored or returned element are P6's; the rest are
 [`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md)'s or undecided, and a slice that outlives its `Vec` is to be a
@@ -322,17 +297,21 @@ compile error (§3.3), not a repaired view.
 
 ### What the test suite still leaks
 
-`python3 docs/pir_impact/audit.py`, 2026-12-07: **6,262 leaked blocks in 51 programs, 0 violations**.
+`python3 docs/pir_impact/audit.py`, 2026-12-08: **9,243 leaked blocks in 55 programs, 0 violations** (13,349 in 60
+under `--pir=off`). It was 6,262 on 2026-12-07: the difference is almost all fixtures added since, `test_560` (2,820)
+and `test_559` (250), which pin shapes that now leak where they read freed memory.
 
 | Program | Leaked | Cause |
 |---|---|---|
 | `test_511_global_vec_across_functions` | 4,232 | [A module-level value](#a-module-level-value-releases-nothing). |
+| `test_560_field_outlives_owner` | 2,820 | [A value whose field or element leaves it](#a-value-whose-field-or-element-leaves-it-is-not-released) is kept whole, on purpose. |
+| `test_559_element_text_leaves_its_owner` | 250 | [A `String` handed back by a call](#a-string-handed-back-by-a-call-is-not-always-released). |
 | `test_321_field_store_parks` | 300 | A field store whose displaced value a view may still be reading keeps it, on purpose. |
 | `test_541_element_parts_follow` | 244 | Elements of a counted type shared with a global, and the entries on counted elements above. |
-| `test_551_string_outlives_owner` | 201 | [Copies of a `String` that left its owner](#a-string-copied-where-it-leaves-its-owner-is-not-always-released). |
+| `test_551_string_outlives_owner` | 140 | [Copies of a `String` that left its owner](#a-string-copied-where-it-leaves-its-owner-is-not-always-released). |
 | `factory_shared_once` (probe) | 200 | One shared element makes a whole factory leak (P6). |
 | `test_407_drops_declined` | 146 | The shapes the PIR plan must decline (pinned). |
-| `test_544_counted_field_stored`, `test_543_counted_element_stored` | 134, 102 | [A field read into a second holder](#a-field-read-into-a-second-holder-is-never-freed) is pinned; [a stored element](#a-counted-element-put-into-a-field-a-global-or-a-result-may-never-be-released) keeps its count. |
+| `test_544_counted_field_stored`, `test_543_counted_element_stored` | 95, 102 | [A field read into a second holder](#a-field-read-into-a-second-holder-is-never-freed) is pinned; [a stored element](#a-counted-element-put-into-a-field-a-global-or-a-result-may-never-be-released) keeps its count. |
 | `test_58_region_serves` | 100 | Values that escape their `region` fall back to the heap and are not released (pinned). |
 | `test_539_counted_element_arguments` | 112 | Counted elements shared with a global, and the two entries on counted elements above. |
 | `test_537_boxed_element_views` | 84 | Elements of a counted type shared with a global. |
@@ -341,11 +320,11 @@ compile error (§3.3), not a repaired view.
 | `mixed_frame_heap_binding` (probe) | 50 | A binding that holds a frame value and heap values (P6). |
 | `test_536_reassigned_view_dies` | 38 | The shapes whose release must be declined. |
 | `test_540_counted_element_indirect_calls` | 34 | The same, through a trait object, a function value and a task. |
-| `test_546_optional_element_held`, `test_545_string_into_global_copied` | 28, 8 | A held element of a `Vec<N?>` keeps its count; a `String` copied into a global is never released. |
+| `test_546_optional_element_held`, `test_545_string_into_global_copied`, `test_558_borrowed_text_into_global` | 28, 8, 8 | A held element of a `Vec<N?>` keeps its count; a `String` copied into a global is never released. |
 | `test_269_struct_pass_through_escapes` | 9 | [The argument a pass-through function does not return](#the-argument-a-pass-through-function-does-not-return-is-leaked). |
 | `test_185_view_outlives_binding`, `test_186_view_pushed_directly`, `test_53_aif_views` | 8, 8, 7 | A view that outlives its base's binding keeps the base unreleased. |
 | `test_453_string_binding_aliased` | 8 | A reassigned binding something else may hold. |
-| 27 more | 6 or fewer each | |
+| the rest | 7 or fewer each | |
 
 The first group's fix is an owner for a global. *View outliving its base* needs **copy-on-escape**, materialising the
 view when it leaves the base's scope; for those fixtures the current behaviour is the safe direction and is pinned.
@@ -748,28 +727,30 @@ no `main` still has to assign its own.
 
 ## PIR
 
-PIR generates no code in 0.3; what it offers and refuses is the developer docs' *PIR* page.
+PIR generates no code in 0.3; what it offers and refuses is the developer docs' *PIR* page. What is left to build is
+planned for 0.4 ([`PIR_PLAN.md`](PIR_PLAN.md) §20.5).
 
 ### The plan costs more to compile with than its budget
 
-On `src/main.psm`, the default build against `--pir=off`: 7.7% more instructions (79.78 G against 74.09 G) and 13% more
-wall time (3.91 s against 3.45 s), and a 15% larger peak memory footprint (2,026 MiB against 1,754 MiB), median of 5 at
-`1252e51`, 2026-12-04; not re-measured since P5. The budget is 5% of instructions; it ships over it by decision
-(`PIR_PLAN.md` §20.4). Building PIR for the whole program, then rebuilding the "may answer a view" fixed point, is most of
-it: the plan reads a small part of what is built (§20.5, "Compile cost").
+On `src/main.psm`, the default build against `--pir=off`, median of 5, 2026-12-08: 7.9% more instructions (86.52 G
+against 80.17 G), 13% more wall time (4.09 s against 3.62 s) and a 15% larger peak memory footprint (2,212 MiB against
+1,917 MiB). The budget is 5% of instructions; it ships over it by decision (`PIR_PLAN.md` §20.4). Building PIR for the
+whole program, then rebuilding the "may answer a view" fixed point, is most of it: the plan reads a small part of what
+is built (§20.5, "Compile cost").
 
 ### The plan leaves most of what PIR sees die
 
-`--pir-coverage` on `src/main.psm`, 2026-12-05: of 11,150 allocations PIR would drop 6,069; today's code releases 1,096 of
-those and not 4,973. The plan releases 103 values at the end of an `and`/`or` arm, ends 65 bindings on the paths that do
-not return them and answers 337 reassigned locals. Most of the rest wait on another holder the analysis says may exist,
-which PIR cannot disprove while AST nodes are held by raw pointer. Also left: a local allocation (not a call's result)
-returned under another name, and a field read off a temporary or a temporary `Vec` literal on the right of `and`/`or`.
+`--pir-coverage` on `src/main.psm`, 2026-12-08: of 11,584 allocations PIR would drop 6,310; today's code releases 1,154
+of those and not 5,156. The plan releases 109 values at the end of an `and`/`or` arm, ends 65 bindings on the paths
+that do not return them and answers 344 reassigned locals. Most of the rest wait on another holder the analysis says
+may exist, which PIR cannot disprove while AST nodes are held by raw pointer. Also left: a local allocation (not a
+call's result) returned under another name, and a field read off a temporary or a temporary `Vec` literal on the right
+of `and`/`or`.
 
 ### PIR refuses closures called as values, trait objects, tasks, regions and functions that take an address
 
 A refused function is skipped by the plan, and a program that reaches one is `pir ineligible` under `--pir-run`.
-`--pir-coverage` names each. On 2026-12-05: 12 of 5,415 functions of the compiler, all for indirect calls.
+`--pir-coverage` names each. The compiler's own build has none (5,578 of 5,578 functions, 2026-12-08).
 
 ### The interpreter disagrees with the compiled program on `test_287_multi_statement_fill`
 

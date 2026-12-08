@@ -1,10 +1,10 @@
 # PIR: Prismio's middle IR, a layered hybrid
 
-**Status (audited 2026-12-05 at `b3d6ba4`):** stages P0–P4 and the first two slices of P5 (two more since, §20.3b) are built and ship in
-0.3 (§20). PIR is a stage of the compiler: its plan runs on every build, `aif` and `dump-ast` (`--pir=off` leaves
-it out, for comparisons). It covers all 5,500 functions of the compiler's own build (2026-12-07), and its interpreter agrees with
-390 programs of `tests/` and disagrees with one (`test_287`).
-§2–§19 are the design; what is built is §14 ("As built") and §20.1–§20.3b. What 0.3 measured is §20.4, and
+**Status (2026-12-08):** 0.3 ships stages P0–P4, five slices of P5 (§20.3b), the counted-holder slices of P6
+(§20.3c) and P6's signatures as a report; the rest of P6, P7, P8 and the compile-cost cut are planned for 0.4 (§20.5). PIR is a stage of the compiler: its plan runs on every build, `aif` and `dump-ast` (`--pir=off` leaves
+it out, for comparisons). It covers all 5,578 functions of the compiler's own build (2026-12-08), and its interpreter disagrees with
+one program of `tests/` (`test_287`).
+§2–§19 are the design; what is built is §14 ("As built") and §20.1–§20.3c. What 0.3 measured is §20.4, and
 **what to do next is §20.5**. The design was revised
 2026-11-27: the first version (2026-11-22) proposed a pure affine RVSDG. This revision keeps its
 goals, its measured motivation and its migration discipline, and changes the structure: PIR is now
@@ -1329,11 +1329,40 @@ The leak ledger is `python3 docs/pir_impact/audit.py --compiler <c> --out <file>
 
 ### 20.5 · Continuing: where to start
 
-P4–P8 ship with 0.3 (decided 2026-12-04; this section first assigned them to 0.4). P9 (emission) and P10
-(distribution) come later. Work goes on `main`, one writer at a time, and a stage's numbers are checked rather than
-taken from its report: the ledger (`audit.py`, plan off and on), the interpreter differential, the AIF
-differential, the sanitizer gate, `prismio verify`, and the benchmark IR. Benchmark A/Bs compare against the 0.3
-tag (`1252e51`), not `c6d7432`; the cycle's baseline was taken there on 2026-12-04.
+### What 0.3 ships (2026-12-08)
+
+This replaces the decision of 2026-12-04 that P4–P8 ship with 0.3. The rule: what is on by default, gated and has
+fixtures is in; the rest is 0.4.
+
+| In 0.3 | Planned for 0.4 |
+|---|---|
+| P0–P3: builder, verifier, interpreter, `take` at last use, exit-edge and arm drops | The rest of P5: delaying a displaced element or field, *materialise* as a node |
+| P4: loops, and what a reassigned local replaces | The rest of P6: `settle`, witnesses, parked stores, `delegate`, a reader for the signatures, retiring the AST helpers |
+| P5, five slices: places and element view repair | P7: AIF's constraints from PIR |
+| P6, counted holders (§20.3c) | P8: the fact engine |
+| P6 signatures, printed by `--pir-coverage`; no build reads them | Compile cost under +5% instructions |
+
+P9 (emission) and P10 (distribution) come after those. The P6 exit criteria in §20's table, one by one: PIR builds
+every function of the compiler (**met**, 5,578 of 5,578); the IR fixpoint holds with signatures in the plan (**not
+met**, nothing in the plan reads them); `test_269` at 0 (**not met**, 9).
+
+Measured for 0.3 on 2026-12-08:
+
+| Measure | |
+|---|---|
+| `tests/` + the PIR probes, leaked blocks under `--verify` | 9,243 with the plan, 13,349 under `--pir=off`, 0 violations in both ¹ |
+| Compile cost of `src/main.psm`, plan against `--pir=off`, median of 5 | +7.9% instructions (86.52 G / 80.17 G), +15.4% peak (2,212 / 1,917 MiB), +13.0% wall (4.09 / 3.62 s) |
+| `--pir-coverage` on `src/main.psm` | 11,584 allocations, PIR would drop 6,310; released today 1,154, not released 5,156 |
+
+¹ 6,262 on 2026-12-07; almost all of the difference is `test_560` (2,820) and `test_559` (250), added since, which pin
+shapes that now leak where they read freed memory.
+
+### Order of work for 0.4
+
+Work goes on `main`, one writer at a time, and a stage's numbers are checked rather than taken from its report: the
+ledger (`audit.py`, plan off and on), the interpreter differential, the AIF differential, the sanitizer gate,
+`prismio verify`, and the benchmark IR. One thing to try with P6: ask "did a part of this value leave it" once, as a
+dataflow over PIR, in place of codegen's AST walk (`chainLetsPartLeave`).
 
 In order:
 
@@ -1372,12 +1401,8 @@ In order:
 3. **P7, AIF on PIR**, retiring the AST walk.
 4. **P8, the fact engine**, one domain at a time, each byte for byte against its AST pass before that pass is
    deleted.
-5. **Compile cost, last:** bring the default under +5% compile instructions over `--pir=off` (+8.0% on
-   2026-12-07). After P5's fifth slice
-   (2026-12-05, one packaged compiler, median of 5): +7.9% instructions (83.4 G against 77.3 G), +15.2% peak
-   footprint, +14% wall. It shipped at +8.7%
-   (§20.4); at `1252e51` it was +7.7% (79.78 G against 74.09 G), 13% more wall time and a 15% larger peak footprint
-   (median of 5, 2026-12-04). A measured change, gated like any codegen change. In 0.3's profile the PIR build alone (138 ms) was
+5. **Compile cost, last:** bring the default under +5% compile instructions over `--pir=off` (+7.9% on
+   2026-12-08). It shipped at +8.7% (§20.4). A measured change, gated like any codegen change. In 0.3's profile the PIR build alone (138 ms) was
    over budget, so tuning the passes cannot do it; build PIR for fewer functions:
    - pick candidates from the AST (a field read of a local built here, a `let` of a call that a
      `return` may carry, a call on the right of `and`/`or`, and since P4 and P5 an assignment to a local) and build
@@ -1390,9 +1415,9 @@ In order:
    P6 onwards reads signatures for every function, so the candidate list has to be drawn again from what the stages
    before this one ended up needing.
 
-Open and in no stage yet, both found by re-running KNOWN_ISSUES on 2026-12-05 and both older than this cycle: a
-payload matched out of a `Result` into an outer `String` is released twice, and a field moved out of an element
-view is read after it is freed (`docs/KNOWN_ISSUES.md`, "Memory safety"; the second needs a language decision).
+Open and in no stage yet: a field moved out of an element view is read after it is freed (`docs/KNOWN_ISSUES.md`,
+"Memory safety"). It is older than 0.3 and needs a language decision. The other fault found with it, a `Result` payload
+released twice, no longer reproduces (`tests/test_561_payload_into_outer_name.psm`).
 
 Decided in 0.3 and not to be reopened without a measurement:
 

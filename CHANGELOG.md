@@ -68,8 +68,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - **PIR's plan runs on every build** (of a file or a project, `aif`, `dump-ast`, `--emit plib`). PIR is a stage of the compiler
   like the AST and LLVM IR, so the leaks stages P2 and P3 close (below) are closed without a flag. `--pir=off`, given to `build`
   or `run` with a source file, to `aif` or to `dump-ast`, leaves the plan out, for comparisons; `--pir=plan` is still accepted
-  there and names the default. Measured 2026-11-28, `build src/main.psm -o x.ll`,
-  default against `--pir=off`, median of 5: **8.7% more instructions** (62.90 G against 57.87 G), 11.7% more wall time (2.97 s
+  there and names the default. Measured again 2026-12-08, with everything below in:
+  7.9% more instructions, 13% more wall time and 15% more peak memory than `--pir=off`. When it was turned on
+  (2026-11-28, `build src/main.psm -o x.ll`, median of 5): **8.7% more instructions** (62.90 G against 57.87 G), 11.7% more wall time (2.97 s
   against 2.66 s) and **16.2% more peak memory** (1,707 MiB against 1,470 MiB). That is over the 5% budget the default was
   held to, and accepted; bringing it under is the last item of `docs/PIR_PLAN.md` §20.5. The compiler's own IR is
   identical with the plan on and off (it releases none of the compiler's values yet) and a fixpoint over two generations. Of
@@ -77,6 +78,12 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   `test_399`, `test_406`, `test_407`); the benchmarks' IR is identical, and `--pir=off` emits what the compiler did before
   (up to the standard library's own paths). `tests/` and the PIR probes leak 942 blocks under `--verify` against 4,942 with
   `--pir=off`, 0 violations in both. `test_205` and `test_273` are now held at 0 leaked (10 and 300 before).
+
+- **What PIR covers in 0.3.** `take` at last use and drops on exit edges and `and`/`or` arms; loops and what a
+  reassigned local replaces; element view repair; a count for each store of a counted element. `--pir-coverage` also
+  prints what each function does with its parameters (`keeps`, `answers`, `exact`); no build reads that yet.
+  `witness`, `delegate`, AIF over PIR, the fact engine and the compile-cost cut are planned for 0.4
+  (`docs/PIR_PLAN.md` §20.5). PIR generates no code.
 
 ### Added
 
@@ -507,6 +514,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A `Result` payload matched into an outer `String` was released twice** (also at `1252e51`):
+  `let v: String` then `match q { Result.Ok(a) => { v = a } ... }`. Pinned by test_561, which AddressSanitizer fails
+  on `1252e51` and passes now.
 - **A field or element read out of a call's result and kept was freed under its new holder** (also at `1252e51`).
   With `c` or `v` bound from a call, `return same(c.item)`, `return v[0]` for a `Vec` of structs, and the same value
   pushed, put in a global or given to an outer name compiled and read freed memory, in release builds too. Such a value
@@ -711,6 +721,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Repository
 
+- **`tools/escape_matrix.py`** writes every way a part of a call's result can leave its owner, one program each, and
+  runs them under AddressSanitizer. The AIF oracle now gives a store into a `borrow` field no owner, as the compiler
+  does; without it `tools/aif_differential.py` disagreed on `src/main.psm`.
 - **The tests run through one engine (`tools/testkit/`; design record: `git show 3df157c:docs/TEST_ORCHESTRATION_PLAN.md`).** `prismio suite
   [profile]` (`smoke`, `dev` by default, `full`, `verify`, `gate`, `release`) runs fixtures and harness tests on one
   resource-aware pool and, in `smoke` and `dev`, skips what a cache key proves unchanged. On a 10-core M-series host

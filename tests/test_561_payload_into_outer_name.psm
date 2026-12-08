@@ -1,0 +1,38 @@
+// A `Result` payload matched into a name declared outside the arm was released twice: once with
+// the scrutinee and once as the name's value. tools/sanitizer_smoke.py runs this file.
+
+import std.string
+
+fn word(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+
+fn literalElse(q: Result<String, String>) -> String {
+    let v: String
+    match (q) { Result.Ok(a) => { v = a } Result.Err(e) => { v = "no".clone() } }
+    return v
+}
+fn errElse(q: Result<String, String>) -> String {
+    let v: String
+    match (q) { Result.Ok(a) => { v = a } Result.Err(e) => { v = e } }
+    return v
+}
+fn returnElse(q: Result<String, String>) -> String {
+    let v: String
+    match (q) { Result.Ok(a) => { v = a } Result.Err(e) => { return "no".clone() } }
+    return v
+}
+
+@test
+fn aPayloadKeptByAnOuterNameIsReleasedOnce() {
+    for i in 0..<20 {
+        let a = literalElse(Result.Ok(word(i)))
+        let b = errElse(Result.Ok(word(i + 100)))
+        let c = errElse(Result.Err(word(i + 200)))
+        let d = returnElse(Result.Ok(word(i + 300)))
+        let filler = word(900 + i)
+        assert(a.equals(word(i)))
+        assert(b.equals(word(i + 100)))
+        assert(c.equals(word(i + 200)))
+        assert(d.equals(word(i + 300)))
+        assert(filler.length > 0)
+    }
+}
