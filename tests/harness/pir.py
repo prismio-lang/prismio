@@ -87,3 +87,56 @@ def run_pir_plan_test():
         return False
     print(f"{GREEN}[PASS] pir plan: moves and drops are clean, right and interpreted alike{RESET}")
     return True
+
+
+@harness_test(suite="pir")
+def run_pir_signatures_test():
+    """What each function does with its parameters (PIR_PLAN §10.1a, pir.signatures): one
+    shape per record, and the functions that must have none."""
+    print(f"\n{BLUE}--- Running pir_signatures ---{RESET}")
+    program = """struct N { v: Vec<Int>, name: String }
+struct H { item: N }
+fn pick(a: N, b: N, c: Bool) -> N { if c { return a }
+    return b }
+fn wrap(sink a: N) -> H { return H { item: a } }
+fn read(a: N) -> Int { return a.v.length }
+fn view(h: H) -> N { return h.item }
+fn keep(sink a: N, inout out: Vec<N>) { out.push(a) }
+fn passes(a: N, b: N, c: Bool) -> N { return pick(b, a, c) }
+fn viewed(h: H) -> N { return view(h) }
+fn carried(a: H, n: Int) -> N {
+    let mut x = N { v: [], name: "" }
+    for i in 0..<n { x = view(wrap(x)) }
+    return view(a)
+}
+fn main() -> Int { return 0 }
+"""
+    want = [
+        "pick__Struct_N_Struct_N_Bool answers 0,1 exact",
+        "wrap__Struct_N keeps 0",
+        "view__Struct_H answers 0",
+        "keep__Struct_N_List_Struct_N keeps 0",
+        "passes__Struct_N_Struct_N_Bool answers 0,1",
+        "viewed__Struct_H answers 0",
+        "carried__Struct_H_Int answers 0",
+    ]
+    problems = []
+    source = scratch() / "signatures.psm"
+    source.write_text(program, encoding="utf-8")
+    reported = run_command([str(PRISMIO_EXE), "build", str(source), "--pir-coverage",
+                            "-o", str(scratch() / "signatures.ll")])
+    out = reported.stdout or ""
+    if reported.returncode != 0 or "  signatures:\n" not in out:
+        problems.append(f"no signatures: {elide_middle(out + (reported.stderr or ''))}")
+    else:
+        got = [line.strip() for line in out.split("  signatures:\n", 1)[1].splitlines()
+               if line.startswith("    ")]
+        if got != want:
+            problems.append(f"signatures were {got}, wanted {want}")
+    if problems:
+        print(f"{RED}[FAIL] pir signatures{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] pir signatures: each shape has its record{RESET}")
+    return True

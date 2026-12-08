@@ -23,6 +23,7 @@ import pir.interp
 import pir.take
 import pir.drops
 import pir.plan
+import pir.signatures
 
 // `emit` is "" for no dump, "-" for standard output, and otherwise the file to write.
 // False when the dump could not be written or the verifier found something, with the
@@ -132,10 +133,22 @@ private fn pirReportProgram(program: PirProgram, sourcePath: String, emit: Strin
     if (coverage) {
         pirPrintCoverage(program, report, sourcePath)
         pirPrintLeaks(pirEstimateLeaks(program))
+        pirPrintSignatures(program)
     }
 
     pirRaiseFindings(report)
     return written and report.findings.length == 0
+}
+
+// Each function's record that says anything (pir.signatures), the program's own only.
+private fn pirPrintSignatures(program: PirProgram) {
+    let sigs = pirSignaturesOf(program)
+    println("  signatures:")
+    for i in 0..<program.funcs.length {
+        if (program.funcs[i].library or program.funcs[i].refusal.equals("") == false) { continue }
+        let text = pirSignatureText(program, sigs, i)
+        if (text.length > 0) { println("    ".concat(text)) }
+    }
 }
 
 private fn pirRatio(covered: Int, total: Int) -> String {

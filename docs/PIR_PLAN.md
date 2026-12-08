@@ -650,6 +650,12 @@ release. Tested as `test_269`'s four shapes, `pick(a, a)`, a callee returning a 
 stored into a counted holder, under AddressSanitizer at release, `--pir=off` and `--debug`.
 Expected compile cost: under 0.5% instructions.
 
+**Built 2026-12-08, with no consumer** (`pir/signatures.psm`, printed by `--pir-coverage`; `pir_signatures`). Computed
+only for the report, so a build costs nothing. A parameter put somewhere and read back from there is `keeps`, not
+`answers`. Over the compiler's 5,068 functions, 4 have neither bit for any parameter where the analysis says a
+parameter may be handed back (`fnAttrRecord`, `nodeFnSection`, `nodeLangMark`, `semaOwningTrait`): all four answer
+text out of a global table, so the analysis is the imprecise one.
+
 ### 10.2 · Specialisation contexts
 
 A lambda instance is a function compiled for one **context**: per parameter, its storage class and

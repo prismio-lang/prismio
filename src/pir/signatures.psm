@@ -1,0 +1,304 @@
+// What each function does with its parameters (docs/PIR_PLAN.md §10.1a): which of them may
+// be reachable after a call other than through the result (`keeps`), which the result may be
+// or view (`answers`), and whether every `return` answers a whole parameter (`exact`).
+//
+// A least fixed point over the built PIR: nothing is kept or answered and every function is
+// exact until its body, read against its callees' records, says otherwise. Bits only turn on
+// and `exact` only off. A callee with no record (a builtin, an extern, a function not
+// covered) keeps and may answer every argument. A parameter put somewhere and read back from
+// there is `keeps`, not `answers`: a reader that needs "the result is not this parameter" asks
+// both. Nothing in a build reads these yet; `--pir-coverage` prints them.
+
+import std.collections.vec
+import std.collections.map
+import std.string
+import ast.nodes
+import pir.types
+import pir.graph
+import pir.builder
+
+// One record a function, in the order of `program.funcs`. A set of parameters is a bit mask;
+// the parameters from the 31st on share the last bit.
+public struct PirSignatures {
+    public keeps: Vec<Int>,
+    public answers: Vec<Int>,
+    public exact: Vec<Bool>,
+    index: HashMap<String, Int>
+}
+
+private const PIR_LAST_BIT = 30
+
+private fn pirParamBit(param: Int) -> Int {
+    if (param >= PIR_LAST_BIT) { return 1 << PIR_LAST_BIT }
+    return 1 << param
+}
+
+public fn pirParamIn(mask: Int, param: Int) -> Bool {
+    return (mask & pirParamBit(param)) != 0
+}
+
+// Whether a value of this type can name an object. A `Ptr` can; a number cannot.
+private fn pirCarries(types: PirTypes, valueType: Int) -> Bool {
+    let kind = types.kind[valueType]
+    return kind != PirTypeKind.VOID and kind != PirTypeKind.INT and kind != PirTypeKind.FLOAT
+        and kind != PirTypeKind.BOOL and kind != PirTypeKind.CHAR
+}
+
+// One function being read: for each of its values, the parameters it may be or view.
+private struct PirReading {
+    from: Vec<Int>,
+    keeps: Int,
+    answers: Int,
+    exact: Bool,
+    changed: Bool
+}
+
+private fn pirFlow(types: PirTypes, f: PirFunc, r: PirReading, value: Int, mask: Int) {
+    if (mask == 0 or pirCarries(types, f.valType[value]) == false) { return }
+    let joined = r.from[value] | mask
+    if (joined == r.from[value]) { return }
+    r.from[value] = joined
+    r.changed = true
+}
+
+private fn pirOperandsFrom(f: PirFunc, r: PirReading, node: Int, first: Int) -> Int {
+    let mut mask = 0
+    for i in first..<f.opCount[node] { mask = mask | r.from[pirOperandAt(f, node, i)] }
+    return mask
+}
+
+private fn pirReadCall(program: PirProgram, f: PirFunc, sigs: PirSignatures, r: PirReading, node: Int) {
+    let callee = sigs.index.getOr(f.nodeName[node].clone(), -1)
+    let known = callee >= 0 and program.funcs[callee].refusal.equals("")
+    let all = pirOperandsFrom(f, r, node, 0)
+    let mut kept = all
+    let mut answered = all
+    if (known) {
+        kept = 0
+        answered = 0
+        for i in 0..<f.opCount[node] {
+            let mask = r.from[pirOperandAt(f, node, i)]
+            if (pirParamIn(sigs.keeps[callee], i)) { kept = kept | mask }
+            if (pirParamIn(sigs.answers[callee], i)) { answered = answered | mask }
+        }
+    }
+    // A `sink` argument, or a local read for the last time.
+    for i in 0..<f.opCount[node] {
+        if (f.operandUse[f.opStart[node] + i] == PirUse.CONSUME) {
+            kept = kept | r.from[pirOperandAt(f, node, i)]
+        }
+    }
+    r.keeps = r.keeps | kept
+    for i in 0..<f.resCount[node] {
+        let result = pirResultAt(f, node, i)
+        let position = f.valFrom[result]
+        if (position < 0) {
+            pirFlow(program.types, f, r, result, answered)
+        } else {
+            // An `inout` argument handed back, which the callee may have stored into.
+            pirFlow(program.types, f, r, result, r.from[pirOperandAt(f, node, position)] | kept)
+        }
+    }
+}
+
+// The values an exit passes join those of the port it names.
+private fn pirReadExit(program: PirProgram, f: PirFunc, r: PirReading, node: Int, inouts: Vec<Int>) {
+    let port = f.nodePort[node]
+    let target = f.nodeTarget[node]
+    if (port == PirPort.RETURN as Int) {
+        let mut first = 0
+        if (f.hasResult and f.opCount[node] > 0) {
+            first = 1
+            let result = pirOperandAt(f, node, 0)
+            r.answers = r.answers | r.from[result]
+            let mut whole = false
+            for i in 0..<f.regPortCount[0] {
+                if (pirPortAt(f, 0, i) == result) { whole = true }
+            }
+            if (whole == false) { r.exact = false }
+        }
+        // What an `inout` parameter ends up holding of the others, the caller keeps.
+        for i in first..<f.opCount[node] {
+            let mut own = 0
+            let at = i - first
+            if (at < inouts.length) { own = pirParamBit(inouts[at]) }
+            let mask = r.from[pirOperandAt(f, node, i)]
+            r.keeps = r.keeps | (mask - (mask & own))
+        }
+        return
+    }
+    for i in 0..<f.opCount[node] {
+        let mask = r.from[pirOperandAt(f, node, i)]
+        if (port == PirPort.MERGE as Int) {
+            pirFlow(program.types, f, r, pirResultAt(f, f.regNode[target], i), mask)
+        } else if (port == PirPort.NEXT as Int) {
+            pirFlow(program.types, f, r, pirPortAt(f, target, i), mask)
+        } else if (port == PirPort.BREAK as Int) {
+            pirFlow(program.types, f, r, pirResultAt(f, f.regNode[target], i), mask)
+        }
+    }
+}
+
+private fn pirReadNode(program: PirProgram, f: PirFunc, sigs: PirSignatures, r: PirReading,
+                       node: Int, inouts: Vec<Int>) {
+    let op = f.op[node]
+    if (op == PirOp.CALL) {
+        pirReadCall(program, f, sigs, r, node)
+        return
+    }
+    if (op == PirOp.EXIT) {
+        pirReadExit(program, f, r, node, inouts)
+        return
+    }
+    if (op == PirOp.DROP or op == PirOp.GLOBAL) { return }
+    if (op == PirOp.BRANCH) {
+        // Every arm's input ports take what the branch passes after its condition.
+        let reg = f.nodeTarget[node]
+        for arm in (reg + 1)..<f.regKind.length {
+            if (f.regParent[arm] != reg) { continue }
+            for i in 0..<f.regPortCount[arm] {
+                pirFlow(program.types, f, r, pirPortAt(f, arm, i), r.from[pirOperandAt(f, node, i + 1)])
+            }
+        }
+        return
+    }
+    if (op == PirOp.LOOP) {
+        let reg = f.nodeTarget[node]
+        for i in 0..<f.opCount[node] {
+            pirFlow(program.types, f, r, pirPortAt(f, reg, i), r.from[pirOperandAt(f, node, i)])
+        }
+        return
+    }
+    if (op == PirOp.STRUCT or op == PirOp.ARRAY or op == PirOp.COPY) {
+        r.keeps = r.keeps | pirOperandsFrom(f, r, node, 0)
+        return
+    }
+    let mut first = 0
+    let mut mask = 0
+    if (op == PirOp.FIELD_SET or op == PirOp.ELEM_SET or op == PirOp.PUSH or op == PirOp.GLOBAL_SET) {
+        if (op != PirOp.GLOBAL_SET) {
+            first = 1
+            // What the store displaces came out of the object it went into.
+            if (f.opCount[node] > 0) { mask = r.from[pirOperandAt(f, node, 0)] }
+        }
+        r.keeps = r.keeps | pirOperandsFrom(f, r, node, first)
+    } else {
+        // A read, a view or a conversion: what it answers names what it was given.
+        mask = pirOperandsFrom(f, r, node, 0)
+        // An address turned into a number is out of sight.
+        if (op == PirOp.CAST and f.resCount[node] > 0
+                and pirCarries(program.types, f.valType[pirResultAt(f, node, 0)]) == false) {
+            r.keeps = r.keeps | mask
+        }
+    }
+    for i in 0..<f.resCount[node] { pirFlow(program.types, f, r, pirResultAt(f, node, i), mask) }
+}
+
+// The positions of the `inout` parameters, in the order a `return` hands them back.
+private fn pirInoutParams(program: PirProgram, index: Int) -> Vec<Int> {
+    let mut found: Vec<Int> = []
+    let decl = ptr_to_node(program.sources[index])
+    let mut position = 0
+    let mut p = decl.child1
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        if (param.s2.equals("inout")) { found.push(position) }
+        position = position + 1
+        p = param.next
+    }
+    return found
+}
+
+// Function `index` read against the records as they stand. True when its own grew.
+private fn pirReadFunction(program: PirProgram, sigs: PirSignatures, index: Int) -> Bool {
+    let f = program.funcs[index]
+    let mut r = PirReading {
+        from: Vec<Int>.filled(f.valDef.length, 0), keeps: 0, answers: 0, exact: true, changed: true
+    }
+    for i in 0..<f.regPortCount[0] {
+        let port = pirPortAt(f, 0, i)
+        if (pirCarries(program.types, f.valType[port])) { r.from[port] = pirParamBit(i) }
+    }
+    let inouts = pirInoutParams(program, index)
+    // A loop's ports are read before its `next` exits reach them, so repeat until still.
+    while (r.changed) {
+        r.changed = false
+        for node in 0..<f.op.length { pirReadNode(program, f, sigs, r, node, inouts) }
+    }
+
+    let keeps = sigs.keeps[index] | r.keeps
+    let answers = sigs.answers[index] | r.answers
+    let exact = sigs.exact[index] and r.exact
+    let grew = keeps != sigs.keeps[index] or answers != sigs.answers[index] or exact != sigs.exact[index]
+    sigs.keeps[index] = keeps
+    sigs.answers[index] = answers
+    sigs.exact[index] = exact
+    return grew
+}
+
+public fn pirSignaturesOf(program: PirProgram) -> PirSignatures {
+    let count = program.funcs.length
+    let sigs = PirSignatures {
+        keeps: Vec<Int>.filled(count, 0),
+        answers: Vec<Int>.filled(count, 0),
+        exact: Vec<Bool>.filled(count, true),
+        index: HashMap<String, Int>()
+    }
+    for i in 0..<count { sigs.index.insert(program.funcs[i].name.clone(), i) }
+    // The callers of each function, to be read again when its record grows.
+    let mut callers: Vec<Vec<Int>> = []
+    for i in 0..<count { callers.push([]) }
+    for i in 0..<count {
+        if (program.funcs[i].refusal.equals("") == false) {
+            sigs.exact[i] = false
+            continue
+        }
+        for symbol in program.funcs[i].callees {
+            let callee = sigs.index.getOr(symbol.clone(), -1)
+            if (callee >= 0) { callers[callee].push(i) }
+        }
+    }
+
+    let mut queue: Vec<Int> = []
+    let mut queued = Vec<Bool>.filled(count, true)
+    for i in 0..<count { queue.push(i) }
+    let mut at = 0
+    while (at < queue.length) {
+        let index = queue[at]
+        at = at + 1
+        queued[index] = false
+        if (program.funcs[index].refusal.equals("") == false) { continue }
+        if (pirReadFunction(program, sigs, index) == false) { continue }
+        for caller in callers[index] {
+            if (queued[caller]) { continue }
+            queued[caller] = true
+            queue.push(caller)
+        }
+    }
+    return sigs
+}
+
+private fn pirMaskText(mask: Int, params: Int) -> String {
+    let mut text = ""
+    for i in 0..<params {
+        if (pirParamIn(mask, i) == false) { continue }
+        if (text.length > 0) { text = text.concat(",") }
+        text = text.concat(i.toString())
+    }
+    return text
+}
+
+// "symbol keeps 0,2 answers 1 exact", for `--pir-coverage`; "" when there is nothing to say.
+public fn pirSignatureText(program: PirProgram, sigs: PirSignatures, index: Int) -> String {
+    let params = program.funcs[index].regPortCount[0]
+    let mut text = ""
+    let kept = pirMaskText(sigs.keeps[index], params)
+    let answered = pirMaskText(sigs.answers[index], params)
+    if (kept.length > 0) { text = text.concat(" keeps ", kept) }
+    if (answered.length > 0) {
+        text = text.concat(" answers ", answered)
+        if (sigs.exact[index]) { text = text.concat(" exact") }
+    }
+    if (text.length == 0) { return text }
+    return program.funcs[index].name.concat(text)
+}
