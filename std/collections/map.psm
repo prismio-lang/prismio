@@ -633,7 +633,7 @@ private fn mapRemoveEntry<K: Key + Copy, V: Copy>(m: HashMap<K, V>, entry: Int) 
 // with an answer: `insert` stores only a new key and says whether it was new (as
 // `HashSet.insert` does), `set` stores unconditionally and hands back the value it
 // displaced.
-impl < K: Key + Copy, V: Copy > HashMap<K, V> {
+impl <K: Key + Copy, V: Copy> HashMap<K, V> {
     // `HashMap<K, V>()` is this (src/sema/checker.psm, semaTypeCall).
     public fn new() -> HashMap<K, V> { return mapNew<K, V>() }
 
