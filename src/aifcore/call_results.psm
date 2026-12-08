@@ -445,6 +445,13 @@ private fn fnReturnHoldsViewOfParam(f: Int) -> Bool {
 private fn fnMayReturnViewOfParam(f: Int) -> Bool {
     if (f < 0) { return false }
     if (fnReturnHoldsViewOfParam(f)) { return true }
+    return fnReturnIsViewOfParam(f, false)
+}
+
+// Whether what `f` answers may itself be read out of a parameter: `return self.list`. With
+// `borrowedOnly`, out of one the caller still owns once the call is over.
+private fn fnReturnIsViewOfParam(f: Int, borrowedOnly: Bool) -> Bool {
+    if (f < 0) { return false }
     let rk = keyFind(AIF_KEY_RET, f, 0)
     if (rk < 0 or rk >= ptLen) { return false }
     if (bitsIsEmpty(keyViews[rk])) { return false }
@@ -452,6 +459,7 @@ private fn fnMayReturnViewOfParam(f: Int) -> Bool {
     for pi in paramKeyStart(f)..<paramKeyEnd(f) {
         let k = paramKeyList[pi]
         if (k >= ptLen) { break }
+        if (borrowedOnly and bitsTest(paramConsuming, k)) { continue }
         let n = minOf(bitsWordCount(keyViews[rk]), bitsWordCount(pt[k]))
         for w in 0..<n {
             if ((bitsWord(keyViews[rk], w) & bitsWord(pt[k], w)) != 0) { return true }
@@ -937,6 +945,10 @@ public fn aif_owns_call_result_at_node(node: Ptr) -> Int {
         // the caller's argument, and freeing it here double-frees. The other half, "no intermediate frame owns it", needs nothing computed,
         // because **returning a value already implies not dropping it**.
         if (siteFn[s] != callFn[c] and siteMayBeParamOf(callFn[c], s)) { return AIF_ELEM_NONE }
+        // The same for a value read out of a parameter, whose sites are the field's and not the parameter's, so
+        // the test above does not see it: `h.all()` over `return self.list` was released under `h`. A value the
+        // callee allocated itself cannot have been read out of one.
+        if (siteFn[s] != callFn[c] and fnReturnIsViewOfParam(callFn[c], true)) { return AIF_ELEM_NONE }
         if (aif_tier_of(s) != AIF_T2) { return AIF_ELEM_NONE }
         let d = elemDispositionOf(s, AIF_T2)
         // A struct that owns something joins `List` here: the value set has to be complete. A `List` qualifies because it has no literal

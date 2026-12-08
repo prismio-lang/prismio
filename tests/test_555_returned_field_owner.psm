@@ -1,0 +1,60 @@
+// A method that hands back a field of its receiver gives the caller a view of it. The caller took the
+// result for its own and released it, so the next read through the receiver was of freed memory:
+// `h.all()[0]`, `let l = h.all()` and `all(h).length` alike. `--verify` does not see the read, so each
+// case allocates and then asserts the value; tools/sanitizer_smoke.py runs this file too.
+//
+// Each holder is built where it is read: one that came out of a function was already left alone.
+
+import std.string
+
+struct Item { id: Int, name: String }
+struct Items { list: Vec<Item> }
+struct Words { list: Vec<String> }
+struct Counts { list: Vec<Int> }
+
+fn items(self: Items) -> Vec<Item> { return self.list }
+fn words(self: Words) -> Vec<String> { return self.list }
+fn counts(self: Counts) -> Vec<Int> { return self.list }
+
+fn text(n: Int) -> String { return "a name past twelve bytes ".concat(n.toString()) }
+fn item(n: Int) -> Item { return Item { id: n, name: text(n) } }
+
+@test
+fn elementsOfAReturnedField() {
+    let mut v: Vec<Item> = []
+    v.push(item(1))
+    let h = Items { list: v }
+    for i in 0..<5 {
+        assert(h.items()[0].id == 1, "an element of the field")
+        let filler = item(50 + i)
+        assert(filler.id == 50 + i, "filler")
+    }
+    assert(h.list[0].name.equals(text(1)), "the owner still has it")
+}
+
+@test
+fn stringsOfAReturnedField() {
+    let mut v: Vec<String> = []
+    v.push(text(2))
+    let h = Words { list: v }
+    for i in 0..<5 {
+        assert(h.words()[0].length == text(2).length, "a String of the field")
+        let filler = text(60 + i)
+        assert(filler.length > 12, "filler")
+    }
+    assert(h.list[0].equals(text(2)), "the owner still has it")
+}
+
+@test
+fn aReturnedFieldBoundAndMeasured() {
+    let h = Counts { list: [4, 5] }
+    for i in 0..<5 {
+        let bound = h.counts()
+        assert(bound[1] == 5, "bound")
+        assert(h.counts()[1] == 5, "indexed at once")
+        assert(counts(h).length == 2, "measured")
+        let filler: Vec<Int> = [i, i]
+        assert(filler.length == 2, "filler")
+    }
+    assert(h.list[0] == 4, "the owner still has it")
+}

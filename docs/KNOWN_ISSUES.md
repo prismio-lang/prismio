@@ -174,12 +174,6 @@ through that parameter: a growing method on it or on a name bound from it, or a 
 callee that first puts the `Vec` into a struct of its own and pushes through that is not followed. A plain
 parameter's `let mut` copy can still push where `v.push(x)` is refused.
 
-### A `Vec` field handed back by a method and indexed at once is released under its owner
-
-Run 2026-12-08, release and `--pir=off`, plain structs and `String` elements. With
-`fn all(self) -> Vec<T> { return self.list }`, a loop reading `h.all()[0]` reads freed memory (AddressSanitizer);
-`--debug` does not. The same with a `borrow` field.
-
 ### A slice of a global is not followed into the function that reassigns it
 
 Re-run 2026-12-05. Slice lifetimes are checked inside one function (plan §3.3). `let s = g[0..<1]`, then a call that assigns the

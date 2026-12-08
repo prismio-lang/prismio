@@ -507,6 +507,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A field handed back by a method was released under its owner** (`tests/test_555_returned_field_owner.psm`). With
+  `fn all(self) -> Vec<T> { return self.list }`, `h.all()[0]`, `let l = h.all()` and `all(h).length` freed `h.list`;
+  also with `--pir=off`, not with `--debug`. A caller no longer owns a result read out of a parameter it still holds.
+  One program of the tests moves: `test_191` releases one block fewer (an `err()` payload), and the compiler's own IR
+  is unchanged.
 - **A closure reading what it captured inside a larger expression** (`tests/test_554_closure_capture_reads.psm`).
   `|x| x + v[1]` over a captured `Vec<Int>` answered wrong values or crashed, `held.n` over a captured struct stopped
   the compiler (`negative struct field index`), and `(maybe ?? 0)` failed LLVM verification; all also at `1252e51`. The
