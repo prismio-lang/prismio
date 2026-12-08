@@ -1,7 +1,7 @@
 {
-  "seed": "sha256:375e4ead6be59a7c747aa83f6a0e3ecfcd93ed6e40e7ab6e48364e5e4da2be3f",
-  "size": 43861829,
-  "built_from": "996ee5fb76f11125d1fd907f39356a832813719e",
+  "seed": "sha256:16d8a442d7e9d97ebaf2287d3f664457524f70e12ecf1b4ba91ba43baa18b0aa",
+  "size": 44430560,
+  "built_from": "4cd71b711d4b4550013bd755decc83c82080fc1f",
   "cut": "2026-12-08",
   "host": "darwin-arm64",
   "mirrors": [
