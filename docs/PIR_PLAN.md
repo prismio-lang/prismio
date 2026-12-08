@@ -428,7 +428,7 @@ outlive the view. Where Rust would reject a program, Prismio repairs it, choosin
 | **delay** a displaced value's drop past the last use of any view of its old version | `set` or `remove` while a view is live, all in one function | nothing | parking until the Vec dies |
 | **transfer** the dependency to the new holder | the base is moved into a place while the view is live | nothing; the view now pins that place's version | none |
 | **park** the displaced value with its container | a view of the old version escapes the function, or crosses a call whose signature may retain it | memory until the container dies | parking |
-| **materialise** the view (`clone`, copy-on-escape) | a view leaves its base's extent (returned, stored in a field, carried out of a loop) and the base cannot follow | one copy | F18; `String` only, in codegen (`irKeptString`), until PIR does it |
+| **materialise** the view (`clone`, copy-on-escape) | a view leaves its base's extent (returned, stored in a field, carried out of a loop) and the base cannot follow | one copy | F18; `String` only, until PIR does it: an element's copy is written by sema (`semaMaterialised`), the rest by codegen (`irKeptString`), whose copy has no owner |
 | **raise** the base's storage to the view's destination | as above, when the copy is dearer than the base | the base sinks a tier | `E-VIEW`, today's only answer |
 | **settle** at run time | the view's base is one of several values, decided at run time | one compare per candidate | the `test_269` proposal |
 
@@ -1394,7 +1394,8 @@ Decided in 0.3 and not to be reopened without a measurement:
   which can say which of those are a view handed back rather than a move.
 - The narrower rule for P6 (a borrowed parameter, or a field of one, stored: P6's alternative to `delegate`) was
   swept 2026-12-07 and not landed: 16 shipped lines, among them structs that hold a caller's accumulator
-  (`ums`), which neither `sink` nor a clone expresses. It needs the maintainer's word.
+  (`ums`), which neither `sink` nor a clone expresses. Landed 2026-12-08 as `P4134`, after `borrow` fields gave those
+  sites a spelling (`docs/BORROW_FIELDS_PLAN.md`).
 - `settle` (§10.1a), measured 2026-12-07: `src/` has 3 functions that answer only whole parameters, one of them with
   two to choose from, and `std`, `ums`, the hosted benchmarks and the website examples none. Of `test_269`'s 9
   leaks it would reach the losers of three shapes; the winners of the loop and outer shapes need the binding to own
