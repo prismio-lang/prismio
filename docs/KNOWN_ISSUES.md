@@ -960,6 +960,13 @@ fn main() -> Int {
 }
 ```
 
+**Manual memory has holes and inconsistencies, to be fixed by 0.4.0** (audit, 2026-12-08). The user-facing list, with each
+spelling, is *Known gaps and inconsistencies* in the docs site's `language/pointers.md`. Compiler side: `p.addr.storeU32(v)`
+writes through a parameter emitted `readonly`; `Usize` loads and stores in `std.mem` need no `std.sys`; the escape check in
+`../src/sema/references.psm` has no case for a tuple or a field read, knows `list_push` and `list_set` as the only stores, and
+records `&name` but not `&name.field` before a replacement; `inout` refuses scalars and is not checked against a `&mut` of the
+same place; `semaBuiltinSpelling` names `std.mem` for what is in `std.sys`.
+
 **A pointer made with `&` is not borrow-checked.** The compiler refuses a pointer that plainly leaves its variable's
 frame or block (`../src/sema/references.psm`), and does not follow one into a function that keeps it, or see that a
 `push` moved the block behind a `&v[i]`. Both are as undefined as in C. A function that takes an address also keeps

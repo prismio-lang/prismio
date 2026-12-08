@@ -131,7 +131,7 @@ impl<T> Block<T> {
     // How many values there is room for.
     public prop length(self) -> Int { return self.items }
 
-    // The first element. Stepping it needs `import std.raw`, as any pointer's does.
+    // The first element. Stepping it needs `import std.sys`, as any pointer's does.
     public prop pointer(self) -> Ptr<mut T> { return Ptr<mut T>.atUnchecked(mem_bytes_data(self.bytes)) }
 
     // Element `index`, checked.
