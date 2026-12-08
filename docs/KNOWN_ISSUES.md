@@ -127,7 +127,7 @@ or a kept argument; making these elements follow the index is not built.
 
 2026-12-08. A local that owns a call's result is released at the end of its scope. Where a field or an element read out
 of it is returned, stored, assigned to another name or passed to a call that keeps it, it is not released at all, and
-the whole value leaks (`chainLetsFieldLeave`, `src/ir/expr.psm`): `return same(c.item)`, `return v[0]` for a `Vec` of
+the whole value leaks. The check allows only the uses it knows keep a part inside, so any other use leaks too (`chainLetsPartLeave`, `src/ir/expr.psm`): `return same(c.item)`, `return v[0]` for a `Vec` of
 structs. A field PIR can move out of the value (`return c.item`) is released once. Releasing the rest needs the part to
 be moved out (more `take`s) or counted.
 
