@@ -130,22 +130,16 @@ binding or a parameter keeps the one it read, in debug, release and under `--pir
 followed is closed by taking a count where `N` is reference counted, never given back for a binding, a field, a result
 or a kept argument; making these elements follow the index is not built.
 
-### A value stored again by a holder that took no count is freed with that holder
+### A field of a local that reaches a second owner indirectly is freed with the local
 
-Run 2026-12-05 under AddressSanitizer: heap-use-after-free, also under `--pir=off` and with the 0.3 baseline;
-`--debug` passes.
-A struct field's store takes no count and its struct's release gives one back (`PIR_PLAN.md` §20.3c). An element passed
-to a call, or stored, takes one; where the receiver then stores it more than once, each extra struct gives back a count
-the `Vec` still needs. A binding of a field read out of such a struct does the same, and so does a field read that
-reaches a result through a binding or the value of an `if` or `match`, which the pin below does not see.
+Run 2026-12-08 under AddressSanitizer, heap-use-after-free, the same with the 0.3 baseline; `--debug` passes. Storing a
+borrowed parameter, or what is reached through one, is refused (`P4134`). What is left starts from a value the function
+owns. A struct field's store takes no count and its struct's release gives one back (`PIR_PLAN.md` §20.3c).
 
-Two things would close it, and which is not decided: a count at every field store (`delegate`, P6), or refusing
-these stores. A struct literal takes a borrowed parameter, or one binding twice, where `push` refuses both; that is
-the same decision as moving out of a borrow (the next entries). Measured 2026-12-07 by refusing a store of a borrowed parameter, or of a field of one, into a struct literal, field,
-element or global: 16 lines in shipped code (`src` 2, `std` 2, `ums` 6, `lsp` 4, `tools` 2) and about 100 in tests and
-probes. Several of the shipped ones keep a caller's `Vec` in a struct for the length of a call, as the `diagnostics`
-of the `ums` lexer, parser and constant resolver; `sink` cannot express that and `.clone()` loses what is appended.
-That rule does not reach a binding of an element or field read stored twice, nor a field moved out of an element view.
+- Release and `--pir=off`: the field goes through a call that answers it (`Box { item: same(c.item) }`), or is the
+  value of an `if` or `match` that is returned.
+- `--pir=off` only: the field is put into a second holder directly or through a name (`let n = c.item`,
+  `Box { item: n }`), returned from a `match` arm, or assigned to another struct's field.
 
 ```prismio
 import std.io
@@ -154,22 +148,23 @@ struct N { id: Int, name: String }
 struct Box { item: N, pad: String }
 fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
 fn pad() -> String { return "a padding string past twelve".concat("!") }
-// a `Box` owns the element it is given, so its release gives back a count
-fn box(i: Int) -> Box { return Box { item: mk(i), pad: pad() } }
-let mut g: Vec<N>
-fn setup() { let v: Vec<N> = []  g = v  g.push(mk(2)) }
-fn one(n: N) -> Int { let p = Box { item: n, pad: pad() }  return p.item.id }
-fn two(n: N) -> Int { return one(n) + one(n) }
-fn go() -> Int { return two(g[0]) }
+fn src() -> Box { return Box { item: mk(7), pad: pad() } }
+fn same(n: N) -> N { return n }
+fn take() -> Box { let c = src()  return Box { item: same(c.item), pad: pad() } }
 fn main() -> Int {
-    setup()
-    let t = go() + go()
+    let r = take()
     let filler = mk(66)
-    println(g[0].name)
+    println(r.item.name)
     println(filler.name)
-    return t - 8
+    return 0
 }
 ```
+
+### A closure that indexes a captured `Vec<Int>` reads wrong values
+
+Run 2026-12-08, release and `--debug`, the same with the 0.3 baseline. The closure body reads the element with the
+boxed load while the `Vec` stores it inline: `let c: Vec<Int> = [41, 7]` then `let g = |x: Int| x + c[1]` answers 0,
+and AddressSanitizer reports a heap-buffer-overflow. A struct field and a parameter read correctly.
 
 ### Two forms of a `String` or a literal that do not build
 

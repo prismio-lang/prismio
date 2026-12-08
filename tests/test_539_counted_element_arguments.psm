@@ -61,12 +61,12 @@ fn handsBack(n: Node) -> Node {
 struct Box { item: Node }
 let mut slot: Node
 
-fn wraps(n: Node) -> Box {
+fn wraps(sink n: Node) -> Box {
     held[0] = node(9)
     return Box { item: n }
 }
 
-fn stashes(n: Node) { slot = n }
+fn stashes(sink n: Node) { slot = n }
 
 fn nameOf(n: Node) -> String {
     held[0] = node(9)

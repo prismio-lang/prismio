@@ -36,7 +36,7 @@ fn counted() -> Vec<Node> {
     return v
 }
 
-fn field(v: Vec<Node>) -> Bool {
+fn field(sink v: Vec<Node>) -> Bool {
     held = v
     let p = held[0].pos
     held[0] = node(9)
@@ -44,7 +44,7 @@ fn field(v: Vec<Node>) -> Bool {
     return p.a == 9 and p.b == 9 and filler.id == 77
 }
 
-fn nested(v: Vec<Node>) -> Bool {
+fn nested(sink v: Vec<Node>) -> Bool {
     held = v
     let p = held[0].deep.pos
     let d = held[0].deep
@@ -53,7 +53,7 @@ fn nested(v: Vec<Node>) -> Bool {
     return p.a == 9 and d.pos.b == 9 and d.c == 9 and filler.id == 77
 }
 
-fn throughBinding(v: Vec<Node>) -> Bool {
+fn throughBinding(sink v: Vec<Node>) -> Bool {
     held = v
     let e = held[0]
     let p = e.pos
@@ -63,7 +63,7 @@ fn throughBinding(v: Vec<Node>) -> Bool {
     return p.a == 9 and q.b == 9 and e.id == 9 and filler.id == 77
 }
 
-fn reassigned(v: Vec<Node>) -> Bool {
+fn reassigned(sink v: Vec<Node>) -> Bool {
     held = v
     let mut p = held[0].pos
     held[0] = node(9)
@@ -74,7 +74,7 @@ fn reassigned(v: Vec<Node>) -> Bool {
     return first == 9 and p.a == 11 and filler.id == 77
 }
 
-fn overVec(v: Vec<Node>) -> Bool {
+fn overVec(sink v: Vec<Node>) -> Bool {
     held = v
     let mut seen = 0
     for e in held {
@@ -86,7 +86,7 @@ fn overVec(v: Vec<Node>) -> Bool {
     return seen == 906
 }
 
-fn overSlice(v: Vec<Node>) -> Bool {
+fn overSlice(sink v: Vec<Node>) -> Bool {
     held = v
     let mut seen = 0
     for e in held[0..<2] {
@@ -97,7 +97,7 @@ fn overSlice(v: Vec<Node>) -> Bool {
     return seen == 906
 }
 
-fn sliceElement(v: Vec<Node>) -> Bool {
+fn sliceElement(sink v: Vec<Node>) -> Bool {
     held = v
     let e = held[0..<2][0]
     let p = held[0..<2][1].pos
@@ -120,24 +120,24 @@ fn replaceThenNode(n: Node, expected: Int) -> Bool {
 }
 
 // A parameter that takes no view keeps what it was passed: the call holds the element.
-fn passedField(v: Vec<Node>) -> Bool {
+fn passedField(sink v: Vec<Node>) -> Bool {
     held = v
     return replaceThen(held[0].pos, 5)
 }
 
-fn passedBound(v: Vec<Node>) -> Bool {
+fn passedBound(sink v: Vec<Node>) -> Bool {
     held = v
     let p = held[0].pos
     return replaceThen(p, 5) and p.a == 9
 }
 
-fn passedSliceField(v: Vec<Node>) -> Bool {
+fn passedSliceField(sink v: Vec<Node>) -> Bool {
     held = v
     return replaceThen(held[0..<2][0].pos, 5)
 }
 
 // A parameter that takes the view form reads what is at the index, however the element was read.
-fn passedSliceElement(v: Vec<Node>) -> Bool {
+fn passedSliceElement(sink v: Vec<Node>) -> Bool {
     held = v
     return replaceThenNode(held[0..<2][0], 9)
 }
@@ -166,7 +166,7 @@ fn mixedName() -> Bool {
 
 // One binding takes a whole element of a Vec of plain structs, which stores them inline unless the
 // analysis counts the type (it does not under `--debug`), and then a part of a boxed element.
-fn inlineThenPart(v: Vec<Node>) -> Bool {
+fn inlineThenPart(sink v: Vec<Node>) -> Bool {
     let mut places: Vec<Pos> = []
     places.push(Pos { a: 3, b: 3 })
     held = v

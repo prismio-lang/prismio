@@ -1,7 +1,8 @@
 // A field of one holder put into another -- a Vec, a field, a module-level value, a result -- is pinned
 // there. No store into a field takes a count, while a struct that releases its fields gives one back, so
-// the second holder read freed memory once either of them let go. The last three cases store the value
-// again from a holder that took nothing: a count taken above would have been spent on those releases.
+// the second holder read freed memory once either of them let go. The last case stores the value again
+// from a holder that took nothing: a count taken above would have been spent on those releases. A field
+// reached through a parameter is not stored at all (neg_553), so the owner here is a global.
 // Each case allocates and then asserts what is read, because `--verify` does not see a read of a freed
 // block; tools/sanitizer_smoke.py runs this file too.
 
@@ -16,6 +17,7 @@ fn pad() -> String { return "a padding string past twelve".concat("!") }
 fn box(n: Int) -> Box { return Box { item: node(n), pad: pad() } }
 
 let mut kept: Node
+let mut shared: Box
 
 // The element type is counted: each element is also pushed into a second Vec, which dies here.
 fn counts() {
@@ -38,18 +40,18 @@ fn pushedAndCleared() -> Bool {
     return reads(b.item, 5)
 }
 
-fn pushedIntoADyingVec(b: Box) -> Int {
+fn pushedIntoADyingVec() -> Int {
     let mut s: Vec<Node> = []
-    s.push(b.item)
+    s.push(shared.item)
     return s[0].id
 }
 
 fn vecDies() -> Bool {
-    let b = box(6)
+    shared = box(6)
     for i in 0..<10 {
-        if (pushedIntoADyingVec(b) != 6) { return false }
+        if (pushedIntoADyingVec() != 6) { return false }
     }
-    return reads(b.item, 6)
+    return reads(shared.item, 6)
 }
 
 fn storedOver() -> Bool {
@@ -61,18 +63,18 @@ fn storedOver() -> Bool {
     return reads(b.item, 7) and reads(s[0], 3)
 }
 
-fn copyOf(b: Box) -> Box { return Box { item: b.item, pad: pad() } }
-fn copyDies(b: Box) -> Int {
-    let c = copyOf(b)
+fn copyOf() -> Box { return Box { item: shared.item, pad: pad() } }
+fn copyDies() -> Int {
+    let c = copyOf()
     return c.item.id
 }
 
 fn fieldToField() -> Bool {
-    let b = box(8)
+    shared = box(8)
     for i in 0..<10 {
-        if (copyDies(b) != 8) { return false }
+        if (copyDies() != 8) { return false }
     }
-    return reads(b.item, 8)
+    return reads(shared.item, 8)
 }
 
 fn keep() {
@@ -85,44 +87,20 @@ fn itemOfADeadBox() -> Node {
     return b.item
 }
 
-struct Pair { a: Box, b: Box }
-
-fn boxOf(n: Node) -> Box { return Box { item: n, pad: pad() } }
-
-fn twice(n: Node) -> Int {
-    let p = Pair { a: Box { item: n, pad: pad() }, b: Box { item: n, pad: pad() } }
-    return p.a.item.id + p.b.item.id
-}
-
-fn boxedTwice(n: Node) -> Int {
-    let x = boxOf(n)
-    let y = boxOf(n)
-    return x.item.id + y.item.id
-}
-
-fn throughABinding(b: Box) -> Int {
-    let c = Box { item: b.item, pad: pad() }
+fn throughABinding() -> Int {
+    let c = Box { item: shared.item, pad: pad() }
     let n = c.item
     let d = Box { item: n, pad: pad() }
     let e = Box { item: n, pad: pad() }
     return d.item.id + e.item.id
 }
 
-fn paramStoredTwice() -> Bool {
-    let b = box(11)
-    for i in 0..<10 {
-        if (twice(b.item) != 22) { return false }
-        if (boxedTwice(b.item) != 22) { return false }
-    }
-    return reads(b.item, 11)
-}
-
 fn bindingStoredTwice() -> Bool {
-    let b = box(12)
+    shared = box(12)
     for i in 0..<10 {
-        if (throughABinding(b) != 24) { return false }
+        if (throughABinding() != 24) { return false }
     }
-    return reads(b.item, 12)
+    return reads(shared.item, 12)
 }
 
 @test
@@ -152,6 +130,5 @@ fn aFieldOutlivesItsOwner() {
 
 @test
 fn aFieldStoredAgainByAHolderThatTookNothing() {
-    assert(paramStoredTwice())
     assert(bindingStoredTwice())
 }

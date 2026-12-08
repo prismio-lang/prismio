@@ -1,6 +1,7 @@
 // The calls the compiler knows the shape of without a declaration.
 
 import sema.borrow_fields
+import sema.stored_borrows
 import symbols.bindings
 import symbols.declarations
 import ast.nodes
@@ -1276,6 +1277,7 @@ private fn semaCheckBuiltinVecOps(module: ASTNode, call: ASTNode, name: String, 
         // same double release written differently.
         semaViewsStoreFlat(module, ptr_to_node(a0.next))
         semaBorrowRefuseKeep(module, ptr_to_node(a0.next))
+        semaStoredRefuse(module, ptr_to_node(a0.next), false)
         semaConsumeOperand(ptr_to_node(a0.next))
         return true
     }
@@ -1304,6 +1306,8 @@ private fn semaCheckBuiltinVecOps(module: ASTNode, call: ASTNode, name: String, 
         // occupied the slot: an overwritten element leaks, and closing that needs
         // a release the container can only make if it owns the old value, which
         // is the question this level answers for teardown and not for overwrite.
+        semaBorrowRefuseKeep(module, ptr_to_node(a1.next))
+        semaStoredRefuse(module, ptr_to_node(a1.next), false)
         semaConsumeOperand(ptr_to_node(a1.next))
         return true
     }
@@ -1386,6 +1390,7 @@ private fn semaCheckBuiltinVecOps(module: ASTNode, call: ASTNode, name: String, 
         }
         semaViewsStoreFlat(module, valueNode)
         semaBorrowRefuseKeep(module, valueNode)
+        semaStoredRefuse(module, valueNode, false)
         semaConsumeOperand(valueNode)
         return true
     }

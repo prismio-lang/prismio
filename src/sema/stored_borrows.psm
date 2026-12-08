@@ -1,0 +1,119 @@
+// A struct literal, a field, an element or a global keeps what it is given and releases it. A
+// parameter that borrows is the caller's, and so is a field reached through one, so storing
+// either made a second owner that nothing counted and freed the value under the caller
+// (P4134). A `borrow` field is the one place such a value may go.
+//
+// Followed: parameters that are not `sink`, a field chain of one, an element or a slice of
+// one, an optional narrowed or expected, a name given any of those (an `if` value and a
+// `for` binder are such names) and a `match` binder of one.
+// Not followed: a call's result and `??`.
+
+import std.string
+import sema.ownership
+import std.collections.vec
+import ast.nodes
+import ast.types
+import symbols.bindings
+import symbols.declarations
+import common.diagnostics
+import common.diag_codes
+import common.lang_items
+import sema.borrow_fields
+
+// The slots of the current function's parameters that borrow and of the names given one, and
+// the parameter each came from, which the diagnostic names.
+private let mut borrowedValues: Vec<String>
+private let mut borrowedFrom: Vec<String>
+
+internal fn semaStoredReset() {
+    borrowedValues = []
+    borrowedFrom = []
+}
+
+internal fn semaStoredParam(name: String) {
+    borrowedValues.push(ir_get_var_slot(name))
+    borrowedFrom.push(name.clone())
+}
+
+// The parameter `value` is read from, or "" when it is no borrowed value.
+private fn semaStoredRoot(value: ASTNode, elements: Bool) -> String {
+    if (value.kind == NodeKind.DYN_MAKE and nodeExists(value.child1)) {
+        return semaStoredRoot(ptr_to_node(value.child1), elements)
+    }
+    let mut root = value
+    loop {
+        if (root.kind == NodeKind.MEMBER_ACCESS_EXPR and semaStoredIsField(root)) {
+            root = ptr_to_node(root.child1)
+        } else if (semaStoredIsExpect(root)) {
+            root = ptr_to_node(root.child2)
+        } else if (elements and semaIsElementRead(root)) {
+            root = ptr_to_node(root.child2)
+        } else if (elements and (root.kind == NodeKind.INDEX_EXPR or root.kind == NodeKind.SLICE_EXPR)
+                and nodeExists(root.child1)) {
+            root = ptr_to_node(root.child1)
+        } else {
+            break
+        }
+    }
+    if (root.kind != NodeKind.IDENTIFIER_EXPR or ir_has_var_type(root.s1) == 0
+            or ir_var_is_global(root.s1) == 1) {
+        return "".clone()
+    }
+    let slot = ir_get_var_slot(root.s1)
+    for i in 0..<borrowedValues.length {
+        if (borrowedValues[i].equals(slot)) { return borrowedFrom[i].clone() }
+    }
+    return "".clone()
+}
+
+// `expect(x)`, which a narrowed optional also reads as: the value `x` holds.
+private fn semaStoredIsExpect(value: ASTNode) -> Bool {
+    if (value.kind != NodeKind.CALL_EXPR or nodeIsNull(value.child1) or nodeIsNull(value.child2)) {
+        return false
+    }
+    let callee = ptr_to_node(value.child1)
+    return callee.kind == NodeKind.IDENTIFIER_EXPR and callee.s1.equals("expect")
+}
+
+// A field read, as against an enum variant written the same way.
+private fn semaStoredIsField(value: ASTNode) -> Bool {
+    if (nodeIsNull(value.child1)) { return false }
+    let object = ptr_to_node(value.child1)
+    return nodeHasType(object) and nodeGetType(object).kind == TypeKind.STRUCT
+}
+
+// A `let` or an assignment gave `name` this value. Never unmarked: an assignment in one
+// branch says nothing about the other.
+internal fn semaStoredBind(name: String, value: ASTNode) {
+    let from = semaStoredRoot(value, true)
+    if (from.length == 0) { return }
+    borrowedValues.push(ir_get_var_slot(name))
+    borrowedFrom.push(from)
+}
+
+// Whether a value of this type is released by whoever holds it: a Vec, or a struct or enum
+// that is neither stored inline nor `Copy`, and the optional of one. A String is copied when
+// it is stored.
+private fn semaStoredOwnsMemory(module: ASTNode, t: TypeInfo) -> Bool {
+    if (t.kind == TypeKind.OPTIONAL and nodeExists(t.child)) {
+        return semaStoredOwnsMemory(module, ptr_to_type(t.child))
+    }
+    if (t.kind == TypeKind.LIST) { return true }
+    if (t.kind != TypeKind.STRUCT or t.name.startsWith(semaClosurePrefix())) { return false }
+    if (semaHasEnum(module, t.name) == false and structDeclIsPodIn(module, t.name, 0, true)) { return false }
+    return semaTypeImplementsNamedTrait(module, t.name, langName(LangItem.COPY)) == false
+}
+
+// `value` goes somewhere that keeps and releases it. With `elements`, that place is a struct
+// literal, a field or a global, where an element of a borrowed Vec is the caller's too. A Vec
+// takes a count of the element it is given, so `out.push(v[0])` is allowed.
+internal fn semaStoredRefuse(module: ASTNode, value: ASTNode, elements: Bool) {
+    if (nodeHasType(value) == false or semaStoredOwnsMemory(module, nodeGetType(value)) == false) { return }
+    // One diagnostic per store: what a `borrow` field reaches is P4135 already.
+    if (semaReadsThroughBorrow(module, value)) { return }
+    let root = semaStoredRoot(value, elements)
+    if (root.length == 0) { return }
+    diag_error_at_code(DIAG_SEMA_STORE_OF_BORROW, value.file, value.line, value.col, value.len,
+        "cannot store a value borrowed through ".concat(diagQuote(root)))
+    diag_note("it belongs to the caller: take the parameter as `sink`, declare the field `borrow`, or store a copy")
+}

@@ -15,6 +15,7 @@ import std.string
 import std.core.option
 import sema.decl_index
 import sema.borrow_fields
+import sema.stored_borrows
 import sema.tags
 import sema.fn_types
 import driver.imports
@@ -3172,6 +3173,7 @@ private fn semaStructLiteralExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         let literalDecl = findStructDeclNamed(module, expr.s1)
         if (structFieldBorrows(literalDecl, field.s1) == false) {
             semaBorrowRefuseKeep(module, value)
+            if (expr.s1.startsWith(semaClosurePrefix()) == false) { semaStoredRefuse(module, value, true) }
             semaMoveOperand(value)
         } else if (structFieldBorrowsMut(literalDecl, field.s1)) {
             semaCheckMutablePlace(value)
@@ -3681,7 +3683,10 @@ private fn semaVariableDecl(module: ASTNode, stmt: ASTNode, expectedReturn: Type
         semaViewsBind(module, stmt.s1, ptr_to_node(stmt.child2))
     }
     ir_set_var_type(stmt.s1, typeSemKey(varT))
-    if (hasInit) { semaBorrowBind(module, stmt.s1, ptr_to_node(stmt.child2), true) }
+    if (hasInit) {
+        semaBorrowBind(module, stmt.s1, ptr_to_node(stmt.child2), true)
+        semaStoredBind(stmt.s1, ptr_to_node(stmt.child2))
+    }
     if (varT.kind == TypeKind.LIST and hasInit) {
         let init = ptr_to_node(stmt.child2)
         if (init.kind == NodeKind.CALL_EXPR and nodeExists(init.child1)) {
@@ -3895,6 +3900,8 @@ private fn semaAssignment(module: ASTNode, stmt: ASTNode, expectedReturn: TypeIn
     if (semaBorrowFieldPlace(module, target) == false) {
         if (target.kind != NodeKind.IDENTIFIER_EXPR or ir_var_is_global(target.s1) == 1) {
             semaBorrowRefuseKeep(module, value)
+            // An element target is a Vec's store, lowered before it gets here.
+            semaStoredRefuse(module, value, true)
         }
         semaMoveOperand(value)
     } else if (structFieldBorrowsMut(findStructDeclNamed(module,
@@ -3942,6 +3949,7 @@ private fn semaAssignment(module: ASTNode, stmt: ASTNode, expectedReturn: TypeIn
             semaViewsBind(module, target.s1, ptr_to_node(stmt.child2))
             semaBorrowBind(module, target.s1, ptr_to_node(stmt.child2), false)
         }
+        semaStoredBind(target.s1, ptr_to_node(stmt.child2))
     }
 }
 
@@ -4554,6 +4562,7 @@ private fn semaFunction(module: ASTNode, fnNode: ASTNode) {
     ir_clear_borrowed()
     semaViewsReset()
     semaBorrowReset(module)
+    semaStoredReset()
     semaSlicesReset()
     semaOwnershipReset()
     closureEnclosingGenerics = fnNode.genericInfo
@@ -4607,6 +4616,7 @@ private fn semaFunction(module: ASTNode, fnNode: ASTNode) {
         ir_set_var_type(param.s1, typeSemKey(paramT))
         if (param.s2.equals("inout")) { ir_mark_inout(param.s1) }
         semaSlicesParam(module, param.s1, paramT, param.s2.equals("sink"))
+        if (param.s2.equals("sink") == false) { semaStoredParam(param.s1) }
         nodeSetType(param, paramT)
         paramPtr = param.next
     }
@@ -6332,7 +6342,7 @@ private fn semaNoteAssignedChain(ptr: Ptr, captures: NodeList, root: ASTNode) {
 // character, so no user declaration can collide with one -- which is what lets
 // the call rewrite key on the *type* rather than on the absence of a function of
 // the same name.
-private fn semaClosurePrefix() -> String { return "Closure".concat(monoSeparator()) }
+internal fn semaClosurePrefix() -> String { return "Closure".concat(monoSeparator()) }
 
 // **A closure is a struct and a function, and the dispatch is overloading.**
 //

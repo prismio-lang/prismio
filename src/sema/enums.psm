@@ -29,6 +29,7 @@ import ast.nodes
 import sema.tags
 import ast.types
 import sema.enum_discriminants
+import sema.stored_borrows
 import common.text
 import common.diagnostics
 import ir.bridge
@@ -537,7 +538,8 @@ private fn enumArmBinders(pattern: ASTNode) -> Ptr {
 // The pattern is deliberately **not** run through semaExpr. `Shape.Circle(r)` as
 // an expression is a constructor call, and typing it would build a value and
 // complain that `r` is undefined -- it is a binding site, not a use.
-private fn semaCheckPayloadArm(module: ASTNode, arm: ASTNode, shadow: ASTNode, expectedReturn: TypeInfo) {
+private fn semaCheckPayloadArm(module: ASTNode, arm: ASTNode, shadow: ASTNode, scrutinee: ASTNode,
+                               expectedReturn: TypeInfo) {
     let pattern = ptr_to_node(arm.child1)
     if (enumIsVariantLiteral(pattern) and enumVariantLiteralToCall(module, pattern) == false) { return }
     if (pattern.kind != NodeKind.CALL_EXPR and pattern.kind != NodeKind.MEMBER_ACCESS_EXPR) {
@@ -584,6 +586,7 @@ private fn semaCheckPayloadArm(module: ASTNode, arm: ASTNode, shadow: ASTNode, e
             semaViewsBindPayload(module, name)
             semaSlicesBindPayload(module, name)
             semaOwnershipBindPayload(name.s1)
+            semaStoredBind(name.s1, scrutinee)
         }
         payload = ptr_to_node(payload).next
         binder = name.next
@@ -777,7 +780,7 @@ internal fn semaMatchPayloadArms(module: ASTNode, stmt: ASTNode, scrutT: TypeInf
             semaMatchWildcardLast(arm)
             semaBlock(module, ptr_to_node(arm.child2), expectedReturn)
         } else {
-            semaCheckPayloadArm(module, arm, shadow, expectedReturn)
+            semaCheckPayloadArm(module, arm, shadow, ptr_to_node(stmt.child1), expectedReturn)
         }
         semaMovedArmEnd(semaBlockDiverges(ptr_to_node(arm.child2)))
         armPtr = arm.next

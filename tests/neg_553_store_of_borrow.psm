@@ -1,0 +1,109 @@
+// A parameter that borrows is its caller's, and so is a field reached through one. Storing either in a
+// struct literal, a field, an element or a global made a second owner that nothing counted, which freed
+// the value under the caller (P4134). A name given one is followed, and so are a `match` binder and a
+// narrowed optional. An element of a borrowed Vec is the caller's too where it goes into a struct literal,
+// a field or a global. `sink`, a `borrow` field or a copy are the ways through.
+
+struct Node { id: Int, tags: Vec<Int> }
+struct Box { item: Node }
+struct Tags { list: Vec<Int> }
+enum Held { Full(Node), Empty }
+
+let mut kept: Vec<Int>
+let mut slot: Node
+let mut many: Vec<Vec<Int>>
+
+@expect("P4134", message: "cannot store a value borrowed through `n`")
+fn literal(n: Node) -> Box { return Box { item: n } }
+
+@expect("P4134", message: "cannot store a value borrowed through `n`")
+fn aliased(n: Node) -> Box {
+    let m = n
+    return Box { item: m }
+}
+
+@expect("P4134", message: "cannot store a value borrowed through `n`")
+fn fieldRead(n: Node) -> Tags { return Tags { list: n.tags } }
+
+@expect("P4134", message: "cannot store a value borrowed through `n`")
+fn fieldBound(n: Node) -> Tags {
+    let t = n.tags
+    return Tags { list: t }
+}
+
+@expect("P4134", message: "cannot store a value borrowed through `n`")
+fn fieldAssigned(n: Node) -> Tags {
+    let mut out = Tags { list: [] }
+    out.list = n.tags
+    return out
+}
+
+@expect("P4134", message: "cannot store a value borrowed through `n`")
+fn intoGlobal(n: Node) { slot = n }
+
+@expect("P4134", message: "cannot store a value borrowed through `n`")
+fn fieldIntoGlobal(n: Node) { kept = n.tags }
+
+@expect("P4134", message: "cannot store a value borrowed through `n`")
+fn pushed(n: Node) { many.push(n.tags) }
+
+@expect("P4134", message: "cannot store a value borrowed through `n`")
+fn storedAt(n: Node) { many[0] = n.tags }
+
+@expect("P4134", message: "cannot store a value borrowed through `n`")
+fn inserted(n: Node) { many.insert(0, n.tags) }
+
+@expect("P4134", message: "cannot store a value borrowed through `n`")
+fn payload(n: Node) -> Held { return Held.Full(n) }
+
+@expect("P4134", message: "cannot store a value borrowed through `h`")
+fn binder(h: Held) -> Box {
+    match (h) {
+        Held.Full(x) => { return Box { item: x } }
+        Held.Empty => { return Box { item: Node { id: 0, tags: [] } } }
+    }
+}
+
+@expect("P4134", message: "cannot store a value borrowed through `n`")
+fn narrowed(n: Node?) -> Box {
+    if (n != none) { return Box { item: n } }
+    return Box { item: Node { id: 0, tags: [] } }
+}
+
+@expect("P4134", message: "cannot store a value borrowed through `a`")
+fn chosen(a: Node, b: Node, first: Bool) -> Box { return Box { item: if first { a } else { b } } }
+
+@expect("P4134", message: "cannot store a value borrowed through `v`")
+fn element(v: Vec<Node>) -> Box { return Box { item: v[0] } }
+
+@expect("P4134", message: "cannot store a value borrowed through `v`")
+fn elementBound(v: Vec<Node>) -> Box {
+    let e = v[0]
+    return Box { item: e }
+}
+
+@expect("P4134", message: "cannot store a value borrowed through `v`")
+fn looped(v: Vec<Node>) {
+    for e in v { slot = e }
+}
+
+@expect("P4134", message: "cannot store a value borrowed through `v`")
+fn ifLet(v: Held) -> Box {
+    if let Held.Full(x) = v { return Box { item: x } }
+    return Box { item: Node { id: 0, tags: [] } }
+}
+
+// Allowed: a Vec takes a count of the element it is given,
+fn copied(v: Vec<Node>, inout out: Vec<Node>) { out.push(v[0]) }
+
+// what the function owns, and a field declared `borrow`.
+struct Lent { borrow list: Vec<Int> }
+
+fn owned(sink n: Node) -> Box { return Box { item: n } }
+
+fn lent(n: Node) -> Int {
+    let view = Lent { list: n.tags }
+    return view.list.length
+}
+
+fn main() -> Int { return 0 }

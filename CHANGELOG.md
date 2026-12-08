@@ -80,6 +80,12 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Storing a borrowed value is refused (`P4134`).** A parameter that is not `sink`, or a field reached through one,
+  cannot go into a struct literal, field, element or global; an element of a borrowed `Vec` cannot go into a literal,
+  field or global. It made a second owner that nothing counted, a use-after-free also on 0.2. `sink`, a `borrow` field
+  or a value of its own are the ways through. Names bound from one and `match` binders are followed; call results and
+  `??` are not. A struct of plain data, a `Copy` type and a `String` are copied and not refused. No shipped source was
+  left to change after the `borrow` migration.
 - **`borrow` struct fields** (`docs/BORROW_FIELDS_PLAN.md`): `borrow notes: Vec<Note>` holds what its caller owns and
   only reads it; `borrow mut notes: Vec<Note>` may also change it, and takes only a value that may be changed where it
   is given. The struct releases nothing of it, no count is added, and it is checked as a `Slice` is: it cannot outlive

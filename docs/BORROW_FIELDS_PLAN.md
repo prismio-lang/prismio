@@ -65,12 +65,21 @@ and the tests that use `map`/`filter` build with the compiler the seed was cut f
 cut. The changes are source only: temporaries bound to names before they are lent, and `mut` or `inout` where a
 `borrow mut` field is given. The refusal itself has not been swept over the migrated tree.
 
-Seed `375e4ead` was cut from 996ee5f and published on 2026-12-08, so step 3 below is next.
+Seed `375e4ead` was cut from 996ee5f and published on 2026-12-08.
 
-## Then the refusal
+## The refusal (built 2026-12-08)
 
 A struct literal, field, element or global store of a borrowed parameter, or of a field reached through a borrow, is an
-error (P4134), unless the field it goes into is `borrow`. The shipped sites are counted in `docs/KNOWN_ISSUES.md`.
+error (P4134), unless the field it goes into is `borrow` (`src/sema/stored_borrows.psm`). Followed: parameters that are
+not `sink`, a field chain, an element or slice of one, a narrowed or `expect`ed optional, a name given any of those
+and a `match` binder. An element of a borrowed `Vec` is refused only going into a struct literal, a field or a global:
+a `Vec` takes a count of what it is given, and `dst.push(src[i])` was safe in every probe.
+
+The shipped sites were all migrated, so the sweep over `src/`, `lsp/`, `tools/`, `std/`, `tests/`, the benchmarks and
+the PIR probes found only fixtures, rewritten with `sink` or a global owner (`tests/neg_553_store_of_borrow.psm`).
+
+Not followed: a value that comes back from a call or through `??`, and a field of a value the function owns
+(`docs/KNOWN_ISSUES.md`).
 
 ## Order
 
@@ -79,12 +88,11 @@ published.
 
 1. Parse, type, check and lower the field; the standard library and tests may use it.
 2. Cut and publish the seed (the maintainer's step).
-3. Migrate `src/`, `ums/`, `lsp/`, `tools/` and `std/`, and turn the refusal on. Until then the use-after-free in
-   `docs/KNOWN_ISSUES.md` stays open.
+3. Migrate `src/`, `ums/`, `lsp/`, `tools/` and `std/`, and turn the refusal on. Done 2026-12-08.
 
 ## Not covered
 
 - A generic field (`borrow inner: I`) is refused.
-- An element or field binding stored twice, and a field moved out of an element view, need the refusal to follow
-  bindings, not only parameters; decided with step 3.
+- A field read out of a value the function owns and stored twice, and a field moved out of an element view
+  (`docs/KNOWN_ISSUES.md`).
 - A callee that reassigns a global is not followed, as for slices.

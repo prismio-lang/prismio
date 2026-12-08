@@ -54,7 +54,7 @@ fn wrapNone() -> Outer { return Outer.Wrap(Inner.None) }
 fn twoA(v: Int, n: Int) -> Outer { return Outer.Two(Inner.A(v), n) }
 fn twoB(s: String, n: Int) -> Outer { return Outer.Two(Inner.B(s.concat("")), n) }
 fn plain(n: Int) -> Outer { return Outer.Plain(n) }
-fn layer(o: Outer) -> Deep { return Deep.Layer(o) }
+fn layer(sink o: Outer) -> Deep { return Deep.Layer(o) }
 fn bottom() -> Deep { return Deep.Bottom }
 
 fn make(k: Int) -> Outer {

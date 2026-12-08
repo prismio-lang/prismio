@@ -225,6 +225,8 @@ public const DIAG_SEMA_SLICE_DROPPED_IN_LOOP = "P4131"
 public const DIAG_SEMA_DROP_NOT_OWNED = "P4132"
 // A `[T]` in the signature of an `extern fn` or an `export fn`.
 public const DIAG_SEMA_FOREIGN_ARRAY = "P4133"
+// A borrowed parameter, or a field of one, stored somewhere that releases it.
+public const DIAG_SEMA_STORE_OF_BORROW = "P4134"
 public const DIAG_SEMA_BORROW_KEPT = "P4135"
 public const DIAG_SEMA_BORROW_READ_ONLY = "P4136"
 public const DIAG_SEMA_BORROW_REPLACES = "P4137"

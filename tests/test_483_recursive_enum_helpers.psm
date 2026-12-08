@@ -1,6 +1,7 @@
 // A value handed to a function that makes it a child of its own type belongs to the new parent.
-// The caller released it as well when the field closed a cycle (a recursive payload enum, or a
-// struct holding one), which was a double free. The ownership probes hold this to 0 leaked.
+// The helper takes it as `sink`: storing a borrowed value is refused (P4134). The caller of a
+// helper that borrowed released it as well when the field closed a cycle (a recursive payload
+// enum, or a struct holding one), which was a double free. The ownership probes hold this to 0 leaked.
 
 import std.io
 import std.string
@@ -12,12 +13,12 @@ struct Pair { first: Tree, second: Tree }
 enum Tree { Item(Leaf), Branch(Pair) }
 
 fn tip(text: String) -> Chain { return Chain.Tip(text) }
-fn link(next: Chain) -> Chain { return Chain.Link(next) }
+fn link(sink next: Chain) -> Chain { return Chain.Link(next) }
 
 fn item(i: Int) -> Tree { return Tree.Item(Leaf { text: "a leaf longer than twelve bytes ".concat(i.toString()) }) }
-fn branch(a: Tree, b: Tree) -> Tree { return Tree.Branch(Pair { first: a, second: b }) }
+fn branch(sink a: Tree, sink b: Tree) -> Tree { return Tree.Branch(Pair { first: a, second: b }) }
 // Through a second helper, and with the arguments bound first.
-fn twice(a: Tree, b: Tree) -> Tree {
+fn twice(sink a: Tree, sink b: Tree) -> Tree {
     let inner = branch(a, b)
     return branch(inner, item(0))
 }
