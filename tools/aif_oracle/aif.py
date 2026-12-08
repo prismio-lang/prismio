@@ -556,6 +556,7 @@ class Model:
     def __init__(self, dump):
         self.files = {f['id']: f['path'] for f in dump['files']}
         self.structs = {}          # name -> [(field, type)]
+        self.borrow_fields = set()  # (struct, field) declared `borrow`
         self.enums = set()
         # An enum that states its representation (`enum E: U8`) is stored as that integer.
         self.enum_repr = {}
@@ -593,6 +594,8 @@ class Model:
                     (f['s1'], ann_leaf_name(f['c1'][0]) if f['c1'] else '')
                     for f in d['c1'] if f['k'] == 'STRUCT_FIELD'
                 ]
+                self.borrow_fields.update(
+                    (d['s1'], f['s1']) for f in d['c1'] if f.get('borrow'))
             elif d['k'] == 'ENUM_DECL':
                 self.enums.add(d['s1'])
                 if d['c2']:
@@ -894,8 +897,11 @@ class Engine:
             for f in e['c1']:
                 if f['c1']:
                     v = self.sites_of(f['c1'][0], fn, scope)
+                    # A `borrow` field points at its value and is no owner of it.
+                    held = (VS_EMPTY if (sname, f['s1']) in self.m.borrow_fields
+                            else vs_sites(sid))
                     self.constraints.append(
-                        ('store', ('field', sname, f['s1']), v, vs_sites(sid)))
+                        ('store', ('field', sname, f['s1']), v, held))
                     # SPEC 5.2.1 obligation 2. Provably local -- the owner is this
                     # literal's own site -- and recorded anyway, because a clause
                     # exempted by an argument in a comment is a clause that stops
@@ -1501,8 +1507,9 @@ class Engine:
                     obj = tgt['c1'][0] if tgt['c1'] else None
                     ov = self.sites_of(obj, fn, scope) if obj is not None else VS_EMPTY
                     base = (obj['ty'].split('<')[0]) if obj is not None else ''
+                    held = VS_EMPTY if (base, tgt['s1']) in self.m.borrow_fields else ov
                     self.constraints.append(
-                        ('store', ('field', base, tgt['s1']), val, ov))
+                        ('store', ('field', base, tgt['s1']), val, held))
                     # SPEC 5.2.1 obligation 2, and the case that can actually
                     # fail it: `param.field = Foo{}` stores into an object this
                     # function did not allocate.

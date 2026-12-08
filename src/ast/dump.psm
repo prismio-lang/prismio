@@ -185,6 +185,9 @@ private fn dumpNode(ptr: Ptr) {
     // one input from PIR. Absent everywhere else, and everywhere under `--pir=off`.
     if (pirPlanIsTake(node_to_ptr(n))) { print(",\"take\":true") }
 
+    // A `borrow` field is no owner of what is stored in it.
+    if (fieldDeclBorrows(n)) { print(",\"borrow\":true") }
+
     print(",\"c1\":")
     dumpChain(n.child1)
     print(",\"c2\":")
