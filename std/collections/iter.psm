@@ -47,7 +47,7 @@ impl<I: Iterator, A, B, F: Fn(A) -> B> Iterator for MapIter<I, A, B, F> {
 }
 
 // Each item through `f`. `A`, the item type, is read from `I: Iterator<Item = A>`.
-public fn map<I: Iterator<Item = A>, A, B, F: Fn(A) -> B>(it: I, f: F) -> MapIter<I, A, B, F> {
+public fn map<I: Iterator<Item = A>, A, B, F: Fn(A) -> B>(sink it: I, f: F) -> MapIter<I, A, B, F> {
     return MapIter<I, A, B, F> { inner: it, f: f }
 }
 
@@ -78,7 +78,7 @@ impl<I: Iterator, A: Copy, F: Fn(A) -> Bool> Iterator for FilterIter<I, A, F> {
     }
 }
 
-public fn filter<I: Iterator<Item = A>, A: Copy, F: Fn(A) -> Bool>(it: I, keep: F) -> FilterIter<I, A, F> {
+public fn filter<I: Iterator<Item = A>, A: Copy, F: Fn(A) -> Bool>(sink it: I, keep: F) -> FilterIter<I, A, F> {
     let pending: Vec<A> = []
     let mut made = FilterIter<I, A, F> { inner: it, keep: keep, pending: pending }
     made.fill()

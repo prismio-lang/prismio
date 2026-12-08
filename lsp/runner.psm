@@ -19,7 +19,7 @@ public struct Captured {
     public output: String
 }
 
-public fn runCaptured(program: String, arguments: Vec<String>, limitMs: Int) -> Captured {
+public fn runCaptured(program: String, sink arguments: Vec<String>, limitMs: Int) -> Captured {
     let process = Process()
     process.program = program.clone()
     process.arguments = arguments
@@ -53,7 +53,7 @@ public fn runCaptured(program: String, arguments: Vec<String>, limitMs: Int) -> 
 // Runs `program` and returns what it wrote to standard *error*, whatever it exits with: the diagnostics of
 // a `check`, which exits 1 when it has found something. `ok` is false if it could not be started or
 // did not finish within `limitMs`.
-public fn runCapturedErrors(program: String, arguments: Vec<String>, limitMs: Int) -> Captured {
+public fn runCapturedErrors(program: String, sink arguments: Vec<String>, limitMs: Int) -> Captured {
     let process = Process()
     process.program = program.clone()
     process.arguments = arguments
@@ -86,7 +86,7 @@ public fn runCapturedErrors(program: String, arguments: Vec<String>, limitMs: In
 
 // Runs `program` and waits for it to finish within `limitMs`, whatever it exits with; false if it could
 // not be started or had to be killed. Its output is not read.
-public fn runCapturedAnyStatus(program: String, arguments: Vec<String>, limitMs: Int) -> Bool {
+public fn runCapturedAnyStatus(program: String, sink arguments: Vec<String>, limitMs: Int) -> Bool {
     let process = Process()
     process.program = program.clone()
     process.arguments = arguments

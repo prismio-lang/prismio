@@ -28,9 +28,9 @@ import std.string
 // literals only.
 
 struct UmsConstants {
-    document: UmsAstDocument,
+    borrow mut document: UmsAstDocument,
     path: String,
-    diagnostics: Vec<UmsDiagnostic>,
+    borrow mut diagnostics: Vec<UmsDiagnostic>,
     // Statement indices of the constants and enums resolved so far, in order.
     declared: Vec<Int>
 }
@@ -326,8 +326,8 @@ impl UmsConstants {
 // every problem; a statement whose name or value failed keeps its raw text, which
 // lowering then rejects too, so a mistake can produce two diagnostics but never a
 // silent wrong value.
-internal fn umsResolveConstants(document: UmsAstDocument, path: String,
-                               diagnostics: Vec<UmsDiagnostic>) {
+internal fn umsResolveConstants(inout document: UmsAstDocument, path: String,
+                               inout diagnostics: Vec<UmsDiagnostic>) {
     let resolver = UmsConstants {
         document: document,
         path: path,

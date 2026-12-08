@@ -6,8 +6,8 @@ import std.string
 
 
 struct UmsParser {
-    tokens: Vec<UmsToken>,
-    diagnostics: Vec<UmsDiagnostic>,
+    borrow tokens: Vec<UmsToken>,
+    borrow mut diagnostics: Vec<UmsDiagnostic>,
     path: String,
     current: Int
 }
@@ -257,7 +257,7 @@ impl UmsParser {
 }
 
 public fn umsParse(tokens: Vec<UmsToken>, path: String,
-            diagnostics: Vec<UmsDiagnostic>) -> UmsAstDocument {
+            inout diagnostics: Vec<UmsDiagnostic>) -> UmsAstDocument {
     let parser = UmsParser {
         tokens: tokens,
         diagnostics: diagnostics,

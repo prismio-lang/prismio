@@ -64,7 +64,7 @@ struct StrideNest {
 
 // What emission carries between its helpers.
 struct TileEmit {
-    nest: StrideNest,
+    borrow nest: StrideNest,
     list: String,
     data: String,
     value: String,

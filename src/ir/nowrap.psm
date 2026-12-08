@@ -110,7 +110,7 @@ struct NowrapWalk {
     probes: Int,
     // Where calls to the functions ir/param_ranges.psm watches are recorded, by the
     // record walk only: a probe walks a body under guesses, not facts.
-    calls: NowrapCallSites,
+    borrow mut calls: NowrapCallSites,
     // Set while an expression already walked is walked again: no call is recorded.
     internal quiet: Bool,
     // The function takes an address, so its locals keep no facts a call may read.
@@ -158,7 +158,8 @@ impl NowrapCallSites {
 // holds at the first statement: what every caller passes (ir/param_ranges.psm).
 internal fn nowrapAnalyse(func: ASTNode, entry: NowrapFacts) -> Int {
     if (nodeIsNull(func.child2)) { return 0 }
-    let w = nowrapWalkNew(func, nowrapCallSitesNew())
+    let mut sites = nowrapCallSitesNew()
+    let w = nowrapWalkNew(func, sites)
     nowrapBlock(w, entry.copy(), func.child2)
     w.contents.settle()
     w.mode = NOWRAP_MARK
@@ -177,7 +178,7 @@ internal fn nowrapRecordCalls(func: ASTNode, entry: NowrapFacts, sites: NowrapCa
     // No walk can bound a local a pointer may write, so no call here bounds anything: seen
     // and with no interval, it takes the range away from what it calls.
     let pinned = semaRefsAnyTaken() and semaRefsTakesAddress(func.child2)
-    let own = nowrapCallSitesNew()
+    let mut own = nowrapCallSitesNew()
     for i in 0..<sites.watched.length {
         let symbol: String = sites.watched[i]
         own.watched.push(symbol.clone())
@@ -202,14 +203,15 @@ internal fn nowrapRecordCalls(func: ASTNode, entry: NowrapFacts, sites: NowrapCa
 // the facts do not bound it. `entry` holds at the first statement.
 internal fn nowrapReturnRange(func: ASTNode, entry: NowrapFacts, out: ResidueRange) -> Bool {
     let only = ptr_to_node(ptr_to_node(func.child2).child1)
-    let w = nowrapWalkNew(func, nowrapCallSitesNew())
+    let mut sites = nowrapCallSitesNew()
+    let w = nowrapWalkNew(func, sites)
     if (nowrapInterval(w, entry, only.child1) == false) { return false }
     out.lo = w.lo
     out.hi = w.hi
     return true
 }
 
-private fn nowrapWalkNew(func: ASTNode, sites: NowrapCallSites) -> NowrapWalk {
+private fn nowrapWalkNew(func: ASTNode, inout sites: NowrapCallSites) -> NowrapWalk {
     return NowrapWalk {
         mode: NOWRAP_RECORD, pass: ir_range_proof_new(), loops: [], trips: [], loopDepth: 0,
         loopCount: 0, block: 0, blockCount: 0, leaf: 0, contents: contentsCollect(func),

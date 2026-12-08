@@ -23,7 +23,7 @@ public struct Locator {
     library: String,
     // The compiler that reads a library module's source out of its `.plib`.
     compiler: String,
-    files: Vec<IndexFile>,
+    borrow files: Vec<IndexFile>,
     // The files looked at so far, and what each looks like.
     paths: Vec<String>,
     lines: Vec<LineIndex>

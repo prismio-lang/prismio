@@ -22,7 +22,7 @@ public struct UmsWorkspace {
     public valid: Bool
 }
 
-private fn umsEmptyWorkspace(diagnostics: Vec<UmsDiagnostic>) -> UmsWorkspace {
+private fn umsEmptyWorkspace(sink diagnostics: Vec<UmsDiagnostic>) -> UmsWorkspace {
     return UmsWorkspace {
         project: umsProjectModel("", "", "debug"),
         plan: UmsBuildPlan { stateRoot: "".clone(), artifactRoot: "".clone() },
@@ -35,7 +35,7 @@ public fn umsLoadText(source: String, manifestPath: String, root: String,
                profile: String) -> UmsWorkspace {
     let mut diagnostics = umsDiagnostics()
     let tokens = umsLex(source, manifestPath, diagnostics)
-    let document = umsParse(tokens, manifestPath, diagnostics)
+    let mut document = umsParse(tokens, manifestPath, diagnostics)
     umsResolveConstants(document, manifestPath, diagnostics)
     let project = umsLowerDocument(document, root, manifestPath, profile, diagnostics)
     project.validate(diagnostics)

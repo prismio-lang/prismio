@@ -12,7 +12,7 @@ struct UmsLexer {
     col: Int,
     length: Int,
     tokens: Vec<UmsToken>,
-    diagnostics: Vec<UmsDiagnostic>
+    borrow mut diagnostics: Vec<UmsDiagnostic>
 }
 
 public fn umsIsDigit(value: Char) -> Bool {
@@ -157,7 +157,7 @@ impl UmsLexer {
 }
 
 public fn umsLex(source: String, path: String,
-          diagnostics: Vec<UmsDiagnostic>) -> Vec<UmsToken> {
+          inout diagnostics: Vec<UmsDiagnostic>) -> Vec<UmsToken> {
     let lexer = UmsLexer {
         source: source,
         path: path,

@@ -86,8 +86,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   what it borrows (P4129, P4130), and what the field reaches cannot be kept elsewhere (P4135) or, through `borrow`,
   changed (P4136, P4137). A method may return part of what the caller lent, as a getter does; a value that dies with
   the function may not be returned. The field is a `Vec`, an enum or a struct held by pointer (P4138), and not in a
-  generic struct yet (P4139). The pinned seed (`375e4ead`, cut 2026-12-08) reads the syntax; `src/`, `std/` and
-  `ums/` do not use it yet. Compiling the compiler costs the same as before it.
+  generic struct yet (P4139). The pinned seed (`375e4ead`, cut 2026-12-08) reads the syntax, and `ums`, `src/` and
+  `lsp/` use it where a struct keeps what its caller owns. Compiling the compiler costs the same as before it.
+- **`std.collections.iter`: `map` and `filter` take their iterator as `sink`.** The adapter keeps it, so a name passed
+  to one is moved: `let m = it.map(f)` ends `it`. A chain such as `v.iter().filter(..).map(..)` is unchanged.
 
 - **`prismio build` and `run` skip a target whose inputs are unchanged** (`src/project/fresh.psm`). Beside each
   output, `<output>.inputs` records the compiler's bytes, `build.ums`, the profile, the steering environment, every

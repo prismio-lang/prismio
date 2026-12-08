@@ -74,7 +74,7 @@ fn absolute(root: String, path: String) -> String {
 }
 
 // Runs `program`, answering its standard output, or `none` after printing what it wrote.
-fn outputOf(program: String, arguments: Vec<String>) -> String? {
+fn outputOf(program: String, sink arguments: Vec<String>) -> String? {
     let launch = Process()
     launch.program = program.clone()
     launch.arguments = arguments
@@ -101,7 +101,7 @@ fn runtimeHash(self: Layout) -> String? {
 }
 
 // Runs a build step, holding its output back unless it fails.
-fn quiet(program: String, arguments: Vec<String>) -> Bool {
+fn quiet(program: String, sink arguments: Vec<String>) -> Bool {
     let launch = Process()
     launch.program = program.clone()
     launch.arguments = arguments
