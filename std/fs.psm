@@ -1,7 +1,7 @@
 // Files and paths.
 //
 // Everything here is a thin skin over runtime/program_support.c, and unlike
-// std/string.psm none of it could be ported: opening a file, reading a
+// std/string/ none of it could be ported: opening a file, reading a
 // directory and asking the OS for the working directory are the capabilities
 // the language does not have and cannot grow without a syscall layer. What this
 // module adds is the two things the raw `extern fn` could not carry.
@@ -37,11 +37,11 @@
 // a trap that belongs behind a wrapper, not in a doc comment nobody reads at the
 // call site.
 
-import std.core.iter
+import std.core.iterator
 import std.core.option
 import std.string
 import std.time
-import std.collections.vec
+import std.core.vec
 
 internal extern fn file_exists(path: String borrow) -> Int
 internal extern fn read_file(path: String borrow) -> String produce(rt_free)
@@ -147,8 +147,8 @@ public fn executablePath() -> String {
 public fn listModules(directory: String) -> Vec<String> {
     let listing = list_modules(directory)
     let mut out: Vec<String> = list_new()
-    if (strLength(listing) == 0) { return out }
-    let names = strSplit(listing, '\n')
+    if (listing.length == 0) { return out }
+    let names = listing.split('\n')
     // Explicit, because the inferred drop does not fire here: `listing` is a
     // binding whose value reaches a call that returns a container, and the
     // analysis will not free it at scope exit on the chance the container aliases
@@ -164,7 +164,7 @@ public fn listModules(directory: String) -> Vec<String> {
         // analysis treat it as a second owner of a string the list already owns,
         // and both release it: measured here as three `release of a pointer that
         // is not live` violations, which is a double free rather than a leak.
-        if (strLength(list_get(names, i)) > 0) {
+        if (list_get(names, i).length > 0) {
             list_push(out, list_get(names, i).concat(""))
         }
         i = i + 1
@@ -176,7 +176,7 @@ public fn listModules(directory: String) -> Vec<String> {
 // each caller because the extension is part of the module-resolution contract
 // in src/main.psm, not a convention.
 public fn isSourcePath(path: String) -> Bool {
-    return strEndsWith(path, ".psm")
+    return path.endsWith(".psm")
 }
 
 // The rest of the file-system capability: a directory's entries, appending,
@@ -218,7 +218,7 @@ public fn listDirectory(directory: String) -> Vec<String> {
 // Adds `content` to the end of `path`, creating the file if it is absent. The
 // parent directory must exist, as for `writeFile`.
 public fn appendFile(path: String, content: String) -> Bool {
-    return fs_append_file(path, content, strLength(content)) == 0
+    return fs_append_file(path, content, content.length) == 0
 }
 
 // Moves `from` to `to`, replacing a file already at `to` -- on Windows too.

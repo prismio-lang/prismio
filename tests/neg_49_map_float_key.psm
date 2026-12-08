@@ -1,4 +1,3 @@
-import std.collections.map
 import std.core.key
 
 @expect("P4001", message: "Float does not implement `Key`")

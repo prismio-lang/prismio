@@ -1,5 +1,4 @@
 import std.io
-import std.collections.map
 
 @expect("P4001", message: "`{}` is an empty map, and nothing says what it maps")
 fn main() -> Int {

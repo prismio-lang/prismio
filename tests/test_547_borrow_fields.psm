@@ -1,7 +1,6 @@
 // A `borrow` field holds what its caller owns (docs/BORROW_FIELDS_PLAN.md): the struct appends
 // to it (`borrow mut`) and reads it, the caller still has it afterwards, and it is released once, by the caller.
 
-import std.collections.vec
 import std.string
 
 struct Note {

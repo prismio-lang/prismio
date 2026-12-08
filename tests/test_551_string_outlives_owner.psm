@@ -3,7 +3,6 @@
 // argument. Each case allocates before it asserts, because `--verify` does not see a read of a
 // freed block; tools/sanitizer_smoke.py runs this file too.
 
-import std.collections.vec
 import std.string
 
 struct Named { name: String, list: Vec<String> }

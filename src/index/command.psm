@@ -18,7 +18,6 @@
 // Lines are 1-based and columns are 1-based UTF-8 bytes, as in every other span the compiler reports.
 // Declarations in the standard library are written only if something refers to them.
 
-import std.collections.vec
 import ast.nodes
 import common.source_files
 import index.collect

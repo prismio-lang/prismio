@@ -1,6 +1,5 @@
 // The features that change the text: rename, and the quick fix for a missing import.
 
-import std.collections.vec
 import documents
 import features
 import index

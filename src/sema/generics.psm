@@ -1525,7 +1525,7 @@ internal fn monoResolveGenericCall(module: ASTNode, callExpr: ASTNode, callee: A
     // can be solved structurally from this call. Ordinary overload resolution
     // still chooses among the resulting concrete functions.
     // Written on a receiver, `x.f()` or `x.f`, the templates that take `self` are tried first:
-    // `m.count` is the map's own property, not `std.collections.iter`'s `count(it)`, which is
+    // `m.count` is the map's own property, not `std.iter`'s `count(it)`, which is
     // declared earlier and then refuses a map for not being an iterator.
     let spelled = callee.i3 != 0
     for pass in 0..<2 {

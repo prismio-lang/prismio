@@ -11,7 +11,6 @@
 // and a project build records them to tell whether a target needs building again (project/fresh.psm),
 // where the driver adds `file` and `made` lines of its own.
 
-import std.collections.vec
 import std.fs
 import std.string
 

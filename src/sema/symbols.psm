@@ -499,7 +499,7 @@ internal fn semaHasFunctionDefinition(module: ASTNode, name: String) -> Bool {
 // ---------------------------------------------------------
 
 // The name a module is qualified by: the full import path it was reached by.
-// `src/lexer/token.psm` is `lexer.token`, and `std/string.psm` is `std.string`.
+// `src/lexer/token.psm` is `lexer.token`, and `std/fs.psm` is `std.fs`.
 //
 // **Recorded by the merge rather than derived from the path.** The leaf alone
 // used to be enough and no longer is, for two independent reasons:
@@ -510,7 +510,7 @@ internal fn semaHasFunctionDefinition(module: ASTNode, name: String) -> Bool {
 // it. A full path distinguishes them.
 //
 // And the path is not the module. `resolveImportPath` flattens the package on
-// install: `std/string.psm` in a checkout ships as `stdlib/string.psm`. Deriving
+// install: `std/fs.psm` in a checkout ships as `stdlib/fs.plib`. Deriving
 // a *full* qualifier from the file would read `std.string` here and
 // `stdlib.string` from an installed toolchain -- every qualified `std` call
 // resolving in this tree and failing in the shipped compiler, with the whole
@@ -627,8 +627,8 @@ private fn semaDeclVisibleFrom(decl: ASTNode, atFile: Int) -> Bool {
 // bring it into another one.
 //
 // Gating a method on an import also gets the dependency backwards, which is the
-// sharper reason. std/core/map.psm calls the `eq` a *program* implements for its own
-// key type, and no import statement in std/core/map.psm could ever name that program's
+// sharper reason. std/map/hash.psm calls the `eq` a *program* implements for its own
+// key type, and no import statement in std/map/hash.psm could ever name that program's
 // file -- the library was compiled before the program existed. The same inversion
 // reaches the `call` sema synthesises for a closure: it lands in whichever file
 // wrote the closure and is invoked from the library that was handed it.
@@ -750,6 +750,19 @@ private fn semaTemplateName(name: String) -> String {
     return name.clone()
 }
 
+// The type `fnNode`, called as `name`, belongs to, since selecting a type brings what is its own: a
+// method's receiver, or what `HashSet.new` is called on. A free function answers its own name.
+private fn semaOwnerName(fnNode: ASTNode, name: String) -> String {
+    if (semaIsReceiverMethod(fnNode)) {
+        let receiver = ptr_to_node(fnNode.child1)
+        if (nodeExists(receiver.child1)) { return semaTemplateName(ptr_to_node(receiver.child1).s1) }
+    }
+    let called = semaTemplateName(name)
+    let dot = called.indexOf(".")
+    if (dot > 0) { return called.substring(0, dot) }
+    return called
+}
+
 // A bare call to a name no module of the program declares, which a library module does: the
 // module was never imported, so the merge never read it. Reported as the import it needs, with the
 // fix an editor offers, rather than as an unknown function. A module this file imports at all is
@@ -757,7 +770,15 @@ private fn semaTemplateName(name: String) -> String {
 // Answers whether it reported.
 private fn semaReportLibraryFunction(call: ASTNode, written: String) -> Bool {
     let mut candidates: Vec<String> = []
-    for module in libraryModulesDeclaring(written) {
+    let mut declaring = libraryModulesDeclaring(written)
+    // `HashSet<Int>()` and `HashSet<Int>.withCapacity(8)` ask for the type's own module.
+    if (declaring.length == 0) {
+        let dot = written.indexOf(".")
+        let mut typeName = written.clone()
+        if (dot > 0) { typeName = written.substring(0, dot) }
+        declaring = libraryModulesDeclaringType(typeName)
+    }
+    for module in declaring {
         if (ir_file_imports_module(call.file, module) == 0 and ir_select_any(call.file, module) == 0) {
             candidates.push(module.clone())
         }
@@ -866,7 +887,8 @@ internal fn semaFindFunctionOverload(module: ASTNode, call: ASTNode, name: Strin
         if (isCandidate and selective) {
             let declModule = semaFileQualifier(stmt.file)
             if (ir_select_any(call.file, declModule) == 1
-                    and ir_select_has(call.file, declModule, semaTemplateName(name)) == 0) {
+                    and ir_select_has(call.file, declModule, semaTemplateName(name)) == 0
+                    and ir_select_has(call.file, declModule, semaOwnerName(stmt, name)) == 0) {
                 isCandidate = false
             }
         }

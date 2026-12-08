@@ -4,7 +4,6 @@
 // `main.psm` dispatches on it, and `project/commands.psm` reserves the exact
 // same set so a manifest command never silently collides with a toolchain verb.
 
-import std.collections.vec
 import std.string
 import std.process
 import common.diagnostics

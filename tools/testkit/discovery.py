@@ -54,7 +54,7 @@ def _tags(stem: str, text: str) -> set:
     tags = {word for word in stem.split("_")[1:] if not word.isdigit()}
     for module in re.findall(r"^(?:import|from)\s+(?:\{[^}]*\}\s+from\s+)?([\w.]+)", text, re.M):
         parts = module.split(".")
-        # The directory the module lives in: `std.collections.vec` is "collections".
+        # The directory the module lives in: `std.core.vec` is "collections".
         tags.add(parts[1] if len(parts) > 1 else parts[0])
     return tags
 

@@ -23,7 +23,6 @@ import std.io
 import std.string
 import std.fs
 import std.process
-import std.collections.vec
 import common.build_deps
 import common.diagnostics
 import common.native

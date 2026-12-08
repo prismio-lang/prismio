@@ -1,4 +1,3 @@
-import std.collections.vec
 import ir.bridge
 import aif.model
 import aifcore.layout_search
@@ -127,7 +126,7 @@ let USAGE_DEVELOPER =
           through its program's entry, since a module uses names its program
           shares: `prismio check src/main.psm --overlay src/parse/stmt.psm buf`.
           --module names a module checked on its own, as its importers name it:
-          `prismio check std/core/map.psm --module std.core.map`.
+          `prismio check std/map/hash.psm --module std.map.hash`.
     """
 
 private fn printUsage() { diag_print_help(USAGE) }

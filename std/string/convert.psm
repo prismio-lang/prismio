@@ -1,0 +1,438 @@
+// Numbers and Bools to text and back, in every width and radix.
+
+module prelude part freestanding(runtime)
+import std.core.option
+import std._fmt.float
+import std.string.basic
+import std.string.search
+import std.string.methods
+
+// ---------------------------------------------------------------------------
+// Numbers
+// ---------------------------------------------------------------------------
+
+
+// `None` rather than a sentinel when the text is not an integer.
+//
+// This is the operation the C `str_to_int` could not express: it was `atoi`,
+// which returns 0 for "0" and 0 for "banana" and gives the caller no way to tell
+// them apart. REQUIREMENTS 14's whole argument against sentinels is this
+// function.
+internal fn strParseInt(s: String) -> Int? {
+    return strParseIntRadix(s, 10)
+}
+
+// Compared, not divided.
+//
+// Sizing the buffer used to be a second division pass over the value -- one
+// divide per digit, before the fill loop did them all again. A chain of
+// comparisons against the powers of ten answers the same question with no
+// division through 18 digits, and it is the pass that made integer formatting
+// 2.1x Rust rather than the divides inside the fill. The last boundary uses one
+// division because 10^19 is outside signed I64 and cannot be an exact literal
+// until integer-literal typing grows a U64 case.
+private fn strDigitCount(value: U64) -> Int {
+    if (value < 10) { return 1 }
+    if (value < 100) { return 2 }
+    if (value < 1000) { return 3 }
+    if (value < 10000) { return 4 }
+    if (value < 100000) { return 5 }
+    if (value < 1000000) { return 6 }
+    if (value < 10000000) { return 7 }
+    if (value < 100000000) { return 8 }
+    if (value < 1000000000) { return 9 }
+    if (value < 10000000000) { return 10 }
+    if (value < 100000000000) { return 11 }
+    if (value < 1000000000000) { return 12 }
+    if (value < 10000000000000) { return 13 }
+    if (value < 100000000000000) { return 14 }
+    if (value < 1000000000000000) { return 15 }
+    if (value < 10000000000000000) { return 16 }
+    if (value < 100000000000000000) { return 17 }
+    if (value < 1000000000000000000) { return 18 }
+    if (value / 10 < 1000000000000000000) { return 19 }
+    return 20
+}
+
+// Filled back to front into one allocation. The recursion this replaced cost an
+// allocation and a full copy per digit -- O(d^2) bytes for a d-digit number --
+// which is why formatting integers was 2.8x the C `int_to_str`.
+// Two digits per division, from a flat table of "00".."99".
+//
+// The division is the cost -- an integer divide is tens of cycles where the byte
+// stores are one -- so halving the count of them is most of the operation.
+// Rust's integer `Display` is built the same way, and the 2.13x it held over a
+// digit-at-a-time loop was almost entirely this.
+private fn strTwoDigitTable() -> String {
+    return "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+}
+
+public fn strFromUnsigned(value: U64) -> String {
+    let digits = strDigitCount(value)
+    let out = str_with_capacity(digits)
+    let table = strTwoDigitTable()
+    let mut v = value
+    let mut i = digits - 1
+    while (v >= 100) {
+        let pair = ((v % 100) as Int) * 2
+        __builtin_string_put_byte(out, i, __builtin_string_byte_at(table, pair + 1))
+        __builtin_string_put_byte(out, i - 1, __builtin_string_byte_at(table, pair))
+        i = i - 2
+        v = v / 100
+    }
+    // One or two digits left, and the same table serves both.
+    let pair = ((v % 100) as Int) * 2
+    __builtin_string_put_byte(out, i, __builtin_string_byte_at(table, pair + 1))
+    if (i > 0) {
+        __builtin_string_put_byte(out, i - 1, __builtin_string_byte_at(table, pair))
+    }
+    return out
+}
+
+// Decimal text for an Int. Every 32-bit result is at most eleven bytes including
+// the sign, so the compiler formats it directly into String's twelve-byte inline
+// payload. U64 keeps the allocating builder above because it may need 20 bytes.
+public fn strFromInt(value: Int) -> String {
+    return __builtin_string_from_int(value)
+}
+
+// ---------------------------------------------------------------------------
+// Formatting and parsing
+// ---------------------------------------------------------------------------
+
+// `none`, as an owned String: Display's text for an absent `T?`.
+public fn strFromNone() -> String {
+    let text = str_with_capacity(4)
+    __builtin_string_put_byte(text, 0, 'n')
+    __builtin_string_put_byte(text, 1, 'o')
+    __builtin_string_put_byte(text, 2, 'n')
+    __builtin_string_put_byte(text, 3, 'e')
+    return text
+}
+
+public fn strFromBool(value: Bool) -> String {
+    if (value) {
+        let yes = str_with_capacity(4)
+        __builtin_string_put_byte(yes, 0, 't')
+        __builtin_string_put_byte(yes, 1, 'r')
+        __builtin_string_put_byte(yes, 2, 'u')
+        __builtin_string_put_byte(yes, 3, 'e')
+        return yes
+    }
+    let no = str_with_capacity(5)
+    __builtin_string_put_byte(no, 0, 'f')
+    __builtin_string_put_byte(no, 1, 'a')
+    __builtin_string_put_byte(no, 2, 'l')
+    __builtin_string_put_byte(no, 3, 's')
+    __builtin_string_put_byte(no, 4, 'e')
+    return no
+}
+
+// Exactly the two spellings `strFromBool` produces, case-insensitively. Not
+// "1"/"0" and not "yes"/"no": a parser that accepts more than its printer emits
+// is a parser whose round trip is untestable.
+internal fn strParseBool(s: String) -> Bool? {
+    if (strEqualsIgnoreCase(s, "true")) { return true }
+    if (strEqualsIgnoreCase(s, "false")) { return false }
+    return none
+}
+
+// **Reads back what `strFromFloat` writes, and more: whatever `strtod` reads.**
+// The result is the double nearest the text, ties to even, for every input --
+// `"1e+21"`, which is what `strFromFloat` produces for a large value, a
+// hexadecimal `"0x1p-3"`, `"inf"` and `"nan"`. The work is std/_fmt/float.psm.
+//
+// Stricter than C: the whole string must be a number, so `"1.5kg"` and `" 1.5"`
+// are `none` rather than 1.5.
+internal fn strParseFloat(s: String) -> Float? {
+    return floatParse(s)
+}
+
+// The parse, or the caller's number: `parseInt().unwrapOr(fallback)`, named for
+// the very common case where a bad value means "use the default".
+internal fn strParseIntOr(s: String, fallback: Int) -> Int {
+    return strParseInt(s).unwrapOr(fallback)
+}
+
+// ---------------------------------------------------------------------------
+// Float text
+// ---------------------------------------------------------------------------
+
+// **The shortest decimal text, at most fifteen significant digits.**
+//
+// `Float` used to be the one type a program could print and parse but never
+// convert, so a float could not be joined into a line, written to a file, or
+// built into a message. Fifteen is DBL_DIG, so every decimal literal prints as
+// written and `0.1 + 0.2` is `0.3`; a value that needs more digits to
+// round-trip, like `1.0 / 3.0`, prints fifteen. The formatting is
+// std/_fmt/float.psm; this copies its bytes into a String of the right length.
+//
+// **`print(f)` writes exactly this text**, because std.io prints the String this
+// returns. A value that reaches the console and the same value converted to a
+// String must not disagree.
+public fn strFromFloat(value: Float) -> String {
+    let mut buffer: Array<U8, 32>
+    let n = floatFormat(value, buffer)
+    return strFromFloatBytes(buffer, n)
+}
+
+// `digits` significant digits, for a float narrower than `Float` that has already been
+// widened: the digits it needs are fewer than a double's, and which number is
+// std/fmt/number.psm's question.
+public fn strFromFloatDigits(value: Float, digits: Int) -> String {
+    let mut buffer: Array<U8, 32>
+    let n = floatFormatDigits(value, digits, buffer)
+    return strFromFloatBytes(buffer, n)
+}
+
+// A fixed number of decimals, for a column rather than a value -- prices,
+// percentages, a table of timings: `strFromFloatFixed(1.0 / 3.0, 2)` is `0.33`,
+// and `strFromFloatFixed(2.0, 2)` keeps its zeros as `2.00`.
+// `decimals` is clamped to 0..30.
+public fn strFromFloatFixed(value: Float, decimals: Int) -> String {
+    let mut buffer: Array<U8, 400>
+    let n = floatFormatFixed(value, decimals, buffer)
+    return strFromFloatBytes(buffer, n)
+}
+
+private fn strFromFloatBytes(bytes: [U8], n: Int) -> String {
+    let out = str_with_capacity(n)
+    for i in 0..<n {
+        __builtin_string_put_byte(out, i, bytes[i] as Char)
+    }
+    return out
+}
+
+// ---------------------------------------------------------------------------
+// Radix formatting
+// ---------------------------------------------------------------------------
+
+private fn strRadixDigits() -> String {
+    return "0123456789abcdefghijklmnopqrstuvwxyz"
+}
+
+// Base 2 through 36, lowercase, no prefix -- a caller wanting `0x` writes it.
+// A radix outside that range is a programming error rather than a runtime one,
+// and is clamped rather than made every call site handle an optional.
+internal fn strFromU64Radix(value: U64, radix: Int) -> String {
+    let mut base = radix
+    if (base < 2) { base = 2 }
+    if (base > 36) { base = 36 }
+    let wide = base as U64
+
+    let mut digits = 1
+    let mut counting = value
+    while (counting >= wide) {
+        counting = counting / wide
+        digits = digits + 1
+    }
+
+    let out = str_with_capacity(digits)
+    let table = strRadixDigits()
+    let mut remaining = value
+    let mut at = digits - 1
+    loop {
+        __builtin_string_put_byte(out, at, table.charAt((remaining % wide) as Int))
+        if (at == 0) { break }
+        remaining = remaining / wide
+        at = at - 1
+    }
+    return out
+}
+
+internal fn strFromIntRadix(value: Int, radix: Int) -> String {
+    return strFromI64Radix(value as I64, radix)
+}
+
+internal fn strFromI64Radix(value: I64, radix: Int) -> String {
+    if (value >= 0) { return strFromU64Radix(value as U64, radix) }
+
+    // The magnitude through U64, so that the most negative value -- whose
+    // positive does not fit -- formats like any other rather than overflowing.
+    let digitsText = strFromU64Radix((0 as U64) - (value as U64), radix)
+    return strNegated(digitsText)
+}
+
+// Decimal text for an I64. It went through `strFromInt(self as Int)` and so was
+// cut to 32 bits: `I64.MAX.toString()` was "-1" and 4294967296 was "0", while
+// `println` of the same value -- which formats its own way -- was right.
+public fn strFromI64(value: I64) -> String {
+    if (value >= 0) { return strFromUnsigned(value as U64) }
+    return strNegated(strFromUnsigned((0 as U64) - (value as U64)))
+}
+
+// `-` in front of a magnitude's digits.
+private fn strNegated(digitsText: String) -> String {
+    let width = __builtin_string_len(digitsText)
+    let out = str_with_capacity(width + 1)
+    __builtin_string_put_byte(out, 0, '-')
+    strCopyRangeInto(out, 1, digitsText, 0, width)
+    return out
+}
+
+internal fn strHex(value: U64) -> String { return strFromU64Radix(value, 16) }
+internal fn strOctal(value: U64) -> String { return strFromU64Radix(value, 8) }
+internal fn strBinary(value: U64) -> String { return strFromU64Radix(value, 2) }
+
+// ---------------------------------------------------------------------------
+// Parsing, with the range checked
+// ---------------------------------------------------------------------------
+
+// The largest U64, written as a subtraction because an integer literal is typed
+// `Int` and 18446744073709551615 is not one. The same trick names the I64 bounds
+// below, and it is exact: unsigned wrapping is defined.
+private fn strMaxU64() -> U64 {
+    return (0 as U64) - (1 as U64)
+}
+
+private fn strDigitValueIn(c: Int, radix: Int) -> Int {
+    let mut value = 0 - 1
+    if (c >= 48 and c <= 57) { value = c - 48 }
+    if (c >= 97 and c <= 122) { value = c - 97 + 10 }
+    if (c >= 65 and c <= 90) { value = c - 65 + 10 }
+    if (value < 0 or value >= radix) { return 0 - 1 }
+    return value
+}
+
+// **`none` on overflow, and that is the fix this replaces.** The accumulator ran
+// `acc * 10 + digit` with no bound, so `"99999999999"` came back as a `Some`
+// holding a wrapped number -- a parse that reported success and produced a value
+// the text does not say. Every digit is now checked before it is added: against
+// the largest value that can still be multiplied, and then against what is left
+// after multiplying.
+private fn strParseU64Body(s: String, at: Int, slen: Int, radix: Int) -> U64? {
+    if (at >= slen) { return none }
+    let wide = radix as U64
+    let ceiling = strMaxU64() / wide
+
+    let mut acc = 0 as U64
+    let mut i = at
+    while (i < slen) {
+        let digit = strDigitValueIn(strByteAt(s, i), radix)
+        if (digit < 0) { return none }
+        if (acc > ceiling) { return none }
+        acc = acc * wide
+        if (acc > strMaxU64() - (digit as U64)) { return none }
+        acc = acc + (digit as U64)
+        i = i + 1
+    }
+    return acc
+}
+
+// A leading `+` is accepted and a leading `-` is not: an unsigned parse of a
+// negative number has no answer, and wrapping to a large positive one is the
+// class of bug this whole section exists to remove.
+internal fn strParseU64Radix(s: String, radix: Int) -> U64? {
+    if (radix < 2 or radix > 36) { return none }
+    let slen = __builtin_string_len(s)
+    if (slen == 0) { return none }
+    if (strByteAt(s, 0) == 43) { return strParseU64Body(s, 1, slen, radix) }
+    return strParseU64Body(s, 0, slen, radix)
+}
+
+internal fn strParseU64(s: String) -> U64? {
+    return strParseU64Radix(s, 10)
+}
+
+private fn strMaxI64Magnitude() -> U64 {
+    return strMaxU64() / (2 as U64)
+}
+
+internal fn strParseI64Radix(s: String, radix: Int) -> I64? {
+    if (radix < 2 or radix > 36) { return none }
+    let slen = __builtin_string_len(s)
+    if (slen == 0) { return none }
+
+    let negative = strByteAt(s, 0) == 45
+    let mut start = 0
+    if (negative or strByteAt(s, 0) == 43) { start = 1 }
+    if (start >= slen) { return none }
+
+    let magnitude = strParseU64Body(s, start, slen, radix)
+    if (magnitude == none) { return none }
+    let value = expect(magnitude)
+
+    if (negative == false) {
+        if (value > strMaxI64Magnitude()) { return none }
+        return value as I64
+    }
+    // The negative range reaches one further than the positive one, and its end
+    // has no positive counterpart to negate -- so it is named rather than
+    // computed, which is also what keeps the negation below in range.
+    if (value > strMaxI64Magnitude() + (1 as U64)) { return none }
+    if (value == strMaxI64Magnitude() + (1 as U64)) {
+        return (0 as I64) - (strMaxI64Magnitude() as I64) - (1 as I64)
+    }
+    return (0 as I64) - (value as I64)
+}
+
+internal fn strParseI64(s: String) -> I64? {
+    return strParseI64Radix(s, 10)
+}
+
+// A signed parse into a width narrower than I64: `none` for a value that fits an
+// I64 and not the width, rather than truncating it.
+private fn strParseSignedIn(s: String, radix: Int, low: I64, high: I64) -> I64? {
+    let wide = strParseI64Radix(s, radix)
+    if (wide == none) { return none }
+    let value = expect(wide)
+    if (value < low or value > high) { return none }
+    return value
+}
+
+private fn strParseUnsignedIn(s: String, radix: Int, high: U64) -> U64? {
+    let wide = strParseU64Radix(s, radix)
+    if (wide == none) { return none }
+    let value = expect(wide)
+    if (value > high) { return none }
+    return value
+}
+
+internal fn strParseIntRadix(s: String, radix: Int) -> Int? {
+    let value = strParseSignedIn(s, radix, (0 - 2147483647 - 1) as I64, 2147483647 as I64)
+    if (value == none) { return none }
+    return expect(value) as Int
+}
+
+internal fn strParseI8Radix(s: String, radix: Int) -> I8? {
+    let value = strParseSignedIn(s, radix, (0 - 128) as I64, 127 as I64)
+    if (value == none) { return none }
+    return expect(value) as I8
+}
+
+internal fn strParseI16Radix(s: String, radix: Int) -> I16? {
+    let value = strParseSignedIn(s, radix, (0 - 32768) as I64, 32767 as I64)
+    if (value == none) { return none }
+    return expect(value) as I16
+}
+
+// Isize and Usize are 64 bits on every target Prismio builds for.
+internal fn strParseIsizeRadix(s: String, radix: Int) -> Isize? {
+    let value = strParseI64Radix(s, radix)
+    if (value == none) { return none }
+    return expect(value) as Isize
+}
+
+internal fn strParseU8Radix(s: String, radix: Int) -> U8? {
+    let value = strParseUnsignedIn(s, radix, 255 as U64)
+    if (value == none) { return none }
+    return expect(value) as U8
+}
+
+internal fn strParseU16Radix(s: String, radix: Int) -> U16? {
+    let value = strParseUnsignedIn(s, radix, 65535 as U64)
+    if (value == none) { return none }
+    return expect(value) as U16
+}
+
+internal fn strParseU32Radix(s: String, radix: Int) -> U32? {
+    let value = strParseUnsignedIn(s, radix, 4294967295 as U64)
+    if (value == none) { return none }
+    return expect(value) as U32
+}
+
+internal fn strParseUsizeRadix(s: String, radix: Int) -> Usize? {
+    let value = strParseU64Radix(s, radix)
+    if (value == none) { return none }
+    return expect(value) as Usize
+}

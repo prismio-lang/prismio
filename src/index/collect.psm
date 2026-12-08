@@ -12,7 +12,6 @@
 // name written there; they are not something the user can point at, and a declaration the user cannot
 // find in the text is worse than none.
 
-import std.collections.vec
 import ast.nodes
 import ast.types
 import ast.fn_attrs

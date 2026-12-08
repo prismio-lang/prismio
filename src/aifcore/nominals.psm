@@ -8,8 +8,6 @@
 // The per-field arrays are one vector per nominal, indexed by declaration index, and `order[i]` is the
 // declaration index placed i-th.
 
-import std.collections.vec
-import std.collections.map
 import aifcore.bits
 import aifcore.constants
 import aifcore.layout_search

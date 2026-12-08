@@ -7,8 +7,6 @@
 // modules one bootstrap process compiles, so a mark left on a node, or on a node allocated later at
 // the same address, can never match a later proof.
 
-import std.collections.vec
-import std.collections.map
 import std.io
 import std.core.option
 import std.process

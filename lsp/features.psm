@@ -4,7 +4,6 @@
 // the JSON of the LSP result. None of them holds anything between requests; each reads the index file
 // it is given and builds what it answers with.
 
-import std.collections.vec
 import documents
 import index
 import locator

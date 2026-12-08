@@ -11,8 +11,6 @@
 // module imported it wholesale, so the filter declines to filter, which is every file in every program
 // written before selective imports existed.
 
-import std.collections.vec
-import std.collections.map
 import common.source_files
 import std.core.option
 import std.sys

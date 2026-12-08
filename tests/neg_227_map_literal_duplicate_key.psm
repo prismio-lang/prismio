@@ -1,6 +1,5 @@
 // The map would keep the second value and drop the first without a word.
 import std.io
-import std.collections.map
 
 @expect("P4001", message: "this key is already in the map literal")
 fn main() -> Int {

@@ -3,8 +3,6 @@
 // and `--pir-run` build PIR again to report on it or interpret it, and nothing they do
 // reaches the AST, the analysis or the emitted program.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import std.io
 import std.fs

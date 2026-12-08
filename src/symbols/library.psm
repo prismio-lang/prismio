@@ -13,12 +13,10 @@
 // parameter is `self` is a method all the same, and is not kept: a method comes with its receiver,
 // so no import makes a bare call to one legal.
 
-import std.collections.vec
 import std.fs
 import std.string
 import common.native
 import common.lang_items
-import std.collections.map
 
 // The directory the library's modules are read from, `std/` of a source tree or `stdlib/` of a
 // toolchain; "" when none was found. Whether its functions are offered as imports for unknown names.
@@ -249,6 +247,26 @@ public fn libraryModulesDeclaring(name: String) -> Vec<String> {
     for i in 0..<libraryNames.length {
         if (libraryNames[i].equals(name) == false) { continue }
         let owner = libraryPublicModule(libraryModules[libraryOwners[i]])
+        let mut seen = false
+        for earlier in found {
+            if (earlier.equals(owner)) { seen = true }
+        }
+        if (seen == false) { found.push(owner.clone()) }
+    }
+    return found
+}
+
+// The importable modules that declare a type or trait `name` that is not there without an import.
+public fn libraryModulesDeclaringType(name: String) -> Vec<String> {
+    let mut found: Vec<String> = []
+    if (libraryOffersImports == false) { return found }
+    libraryReadFunctions()
+    for i in 0..<libraryTypes.length {
+        if (libraryTypes[i].equals(name) == false) { continue }
+        let declared = libraryModules[libraryTypeOwners[i]].clone()
+        if (libraryModuleIsPrelude(declared)) { continue }
+        let owner = libraryPublicModule(declared)
+        if (owner.startsWith("std.sys")) { continue }
         let mut seen = false
         for earlier in found {
             if (earlier.equals(owner)) { seen = true }

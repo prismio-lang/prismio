@@ -12,7 +12,6 @@
 
 import symbols.library
 import sema.symbols
-import std.collections.vec
 import ast.nodes
 import index.builtins
 import index.collect
@@ -189,7 +188,7 @@ private fn ixIsPlainSpelling(name: String, head: String) -> Bool {
 
 // Whether the free function `id`, whose first parameter is the value's type `head`, is offered after it: one the program
 // wrote for a type the program declares; one of the module the type comes from (`HashMap`'s operations are free functions
-// of std.collections.map, a `Vec`'s of std.collections.vec); or the free form of a method its own module writes for
+// of std.map.hash, a `Vec`'s of std.core.vec); or the free form of a method its own module writes for
 // sibling types (`abs`, `max` and `min` of std.math take an `Int` as free functions and are methods of `Float` and `I64`).
 private fn ixFreeFunctionIsMember(ix: Ix, id: Int, head: String, typeId: Int) -> Bool {
     if (ix.dUser[id]) { return typeId >= 0 and ix.dUser[typeId] }
@@ -197,8 +196,8 @@ private fn ixFreeFunctionIsMember(ix: Ix, id: Int, head: String, typeId: Int) ->
     if (ixIsPlainSpelling(ix.dName[id], head)) { return false }
     if (typeId >= 0 and ix.dFile[typeId] == ix.dFile[id]) { return true }
     let module = diag_file_module(ix.dFile[id])
-    if ((head.equals("List") or head.equals("Vec") or head.equals("Array")) and module.equals("std.collections.vec")) { return true }
-    if (head.equals("String") and module.equals("std.string")) { return true }
+    if ((head.equals("List") or head.equals("Vec") or head.equals("Array")) and module.equals("std.core.vec")) { return true }
+    if (head.equals("String") and module.startsWith("std.string.")) { return true }
     let mut other = 0
     while (other < ix.dKind.length) {
         if (ix.dKind[other].equals("method") and ix.dFile[other] == ix.dFile[id] and ix.dName[other].equals(ix.dName[id])) {

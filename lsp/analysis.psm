@@ -10,7 +10,6 @@
 // The run is not waited for. `descriptor` is the child's stderr, for the server to wait on
 // beside everything else; `pump` reads what has arrived; the run is over when it answers true.
 
-import std.collections.vec
 import documents
 import projects
 import report

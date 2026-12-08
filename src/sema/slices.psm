@@ -18,7 +18,6 @@
 // what its arguments view or own, and an `inout` argument that holds slices may have
 // been given any of them. A callee that reassigns a global is not followed.
 
-import std.collections.vec
 import std.string
 import ast.nodes
 import ast.types

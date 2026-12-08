@@ -6,8 +6,6 @@
 // a function seen to return a view, or not covered and so not seen at all, joins the set,
 // and its callers are built again. The set only grows, so this ends.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import ast.nodes
 import pir.types

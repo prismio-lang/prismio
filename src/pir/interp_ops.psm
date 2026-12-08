@@ -7,7 +7,6 @@
 // Floats go through the same operations the program would: the arithmetic is this
 // compiler's own `Float` arithmetic, and the library functions are std.math's.
 
-import std.collections.vec
 import std.string
 import std.math
 import std.mem

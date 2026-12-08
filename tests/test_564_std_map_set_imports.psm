@@ -1,0 +1,20 @@
+// `std.map` and `std.set` are packages: importing one takes all of it, a module or a type of one can
+// be named alone, and a selected type brings what is called on its name (`HashSet.new`).
+import std.set.HashSet
+import std.map
+
+@test
+fn selectedTypeHasItsConstructor() {
+    let seen = HashSet<Int>()
+    seen.insert(3)
+    seen.insert(3)
+    let roomy = HashSet<Int>.withCapacity(8)
+    if (seen.count != 1 or roomy.count != 0) { panic("selected HashSet") }
+}
+
+@test
+fn wholePackageHasItsTypes() {
+    let counts = HashMap<String, Int>()
+    counts.set("a", 1)
+    if (counts.count != 1) { panic("std.map") }
+}

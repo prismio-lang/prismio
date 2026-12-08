@@ -15,7 +15,6 @@
 // a new compiler rebuilds every module. PRISMIO_TOOLCHAIN_CACHE=0 rebuilds everything;
 // PRISMIO_TOOLCHAIN_CACHE_TRACE=1 says for each artifact whether it was reused.
 
-import std.collections.vec
 import std.io
 import std.fs
 import std.string

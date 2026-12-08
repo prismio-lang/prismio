@@ -3,7 +3,6 @@
 // argument vector. A call of anything else makes the program ineligible, by that name.
 // Each answers as codegen and runtime/lang_runtime.c do, failure messages included.
 
-import std.collections.vec
 import std.string
 import std.io
 import std.core.key

@@ -1,0 +1,247 @@
+// Reading a String as UTF-8: scalars, boundaries and validity.
+
+module prelude part freestanding(runtime)
+import std.string.basic
+
+// ---------------------------------------------------------------------------
+// UTF-8
+// ---------------------------------------------------------------------------
+
+// **A String is bytes, and these are the functions that read it as text.**
+//
+// `Char` is a byte in 0.1 and `length`, `charAt`, `substring` and the operators
+// that lower to them are byte-indexed. That is the right default for a compiler
+// -- it is what makes a scan one comparison per byte -- and it is a trap for
+// anything else, because a byte index can fall inside a character. Nothing here
+// changes those; they add the second reading, so a program that handles user
+// text can ask for scalars and get an answer that is right for every language.
+//
+// A **scalar** is a Unicode code point, in the range 0..0x10FFFF minus the
+// surrogates, held in an `Int` because a `Char` cannot hold one.
+
+// How many bytes the scalar starting with this byte occupies: 0xxxxxxx is one,
+// 110xxxxx two, 1110xxxx three, 11110xxx four. A continuation byte (10xxxxxx) is
+// not a lead and answers 0, which is what makes "is this a boundary" the same
+// question as "is this a lead".
+private fn strUtf8LeadWidth(lead: Int) -> Int {
+    if (lead < 128) { return 1 }
+    if (lead < 192) { return 0 }
+    if (lead < 224) { return 2 }
+    if (lead < 240) { return 3 }
+    if (lead < 248) { return 4 }
+    return 0
+}
+
+private fn strUtf8ContinuationsOk(s: String, at: Int, slen: Int, count: Int) -> Bool {
+    let mut k = 1
+    while (k <= count) {
+        if (at + k >= slen) { return false }
+        let b = strByteAt(s, at + k)
+        if (b < 128 or b > 191) { return false }
+        k = k + 1
+    }
+    return true
+}
+
+// The scalar beginning at byte `at`, or -1 when the bytes there are not a
+// well-formed sequence.
+//
+// **Well-formed is narrower than decodable**, and the three cases it excludes
+// are the ones that have been security bugs elsewhere. An *overlong* encoding
+// spells an ASCII character in two or more bytes, which is how a filter looking
+// for `/` or `.` gets walked past. A *surrogate* (U+D800..U+DFFF) is not a
+// scalar at all -- it is half of a UTF-16 pair and has no business in UTF-8.
+// And nothing above U+10FFFF is Unicode. Each answers -1 rather than a number no
+// caller can act on.
+internal fn strScalarAt(s: String, at: Int) -> Int {
+    let slen = __builtin_string_len(s)
+    if (at < 0 or at >= slen) { return 0 - 1 }
+
+    let lead = strByteAt(s, at)
+    let width = strUtf8LeadWidth(lead)
+    if (width == 0) { return 0 - 1 }
+    if (width == 1) { return lead }
+    if (strUtf8ContinuationsOk(s, at, slen, width - 1) == false) { return 0 - 1 }
+
+    let mut scalar = lead - 192
+    if (width == 3) { scalar = lead - 224 }
+    if (width == 4) { scalar = lead - 240 }
+    let mut k = 1
+    while (k < width) {
+        scalar = scalar * 64 + (strByteAt(s, at + k) - 128)
+        k = k + 1
+    }
+
+    if (width == 2 and scalar < 128) { return 0 - 1 }
+    if (width == 3 and scalar < 2048) { return 0 - 1 }
+    if (width == 4 and scalar < 65536) { return 0 - 1 }
+    if (scalar >= 55296 and scalar <= 57343) { return 0 - 1 }
+    if (scalar > 1114111) { return 0 - 1 }
+    return scalar
+}
+
+// The width in bytes of the scalar at `at`, or 0 when there is not one there.
+// Walking a String by scalar is this in a loop: `i = i + strScalarWidthAt(s, i)`.
+internal fn strScalarWidthAt(s: String, at: Int) -> Int {
+    if (strScalarAt(s, at) < 0) { return 0 }
+    return strUtf8LeadWidth(strByteAt(s, at))
+}
+
+// Whether a byte index falls between characters rather than inside one. The
+// question to ask before `substring`, whose indices are bytes.
+internal fn strIsCharBoundary(s: String, at: Int) -> Bool {
+    let slen = __builtin_string_len(s)
+    if (at == 0 or at == slen) { return true }
+    if (at < 0 or at > slen) { return false }
+    let b = strByteAt(s, at)
+    return b < 128 or b > 191
+}
+
+// An OR of every byte rather than a scan that stops at the first high one, and
+// the byte builtin rather than `strByteAt`. Either an exit in the loop or a call
+// in it keeps the loop from vectorising, and the case functions ask this of
+// every string before taking their ASCII path: in the early-exit, `strByteAt`
+// form, `toUpper` on 1 MB of ASCII measured 35x the byte loop it guards, and
+// this form is 40x faster than that one. The price is reading a non-ASCII string
+// to its end, sixteen bytes at a time.
+internal fn strIsAscii(s: String) -> Bool {
+    let slen = __builtin_string_len(s)
+    let mut seen = 0 as U8
+    let mut i = 0
+    while (i < slen) {
+        seen = seen | (__builtin_string_byte_at(s, i) as U8)
+        i = i + 1
+    }
+    return seen < 128
+}
+
+// Whether every byte is part of a well-formed sequence. Worth asking once at the
+// boundary where text enters a program -- a file, an argument, a socket -- after
+// which the rest of this section can be used without checking again.
+internal fn strIsValidUtf8(s: String) -> Bool {
+    let slen = __builtin_string_len(s)
+    let mut i = 0
+    while (i < slen) {
+        let width = strScalarWidthAt(s, i)
+        if (width == 0) { return false }
+        i = i + width
+    }
+    return true
+}
+
+// How many characters, as opposed to `length`'s bytes.
+//
+// Counts lead bytes rather than decoding, so it costs one comparison per byte
+// and answers for invalid input too: a byte that is not a continuation counts as
+// one character. That is what makes it usable for padding, where refusing to
+// answer would be worse than approximating.
+internal fn strScalarCount(s: String) -> Int {
+    let slen = __builtin_string_len(s)
+    let mut count = 0
+    let mut i = 0
+    while (i < slen) {
+        let b = strByteAt(s, i)
+        if (b < 128 or b > 191) { count = count + 1 }
+        i = i + 1
+    }
+    return count
+}
+
+// Every scalar, in order. An ill-formed byte becomes U+FFFD, the replacement
+// character, and advances one byte -- the substitution the Unicode standard
+// specifies, so that decoding never fails and never silently drops input.
+internal fn strScalars(s: String) -> Vec<Int> {
+    let slen = __builtin_string_len(s)
+    let mut out: Vec<Int> = list_new()
+    let mut i = 0
+    while (i < slen) {
+        let scalar = strScalarAt(s, i)
+        if (scalar < 0) {
+            list_push(out, 65533)
+            i = i + 1
+        } else {
+            list_push(out, scalar)
+            i = i + strUtf8LeadWidth(strByteAt(s, i))
+        }
+    }
+    return out
+}
+
+// One scalar as its UTF-8 bytes. A value that is not a scalar -- negative, a
+// surrogate, or above U+10FFFF -- encodes as U+FFFD rather than as bytes no
+// reader could decode.
+public fn strFromScalar(scalar: Int) -> String {
+    let mut value = scalar
+    if (value < 0 or value > 1114111) { value = 65533 }
+    if (value >= 55296 and value <= 57343) { value = 65533 }
+
+    if (value < 128) {
+        let one = str_with_capacity(1)
+        __builtin_string_put_byte(one, 0, value as Char)
+        return one
+    }
+    if (value < 2048) {
+        let two = str_with_capacity(2)
+        __builtin_string_put_byte(two, 0, (192 + value / 64) as Char)
+        __builtin_string_put_byte(two, 1, (128 + value % 64) as Char)
+        return two
+    }
+    if (value < 65536) {
+        let three = str_with_capacity(3)
+        __builtin_string_put_byte(three, 0, (224 + value / 4096) as Char)
+        __builtin_string_put_byte(three, 1, (128 + (value / 64) % 64) as Char)
+        __builtin_string_put_byte(three, 2, (128 + value % 64) as Char)
+        return three
+    }
+    let four = str_with_capacity(4)
+    __builtin_string_put_byte(four, 0, (240 + value / 262144) as Char)
+    __builtin_string_put_byte(four, 1, (128 + (value / 4096) % 64) as Char)
+    __builtin_string_put_byte(four, 2, (128 + (value / 64) % 64) as Char)
+    __builtin_string_put_byte(four, 3, (128 + value % 64) as Char)
+    return four
+}
+
+// `count` characters starting at the `start`-th, both counted in scalars rather
+// than bytes. The safe form of `substring` for text that is not known to be
+// ASCII: it cannot cut a character in half, because it never chooses a byte
+// index that is not a boundary.
+// The byte offset of the `index`-th character, or the end of the string.
+//
+// **Walking is here rather than in the function below**, and that is not
+// factoring for its own sake. `strSubstring` returns a *view* of its argument,
+// and the analysis carries "returns a view of parameter 0" through a direct
+// return but not out of a function that loops first -- so a version of
+// `strScalarSubstring` with these loops in its body read 1 allocated / 0
+// released for `strScalarSubstring(owned, 1, 4)`: the caller's drop of `owned`
+// was declined, and the view that declined it took nothing.
+private fn strScalarOffset(s: String, index: Int) -> Int {
+    let slen = __builtin_string_len(s)
+    let mut at = 0
+    let mut seen = 0
+    while (seen < index and at < slen) {
+        let mut width = strScalarWidthAt(s, at)
+        if (width == 0) { width = 1 }
+        at = at + width
+        seen = seen + 1
+    }
+    return at
+}
+
+internal fn strScalarSubstring(s: String, start: Int, count: Int) -> String {
+    let first = strScalarOffset(s, start)
+    let last = strScalarOffset(s, start + count)
+
+    // **A copy, where `strSubstring` would hand back a view.**
+    //
+    // A view aliases its source, and the analysis keeps the source alive by
+    // declining the caller's drop of it -- which it can do for `strSubstring`
+    // itself, whose result is `__builtin_string_view` of a parameter and says so.
+    // It cannot follow that fact out of a function that passes the parameter to
+    // another one on the way, and the measurement is unambiguous:
+    // `strScalarSubstring(owned, 1, 4)` read 1 allocated / 0 released. Owning the
+    // result costs one allocation and is the rule the header of this file states
+    // for every producer here.
+    let out = str_with_capacity(last - first)
+    strCopyRangeInto(out, 0, s, first, last - first)
+    return out
+}

@@ -6,8 +6,6 @@
 // local that is dead afterwards (A6): the slot is loaded and nulled, the reader owns the
 // value, and the local's release finds nothing there.
 
-import std.collections.map
-import std.collections.vec
 import std.string
 import std.sys
 import ast.nodes

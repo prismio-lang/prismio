@@ -6,7 +6,6 @@
 // does not print it, and an editor receives it with the severity `expected`. What nothing
 // claimed is reported as it always was, so an unexpected second error stays an error.
 
-import std.collections.vec
 import std.string
 
 // One entry per expectation. A tag's covers the text from `startLine:startColumn` up to

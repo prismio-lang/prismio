@@ -5,7 +5,6 @@
 //
 // Written without the builder's helpers on purpose: it is the check on them.
 
-import std.collections.vec
 import std.string
 import pir.graph
 import pir.verify

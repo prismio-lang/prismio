@@ -1,6 +1,5 @@
 // Vec's lowered methods check their own arity, so the message names the method
 // that was written rather than the runtime entry point it would have become.
-import std.collections.vec
 
 @expect("P4001", message: "`push` takes 1 argument, found 0")
 @expect("P4001", message: "`insert` takes 2 arguments, found 1")

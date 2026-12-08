@@ -62,16 +62,16 @@ public fn scalarWidth(scalar: Int) -> Int {
 // Everything else is the sum, which is where combining marks and Hangul jamo
 // get their zero.
 private fn unicodeClusterWidth(s: String, at: Int, size: Int) -> Int {
-    let first = strScalarAt(s, at)
+    let first = s.scalarAt(at)
     if (first < 0) { return 1 }
     if (first >= 32 and first < 127 and size == 1) { return 1 }
 
     if (unicodeIsPictographic(unicodeGraphemeOf(first))) {
         if (scalarWidth(first) == 2) { return 2 }
-        let mut i = at + strScalarWidthAt(s, at)
+        let mut i = at + s.scalarWidthAt(at)
         while (i < at + size) {
-            if (strScalarAt(s, i) == 65039) { return 2 }
-            let step = strScalarWidthAt(s, i)
+            if (s.scalarAt(i) == 65039) { return 2 }
+            let step = s.scalarWidthAt(i)
             if (step == 0) { break }
             i = i + step
         }
@@ -81,13 +81,13 @@ private fn unicodeClusterWidth(s: String, at: Int, size: Int) -> Int {
     let mut total = 0
     let mut i = at
     while (i < at + size) {
-        let scalar = strScalarAt(s, i)
+        let scalar = s.scalarAt(i)
         if (scalar < 0) {
             total = total + 1
             i = i + 1
         } else {
             total = total + scalarWidth(scalar)
-            i = i + strScalarWidthAt(s, i)
+            i = i + s.scalarWidthAt(i)
         }
     }
     return total
@@ -183,15 +183,15 @@ internal fn strGraphemeWidthAt(s: String, at: Int) -> Int {
 
     // Two ASCII bytes other than CR LF always have a boundary between them, and
     // most text is mostly that.
-    let lead = strByteAt(s, at)
+    let lead = s.byteAt(at)
     if (lead < 128 and lead != 13) {
-        if (at + 1 >= slen or strByteAt(s, at + 1) < 128) { return 1 }
+        if (at + 1 >= slen or s.byteAt(at + 1) < 128) { return 1 }
     }
 
-    let first = strScalarAt(s, at)
+    let first = s.scalarAt(at)
     if (first < 0) { return 1 }
     let mut previous = unicodeGraphemeOf(first)
-    let mut cursor = at + strScalarWidthAt(s, at)
+    let mut cursor = at + s.scalarWidthAt(at)
 
     let mut regionals = 0
     if (unicodeGcb(previous) == unicodeGcbRegionalIndicator()) { regionals = 1 }
@@ -202,7 +202,7 @@ internal fn strGraphemeWidthAt(s: String, at: Int) -> Int {
     let mut linked = unicodeIncb(previous) == unicodeIncbLinker()
 
     while (cursor < slen) {
-        let scalar = strScalarAt(s, cursor)
+        let scalar = s.scalarAt(cursor)
         if (scalar < 0) { break }
         let next = unicodeGraphemeOf(scalar)
         if (unicodeGraphemeBreaks(previous, next, regionals, emojiZwj, linked)) { break }
@@ -235,7 +235,7 @@ internal fn strGraphemeWidthAt(s: String, at: Int) -> Int {
         }
 
         previous = next
-        cursor = cursor + strScalarWidthAt(s, cursor)
+        cursor = cursor + s.scalarWidthAt(cursor)
     }
     return cursor - at
 }
@@ -264,7 +264,7 @@ internal fn strGraphemes(s: String) -> Vec<String> {
     while (i < slen) {
         let step = strGraphemeWidthAt(s, i)
         if (step <= 0) { break }
-        list_push(out, strSubstring(s, i, step))
+        list_push(out, s.substring(i, step))
         i = i + step
     }
     return out
@@ -277,7 +277,7 @@ internal fn strGraphemes(s: String) -> Vec<String> {
 // by counting a CJK ideograph as one column and overflowing the row.
 internal fn strTruncateToWidth(s: String, columns: Int) -> String {
     // Owned rather than a view of `s`, for the reason `strScalarSubstring` in
-    // std/string.psm gives: the "returns a view of parameter 0" fact does not
+    // std/string/ gives: the "returns a view of parameter 0" fact does not
     // survive a function that hands that parameter to another one, and a view
     // whose source is then dropped by nobody is a leak rather than a saving.
     let taken = unicodeWidthPrefix(s, columns)
@@ -449,7 +449,7 @@ private fn unicodeEncodedLength(scalars: Vec<Int>) -> Int {
 //
 // A function whose `return` is another function's allocation is a pass-through,
 // and its caller gets no drop as soon as an argument is itself owned -- the same
-// rule the header of std/string.psm states, and measured here: with
+// rule the header of std/string/ states, and measured here: with
 // `let once = strNormalizeNfc(x)` and `strNormalizeNfc(once)`, a version of
 // these that returned `unicodeEncodeScalars(...)` read 10 allocated / 8
 // released. Each public producer below allocates its own result and calls this
@@ -490,14 +490,14 @@ private fn unicodeDecomposedScalars(s: String) -> Vec<Int> {
 
     let mut i = 0
     while (i < slen) {
-        let scalar = strScalarAt(s, i)
+        let scalar = s.scalarAt(i)
         if (scalar < 0) {
             // Not well-formed UTF-8. Kept as U+FFFD, the same substitution
             // `strScalars` makes, so normalizing never destroys input silently.
             list_push(out, 65533)
             i = i + 1
         } else {
-            i = i + strScalarWidthAt(s, i)
+            i = i + s.scalarWidthAt(i)
             if (unicodeHangulDecompose(scalar, out) == false) {
                 if (unicodeDecompose(scalar, out) == false) { list_push(out, scalar) }
             }

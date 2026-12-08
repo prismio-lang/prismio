@@ -1,5 +1,3 @@
-import std.collections.vec
-import std.collections.map
 import algorithms
 import adversarial
 import common

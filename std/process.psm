@@ -15,7 +15,7 @@
 
 import std.core.option
 import std.string
-import std.collections.vec
+import std.core.vec
 
 private extern let prismio_argc: Int
 private extern let prismio_argv: Ptr
@@ -227,7 +227,7 @@ impl Stream {
     // Bytes written, or -1. Partial writes are retried, so a short count means
     // the child closed its end.
     public fn write(self, text: String) -> Int {
-        return proc_write(self.descriptor, text, strLength(text))
+        return proc_write(self.descriptor, text, text.length)
     }
 
     // Closing the child's stdin is how it is told there is no more input; a

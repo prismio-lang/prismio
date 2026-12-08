@@ -8,8 +8,6 @@
 //
 // Records are columns, one `Vec<Int>` per field, indexed by site id.
 
-import std.collections.vec
-import std.collections.map
 import aif.model
 import aifcore.bits
 import aifcore.constants

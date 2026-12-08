@@ -8,7 +8,6 @@
 // version differs gets a new one defined by that node, and each exit into the join
 // passes the version it holds, as it passes values.
 
-import std.collections.vec
 import pir.graph
 
 // The versions in force at one point: `world`, and for each place its own version, or

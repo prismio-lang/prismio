@@ -9,7 +9,6 @@
 // only decline, so what is counted as unreleased is a lower bound; and a release
 // codegen reaches by another route is counted against it.
 
-import std.collections.vec
 import std.string
 import common.source_files
 import aifcore.ownership

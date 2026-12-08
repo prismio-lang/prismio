@@ -12,8 +12,6 @@
 // or one it calls, may put another element over one of that type; and some call passes it a view. Any other
 // parameter keeps the element it was passed.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import std.io
 import std.process

@@ -12,7 +12,6 @@
 // Columns, not records: a binding is eleven fields and the table is read once per identifier, so
 // each column is a `Vec<Int>` of interned ids or flag bits that the scan touches alone.
 
-import std.collections.vec
 import common.diagnostics
 import std.io
 import std.core.option

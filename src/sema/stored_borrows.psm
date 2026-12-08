@@ -13,7 +13,6 @@
 
 import std.string
 import sema.ownership
-import std.collections.vec
 import ast.nodes
 import ast.types
 import symbols.bindings

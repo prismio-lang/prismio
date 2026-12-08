@@ -3,7 +3,6 @@
 import std.io
 import std.math
 import std.string
-import std.collections.vec
 
 struct Square { side: Int }
 

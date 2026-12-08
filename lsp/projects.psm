@@ -8,12 +8,11 @@
 //
 //   1. the file declares `main`: it is a program of its own;
 //   2. it is a module of the standard library in a Prismio checkout: checked alone, under the
-//      name its importers use (`--module std.core.map`), which is what gives it its package's access;
+//      name its importers use (`--module std.map.hash`), which is what gives it its package's access;
 //   3. a `build.ums` above it names entries: the entry whose directory holds the file, nearest
 //      first (a module is found by its entry's directory);
 //   4. otherwise the file alone.
 
-import std.collections.vec
 import uri
 import std.fs
 import std.core.option
@@ -35,7 +34,7 @@ fn projectIsUnder(path: String, directory: String) -> Bool {
     return path.startsWith(directory.concat("/"))
 }
 
-// `std.core.map` for a file `.../std/core/map.psm` in a checkout, "" for any other file. The module is
+// `std.map.hash` for a file `.../std/map/hash.psm` in a checkout, "" for any other file. The module is
 // the path below the checkout's `std/`, so a nested folder is part of the name.
 fn projectStandardModuleName(path: String) -> String {
     if (path.endsWith(".psm") == false) { return "".clone() }

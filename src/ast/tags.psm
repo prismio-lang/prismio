@@ -16,7 +16,6 @@
 
 import ast.nodes
 import std.string
-import std.collections.vec
 import std.core.option
 
 // What a tag list was written in front of, which is what sema checks a tag against.

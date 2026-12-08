@@ -2,8 +2,8 @@
 // global is zeros until something runs, and until 2026-12-03 the first `push` onto a bare global
 // `Vec`, or the first store into a bare global map, wrote through a null pointer.
 
-import std.collections.map
 import std.string
+import std.set
 
 struct Item { id: Int, name: String }
 

@@ -6,7 +6,6 @@
 // the open document if there is one and from disk if not. One locator lives for one request and
 // reads each file once.
 
-import std.collections.vec
 import documents
 import index
 import positions

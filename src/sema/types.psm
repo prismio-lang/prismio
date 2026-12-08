@@ -14,6 +14,7 @@ import ir.bridge
 import common.diagnostics
 import std.string
 import common.source_files
+import symbols.library
 
 // ---------------------------------------------------------------------------
 // AIF annotations (SPEC 5)
@@ -235,7 +236,7 @@ private fn semaAnnotationInner(module: ASTNode, tn: ASTNode) -> TypeInfo {
         // everything: the checker passed it and the backend died on "value handle out
         // of range". A name without arguments has said "unknown type" all along.
         if (nodeIsNull(node_to_ptr(monoFindTypeTemplate(module, tn.s1)))) {
-            semaErrorAt(tn, "unknown type ".concat(diagQuote(tn.s1)))
+            semaReportUnknownType(tn)
         }
         return typeInvalid()
     }
@@ -265,7 +266,7 @@ private fn semaAnnotationInner(module: ASTNode, tn: ASTNode) -> TypeInfo {
         return typeStruct(tn.s1)
     }
 
-    semaErrorAt(tn, "unknown type ".concat(diagQuote(tn.s1)))
+    semaReportUnknownType(tn)
     return typeInvalid()
 }
 
@@ -921,4 +922,11 @@ internal fn semaCheckStructLiteralVisible(literal: ASTNode) {
         }
         return
     }
+}
+
+// A type the library declares and this program never brought in is reported with the import.
+private fn semaReportUnknownType(tn: ASTNode) {
+    semaErrorAt(tn, "unknown type ".concat(diagQuote(tn.s1)))
+    let modules = libraryModulesDeclaringType(tn.s1)
+    if (modules.length == 1) { diag_note_add_import(modules[0], "add `import ".concat(modules[0], "`")) }
 }

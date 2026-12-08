@@ -10,7 +10,6 @@
 // stderr is a terminal that decodes ANSI (`common.terminal`) and otherwise is the plain text it
 // always was, byte for byte.
 
-import std.collections.vec
 import common.source_files
 import common.terminal
 import std.io

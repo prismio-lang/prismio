@@ -1,9 +1,10 @@
 // `x.f` and `x.f()` choose a generic method of `x`'s type before a free generic function of the
-// same name. With `import std.collections`, `m.count` on a map was taken by
-// `std.collections.iter`'s `count(it)` and refused: a map is not an iterator.
+// same name. With `import std.iter`, `m.count` on a map was taken by
+// `std.iter`'s `count(it)` and refused: a map is not an iterator.
 
-import std.collections
+import std.iter
 import std.string
+import std.set
 
 @test
 fn mapAndSetCounts() {

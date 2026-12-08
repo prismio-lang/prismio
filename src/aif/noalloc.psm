@@ -12,7 +12,6 @@
 // The check errs towards refusing. A foreign function the list below does not name is
 // assumed to allocate, because the alternative is a promise nobody checked.
 
-import std.collections.vec
 import std.string
 import ast.nodes
 import ast.types

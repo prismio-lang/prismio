@@ -14,7 +14,6 @@
 // that is where it says it is and resolves to nothing is written as `unresolved`: in a program that
 // compiles there should be none, which is what the corpus test holds this to.
 
-import std.collections.vec
 import ast.call_labels
 import ast.nodes
 import ast.types

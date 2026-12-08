@@ -6,7 +6,6 @@
 // else in the server does arithmetic on columns, so an `é` or an emoji earlier on the line
 // cannot be handled differently in two features.
 
-import std.collections.vec
 import std.string
 
 public struct Position {

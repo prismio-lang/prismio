@@ -11,8 +11,6 @@
 // argument, a wide number, and a map literal or a non-empty bracket literal, which the parser notes
 // -- the latter a vector only in a program that writes `Vec` somewhere, and an array otherwise.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import lexer.token
 import lexer.scanner

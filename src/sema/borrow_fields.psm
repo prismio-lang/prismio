@@ -11,7 +11,6 @@ import common.diagnostics
 import common.diag_codes
 import ir.bridge
 import symbols.bindings
-import std.collections.vec
 import sema.ownership
 
 // Whether the program declares any `borrow` field, asked once. Every check below is behind it,

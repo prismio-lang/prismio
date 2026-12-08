@@ -2,8 +2,6 @@
 // is opened on its condition, each arm is built between a begin and an end, and closing
 // it makes the merge port out of what the arms that come back hold.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import ast.nodes
 import ast.types

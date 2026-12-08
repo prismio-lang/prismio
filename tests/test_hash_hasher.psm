@@ -10,6 +10,7 @@ import std.core.copy
 import std.io
 import std.core.key
 import std.string
+import std.set
 
 fn fail(message: String) -> Int {
     print("FAIL: ")

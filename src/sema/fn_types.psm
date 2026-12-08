@@ -19,7 +19,6 @@ import symbols.declarations
 import driver.imports
 import ir.bridge
 import common.diagnostics
-import std.collections.vec
 import std.string
 
 // One function type the program names: its enum's name, the written annotations of its signature (a chain

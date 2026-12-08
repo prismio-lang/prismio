@@ -6,8 +6,6 @@
 // where it was built, in the region it is anchored to (§5), or a failure the program has
 // would be skipped when nothing reads the result.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import ast.nodes
 import ast.types

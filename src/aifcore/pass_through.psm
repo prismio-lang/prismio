@@ -9,7 +9,6 @@
 // the callee, and comes back out along the uses g makes of its result. A least fixed point over all parameters, since a
 // summary can depend on its own function's.
 
-import std.collections.vec
 import aifcore.constants
 import aifcore.constraints
 import aifcore.keys

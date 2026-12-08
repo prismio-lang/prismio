@@ -1,0 +1,253 @@
+// String operations, in Prismio.
+//
+// **Three representation operations are irreducible. Everything else here is
+// Prismio.**
+//
+//     __builtin_string_len       read the carried byte count
+//     __builtin_string_byte_at   read one already-bounded byte
+//     __builtin_string_put_byte  write one already-bounded byte
+//
+// These are not functions and have no declarations. Sema owns their signatures,
+// AIF owns their non-retaining effects, and codegen lowers them directly to an
+// `extractvalue`, GEP/load, or GEP/store. Their reserved names are only the
+// call-shaped spelling by which the standard library asks the compiler for an
+// operation. Older C string routines used by compiler-internal code remain
+// ordinary foreign symbols and are no longer confused with these builtins.
+//
+// `str_with_capacity` is the one real runtime call: memory allocation remains a
+// runtime capability, and the frontend builds its String pair from the requested
+// length.
+//
+// Equality, comparison, checked character access, concatenation, slicing and
+// Char conversion are all ordinary Prismio below. Importing this module neither
+// declares nor calls their older C implementations. The first five live in the
+// `impl String` block rather than as prefixed free functions, because they are
+// what the operators lower to -- see the note over them.
+//
+// What every wrapper adds is the **ownership contract**, declared once. An
+// `extern fn` with no contract has unknown provenance, so the analysis widens it
+// to Shared, the result gets no owner, and it leaks. That used to be every
+// application's problem, once per application.
+//
+// ---------------------------------------------------------------------------
+// The three rules that shape this file
+// ---------------------------------------------------------------------------
+//
+// **1. Never accumulate into a reassigned binding.**
+//
+//     let mut out = ""
+//     while (...) { out = out.concat(piece) }         // leaks, every iteration
+//
+// An assignment releases nothing -- src/ir/stmt.psm marks a reassigned binding
+// as never droppable, because leaking beats double-freeing -- so every
+// intermediate is unreachable and unfreed. This is why every builder here
+// allocates its result **once** with `str_with_capacity` and fills it, rather
+// than growing a string.
+//
+// Before `str_with_capacity` existed the only way to obey this rule was
+// recursion, one frame per character. That cost n allocations, copied O(n^2)
+// bytes, and put a stack ceiling on the whole family at 150 000 characters.
+// One allocation the caller writes into removed all three: 5 000 000 characters
+// now works, and a 13-call program that allocated 58 times allocates 29.
+//
+// **2. A public producer allocates its own result.**
+//
+// Not for ownership any more: `return strToLower(s)` hands the caller an owned
+// result since `param_returns` (1,000 delegating calls with an owned argument:
+// 2,001 allocated, 2,001 released). For precision: an allocation site is decided
+// for the whole program, so two producers sharing one body share every fact the
+// analysis learns about either -- see strToUpper.
+//
+// A bare `return ""` fails for a different reason: static storage contributes no
+// allocation site at all, so one such return makes the whole function's result
+// unowned. `strEmpty()` exists so the empty case is an allocation like any other.
+//
+// **3. Prefer bounded byte loops.**
+//
+// Recomputing length with `strlen` is O(n), so a loop with it in the condition
+// becomes quadratic: measured on 200 scans of 40 000 characters, 15.08s with it
+// in the loop against 0.48s hoisted. `__builtin_string_len` is a field read, and
+// the hoisting in this file is left in place because it is still clearer, not
+// because it still costs anything.
+//
+// The byte builtins do **no upper-bound check** -- that is what makes them O(1)
+// -- so they are used only where the bound is already established, which in
+// this file means "inside a loop bounded by a hoisted length".
+//
+// ---------------------------------------------------------------------------
+//
+// **Callers must bind what they get.** `println(strTrim(s))` leaks and
+// `let t = strTrim(s)  println(t)` does not -- an owned result passed straight
+// into a parameter is a value nothing names, and nothing names it is nothing
+// frees it. Measured: 70 allocated / 57 released unbound, 58 / 58 bound. That is
+// the language's rule rather than this module's, but this is where most callers
+// will meet it.
+//
+// See developers.prismio.org/runtime/supported-surface for which C symbols remain and why.
+
+module prelude part freestanding(runtime)
+
+// ---------------------------------------------------------------------------
+// Primitives
+//
+// The representation operations above are compiler builtins and deliberately
+// have no declarations here. Only allocation crosses the runtime ABI.
+// ---------------------------------------------------------------------------
+
+// Allocation plus the write builtin make building a string a loop instead of a
+// recursion. See the note over `str_with_capacity` in runtime/lang_runtime.c:
+// without them an
+// n-byte result costs n allocations, copies O(n^2) bytes, and has to recurse
+// because the loop form leaks -- which capped these functions at 150 000
+// characters. The write builtin does not check its upper bound; every use below
+// is immediately after a `str_with_capacity` whose length bounds the loop.
+public extern fn str_with_capacity(length: Int) -> String produce(rt_free)
+
+// Optional search accelerators, not part of the irreducible String core.
+// `str_find_byte` delegates a one-byte scan to libc. `str_find_byte_pair` is a
+// bounded 128-bit NEON/SSE2 candidate scan with a scalar fallback, which the
+// long-needle prefilter below drives. `str_find_needle` is the whole search for
+// a needle of 2..32 bytes -- pair selection, the scan and verification -- because
+// doing those here cost a runtime crossing per candidate. Two-Way factorisation
+// and the long-needle policy stay in Prismio.
+internal extern fn str_find_byte(s: String borrow, from: Int, b: Char) -> Int
+internal extern fn str_find_byte_pair(s: String borrow, from: Int, last: Int,
+    offset1: Int, byte1: Char,
+    offset2: Int, byte2: Char) -> Int
+internal extern fn str_find_needle(s: String bytes, from: Int, length: Int,
+    needle: String bytes, needleLength: Int) -> Int
+
+// Byte length, not character count. `Char` is a byte here and there is no
+// Unicode scalar type yet, so a multi-byte UTF-8 character counts as its bytes.
+internal fn strLength(s: String) -> Int {
+    return __builtin_string_len(s)
+}
+
+internal fn strByteAt(s: String, index: Int) -> Int {
+    return __builtin_string_byte_at(s, index) as U8 as Int
+}
+
+// Copy `count` bytes between already-bounded ranges. Allocation deliberately
+// stays in each public producer: under the current ownership analysis a native
+// function that merely returns another function's allocation is a pass-through.
+internal fn strCopyRangeInto(out: String, outStart: Int, source: String, sourceStart: Int, count: Int) {
+    let mut i = 0
+    while (i < count) {
+        __builtin_string_put_byte(out, outStart + i, __builtin_string_byte_at(source, sourceStart + i))
+        i = i + 1
+    }
+}
+
+// `length` bytes from `start`. A range reaching past the end is clamped rather
+// than refused.
+internal fn strSubstring(s: String, start: Int, length: Int) -> String {
+    let slen = __builtin_string_len(s)
+    let mut first = start
+    let mut count = length
+    if (first < 0 or first >= slen) {
+        first = slen
+        count = 0
+    }
+    if (count < 0) { count = 0 }
+    if (first + count > slen) { count = slen - first }
+    // Twelve bytes or fewer and the result *is* the pair: no allocation, nothing
+    // to release, and the copy is the twelve bytes themselves. This is the German
+    // short form (see the layout note in runtime/llvm-api-backend.c), and this
+    // test is the caller's half of the builtin's contract -- it does not bound
+    // `count` itself, for the same reason `__builtin_string_byte_at` does not
+    // bound its index.
+    if (count <= 12) { return __builtin_string_inline(s, first, count) }
+    // Longer than the pair can hold, so it becomes a **view**: a pointer into `s`
+    // and a length, with no allocation and no copy at all. `count > 12` is what
+    // makes this sound -- a source with that many bytes to give cannot itself be
+    // the inline form, so it has a pointer to offset.
+    return __builtin_string_view(s, first, count)
+}
+
+public fn strFromChar(c: Char) -> String {
+    // Prismio Strings cannot contain NUL, so a NUL Char maps to empty text.
+    if (c == '\0') { return str_with_capacity(0) }
+    let out = str_with_capacity(1)
+    __builtin_string_put_byte(out, 0, c)
+    return out
+}
+
+// An owned empty string.
+//
+// Not a convenience. `return ""` in a String-returning function returns static
+// storage, and one such return makes every result of that function unowned --
+// so the callers that *did* allocate leak too. This is how the empty case stays
+// an allocation like any other.
+internal fn strEmpty() -> String {
+    return str_with_capacity(0)
+}
+
+// A fresh copy the caller owns.
+//
+// Twelve bytes or fewer are copied into the pair itself, as `concat` and `slice`
+// do: no allocation, and two short Strings holding the same text are then
+// bit-identical, which is what `==`'s register fast path needs. A
+// `HashMap<String, V>` stores its keys through this (`copyOf`), and a heap copy of a
+// short key made every successful probe a `memcmp` against the inline key it was
+// looked up with -- 47,992 of them in `word_frequency`.
+public fn strClone(s: String) -> String {
+    let n = __builtin_string_len(s)
+    if (n <= 12) { return __builtin_string_inline(s, 0, n) }
+    let out = str_with_capacity(n)
+    strCopyRangeInto(out, 0, s, 0, n)
+    return out
+}
+
+internal fn strIsEmpty(s: String) -> Bool {
+    return __builtin_string_len(s) == 0
+}
+
+// ---------------------------------------------------------------------------
+// Character classification
+//
+// Byte predicates, ASCII only. Named so that the call sites below read as what
+// they test rather than as arithmetic on character codes.
+// ---------------------------------------------------------------------------
+
+internal fn charIsDigit(c: Char) -> Bool {
+    return c >= '0' and c <= '9'
+}
+
+internal fn charIsLower(c: Char) -> Bool {
+    return c >= 'a' and c <= 'z'
+}
+
+internal fn charIsUpper(c: Char) -> Bool {
+    return c >= 'A' and c <= 'Z'
+}
+
+internal fn charIsAlpha(c: Char) -> Bool {
+    return charIsLower(c) or charIsUpper(c)
+}
+
+internal fn charIsAlnum(c: Char) -> Bool {
+    return charIsAlpha(c) or charIsDigit(c)
+}
+
+// Space, tab, newline, carriage return. The same four bytes the C `str_trim`
+// recognised, kept identical so that porting it changed no behaviour.
+internal fn charIsSpace(c: Char) -> Bool {
+    if (c == ' ') { return true }
+    if (c == '\t') { return true }
+    if (c == '\n') { return true }
+    return c == '\r'
+}
+
+internal fn charToUpper(c: Char) -> Char {
+    if (charIsLower(c) == false) { return c }
+    return ((c as U8) - 32) as Char
+}
+
+internal fn charToLower(c: Char) -> Char {
+    if (charIsUpper(c) == false) { return c }
+    return ((c as U8) + 32) as Char
+}
+
+internal fn charDigitValue(c: Char) -> Int {
+    return (c as U8 as Int) - 48
+}

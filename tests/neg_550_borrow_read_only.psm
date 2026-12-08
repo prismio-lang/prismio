@@ -1,7 +1,6 @@
 // `borrow` is read-only, and `borrow mut` takes only what its lender may change
 // (docs/BORROW_FIELDS_PLAN.md).
 
-import std.collections.vec
 import std.string
 
 struct Doc {

@@ -186,7 +186,7 @@ def special_casing(path):
 
     A line with a condition is either language-specific (Turkish, Lithuanian),
     which a locale-independent library does not apply, or Final_Sigma, which
-    std/string.psm applies itself because it depends on the context. The one
+    std/string/ applies itself because it depends on the context. The one
     Final_Sigma line is checked rather than trusted, since the code hardcodes it.
     """
     out = {}
@@ -205,7 +205,7 @@ def special_casing(path):
             out[cp] = (scalars(fields[1]), scalars(fields[2]), scalars(fields[3]))
     if not final_sigma:
         sys.exit("error: SpecialCasing no longer maps Final_Sigma as U+03A3 -> U+03C2, "
-                 "which std/string.psm assumes")
+                 "which std/string/ assumes")
     return out
 
 
@@ -735,7 +735,7 @@ def case_tables(src, generator_hash, ucd_dir):
         "// its scalars are in the exception rows.",
         "//",
         "// Conditional mappings are not here: Final_Sigma depends on the text around",
-        "// it and std/string.psm applies it, and the Turkish and Lithuanian ones depend",
+        "// it and std/string/ applies it, and the Turkish and Lithuanian ones depend",
         "// on a language this library is not told.",
         "module freestanding(runtime)",
         "// A column value that is not a delta: see the exception rows.",

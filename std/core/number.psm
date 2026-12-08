@@ -26,7 +26,7 @@
 module freestanding(runtime)
 
 import std.string
-import std.collections.vec
+import std.core.vec
 import std._fmt.float
 
 // `value` is an integer of `bits` bits, signed or not. `bits` and `signed` are what

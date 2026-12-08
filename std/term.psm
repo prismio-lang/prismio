@@ -34,7 +34,7 @@ private extern fn prismio_rt_is_terminal(fd: Int) -> Int
 //
 // **Each public method allocates its result in its own body**, with
 // `str_with_capacity`, and fills it through the private helpers below. That is
-// rule 2 of std/string.psm's header, and chaining is why it matters here: a
+// rule 2 of std/string/'s header, and chaining is why it matters here: a
 // method that returned a helper's allocation would be a pass-through, and
 // `"x".red().bold()` -- an owned argument to the second call -- would leak both
 // strings. Written this way the chain releases each intermediate.

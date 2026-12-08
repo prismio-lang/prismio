@@ -1,4 +1,3 @@
-import std.collections.vec
 import common
 
 // Four benchmarks over one data structure, so a gap in `graph_churn_full` can be

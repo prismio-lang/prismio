@@ -122,13 +122,13 @@ def run_check_overlay_test():
         if code == 0 or not any(d.get("code") == "P1076" for d in missing):
             problems.append(f"`--module` with no name was accepted: {missing}")
 
-    std_map = PROJECT_ROOT / "std" / "collections" / "map.psm"
-    code, as_module = check(std_map, "--diagnostic-format=json", "--module", "std.collections.map")
+    std_map = PROJECT_ROOT / "std" / "map" / "hash.psm"
+    code, as_module = check(std_map, "--diagnostic-format=json", "--module", "std.map.hash")
     if code != 0 or as_module:
-        problems.append(f"std/collections/map.psm as std.collections.map is not clean: {as_module[:2]}")
+        problems.append(f"std/map/hash.psm as std.map.hash is not clean: {as_module[:2]}")
     code, as_program = check(std_map, "--diagnostic-format=json")
     if code == 0:
-        problems.append("std/collections/map.psm checked as a program of its own reached the standard library's internals")
+        problems.append("std/map/hash.psm checked as a program of its own reached the standard library's internals")
 
     if problems:
         print(f"{RED}[FAIL] check overlay{RESET}")
@@ -1795,7 +1795,7 @@ def run_lsp_features_completion_test():
         # Import lines, a type annotation, and a syntax error on another line of the same function.
         version = 44
         for text, probe, want, forbid in (
-                ("import \n", "import ", ["std", "std.io", "std.fs"], ["std.io.input", "std.collections.vec"]),
+                ("import \n", "import ", ["std", "std.io", "std.fs"], ["std.io.input", "std.core.vec"]),
                 ("import std.\n", "import std.", ["io", "fs", "task"], ["vec", "input"]),
                 ("import std.task.\n", "import std.task.", ["poll"], ["io"]),
                 ("import {io} \n", "import {io} ", ["from"], ["import", "return"]),
@@ -2142,13 +2142,13 @@ def run_lsp_features_library_source_test():
     # The source a compiled library module carries, which the server shows for a definition in the library: a
     # `.plib` begins with NUL bytes, so the compiler is the one that reads it. A compiler with no packaged
     # library beside it (the suite's bare generations) has nothing to ask.
-    plib = Path(PRISMIO_EXE).resolve().parent.parent / "stdlib" / "collections" / "vec.plib"
+    plib = Path(PRISMIO_EXE).resolve().parent.parent / "stdlib" / "core" / "vec.plib"
     if plib.exists():
-        shown = run_command([str(PRISMIO_EXE), "library-source", str(plib), "std.collections.vec"])
+        shown = run_command([str(PRISMIO_EXE), "library-source", str(plib), "std.core.vec"])
         note(shown.returncode == 0 and "public fn contains<T: Eq>(items: Vec<T>, needle: T) -> Bool {" in shown.stdout,
              f"library-source prints the module's source: {shown.returncode} {shown.stdout[:80]!r}")
         refused = run_command([str(PRISMIO_EXE), "library-source", str(plib), "std.io"])
-        note(refused.returncode != 0 and "std.collections.vec" in (refused.stdout + refused.stderr),
+        note(refused.returncode != 0 and "std.core.vec" in (refused.stdout + refused.stderr),
              f"library-source refuses the wrong module name: {refused.returncode}")
 
     return lsp_report("lsp_features_library_source", problems,

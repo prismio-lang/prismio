@@ -1,4 +1,3 @@
-import std.collections.vec
 import ast.nodes
 import std.string
 import std.core.option

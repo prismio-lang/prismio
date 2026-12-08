@@ -1,0 +1,6 @@
+// `HashSet` is `std.set`'s, and a program that did not import it is told to.
+@expect("P4001", message: "`HashSet` is declared in `std.set`, which this file does not import")
+fn main() -> Int {
+    let seen = HashSet<Int>()
+    return 0
+}

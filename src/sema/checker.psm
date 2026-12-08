@@ -1,6 +1,7 @@
 // The checking passes themselves: expressions, statements, functions, and the
 // module-level walk that drives them.
 
+import symbols.library
 import symbols.bindings
 import symbols.type_registry
 import symbols.declarations
@@ -240,7 +241,7 @@ private fn semaStructDeclaresMethod(typeName: String, name: String) -> Bool {
 // sets it too. Overload resolution already filters on it, so this needs nothing
 // new: it is the module-qualified call the author would have had to write.
 private fn semaBindToStandardString(expr: ASTNode) {
-    expr.s1 = langModule(LangItem.STRING_CONCAT)
+    expr.s1 = libraryPublicModule(langModule(LangItem.STRING_CONCAT))
 }
 
 // Turn `expr` into a call to `name` over `args`, in place.
@@ -350,7 +351,7 @@ internal fn semaListLiteral(module: ASTNode, valNode: ASTNode, expected: TypeInf
     // is generic and a template is not in the decl index -- see the note over it.
     let literalTable = semaVecLiteralTable(module)
     if (literalTable.equals("")) {
-        semaErrorAt(valNode, "a vector literal needs `import std.collections.vec`")
+        semaErrorAt(valNode, "a vector literal needs `import std.core.vec`")
         nodeSetType(valNode, typeInvalid())
         return true
     }
@@ -680,7 +681,7 @@ private fn semaForEachMap(stmt: ASTNode, source: ASTNode) -> Bool {
 
 // `for k in set` over a `HashSet<K>`: `hashSetKeyAt` over positions `0..<count(set)`.
 // A set promises no order, so there is no `keyAt` method to write by hand -- the
-// loop is the way to walk one -- and `hashSetKeyAt` is std.core.map's lowering target,
+// loop is the way to walk one -- and `hashSetKeyAt` is std.map.hash's lowering target,
 // not API. Positions are insertion order until the first removal, as a map's are.
 private fn semaForEachSet(stmt: ASTNode, source: ASTNode) -> Bool {
     let indexName = "$".concat(stmt.s1)
@@ -697,7 +698,7 @@ private fn semaForEachSet(stmt: ASTNode, source: ASTNode) -> Bool {
     return true
 }
 
-// Whether this is an instantiation of std.core.map's `HashSet`, as semaForIsMap asks of `HashMap`.
+// Whether this is an instantiation of std.map.hash's `HashSet`, as semaForIsMap asks of `HashMap`.
 private fn semaForIsSet(module: ASTNode, t: TypeInfo) -> Bool {
     if (t.kind != TypeKind.STRUCT) { return false }
     if (langDeclared(LangItem.HASH_SET) == false) { return false }
@@ -705,9 +706,9 @@ private fn semaForIsSet(module: ASTNode, t: TypeInfo) -> Bool {
     return monoHasTemplate(module, langName(LangItem.HASH_SET_KEY_AT), NodeKind.FUNCTION)
 }
 
-// Whether this is an instantiation of std.core.map's `HashMap`. An instantiated generic
+// Whether this is an instantiation of std.map.hash's `HashMap`. An instantiated generic
 // struct is named after its template and its arguments, `HashMap$String$Int`, and
-// the template is only there when `std.core.map` is imported.
+// the template is only there when `std.map.hash` is imported.
 private fn semaForIsMap(module: ASTNode, t: TypeInfo) -> Bool {
     if (t.kind != TypeKind.STRUCT) { return false }
     if (langDeclared(LangItem.HASH_MAP) == false) { return false }
@@ -1879,7 +1880,11 @@ private fn semaTypeFunctionCall(module: ASTNode, expr: ASTNode, callee: ASTNode,
     let name = target.s1.concat(".", callee.s1)
     // A generic one (`impl<T> Box<T>`) is a template, which the declaration
     // index does not hold.
-    if (ir_decl_count(name) == 0 and monoHasTemplate(module, name, NodeKind.FUNCTION) == false) { return false }
+    if (ir_decl_count(name) == 0 and monoHasTemplate(module, name, NodeKind.FUNCTION) == false
+            // A library type this program never read is still a type: its call is named whole, so
+            // the missing import is what gets reported.
+            and (semaHasStruct(module, target.s1) or monoHasTemplate(module, target.s1, NodeKind.STRUCT_DECL)
+                or libraryModulesDeclaringType(target.s1).length == 0)) { return false }
     if (target.kind == NodeKind.TYPE_ANNOTATION and target.i2 == 1 and nodeIsNull(expr.child3)) {
         let written = createNode(NodeKind.TYPE_ANNOTATION)
         nodeSpanFrom(written, target)
@@ -2271,7 +2276,7 @@ private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     //
     // Gated on the local's type being a *closure* type rather than on there
     // being no function of that name, and the difference is not cosmetic:
-    // `std/string.psm` declares `compare`, so a sort whose comparator
+    // `std/string/` declares `compare`, so a sort whose comparator
     // parameter was called `compare` would have had its call quietly resolved
     // to the String overload. A closure type's name is compiler-generated and
     // contains `$`, which no user identifier may, so this fires for a closure

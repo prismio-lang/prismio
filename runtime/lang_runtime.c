@@ -809,7 +809,7 @@ char* str_substring(const char* s, int start, int length) {
 // the input multiplies the time by ~2.9 rather than by 2.
 //
 // This is the same defect the old C `str_char_at` had, fixed the same way --
-// that function is gone now, and `String.charAt` in std/string.psm is the O(1)
+// that function is gone now, and `String.charAt` in std/string/ is the O(1)
 // replacement that reads the carried length. createLexer
 // already measures the input once and holds it in `Lexer.length` precisely
 // because a per-character strlen made scanning quadratic; the comment there
@@ -948,7 +948,7 @@ static inline int str_hash_words(uint64_t lo, uint64_t hi) {
 // low. A map indexes with the low bits and a multiply mixes only upward, so the
 // folds are what bring the mixed half down to where the mask reads it.
 // MurmurHash3's fmix64 spends a second multiply on the same job and measured no
-// better: std.core.map's displacement over 80,000 `sort_strings` keys at half load is
+// better: std.map.hash's displacement over 80,000 `sort_strings` keys at half load is
 // 0.214 probes per key with this, 0.212 with fmix64 and 0.208 with FNV, and
 // fmix64's lookups were the slower in both shapes the map benchmark times.
 //
@@ -1121,7 +1121,7 @@ static int str_search_rank(unsigned char b) {
 // the caller to continue with Two-Way from `at` so the worst case stays linear.
 //
 // **The whole search is here rather than only its vector scan.** With pair
-// selection and verification in std/string.psm, every `indexOf` paid six
+// selection and verification in std/string/, every `indexOf` paid six
 // out-of-line rank calls and one ABI crossing per candidate: `string_search`,
 // 8,000 searches with a match every 36 bytes, measured 160 us against C++'s
 // 51 us. Both lengths are passed, so neither string needs a terminator and a
@@ -1174,7 +1174,7 @@ int str_find_needle(const char* s, int from, int length,
 
 // A String of `length` bytes the caller fills in, plus its NUL.
 //
-// The primitive the language was missing, and its absence shaped std/string.psm
+// The primitive the language was missing, and its absence shaped std/string/
 // more than anything else in this file. With only `str_concat` and
 // a one-character string to build with, producing an n-byte string costs n allocations
 // and copies O(n^2) bytes, and it has to recurse because the loop form leaks --
@@ -1190,7 +1190,7 @@ int str_find_needle(const char* s, int from, int length,
 // assuming, and it cost a full extra pass over memory that every caller then
 // immediately overwrote: on 100 000 uppercase transforms of a 40 KB string the
 // zero-fill was 0.0074s against 0.0064s without it, ~15% of the operation, for a
-// guarantee no caller in std/string.psm needs -- each of `strRepeat`,
+// guarantee no caller in std/string/ needs -- each of `strRepeat`,
 // `strPadStart`, `strPadEnd`, `strToUpper`, `strToLower`, `strReverse`,
 // `strJoin` and `strFromUnsigned` fills its buffer completely.
 //
@@ -1204,7 +1204,7 @@ int str_find_needle(const char* s, int from, int length,
 // bytes is what the paragraph above describes. The consequence is that the
 // length is fixed here and a later write cannot change it: a NUL written into
 // the middle no longer shortens the string, it just puts a NUL in it. Nothing in
-// std/string.psm ever did that -- every builder listed above fills its buffer
+// std/string/ ever did that -- every builder listed above fills its buffer
 // completely -- but a caller wanting a shorter result must now ask for a shorter
 // one rather than terminating early. See the `str_with_capacity` intrinsic in
 // src/ir/expr.psm.

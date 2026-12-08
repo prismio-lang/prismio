@@ -13,8 +13,6 @@
 // callee takes its argument; a parameter, a field read, an element read and a global
 // read are views, and so is a call result that may view something (pir.summaries).
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import ast.nodes
 import ast.types

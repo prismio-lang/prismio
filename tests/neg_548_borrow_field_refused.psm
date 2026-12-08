@@ -1,7 +1,6 @@
 // What a `borrow` field refuses (docs/BORROW_FIELDS_PLAN.md): a value not held by pointer, a
 // temporary, a view that outlives its source, and keeping what the field reaches.
 
-import std.collections.vec
 
 struct Doc {
     lines: Vec<Int>

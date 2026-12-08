@@ -9,8 +9,6 @@
 // there is `keeps`, not `answers`: a reader that needs "the result is not this parameter" asks
 // both. Nothing in a build reads these yet; `--pir-coverage` prints them.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import ast.nodes
 import pir.types

@@ -2,8 +2,6 @@
 // literals of objects and calls. Each function answers its value, or -1 when it has none
 // or the function was refused.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import ast.nodes
 import ast.types

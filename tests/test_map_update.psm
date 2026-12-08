@@ -35,7 +35,7 @@ impl Copy for ProbeKey {
 }
 public struct CountUpdate { calls: Int }
 impl CountUpdate {
-    // `public` because std.core.map calls it. An inherent method takes the private
+    // `public` because std.map.hash calls it. An inherent method takes the private
     // default, and `mapUpdate` is duck-typed -- there is no trait here whose
     // conformance would publish it, so the callback has to say so itself.
     public fn call(self, value: Int) -> Int {

@@ -12,7 +12,6 @@
 // moved value is still the analysis's answer (src/aif/walk.psm treats a taken read as no
 // view), and the release of the local stays where codegen puts it: the slot is null.
 
-import std.collections.vec
 import std.string
 import ast.nodes
 import ast.types

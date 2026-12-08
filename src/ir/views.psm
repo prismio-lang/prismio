@@ -18,8 +18,6 @@
 // write elements keeps the address it took, as before: nothing there can move the
 // storage or change the length (viewsHazard).
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import ast.nodes
 import aifcore.ownership

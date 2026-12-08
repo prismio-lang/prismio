@@ -6,7 +6,6 @@
 // tokens are sorted into reading order, and each is written relative to the one before, as the protocol
 // asks.
 
-import std.collections.vec
 import documents
 import index
 import locator

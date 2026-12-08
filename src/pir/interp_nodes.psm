@@ -2,7 +2,6 @@
 // operators and conversions, optionals, reads and writes of fields, elements and globals
 // with the pins and versions the hazard report needs, and the nodes that make objects.
 
-import std.collections.vec
 import std.string
 import ast.nodes
 import common.source_files

@@ -5,7 +5,6 @@
 // half stopped early. They are here rather than in the CLI because what they
 // share is a pipeline, not an argument vector.
 
-import std.collections.vec
 import common.text
 import ast.nodes
 import aif.noalloc
@@ -703,7 +702,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     // After the IR is written and before anything native: `--jit` spawns no
     // clang and links nothing. It does merge the standard library's compiled
     // bitcode, which is what a build does with the same file -- without that, a
-    // program using `std.core.map` found none of the functions `.plib`s ship. What
+    // program using `std.map.hash` found none of the functions `.plib`s ship. What
     // runs is what a `build` of the same source would have optimised.
     if (options.jit) {
         // Reported exactly as the non-JIT `run` reports it, and deliberately:

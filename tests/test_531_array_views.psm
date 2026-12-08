@@ -2,7 +2,6 @@
 // section 2), so it has a `length`, can be iterated and searched, and keeps both through
 // every way such a value travels.
 
-import std.collections.vec
 import std.string
 
 let table: [Int] = [10, 20, 30]

@@ -6296,7 +6296,7 @@ private fn generateCallStringBuiltin(expr: ASTNode, funcName: String) -> String 
     // **No bounds check, deliberately.** Checking the upper bound by calling
     // `strlen` on every access is what made `str_char_at` loops quadratic.
     // The builtin's contract is "the
-    // index is in [0, len)" and std/string.psm establishes that bound before
+    // index is in [0, len)" and std/string/ establishes that bound before
     // every use. `String.charAt` remains the checked accessor for callers who
     // want one.
     if (funcName.equals("__builtin_string_byte_at")
@@ -6337,7 +6337,7 @@ private fn generateCallStringBuiltin(expr: ASTNode, funcName: String) -> String 
     // is 81.3% of every string allocated -- and it allocates nothing, frees
     // nothing, and hands back sixteen bytes of value.
     //
-    // Straight-line by construction: the size test lives in std/string.psm, so
+    // Straight-line by construction: the size test lives in std/string/, so
     // there is no branch here and nothing for the caller's loop to mispredict.
     if (funcName.equals("__builtin_string_inline")
         and nodeExists(expr.child2)) {
@@ -6354,7 +6354,7 @@ private fn generateCallStringBuiltin(expr: ASTNode, funcName: String) -> String 
     }
 
     // A concatenation whose complete result fits inside the String pair.
-    // The size branch is in std/string.psm; this side only evaluates each
+    // The size branch is in std/string/; this side only evaluates each
     // operand once and asks the backend to emit the straight-line copies.
     if (funcName.equals("__builtin_string_concat_inline2")
         and nodeExists(expr.child2)) {
@@ -6544,7 +6544,7 @@ private fn generateCallStringBuiltin(expr: ASTNode, funcName: String) -> String 
     }
 
     // **Writes go to the long form only, and every caller obeys that.** Every
-    // `__builtin_string_put_byte` in std/string.psm writes into a buffer that
+    // `__builtin_string_put_byte` in std/string/ writes into a buffer that
     // came from `str_with_capacity` two lines above, which always allocates;
     // the short form is built whole by `__builtin_string_inline` and never
     // written into. A write to a short string would land in the scratch copy

@@ -2,7 +2,6 @@
 // every object the program builds. Codegen emits the tables from this and the analysis takes
 // its candidates from it, so the two cannot disagree.
 
-import std.collections.vec
 import std.string
 import ast.nodes
 import ast.types

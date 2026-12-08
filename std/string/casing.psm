@@ -1,0 +1,373 @@
+// Unicode case mapping: `toUpper`, `toLower` and case-insensitive comparison.
+
+module prelude part freestanding(runtime)
+import std._unicode.case
+import std.string.basic
+import std.string.utf8
+
+// **Unicode's full case mapping, locale-independent** (The Unicode Standard,
+// 3.13): `ß` uppercases to `SS`, `ﬁ` to `FI`, `İ` lowercases to `i` and a
+// combining dot, and a Greek capital sigma lowercases to `ς` at the end of a word
+// and `σ` elsewhere. The tables are std/_unicode/case.psm, generated from the
+// pinned UCD. Turkish and Lithuanian rules are not applied: they depend on the
+// text's language, which a String does not carry.
+//
+// Three tiers, each tried only when the one before cannot finish, and a byte
+// that is not UTF-8 is kept as it is in all of them, so the result never mangles
+// what it could not read:
+//
+// 1. ASCII, one vectorised pass (strAsciiCaseInto).
+// 2. Every scalar mapped to the width it had, one pass (strCaseMapSameLengthInto)
+//    -- most Latin, Greek and Cyrillic text.
+// 3. The rest, from the first scalar whose width changed: measured, then mapped,
+//    after the part tier 2 already finished is copied.
+//
+// Over 828 KB of Cyrillic, Greek and accented Latin: `toUpper` 1.9 ms, `toLower`
+// 1.7 ms, against Rust's `to_uppercase` 3.1 ms and `to_lowercase` 2.6 ms; one
+// `ı` at the end, which sends the last scalar to tier 3, adds nothing to either.
+//
+// **Written out twice, and the reason is allocation sites, not delegation.** A
+// function returning another's allocation is owned by its caller now; what one
+// shared body costs is that both functions' results come from one pair of
+// sites, and the analysis decides a site for the whole program. With a shared
+// `strCaseConverted`, pushing `toUpper` results into one Vec and `toLower`
+// results into another leaked 30 more strings in test_205 than two bodies do.
+internal fn strToUpper(s: String) -> String {
+    let slen = __builtin_string_len(s)
+    let out = str_with_capacity(slen)
+    if (strAsciiCaseInto(out, s, true)) { return out }
+    let done = strCaseMapSameLengthInto(out, s, strCaseUpper())
+    if (done == slen) { return out }
+    let mapped = str_with_capacity(done + strCaseMappedLength(s, done, strCaseUpper()))
+    strCopyRangeInto(mapped, 0, out, 0, done)
+    strCaseMapInto(mapped, done, s, done, strCaseUpper())
+    return mapped
+}
+
+internal fn strToLower(s: String) -> String {
+    let slen = __builtin_string_len(s)
+    let out = str_with_capacity(slen)
+    if (strAsciiCaseInto(out, s, false)) { return out }
+    let done = strCaseMapSameLengthInto(out, s, strCaseLower())
+    if (done == slen) { return out }
+    let mapped = str_with_capacity(done + strCaseMappedLength(s, done, strCaseLower()))
+    strCopyRangeInto(mapped, 0, out, 0, done)
+    strCaseMapInto(mapped, done, s, done, strCaseLower())
+    return mapped
+}
+
+// Maps `s` into `out` byte by byte, as ASCII, and answers whether that was the
+// whole mapping: every byte below 128.
+//
+// **One pass, not a check and then a pass.** Asking `strIsAscii` first read an
+// ASCII string twice, and that second read was the whole of what the Unicode
+// mapping cost ASCII text: 1.24 ms for 50 MB against 0.85 ms for the loop alone.
+// Mapping and OR-ing in the same loop vectorises as one, and text that turns out
+// not to be ASCII throws away a pass it was about to outspend on table lookups.
+// Bytes past 127 are copied unchanged, so `out` is at worst a wasted buffer and
+// never a wrong one.
+private fn strAsciiCaseInto(out: String, s: String, upper: Bool) -> Bool {
+    let slen = __builtin_string_len(s)
+    let mut seen = 0 as U8
+    let mut i = 0
+    while (i < slen) {
+        let b = __builtin_string_byte_at(s, i)
+        seen = seen | (b as U8)
+        if (upper) {
+            __builtin_string_put_byte(out, i, charToUpper(b))
+        } else {
+            __builtin_string_put_byte(out, i, charToLower(b))
+        }
+        i = i + 1
+    }
+    return seen < 128
+}
+
+// Maps `s` into `out`, which is as long as `s`, while every scalar's mapping
+// takes exactly the bytes it had, and answers where that stopped: `slen` when
+// it never did.
+//
+// **The second tier, and the common one past ASCII.** Most letters of the
+// Latin, Greek and Cyrillic scripts map to a letter of the same UTF-8 width, and
+// `ß` -> `SS` is two bytes for two. `ı` -> `I` is two for one, and the caller
+// maps the rest from there; what `out` holds before that point is final.
+private fn strCaseMapSameLengthInto(out: String, s: String, kind: Int) -> Int {
+    let slen = __builtin_string_len(s)
+    let upper = kind == strCaseUpper()
+    let mut i = 0
+    while (i < slen) {
+        let b = __builtin_string_byte_at(s, i)
+        if ((b as U8) < 128) {
+            if (upper) {
+                __builtin_string_put_byte(out, i, charToUpper(b))
+            } else {
+                __builtin_string_put_byte(out, i, charToLower(b))
+            }
+            i = i + 1
+        } else {
+            let scalar = strScalarAt(s, i)
+            if (scalar < 0) {
+                __builtin_string_put_byte(out, i, b)
+                i = i + 1
+            } else {
+                let width = strScalarUtf8Length(scalar)
+                let delta = strCaseDeltaAt(kind, s, i, scalar)
+                if (strCaseMappedWidth(kind, scalar, delta) != width) { return i }
+                strCasePutMapped(out, i, kind, scalar, delta)
+                i = i + width
+            }
+        }
+    }
+    return slen
+}
+
+// `scalar`'s delta in `kind`, as unicodeCaseDelta answers it, except for Σ:
+// Final_Sigma is the one context-dependent mapping, so the text decides it here.
+// σ and ς are both one scalar, so it is always a delta.
+private fn strCaseDeltaAt(kind: Int, s: String, at: Int, scalar: Int) -> Int {
+    if (kind == strCaseLower() and scalar == 931) {
+        if (strIsFinalSigma(s, at)) { return 962 - 931 }
+        return 963 - 931
+    }
+    return unicodeCaseDelta(kind, scalar)
+}
+
+// The UTF-8 bytes `scalar`'s mapping takes, given its delta.
+private fn strCaseMappedWidth(kind: Int, scalar: Int, delta: Int) -> Int {
+    if (delta != unicodeCaseMultiple()) { return strScalarUtf8Length(scalar + delta) }
+    let mut total = 0
+    let mut part = 0
+    loop {
+        let mapped = strCaseMapPart(kind, scalar, part)
+        if (mapped < 0) { break }
+        total = total + strScalarUtf8Length(mapped)
+        part = part + 1
+    }
+    return total
+}
+
+// `scalar`'s mapping as UTF-8 at byte `at` of `out`; the byte after it.
+private fn strCasePutMapped(out: String, at: Int, kind: Int, scalar: Int, delta: Int) -> Int {
+    if (delta != unicodeCaseMultiple()) { return strPutScalar(out, at, scalar + delta) }
+    let mut next = at
+    let mut part = 0
+    loop {
+        let mapped = strCaseMapPart(kind, scalar, part)
+        if (mapped < 0) { break }
+        next = strPutScalar(out, next, mapped)
+        part = part + 1
+    }
+    return next
+}
+
+private fn strCaseLower() -> Int { return 0 }
+private fn strCaseTitle() -> Int { return 1 }
+private fn strCaseUpper() -> Int { return 2 }
+private fn strCaseFold() -> Int { return 3 }
+
+// The part-th scalar `scalar` maps to in `kind`, or -1 past the end of its
+// mapping. Without Final_Sigma: see strCaseDeltaAt.
+private fn strCaseMapPart(kind: Int, scalar: Int, part: Int) -> Int {
+    if (kind == strCaseLower()) { return unicodeLowercase(scalar, part) }
+    if (kind == strCaseTitle()) { return unicodeTitlecase(scalar, part) }
+    if (kind == strCaseUpper()) { return unicodeUppercase(scalar, part) }
+    return unicodeCaseFold(scalar, part)
+}
+
+// Final_Sigma (The Unicode Standard, table 3-17): the sigma at `at` follows a
+// cased letter and any case-ignorables, and no case-ignorables then a cased
+// letter follow it. Cased is tested before Case_Ignorable on both sides because
+// a scalar can be both, and then it counts as the letter.
+private fn strIsFinalSigma(s: String, at: Int) -> Bool {
+    let mut back = at
+    let mut cased = false
+    while (back > 0) {
+        back = back - 1
+        while (back > 0 and strByteAt(s, back) >= 128 and strByteAt(s, back) < 192) {
+            back = back - 1
+        }
+        let before = strScalarAt(s, back)
+        if (before < 0) { break }
+        if (unicodeIsCased(before)) {
+            cased = true
+            break
+        }
+        if (unicodeIsCaseIgnorable(before) == false) { break }
+    }
+    if (cased == false) { return false }
+
+    let slen = __builtin_string_len(s)
+    let mut ahead = at + strScalarWidthAt(s, at)
+    while (ahead < slen) {
+        let after = strScalarAt(s, ahead)
+        if (after < 0) { return true }
+        if (unicodeIsCased(after)) { return false }
+        if (unicodeIsCaseIgnorable(after) == false) { return true }
+        ahead = ahead + strScalarWidthAt(s, ahead)
+    }
+    return true
+}
+
+internal fn strScalarUtf8Length(scalar: Int) -> Int {
+    if (scalar < 128) { return 1 }
+    if (scalar < 2048) { return 2 }
+    if (scalar < 65536) { return 3 }
+    return 4
+}
+
+// `scalar` as UTF-8 at byte `at` of `out`; the byte after it.
+internal fn strPutScalar(out: String, at: Int, scalar: Int) -> Int {
+    if (scalar < 128) {
+        __builtin_string_put_byte(out, at, scalar as Char)
+        return at + 1
+    }
+    if (scalar < 2048) {
+        __builtin_string_put_byte(out, at, (192 + scalar / 64) as Char)
+        __builtin_string_put_byte(out, at + 1, (128 + scalar % 64) as Char)
+        return at + 2
+    }
+    if (scalar < 65536) {
+        __builtin_string_put_byte(out, at, (224 + scalar / 4096) as Char)
+        __builtin_string_put_byte(out, at + 1, (128 + (scalar / 64) % 64) as Char)
+        __builtin_string_put_byte(out, at + 2, (128 + scalar % 64) as Char)
+        return at + 3
+    }
+    __builtin_string_put_byte(out, at, (240 + scalar / 262144) as Char)
+    __builtin_string_put_byte(out, at + 1, (128 + (scalar / 4096) % 64) as Char)
+    __builtin_string_put_byte(out, at + 2, (128 + (scalar / 64) % 64) as Char)
+    __builtin_string_put_byte(out, at + 3, (128 + scalar % 64) as Char)
+    return at + 4
+}
+
+// The bytes `s` from byte `from` occupies once mapped, which is not the length
+// it had: `ı` (two bytes) uppercases to `I` (one), and `ΐ` (two) to three
+// scalars of six bytes.
+private fn strCaseMappedLength(s: String, from: Int, kind: Int) -> Int {
+    let slen = __builtin_string_len(s)
+    let mut total = 0
+    let mut i = from
+    while (i < slen) {
+        let scalar = strScalarAt(s, i)
+        if (scalar < 0) {
+            total = total + 1
+            i = i + 1
+        } else {
+            let delta = strCaseDeltaAt(kind, s, i, scalar)
+            total = total + strCaseMappedWidth(kind, scalar, delta)
+            i = i + strScalarUtf8Length(scalar)
+        }
+    }
+    return total
+}
+
+// Maps `s` from byte `from` into `out` from byte `at`.
+private fn strCaseMapInto(out: String, at: Int, s: String, from: Int, kind: Int) {
+    let slen = __builtin_string_len(s)
+    let mut next = at
+    let mut i = from
+    while (i < slen) {
+        let scalar = strScalarAt(s, i)
+        if (scalar < 0) {
+            __builtin_string_put_byte(out, next, __builtin_string_byte_at(s, i))
+            next = next + 1
+            i = i + 1
+        } else {
+            let delta = strCaseDeltaAt(kind, s, i, scalar)
+            next = strCasePutMapped(out, next, kind, scalar, delta)
+            i = i + strScalarUtf8Length(scalar)
+        }
+    }
+}
+
+// Whether `a` and `b` are equal once fully case-folded, a scalar at a time: a
+// byte that is not UTF-8 is compared as itself, negated so it matches only
+// itself. Walking both strings at once keeps it allocation-free where folding
+// each into a list first allocated two, and pushed every scalar into them.
+internal fn strFoldedEquals(a: String, b: String) -> Bool {
+    let end = 0 - 1000
+    let alen = __builtin_string_len(a)
+    let blen = __builtin_string_len(b)
+    let mut ia = 0
+    let mut pa = 0
+    let mut ib = 0
+    let mut pb = 0
+    let mut equal = true
+    loop {
+        let mut va = end
+        while (ia < alen) {
+            let scalar = strScalarAt(a, ia)
+            if (scalar < 0) {
+                va = 0 - 1 - strByteAt(a, ia)
+                ia = ia + 1
+                break
+            }
+            let delta = unicodeCaseDelta(strCaseFold(), scalar)
+            if (delta != unicodeCaseMultiple()) {
+                va = scalar + delta
+                ia = ia + strScalarUtf8Length(scalar)
+                break
+            }
+            let folded = unicodeCaseFold(scalar, pa)
+            if (folded >= 0) {
+                va = folded
+                pa = pa + 1
+                break
+            }
+            ia = ia + strScalarUtf8Length(scalar)
+            pa = 0
+        }
+        let mut vb = end
+        while (ib < blen) {
+            let scalar = strScalarAt(b, ib)
+            if (scalar < 0) {
+                vb = 0 - 1 - strByteAt(b, ib)
+                ib = ib + 1
+                break
+            }
+            let delta = unicodeCaseDelta(strCaseFold(), scalar)
+            if (delta != unicodeCaseMultiple()) {
+                vb = scalar + delta
+                ib = ib + strScalarUtf8Length(scalar)
+                break
+            }
+            let folded = unicodeCaseFold(scalar, pb)
+            if (folded >= 0) {
+                vb = folded
+                pb = pb + 1
+                break
+            }
+            ib = ib + strScalarUtf8Length(scalar)
+            pb = 0
+        }
+        if (va != vb) {
+            equal = false
+            break
+        }
+        if (va == end) { break }
+    }
+    return equal
+}
+
+// **Characters, not bytes.** Reversing the bytes of `"héllo"` produces a string
+// whose second character is half of an `é` followed by the other half -- not a
+// different string, an *invalid* one, and nothing downstream can recover from
+// it. Each scalar moves as a unit instead, so the bytes of a character stay in
+// order while the characters go the other way.
+//
+// A byte that is not part of a well-formed sequence moves on its own and
+// unchanged, which makes this exact for ASCII and for binary held in a String,
+// and leaves invalid input no worse than it arrived.
+internal fn strReverse(s: String) -> String {
+    let slen = __builtin_string_len(s)
+    let out = str_with_capacity(slen)
+    let mut read = 0
+    let mut write = slen
+    while (read < slen) {
+        let mut width = strScalarWidthAt(s, read)
+        if (width == 0) { width = 1 }
+        write = write - width
+        strCopyRangeInto(out, write, s, read, width)
+        read = read + width
+    }
+    return out
+}

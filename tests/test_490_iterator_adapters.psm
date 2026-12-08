@@ -1,5 +1,5 @@
 // Lazy adapters over `Vec.iter()`: nothing runs until a terminal pulls items through the chain.
-import std.collections.iter
+import std.iter
 
 fn main() -> Int {
     let v: Vec<Int> = [1, 2, 3, 4, 5, 6]

@@ -14,7 +14,6 @@
 //
 // docs/COLLECTIONS.md has the approved list.
 
-import std.collections.vec
 import ast.nodes
 import lexer.token
 import ast.types

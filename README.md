@@ -64,11 +64,7 @@ stdlib /home/you/.prismio/stdlib
 ## A first look
 
 ```rust
-import std.fmt.display
 import std.io
-import std.core.map
-import std.string
-import std.core.vec
 
 enum Shape {
     Circle(Float)

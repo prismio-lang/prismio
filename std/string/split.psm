@@ -1,0 +1,163 @@
+// Splitting a String into pieces and joining pieces back.
+
+module prelude part freestanding(runtime)
+import std.string.basic
+import std.string.search
+
+// ---------------------------------------------------------------------------
+// Splitting and joining
+//
+// `strSplit` returns `Vec<String>`, which is the reason it is here rather than
+// in C. The C `str_split` returned a `StringArray*` -- a struct with no Prismio
+// type, whose two allocations had to be released by calling `str_split_free`,
+// which nothing in the ownership analysis knew about. A `Vec<String>` is an
+// owned container the analysis already understands.
+// ---------------------------------------------------------------------------
+
+internal fn strSplit(s: String, sep: Char) -> Vec<String> {
+    let slen = __builtin_string_len(s)
+    let mut out: Vec<String> = list_new()
+    let mut start = 0
+    let mut i = 0
+    while (i < slen) {
+        if (__builtin_string_byte_at(s, i) == sep) {
+            // Twelve bytes or fewer live in the pair, as strSplitWhitespace's do.
+            let partLen = i - start
+            if (partLen <= 12) {
+                list_push(out, __builtin_string_inline(s, start, partLen))
+            } else {
+                let part = str_with_capacity(partLen)
+                strCopyRangeInto(part, 0, s, start, partLen)
+                list_push(out, part)
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    let tailLen = slen - start
+    if (tailLen <= 12) {
+        list_push(out, __builtin_string_inline(s, start, tailLen))
+    } else {
+        let tail = str_with_capacity(tailLen)
+        strCopyRangeInto(tail, 0, s, start, tailLen)
+        list_push(out, tail)
+    }
+    return out
+}
+
+// Split on a multi-character separator. An empty separator yields the whole
+// string as one part rather than exploding it into characters, because the
+// alternative is an empty part between every pair of bytes.
+internal fn strSplitOn(s: String, sep: String) -> Vec<String> {
+    let mut out: Vec<String> = list_new()
+    if (__builtin_string_len(sep) == 0) {
+        let wholeLen = __builtin_string_len(s)
+        let whole = str_with_capacity(wholeLen)
+        strCopyRangeInto(whole, 0, s, 0, wholeLen)
+        list_push(out, whole)
+        return out
+    }
+    let slen = __builtin_string_len(s)
+    let seplen = __builtin_string_len(sep)
+    let mut start = 0
+    let mut at = strIndexOf(s, sep)
+    while (at >= 0) {
+        // Twelve bytes or fewer live in the pair, as strSplitWhitespace's do.
+        let partLen = at - start
+        if (partLen <= 12) {
+            list_push(out, __builtin_string_inline(s, start, partLen))
+        } else {
+            let part = str_with_capacity(partLen)
+            strCopyRangeInto(part, 0, s, start, partLen)
+            list_push(out, part)
+        }
+        start = at + seplen
+        at = strIndexOfFrom(s, sep, start)
+    }
+    let tailLen = slen - start
+    if (tailLen <= 12) {
+        list_push(out, __builtin_string_inline(s, start, tailLen))
+    } else {
+        let tail = str_with_capacity(tailLen)
+        strCopyRangeInto(tail, 0, s, start, tailLen)
+        list_push(out, tail)
+    }
+    return out
+}
+
+// Split on runs of whitespace, discarding empty parts. What a command line or a
+// column-aligned file wants, and what `strSplit(s, ' ')` is not.
+internal fn strSplitWhitespace(s: String) -> Vec<String> {
+    let slen = __builtin_string_len(s)
+    let mut out: Vec<String> = list_new()
+    let mut i = 0
+    while (i < slen) {
+        while (i < slen and charIsSpace(__builtin_string_byte_at(s, i))) {
+            i = i + 1
+        }
+        let start = i
+        while (i < slen and charIsSpace(__builtin_string_byte_at(s, i)) == false) {
+            i = i + 1
+        }
+        if (i > start) {
+            let partLen = i - start
+            // A word of twelve bytes or fewer lives in the pair itself, and a
+            // `Vec<String>` keeps the pair: no allocation per word, which is
+            // what libc++'s small strings in a `vector<string>` save C++.
+            if (partLen <= 12) {
+                list_push(out, __builtin_string_inline(s, start, partLen))
+            } else {
+                let part = str_with_capacity(partLen)
+                strCopyRangeInto(part, 0, s, start, partLen)
+                list_push(out, part)
+            }
+        }
+    }
+    return out
+}
+
+// One pass to size the result, one to fill it. Two traversals of the list beat
+// the recursion this replaced, which allocated once per part and copied the
+// whole accumulated tail each time.
+internal fn strJoin(parts: Vec<String>, sep: String) -> String {
+    let n = list_len(parts)
+    let seplen = __builtin_string_len(sep)
+    let mut total = 0
+    if (n > 0) { total = seplen * (n - 1) }
+    let mut i = 0
+    while (i < n) {
+        total = total + __builtin_string_len(list_get(parts, i))
+        i = i + 1
+    }
+    let out = str_with_capacity(total)
+    let mut w = 0
+    let mut k = 0
+    while (k < n) {
+        if (k > 0) {
+            strCopyRangeInto(out, w, sep, 0, seplen)
+            w = w + seplen
+        }
+        // Read once per part. The copy loop used to call `list_get` per *byte*,
+        // and a String read out of a container slot is re-measured with `strlen`:
+        // 2.6 million calls joining 240,000 parts in `string_join`.
+        let part = list_get(parts, k)
+        let plen = __builtin_string_len(part)
+        strCopyRangeInto(out, w, part, 0, plen)
+        w = w + plen
+        k = k + 1
+    }
+    return out
+}
+
+// ---------------------------------------------------------------------------
+// `Vec<String>` receivers
+//
+// Free functions rather than an `impl`: `impl Vec<String>` is a generic `impl`,
+// which the parser rejects on purpose (src/parse/decl.psm), and the method
+// rewrite `x.f(a)` -> `f(x, a)` never needed an `impl` block to work. So
+// `parts.join(", ")` resolves to this with no new machinery at all.
+// ---------------------------------------------------------------------------
+
+public fn join(parts: Vec<String>, sep: String) -> String {
+    return strJoin(parts, sep)
+}

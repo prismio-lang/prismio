@@ -5,8 +5,6 @@
 // spine, a linked list so that a later pass can insert a drop between two entries; pure
 // nodes have no region and are hash-consed per function.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import ast.nodes
 

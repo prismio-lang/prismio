@@ -1,6 +1,5 @@
 // `drop` releases here, so a String bound out of what is dropped is dead.
 
-import std.collections.vec
 import std.string
 
 struct Named { name: String }

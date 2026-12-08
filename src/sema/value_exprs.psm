@@ -9,7 +9,6 @@
 //
 // Every later assignment is checked against it by the ordinary assignment check.
 
-import std.collections.vec
 import ast.nodes
 import ast.types
 import symbols.bindings

@@ -28,7 +28,6 @@ import common.expectations
 import std.io
 import std.string
 import std.core.option
-import std.collections.vec
 
 private let mut tagsActive = false
 private let mut experimentalAllowed = false

@@ -6,8 +6,6 @@
 // `T?` of up to 32 bits is the number or `pirAbsent()`; a wider one is a handle to a box,
 // because no word of its own is left to mean "absent".
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import ast.nodes
 import ast.types

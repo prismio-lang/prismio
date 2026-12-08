@@ -10,7 +10,6 @@
 // A line is JSON, so parsing it is `std.json`'s; the helpers below name the fields the features
 // read.
 
-import std.collections.vec
 import std.fs
 import std.json
 import std.core.option

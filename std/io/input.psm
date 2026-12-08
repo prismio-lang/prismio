@@ -60,10 +60,10 @@
 module part
 
 import std.io.output
-import std.core.iter
+import std.core.iterator
 import std.core.option
 import std.string
-import std.collections.vec
+import std.core.vec
 
 // Every line, token and rest-of-input String is allocated by the runtime for the
 // caller, "" at the end of input rather than a literal.

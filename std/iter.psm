@@ -12,8 +12,8 @@
 // adapter is a function whose first parameter is the iterator: `it.map(f)` is `map(it, f)`.
 module freestanding(runtime)
 import std.core.copy
-import std.core.iter
-import std.collections.vec
+import std.core.iterator
+import std.core.vec
 
 public struct VecIter<T: Copy> {
     items: Vec<T>

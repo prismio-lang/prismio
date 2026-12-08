@@ -1,5 +1,3 @@
-import std.collections.vec
-import std.collections.map
 import common
 import std.math
 import std.string

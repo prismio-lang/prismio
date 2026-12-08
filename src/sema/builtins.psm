@@ -128,7 +128,7 @@ internal fn semaBuiltinCallType(name: String, argPtr: Ptr) -> TypeInfo {
     // The lowering target for `String.compare`, and through it `cmp` and every
     // String sort. See `ir_str_compare` in runtime/llvm-api-backend.c.
     if (name.equals("__builtin_string_compare")) { return typeInt() }
-    // `Key for String`'s hash, the one `std.core.map` reaches on every lookup. A
+    // `Key for String`'s hash, the one `std.map.hash` reaches on every lookup. A
     // builtin because the cost it removes is the call itself; see `ir_str_hash`.
     if (name.equals("__builtin_string_hash")) { return typeInt() }
     if (name.equals("__builtin_string_inline")) { return typeString() }
@@ -972,7 +972,7 @@ private fn semaCheckBuiltinString(module: ASTNode, call: ASTNode, name: String, 
     //
     // **`count <= 12` is the caller's obligation and is not checked here**, for
     // the same reason `__builtin_string_byte_at` does not bound its index: the
-    // one caller in std/string.psm establishes it two lines above, and a test
+    // one caller in std/string/ establishes it two lines above, and a test
     // here would be a second one on the hot path of every substring. Over the
     // bound, the bytes past twelve are silently dropped -- so this is a builtin
     // for std to reach, not a spelling for a program to use.
@@ -986,7 +986,7 @@ private fn semaCheckBuiltinString(module: ASTNode, call: ASTNode, name: String, 
         return true
     }
 
-    // The short result of String.concat. std/string.psm proves that the sum of
+    // The short result of String.concat. std/string/ proves that the sum of
     // these operands is at most twelve; the backend copies them directly into
     // the pair and therefore creates no heap allocation or temporary owner.
     let mut inlineConcatArity = 0

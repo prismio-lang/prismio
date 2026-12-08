@@ -15,8 +15,6 @@
 // its escape bottoms at or below, so an inner arena takes exactly the values that die earlier. Ties break by scope
 // id, which is creation order and therefore node order.
 
-import std.collections.vec
-import std.collections.map
 import aif.model
 import aifcore.bits
 import aifcore.brackets

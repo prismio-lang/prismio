@@ -13,7 +13,6 @@
 // The words are all ASCII and none contains a quote or a backslash, so they are written
 // between quotes as they are.
 
-import std.collections.vec
 import lexer.token
 import lexer.vocabulary
 import common.text

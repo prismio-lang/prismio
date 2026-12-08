@@ -3,7 +3,6 @@
 // replaces. A store hands back what it displaced, where that is owned, as a value of its
 // own: something has to end it.
 
-import std.collections.vec
 import std.string
 import ast.nodes
 import ast.types

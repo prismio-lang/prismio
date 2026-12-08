@@ -17,7 +17,6 @@
 //   * **Regime (a) makes one body serve one regime**: the callee has exactly one call site, or every call site is
 //     bracketed into the same region, and every function the extent reaches is reached only from inside it.
 
-import std.collections.vec
 import aif.model
 import aifcore.arenas
 import aifcore.bits

@@ -18,7 +18,6 @@
 // entered with, so a value assigned late in one iteration is not known at the top of the
 // next -- the same answer a read there would get from Rust.
 
-import std.collections.vec
 import ast.nodes
 import lexer.token
 import ast.types

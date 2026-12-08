@@ -1,4 +1,4 @@
-// HashMap<K, V> from std.core.map -- the first container written in Prismio rather than C.
+// HashMap<K, V> from std.map.hash -- the first container written in Prismio rather than C.
 //
 // It is also the load test for generics: a generic struct whose fields are
 // themselves generic (`Vec<K>`), generic functions over two parameters, and a

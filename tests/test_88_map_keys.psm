@@ -1,7 +1,7 @@
 // `HashMap<K, V>` as a hash table, and the key types the association list could not
 // take.
 //
-// The old `std/core/map.psm` header said String keys "do not instantiate, and that is
+// The old `std/map/hash.psm` header said String keys "do not instantiate, and that is
 // the language being consistent rather than this module being weak" -- a generic
 // `K` admitted only the operations that typecheck for every type, which was `==`,
 // and `String ==` compares pointers and is rejected. `K: Key` replaces the
@@ -132,7 +132,7 @@ fn checks() {
 
     // A user struct as a key.
     // The value stays scalar: `V` has no bound, so an owned value is a compile
-    // error rather than a leak. See std/core/map.psm's header for the measurement
+    // error rather than a leak. See std/map/hash.psm's header for the measurement
     // behind that.
     let places = mapNew<Point, Int>()
     places.set(Point { x: 1, y: 2 }, 12)

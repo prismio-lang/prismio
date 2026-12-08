@@ -7,8 +7,6 @@
 // A struct held inside such an element is pinned through it and read again the same way. A
 // String, a Vec or a struct the element points to stays what was read, and a hazard.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import aifcore.ownership
 import ast.nodes

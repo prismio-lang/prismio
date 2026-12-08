@@ -3,7 +3,6 @@
 // It is read as a fixpoint across two compiler generations, so nothing here may depend
 // on an address or on the order of a hash table.
 
-import std.collections.vec
 import std.string
 import pir.types
 import pir.graph

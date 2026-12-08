@@ -2,7 +2,6 @@
 // lender may still be reading it. An element handed to a call that can change its Vec through
 // such a field is passed as a copy.
 
-import std.collections.vec
 import std.string
 
 struct Point {

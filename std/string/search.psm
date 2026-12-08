@@ -1,0 +1,699 @@
+// Finding things in a String: matching, `indexOf` and its relatives, and the queries built on them.
+
+module prelude part freestanding(runtime)
+import std.core.option
+import std.string.basic
+import std.string.casing
+import std.string.utf8
+
+// ---------------------------------------------------------------------------
+// Searching
+// ---------------------------------------------------------------------------
+
+// Whether `s` matches `needle` starting at `at`. Every search below is written
+// in terms of this one, so the bounds reasoning lives in a single place.
+private fn strMatchesAtIn(s: String, needle: String, at: Int, slen: Int, nlen: Int) -> Bool {
+    if (at < 0) { return false }
+    if (at + nlen > slen) { return false }
+    let mut i = 0
+    while (i < nlen) {
+        // The guard above licenses the unchecked byte builtin: it does no upper
+        // bound check and is therefore only safe where the bound is already
+        // established. It is here -- `at + nlen <= slen`.
+        if (__builtin_string_byte_at(s, at + i) != __builtin_string_byte_at(needle, i)) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+// Lengths are passed into the inner helper so its byte loop has one established
+// bound. The length builtin is an O(1) read from the String pair. Before fat Strings,
+// leaving length calls in loop conditions cost 15.08s against the C
+// `str_index_of`'s 0.50s on 200 scans of 40 000 characters; hoisting them brought
+// it to 0.65s. Keeping the bound explicit still documents why unchecked
+// the unchecked byte read is safe here.
+internal fn strMatchesAt(s: String, needle: String, at: Int) -> Bool {
+    return strMatchesAtIn(s, needle, at, __builtin_string_len(s), __builtin_string_len(needle))
+}
+
+internal fn strStartsWith(s: String, prefix: String) -> Bool {
+    return strMatchesAt(s, prefix, 0)
+}
+
+internal fn strEndsWith(s: String, suffix: String) -> Bool {
+    return strMatchesAt(s, suffix, __builtin_string_len(s) - __builtin_string_len(suffix))
+}
+
+// A lower rank means a byte is expected to be rarer in ordinary text. These
+// lowercase ranks are the default distribution used by memchr::memmem's packed
+// pair search; uppercase shares its lowercase rank because Prismio has one
+// search policy rather than separate corpora. Exact values matter less than the
+// ordering: the two least common needle bytes make the strongest SIMD filter.
+private fn strSearchByteRank(c: Char) -> Int {
+    let mut b = c
+    if (charIsUpper(b)) { b = ((b as U8) + 32) as Char }
+    if (b == 'a') { return 249 }
+    if (b == 'b') { return 216 }
+    if (b == 'c') { return 238 }
+    if (b == 'd') { return 236 }
+    if (b == 'e') { return 253 }
+    if (b == 'f') { return 227 }
+    if (b == 'g') { return 218 }
+    if (b == 'h') { return 230 }
+    if (b == 'i') { return 247 }
+    if (b == 'j') { return 135 }
+    if (b == 'k') { return 180 }
+    if (b == 'l') { return 241 }
+    if (b == 'm') { return 233 }
+    if (b == 'n') { return 246 }
+    if (b == 'o') { return 244 }
+    if (b == 'p') { return 231 }
+    if (b == 'q') { return 139 }
+    if (b == 'r') { return 245 }
+    if (b == 's') { return 243 }
+    if (b == 't') { return 251 }
+    if (b == 'u') { return 235 }
+    if (b == 'v') { return 201 }
+    if (b == 'w') { return 196 }
+    if (b == 'x') { return 240 }
+    if (b == 'y') { return 214 }
+    if (b == 'z') { return 152 }
+    if (b == ' ') { return 255 }
+    if (charIsDigit(b)) { return 220 }
+    if ((b as U8 as Int) >= 128) { return 254 }
+    return 100
+}
+
+// Compute one of the two maximal suffixes used to obtain a critical
+// factorisation for Two-Way search. The high 32 bits of the result hold the
+// factorisation position and the low 32 bits hold its period. Packing the pair
+// keeps this helper allocation-free until Prismio has stack-only tuple returns.
+private fn strMaximalSuffix(needle: String, nlen: Int, orderGreater: Bool) -> I64 {
+    let mut left = 0
+    let mut right = 1
+    let mut offset = 0
+    let mut period = 1
+    while (right + offset < nlen) {
+        let a = __builtin_string_byte_at(needle, right + offset)
+        let b = __builtin_string_byte_at(needle, left + offset)
+        if ((a < b and orderGreater == false) or
+            (a > b and orderGreater)) {
+            right = right + offset + 1
+            offset = 0
+            period = right - left
+        } else if (a == b) {
+            if (offset + 1 == period) {
+                right = right + offset + 1
+                offset = 0
+            } else {
+                offset = offset + 1
+            }
+        } else {
+            left = right
+            right = right + 1
+            offset = 0
+            period = 1
+        }
+    }
+    return ((left as I64) << 32) | (period as I64)
+}
+
+// Crochemore-Perrin Two-Way search. This is the linear-time core used by
+// Rust's standard `str::find`: split the needle at a critical factorisation,
+// compare the right half forwards and the left half backwards, then shift by a
+// period that cannot hide a match. A 64-bit byteset cheaply rejects tails that
+// occur nowhere in the relevant part of the needle.
+private fn strPrefilteredTwoWayIndexOfFrom(s: String, needle: String, from: Int,
+    slen: Int, nlen: Int,
+    pairIndex1: Int, pairByte1: Char,
+    pairIndex2: Int, pairByte2: Char) -> Int {
+    let suffixLess = strMaximalSuffix(needle, nlen, false)
+    let suffixGreater = strMaximalSuffix(needle, nlen, true)
+    let lessPosition = (suffixLess >> 32) as Int
+    let greaterPosition = (suffixGreater >> 32) as Int
+    let mut critical = greaterPosition
+    let mut period = suffixGreater as Int
+    if (lessPosition > greaterPosition) {
+        critical = lessPosition
+        period = suffixLess as Int
+    }
+
+    // If the critical prefix repeats at `period`, it is the exact short period
+    // and matched bytes can be remembered across shifts. Otherwise the period
+    // is long; use the safe lower-bound shift and no memory.
+    let mut exactPeriod = period + critical <= nlen
+    let mut prefixAt = 0
+    while (exactPeriod and prefixAt < critical) {
+        if (__builtin_string_byte_at(needle, prefixAt) !=
+            __builtin_string_byte_at(needle, period + prefixAt)) {
+            exactPeriod = false
+        }
+        prefixAt = prefixAt + 1
+    }
+    if (exactPeriod == false) {
+        let rightLength = nlen - critical
+        if (critical > rightLength) {
+            period = critical + 1
+        }
+        else {
+            period = rightLength + 1
+        }
+    }
+
+    let mut bytesetEnd = nlen
+    if (exactPeriod) { bytesetEnd = period }
+    let mut byteset: U64 = 0 as U64
+    let mut setAt = 0
+    while (setAt < bytesetEnd) {
+        let bit = (__builtin_string_byte_at(needle, setAt) as U8 as Int) & 63
+        byteset = byteset | ((1 as U64) << (bit as U64))
+        setAt = setAt + 1
+    }
+
+    let mut position = from
+    let lastStart = slen - nlen
+    let mut prefilterActive = true
+    let mut prefilterSkips = 0
+    let mut prefilterDistance = 0
+    if (exactPeriod) {
+        // Short-period CP1 keeps a memory boundary across shifts. It has its
+        // own loop so the hot path contains no repeated period-kind branches.
+        let mut memory = 0
+        while (position + nlen <= slen) {
+            if (prefilterActive) {
+                let before = position
+                let candidate = str_find_byte_pair(s, before, lastStart,
+                    pairIndex1, pairByte1,
+                    pairIndex2, pairByte2)
+                if (candidate < 0) { return -1 }
+                position = candidate
+                memory = 0
+                prefilterSkips = prefilterSkips + 1
+                prefilterDistance = prefilterDistance + candidate - before
+                if (prefilterSkips >= 50) {
+                    if (prefilterDistance < prefilterSkips * 8) {
+                        prefilterActive = false
+                    }
+                    prefilterSkips = 0
+                    prefilterDistance = 0
+                }
+            }
+            let tailBit = (__builtin_string_byte_at(s, position + nlen - 1) as U8 as Int) & 63
+            if (((byteset >> (tailBit as U64)) & (1 as U64)) == (0 as U64)) {
+                position = position + nlen
+                memory = 0
+            } else {
+                let mut rightAt = critical
+                if (memory > rightAt) { rightAt = memory }
+                while (rightAt < nlen and
+                    __builtin_string_byte_at(needle, rightAt) == __builtin_string_byte_at(s, position + rightAt)) {
+                    rightAt = rightAt + 1
+                }
+                if (rightAt < nlen) {
+                    position = position + rightAt - critical + 1
+                    memory = 0
+                } else {
+                    let mut leftAt = critical
+                    let mut leftMismatch = false
+                    while (leftAt > memory and leftMismatch == false) {
+                        leftAt = leftAt - 1
+                        if (__builtin_string_byte_at(needle, leftAt) !=
+                            __builtin_string_byte_at(s, position + leftAt)) {
+                            leftMismatch = true
+                        }
+                    }
+                    if (leftMismatch == false) { return position }
+                    position = position + period
+                    memory = nlen - period
+                }
+            }
+        }
+        return -1
+    }
+
+    // Long-period CP2 never memorises a matched prefix. Keeping this separate
+    // removes five data-dependent exact-period checks from every iteration.
+    while (position + nlen <= slen) {
+        if (prefilterActive) {
+            let before = position
+            let candidate = str_find_byte_pair(s, before, lastStart,
+                pairIndex1, pairByte1,
+                pairIndex2, pairByte2)
+            if (candidate < 0) { return -1 }
+            position = candidate
+            prefilterSkips = prefilterSkips + 1
+            prefilterDistance = prefilterDistance + candidate - before
+            if (prefilterSkips >= 50) {
+                if (prefilterDistance < prefilterSkips * 8) {
+                    prefilterActive = false
+                }
+                prefilterSkips = 0
+                prefilterDistance = 0
+            }
+        }
+        let tailBit = (__builtin_string_byte_at(s, position + nlen - 1) as U8 as Int) & 63
+        if (((byteset >> (tailBit as U64)) & (1 as U64)) == (0 as U64)) {
+            position = position + nlen
+        } else {
+            let mut rightAt = critical
+            while (rightAt < nlen and
+                __builtin_string_byte_at(needle, rightAt) == __builtin_string_byte_at(s, position + rightAt)) {
+                rightAt = rightAt + 1
+            }
+            if (rightAt < nlen) {
+                position = position + rightAt - critical + 1
+            } else {
+                let mut leftAt = critical
+                let mut leftMismatch = false
+                while (leftAt > 0 and leftMismatch == false) {
+                    leftAt = leftAt - 1
+                    if (__builtin_string_byte_at(needle, leftAt) !=
+                        __builtin_string_byte_at(s, position + leftAt)) {
+                        leftMismatch = true
+                    }
+                }
+                if (leftMismatch == false) { return position }
+                position = position + period
+            }
+        }
+    }
+    return -1
+}
+
+// The unprefiltered specialization used after a short needle produces dense
+// candidates. Prismio does not yet specialize a Bool argument across a call,
+// and leaving the prefilter disabled at run time doubled this pathological
+// case. Keeping the compact Two-Way loop separate restores Rust-std parity and
+// also avoids carrying four unused pair arguments through the hot function.
+private fn strTwoWayIndexOfFrom(s: String, needle: String, from: Int,
+    slen: Int, nlen: Int) -> Int {
+    let suffixLess = strMaximalSuffix(needle, nlen, false)
+    let suffixGreater = strMaximalSuffix(needle, nlen, true)
+    let lessPosition = (suffixLess >> 32) as Int
+    let greaterPosition = (suffixGreater >> 32) as Int
+    let mut critical = greaterPosition
+    let mut period = suffixGreater as Int
+    if (lessPosition > greaterPosition) {
+        critical = lessPosition
+        period = suffixLess as Int
+    }
+
+    let mut exactPeriod = period + critical <= nlen
+    let mut prefixAt = 0
+    while (exactPeriod and prefixAt < critical) {
+        if (__builtin_string_byte_at(needle, prefixAt) !=
+            __builtin_string_byte_at(needle, period + prefixAt)) {
+            exactPeriod = false
+        }
+        prefixAt = prefixAt + 1
+    }
+    if (exactPeriod == false) {
+        let rightLength = nlen - critical
+        if (critical > rightLength) {
+            period = critical + 1
+        }
+        else {
+            period = rightLength + 1
+        }
+    }
+
+    let mut bytesetEnd = nlen
+    if (exactPeriod) { bytesetEnd = period }
+    let mut byteset: U64 = 0 as U64
+    let mut setAt = 0
+    while (setAt < bytesetEnd) {
+        let bit = (__builtin_string_byte_at(needle, setAt) as U8 as Int) & 63
+        byteset = byteset | ((1 as U64) << (bit as U64))
+        setAt = setAt + 1
+    }
+
+    let mut position = from
+    if (exactPeriod) {
+        let mut memory = 0
+        while (position + nlen <= slen) {
+            let tailBit = (__builtin_string_byte_at(s, position + nlen - 1) as U8 as Int) & 63
+            if (((byteset >> (tailBit as U64)) & (1 as U64)) == (0 as U64)) {
+                position = position + nlen
+                memory = 0
+            } else {
+                let mut rightAt = critical
+                if (memory > rightAt) { rightAt = memory }
+                while (rightAt < nlen and
+                    __builtin_string_byte_at(needle, rightAt) == __builtin_string_byte_at(s, position + rightAt)) {
+                    rightAt = rightAt + 1
+                }
+                if (rightAt < nlen) {
+                    position = position + rightAt - critical + 1
+                    memory = 0
+                } else {
+                    let mut leftAt = critical
+                    let mut leftMismatch = false
+                    while (leftAt > memory and leftMismatch == false) {
+                        leftAt = leftAt - 1
+                        if (__builtin_string_byte_at(needle, leftAt) !=
+                            __builtin_string_byte_at(s, position + leftAt)) {
+                            leftMismatch = true
+                        }
+                    }
+                    if (leftMismatch == false) { return position }
+                    position = position + period
+                    memory = nlen - period
+                }
+            }
+        }
+        return -1
+    }
+
+    while (position + nlen <= slen) {
+        let tailBit = (__builtin_string_byte_at(s, position + nlen - 1) as U8 as Int) & 63
+        if (((byteset >> (tailBit as U64)) & (1 as U64)) == (0 as U64)) {
+            position = position + nlen
+        } else {
+            let mut rightAt = critical
+            while (rightAt < nlen and
+                __builtin_string_byte_at(needle, rightAt) == __builtin_string_byte_at(s, position + rightAt)) {
+                rightAt = rightAt + 1
+            }
+            if (rightAt < nlen) {
+                position = position + rightAt - critical + 1
+            } else {
+                let mut leftAt = critical
+                let mut leftMismatch = false
+                while (leftAt > 0 and leftMismatch == false) {
+                    leftAt = leftAt - 1
+                    if (__builtin_string_byte_at(needle, leftAt) !=
+                        __builtin_string_byte_at(s, position + leftAt)) {
+                        leftMismatch = true
+                    }
+                }
+                if (leftMismatch == false) { return position }
+                position = position + period
+            }
+        }
+    }
+    return -1
+}
+
+// The first index at or after `from` where `needle` occurs, or -1.
+//
+// The empty needle matches at `from`, which is what makes `strReplaceAll` with
+// an empty pattern terminate instead of looping forever.
+// One-byte needles use libc's vectorised byte search, and needles up to 32 bytes
+// the runtime's packed-pair search (`str_find_needle`). Native Two-Way is the
+// linear fallback for both dense short-needle inputs and the long-needle core.
+internal fn strIndexOfFrom(s: String, needle: String, from: Int) -> Int {
+    let slen = __builtin_string_len(s)
+    let nlen = __builtin_string_len(needle)
+    let mut i = from
+    if (i < 0) { i = 0 }
+    if (nlen == 0) {
+        if (i <= slen) { return i }
+        return -1
+    }
+    if (i + nlen > slen) { return -1 }
+    if (nlen == 1) {
+        let hit = str_find_byte(s, i, __builtin_string_byte_at(needle, 0))
+        if (hit <= slen - 1) { return hit }
+        return -1
+    }
+    if (nlen <= 32) {
+        let found = str_find_needle(s, i, slen, needle, nlen)
+        if (found >= -1) { return found }
+        return strTwoWayIndexOfFrom(s, needle, -2 - found, slen, nlen)
+    }
+
+    // Longer needles select their two least-common bytes to prefilter Two-Way,
+    // and the prefilter disables itself if it stops skipping useful distance.
+    let mut index1 = 0
+    let mut index2 = 1
+    let mut byte1 = __builtin_string_byte_at(needle, index1)
+    let mut byte2 = __builtin_string_byte_at(needle, index2)
+    let mut rank1 = strSearchByteRank(byte1)
+    let mut rank2 = strSearchByteRank(byte2)
+    if (rank2 < rank1) {
+        let oldIndex = index1
+        let oldByte = byte1
+        let oldRank = rank1
+        index1 = index2
+        byte1 = byte2
+        rank1 = rank2
+        index2 = oldIndex
+        byte2 = oldByte
+        rank2 = oldRank
+    }
+
+    let mut p = 2
+    while (p < nlen) {
+        let b = __builtin_string_byte_at(needle, p)
+        let rank = strSearchByteRank(b)
+        if (rank < rank1) {
+            index2 = index1
+            byte2 = byte1
+            rank2 = rank1
+            index1 = p
+            byte1 = b
+            rank1 = rank
+        } else if (b != byte1 and rank < rank2) {
+            index2 = p
+            byte2 = b
+            rank2 = rank
+        }
+        p = p + 1
+    }
+
+    // Large needles use the same pair scan as a prefilter around Two-Way. Its
+    // 50-skip/8-byte effectiveness window makes dense inputs fall back to pure
+    // Two-Way while selective inputs retain memory-bandwidth SIMD scanning.
+    return strPrefilteredTwoWayIndexOfFrom(s, needle, i, slen, nlen,
+        index1, byte1, index2, byte2)
+}
+
+internal fn strIndexOf(s: String, needle: String) -> Int {
+    return strIndexOfFrom(s, needle, 0)
+}
+
+internal fn strLastIndexOf(s: String, needle: String) -> Int {
+    let slen = __builtin_string_len(s)
+    let nlen = __builtin_string_len(needle)
+    let mut i = slen - nlen
+    while (i >= 0) {
+        if (strMatchesAtIn(s, needle, i, slen, nlen)) { return i }
+        i = i - 1
+    }
+    return -1
+}
+
+internal fn strContains(s: String, needle: String) -> Bool {
+    return strIndexOf(s, needle) >= 0
+}
+
+internal fn strCountOf(s: String, needle: String) -> Int {
+    if (__builtin_string_len(needle) == 0) { return 0 }
+    let mut n = 0
+    let mut at = strIndexOf(s, needle)
+    while (at >= 0) {
+        n = n + 1
+        at = strIndexOfFrom(s, needle, at + __builtin_string_len(needle))
+    }
+    return n
+}
+
+// ---------------------------------------------------------------------------
+// Predicates and checked access
+//
+// The optional-returning forms here are **additions, not replacements**.
+// `strIndexOf` still answers -1 and `charAt` still answers NUL, because the
+// compiler reads them that way at 848 call sites. What these add is the spelling
+// for a caller who would rather be *made* to handle the absent case --
+// REQUIREMENTS 14's argument, offered rather than imposed.
+// ---------------------------------------------------------------------------
+
+// Empty, or nothing but the four space bytes. Distinct from `strIsEmpty`, which
+// is a length test: "   " is blank and is not empty.
+internal fn strIsBlank(s: String) -> Bool {
+    let slen = __builtin_string_len(s)
+    let mut i = 0
+    while (i < slen) {
+        if (charIsSpace(__builtin_string_byte_at(s, i)) == false) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+// Unicode default caseless matching (The Unicode Standard, D144): equal once
+// both are fully case-folded, so `"Straße"` matches `"STRASSE"`. Two ASCII
+// strings take the byte loop. Canonical equivalence is a separate question --
+// `é` spelled two ways folds to two spellings -- and `equalsNormalized` in
+// std.unicode is the answer to it.
+internal fn strEqualsIgnoreCase(a: String, b: String) -> Bool {
+    if (__builtin_string_len(a) == __builtin_string_len(b)) {
+        let ascii = strAsciiEqualsIgnoreCase(a, b)
+        if (ascii != 2) { return ascii == 0 }
+    } else if (strIsAscii(a) and strIsAscii(b)) {
+        return false
+    }
+    return strFoldedEquals(a, b)
+}
+
+// Two strings of one length, compared as ASCII: 0 equal, 1 unequal, 2 a byte
+// past 127 somewhere, so only full folding can answer.
+//
+// **Sixty-four bytes at a time, with no exit inside a block.** An exit per byte
+// keeps a loop from vectorising, and this one was the scalar byte loop the case
+// functions' others stopped being: 29 ms for 50 MB. Within a block every byte's
+// difference and every byte's high bit are OR-ed together, and the block is
+// judged once.
+//
+// An unequal ASCII block is a final answer only because every block before it
+// was ASCII too: ASCII folds one byte to one byte, so the folded strings are
+// aligned up to it and differ there. A high byte anywhere hands the question to
+// full folding, where `ſ`, `K` or `ﬁ` can fold to ASCII.
+private fn strAsciiEqualsIgnoreCase(a: String, b: String) -> Int {
+    let n = __builtin_string_len(a)
+    let mut at = 0
+    while (at < n) {
+        let mut block = n - at
+        if (block > 64) { block = 64 }
+        let mut diff = 0 as U8
+        let mut seen = 0 as U8
+        for k in 0..<block {
+            let x = __builtin_string_byte_at(a, at + k)
+            let y = __builtin_string_byte_at(b, at + k)
+            seen = seen | (x as U8) | (y as U8)
+            diff = diff | ((charToLower(x) as U8) ^ (charToLower(y) as U8))
+        }
+        if (seen >= 128) { return 2 }
+        if (diff != 0) { return 1 }
+        at = at + block
+    }
+    return 0
+}
+
+internal fn strGet(s: String, index: Int) -> Char? {
+    if (index < 0 or index >= __builtin_string_len(s)) { return none }
+    return __builtin_string_byte_at(s, index)
+}
+
+// NUL on an empty string, for the same reason `charAt` answers NUL out of
+// range: a Prismio String cannot contain one, so the answer is unambiguous.
+internal fn strFirst(s: String) -> Char {
+    if (__builtin_string_len(s) == 0) { return '\0' }
+    return __builtin_string_byte_at(s, 0)
+}
+
+internal fn strLast(s: String) -> Char {
+    let slen = __builtin_string_len(s)
+    if (slen == 0) { return '\0' }
+    return __builtin_string_byte_at(s, slen - 1)
+}
+
+internal fn strFind(s: String, needle: String) -> Int? {
+    let at = strIndexOf(s, needle)
+    if (at < 0) { return none }
+    return at
+}
+
+internal fn strFindFrom(s: String, needle: String, from: Int) -> Int? {
+    let at = strIndexOfFrom(s, needle, from)
+    if (at < 0) { return none }
+    return at
+}
+
+// ---------------------------------------------------------------------------
+// Single-byte search
+//
+// A separate family rather than `strIndexOf(s, strFromChar(c))`, because that
+// spelling allocates a one-byte String per call and then hands the general
+// substring machinery a needle it has a direct instruction for. `str_find_byte`
+// is libc's vectorised scan.
+// ---------------------------------------------------------------------------
+
+internal fn strIndexOfCharFrom(s: String, needle: Char, from: Int) -> Int {
+    let slen = __builtin_string_len(s)
+    let mut start = from
+    if (start < 0) { start = 0 }
+    if (start >= slen) { return 0 - 1 }
+    return str_find_byte(s, start, needle)
+}
+
+internal fn strIndexOfChar(s: String, needle: Char) -> Int {
+    return strIndexOfCharFrom(s, needle, 0)
+}
+
+internal fn strLastIndexOfChar(s: String, needle: Char) -> Int {
+    let mut i = __builtin_string_len(s)
+    while (i > 0) {
+        if (__builtin_string_byte_at(s, i - 1) == needle) { return i - 1 }
+        i = i - 1
+    }
+    return 0 - 1
+}
+
+internal fn strContainsChar(s: String, needle: Char) -> Bool {
+    return strIndexOfChar(s, needle) >= 0
+}
+
+internal fn strStartsWithChar(s: String, prefix: Char) -> Bool {
+    if (__builtin_string_len(s) == 0) { return false }
+    return __builtin_string_byte_at(s, 0) == prefix
+}
+
+internal fn strEndsWithChar(s: String, suffix: Char) -> Bool {
+    let slen = __builtin_string_len(s)
+    if (slen == 0) { return false }
+    return __builtin_string_byte_at(s, slen - 1) == suffix
+}
+
+internal fn strCountOfChar(s: String, needle: Char) -> Int {
+    let slen = __builtin_string_len(s)
+    let mut hits = 0
+    let mut i = 0
+    while (i < slen) {
+        if (__builtin_string_byte_at(s, i) == needle) { hits = hits + 1 }
+        i = i + 1
+    }
+    return hits
+}
+
+// ---------------------------------------------------------------------------
+// Closure-driven scans
+//
+// `strEach` is deliberately absent: a closure's return type has no `Void`
+// spelling yet, so `|c: Char| println(c)` does not typecheck. Iterate with
+// `for c in s` instead, which is the form that needs no closure at all.
+// ---------------------------------------------------------------------------
+
+internal fn strCountIf<F>(s: String, keep: F) -> Int {
+    let slen = __builtin_string_len(s)
+    let mut hits = 0
+    let mut i = 0
+    while (i < slen) {
+        if (keep(__builtin_string_byte_at(s, i))) { hits = hits + 1 }
+        i = i + 1
+    }
+    return hits
+}
+
+internal fn strIndexWhere<F>(s: String, keep: F) -> Int {
+    let slen = __builtin_string_len(s)
+    let mut i = 0
+    while (i < slen) {
+        if (keep(__builtin_string_byte_at(s, i))) { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+internal fn strAllChars<F>(s: String, keep: F) -> Bool {
+    let slen = __builtin_string_len(s)
+    let mut i = 0
+    while (i < slen) {
+        if (keep(__builtin_string_byte_at(s, i)) == false) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+internal fn strAnyChars<F>(s: String, keep: F) -> Bool {
+    return strIndexWhere(s, keep) >= 0
+}

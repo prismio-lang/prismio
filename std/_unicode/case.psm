@@ -10,7 +10,7 @@
 //   ucd/SpecialCasing.txt                sha256 8538dea57c184f1ef3783885ea79677b10f6efa06423717157e63712f14d1ad2
 //   ucd/CaseFolding.txt                  sha256 a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d
 //   ucd/DerivedCoreProperties.txt        sha256 09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9
-// Generator:       tools/generate_unicode_tables.py sha256 3a1ab7b4b7b09eded6d725168558d8b5f7f75882d15eb8002dc285e26eefec2c
+// Generator:       tools/generate_unicode_tables.py sha256 64811ce63e72af80034853e39a89d333536ad52e3d2a391248608257a084068b
 //
 // A separate module from std/_unicode/properties.psm because std.string imports it:
 // every program that uses a String would otherwise carry the grapheme and
@@ -27,7 +27,7 @@
 // its scalars are in the exception rows.
 //
 // Conditional mappings are not here: Final_Sigma depends on the text around
-// it and std/string.psm applies it, and the Turkish and Lithuanian ones depend
+// it and std/string/ applies it, and the Turkish and Lithuanian ones depend
 // on a language this library is not told.
 module freestanding(runtime)
 // A column value that is not a delta: see the exception rows.

@@ -327,7 +327,7 @@ fn main() -> Int { let h = mk(Pt { x: 1 })   // 2 allocated, 1 released, 1 leake
     return 0 }
 ```
 
-Found 2026-12-02 through `std.collections.iter`: every adapter wraps an iterator and a closure, so a chain of `n`
+Found 2026-12-02 through `std.iter`: every adapter wraps an iterator and a closure, so a chain of `n`
 adapters leaks `n` blocks (a closure with no captures is 0 bytes). Not unsafe: 0 violations.
 
 ### An argument a helper stores in its own type on some paths only is leaked on the others
@@ -629,7 +629,7 @@ it.
 **Not re-run.** `strSubstring(owned, 1, 4)` is clean, but a function that computed its bounds
 through another call and then returned `strSubstring(s, a, b)` read 1 allocated / 0 released,
 because the caller's drop of `owned` was declined and the view that declined it took nothing.
-The rule that avoids it is the one in the header of `../std/string.psm` (a producer allocates
+The rule that avoids it is the one in the header of `../std/string/basic.psm` (a producer allocates
 its own result); `strScalarSubstring` and `strTruncateToWidth` copy for this reason. **Not
 established:** why the inference reaches `strTrim`, which loops and then returns a view, and not
 a function that passes its parameter to another one on the way.
@@ -922,6 +922,22 @@ lost to the analysis; the gap is the library surface.
 
 ## Language surface
 
+### A vector literal in a program that never writes `Vec` is refused
+
+2026-12-08, the same before the library was rearranged. A bracket literal is an array unless the program writes `Vec` or
+a module already read brings the vector in, so one handed to a library function that takes a `Vec` is refused with
+"a vector literal needs `import std.core.vec`", an import a program never needs. Bind it first, with the type written:
+`let parts: Vec<String> = ["a", "b"]`.
+
+```prismio
+import std.io
+
+fn main() -> Int {
+    println(join(["a", "b"], "-"))
+    return 0
+}
+```
+
 ### A vector literal cannot build a `Vec` of optional references
 
 2026-12-08. `let v: Vec<String?> = [text()]` is refused: the literal lowers to `vecOf`, which needs `T: Copy` and read a
@@ -1005,7 +1021,7 @@ be stored through an index, so that sharing is not observable). Both need an ele
 A `[T]` parameter is a view by design.
 
 **`pop` and `removeAt` copy the element out, so they need `T: Copy`** (`pop` answers a `T?`;
-`../std/collections/vec.psm`). A moving version needs the caller to become the element's owner with the
+`../std/core/vec.psm`). A moving version needs the caller to become the element's owner with the
 disposition the Vec would have used, and AIF has no rule for ownership leaving a container:
 modelled as a view the element leaks, as a fresh value a counted element is freed twice. They
 are library functions, so a Vec they are called on is also "lent" and its later removals park
@@ -1169,7 +1185,7 @@ lift this.
 ## Numeric types
 
 **`print` of `F16`, `F32`, `BF16` and `F128` needs `import std.fmt.number`** for the same seed
-reason: their overloads belong beside `Float`'s in `../std/io/output.psm` and `../std/string.psm`, which
+reason: their overloads belong beside `Float`'s in `../std/io/output.psm` and `../std/string/`, which
 `src/` imports. Printing an `Int<N>` wider than 64 bits needs the same import and always will (a
 call into a module is allowed only from a file that imports it); up to 64 bits it does not.
 

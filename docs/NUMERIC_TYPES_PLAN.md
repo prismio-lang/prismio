@@ -50,7 +50,7 @@ committed by the maintainer first**; `prismio seed` bakes in whatever compiler i
 uncommitted work, so confirm that is wanted. Then:
 - add the impls; decide `Key` (Float deliberately has none: NaN) and keep the same decision;
 - move the `print`/`println`/`toString` overloads out of `std/number_text.psm` into `std/io.psm` and
-  `std/string.psm` beside `Float`'s, and keep `floatText` in `number_text` or fold it into `float_text`;
+  `std/string/` beside `Float`'s, and keep `floatText` in `number_text` or fold it into `float_text`;
 - `Vec<F32>.sort()`, `.filled`, `.contains`, `Map<_, F32>` values work; add them to `test_325`.
 Done when `prismio bootstrap` works from the new seed and `import std.io` alone prints an `F32`.
 

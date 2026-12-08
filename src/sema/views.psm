@@ -9,7 +9,6 @@
 // The copy differs from the view only if the element is written after it crossed
 // (docs/KNOWN_ISSUES.md). Passing the Vec and index through calls is PIR's work.
 
-import std.collections.vec
 import std.string
 import ast.nodes
 import ast.types

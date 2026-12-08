@@ -438,7 +438,7 @@ public extern fn ir_const_str(globalName: String, length: Int) -> Int
 //
 // `ir_str_inline` is the producer: `count` bytes of `base` from `start`, held in
 // the pair, with no allocation and nothing to release. **The caller must have
-// established `count <= 12`** -- strSubstring in std/string.psm does, and takes
+// established `count <= 12`** -- strSubstring in std/string/ does, and takes
 // str_with_capacity otherwise.
 public extern fn ir_str_data(value: String) -> Int
 // One byte, read from wherever the pair keeps it. Not `ir_str_data` plus a load:

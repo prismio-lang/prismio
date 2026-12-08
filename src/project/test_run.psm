@@ -8,7 +8,6 @@
 
 import std.io
 import std.string
-import std.collections.vec
 import std.core.option
 import std.process
 import std.task.poll

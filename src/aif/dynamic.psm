@@ -7,7 +7,6 @@
 // What follows from the join: an argument any implementation keeps is not released by the
 // caller, so an implementation that does not keep it leaks it.
 
-import std.collections.vec
 import std.string
 import ast.nodes
 import ast.vtables

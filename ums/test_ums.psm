@@ -1,4 +1,3 @@
-import std.collections.vec
 import std.io
 import ums.ums
 // `ums.ums` is a composition root, and an import of it no longer carries what

@@ -14,7 +14,6 @@
 // anything is released is still codegen's own question, asked of the analysis
 // (pir.plan, src/ir/expr.psm).
 
-import std.collections.vec
 import std.string
 import ast.nodes
 import pir.graph

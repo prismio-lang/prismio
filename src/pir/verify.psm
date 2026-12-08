@@ -7,7 +7,6 @@
 //
 // A finding is a compiler bug. It names the function and the source line.
 
-import std.collections.vec
 import std.string
 import common.source_files
 import pir.types

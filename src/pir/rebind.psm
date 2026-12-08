@@ -16,8 +16,6 @@
 // not reads: `let label = node.label; node = named(2)` released the struct under `label`.
 // A store that such a view outlives keeps what it replaces (A5).
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import ast.nodes
 import pir.graph

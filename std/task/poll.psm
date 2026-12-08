@@ -29,7 +29,7 @@
 // be waited on; a console or a file is always ready. Nothing here covers sockets.
 
 import std.core.option
-import std.collections.vec
+import std.core.vec
 
 // The list is pushed one descriptor at a time and waited on in a call, the shape
 // `proc_spawn_arg` has: a `Vec` does not cross into the runtime. The set is

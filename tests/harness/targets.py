@@ -902,7 +902,7 @@ def run_jit_test():
         # Through std.process, which names `prismio_argc` with `extern let`:
         # the declaration is where the jitted module's copy and the compiler's
         # can be confused.
-        # And through std.core.map, whose non-generic functions ship compiled in
+        # And through std.map.hash, whose non-generic functions ship compiled in
         # `map.plib`: this runs outside any checkout, so a JIT that ran the
         # program's module alone found none of them.
         prog.write_text('import std.io\n'

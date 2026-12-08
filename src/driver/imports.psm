@@ -9,7 +9,6 @@
 // The surface is `resolveImports`, `libraryRoot` and `standardModulePath`. The other fifteen
 // functions and the merge-tail cache are private to this file.
 
-import std.collections.vec
 import symbols.declarations
 import symbols.library
 import std.io
@@ -90,7 +89,7 @@ private fn overlayKey(path: String) -> String {
 }
 
 // `check --module`: the name the entry file is known by when it is a module
-// checked on its own -- `std.core.map` for std/core/map.psm -- which is what gives it its
+// checked on its own -- `std.map.hash` for std/map/hash.psm -- which is what gives it its
 // package's access to that package's internals. "" for a program.
 let mut entryModuleName = ""
 
@@ -467,7 +466,7 @@ private fn mergeNamedModule(merged: ASTNode, site: ASTNode, moduleName: String,
         return seen
     }
     // ...and the name it was reached by, which the id alone cannot recover: the
-    // installed layout stores `std/string.psm` as `stdlib/string.plib`, so a
+    // installed layout stores `std/fs.psm` as `stdlib/fs.plib`, so a
     // qualifier derived from the path would differ between a checkout and an
     // install. Every module arrives here with its logical path already built --
     // mergePackageImport composes `pkg.leaf` before calling -- so this one line
@@ -563,7 +562,8 @@ let mut packageNames: Vec<String>
 
 // A library package as the importing file uses it. Every part is recorded as imported, so what the
 // file may name does not depend on which parts were read; a part is read when the file looks up a
-// name it declares, or, for `import std.io.println`, when it declares the selected name.
+// name it declares, or, for `import std.io.println`, when it declares the selected name. A prelude
+// part is always read.
 private fn mergeLibraryPackage(merged: ASTNode, site: ASTNode, packageName: String, members: Vec<String>,
                         selected: String, baseDir: String, visited: String) -> String {
     let mut seen = visited
@@ -572,6 +572,8 @@ private fn mergeLibraryPackage(merged: ASTNode, site: ASTNode, packageName: Stri
     let mut least = 2
     packageSites.push(node_to_ptr(site))
     packageNames.push(packageName.clone())
+    // The selection is the package's too, so a name it left out is unknown rather than unimported.
+    if (selected.equals("") == false) { ir_select_record(site.file, packageName, selected) }
     for name in members {
         let qualified = packageName.concat(".", name)
         ir_import_record(site.file, qualified)
@@ -579,7 +581,9 @@ private fn mergeLibraryPackage(merged: ASTNode, site: ASTNode, packageName: Stri
         let tier = libraryModuleTier(qualified)
         if (tier < least) { least = tier }
         if (companionPart(qualified)) { continue }
-        let mut wanted = false
+        // Parts that are there with no import are the language's own: syntax reaches them by no
+        // name the file writes, so a package of them is read whole.
+        let mut wanted = libraryModuleIsPrelude(qualified)
         for declared in libraryDeclaredNames(qualified) {
             if (selected.equals("")) {
                 if (preludeFileLooks(site.file, declared)) { wanted = true }
@@ -866,14 +870,14 @@ private fn refuseGroupDeclaration(stmt: ASTNode, baseDir: String) -> Bool {
 
 // The module paths the library had before 0.3, each followed by where it is now. An import of an old
 // path reads the new one and warns. Temporary: the table goes in the release after.
-// Where each module 0.2 had is now. A module under `std.core` or `std.collections` needs no import at
-// all; the old path still reads it, and the warning says the line can go.
+// A module under `std.core` needs no import at all; the old path still reads it, and the warning says
+// the line can go. `std.map` and `std.iter` are not here: both are modules again.
 private fn renamedModules() -> String {
     return "|std.input std.io|std.poll std.task.poll|std.display std.core.display|".concat(
         "std.number_text std.core.number|std.option std.core.option|",
-        "std.tuple std.core.tuple|std.eq std.core.eq|std.ord std.core.ord|std.iter std.core.iter|",
-        "std.copy std.core.copy|std.default std.core.default|std.key std.core.key|std.vec std.collections.vec|",
-        "std.map std.collections.map|std.raw std.sys|std.asm std.sys|std.port std.sys|",
+        "std.tuple std.core.tuple|std.eq std.core.eq|std.ord std.core.ord|",
+        "std.copy std.core.copy|std.default std.core.default|std.key std.core.key|std.vec std.core.vec|",
+        "std.raw std.sys|std.asm std.sys|std.port std.sys|",
         "std.syscall std.sys|")
 }
 
@@ -903,7 +907,7 @@ private fn followRename(stmt: ASTNode) {
     let now = renamedModule(stmt.s1)
     if (now.equals("")) { return }
     let mut said = diagQuote(stmt.s1).concat(" is now ", diagQuote(now))
-    if (now.startsWith("std.core.") or now.startsWith("std.collections.")) {
+    if (now.startsWith("std.core.")) {
         said = diagQuote(stmt.s1).concat(" needs no import: remove this line")
     }
     diag_warning_at_code(DIAG_DRIVER_MODULE_RENAMED, stmt.file, stmt.line, stmt.col, stmt.len, said)
@@ -1013,7 +1017,7 @@ public fn libraryRoot() -> String {
     return "".clone()
 }
 
-// Where a module checked or emitted on its own (`--module std.core.map` on `std/core/map.psm`) finds its
+// Where a module checked or emitted on its own (`--module std.map.hash` on `std/map/hash.psm`) finds its
 // siblings: its own tree, the directory above the entry's module path. A library module is edited
 // where its source is, so its imports must see that source and not the copy beside the compiler.
 let mut entryTreeDirectory = ""
@@ -1112,7 +1116,7 @@ private fn resolvePackageDirectory(baseDir: String, packageName: String) -> Stri
     return library
 }
 
-// Where `import std.core.map` reads from.
+// Where `import std.map.hash` reads from.
 //
 // An ordinary import is relative to the source root, and that is right for an
 // application's own modules. `std.*` is the library that ships with the compiler, so a

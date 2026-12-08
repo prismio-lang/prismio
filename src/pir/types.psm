@@ -2,8 +2,6 @@
 // pass after the builder reads a punned Ptr. One table serves a whole program; ids are
 // handed out in the order the builder first meets each type.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import ast.nodes
 import ast.types

@@ -30,7 +30,7 @@
 import std.io.output
 import std.core.option
 import std.string
-import std.collections.vec
+import std.core.vec
 
 enum JsonKind {
     Null,

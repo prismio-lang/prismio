@@ -10,8 +10,6 @@
 
 import sema.decl_index
 import sema.testing
-import std.collections.vec
-import std.collections.map
 import std.string
 import std.io
 import ast.nodes

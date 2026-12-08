@@ -16,7 +16,6 @@ import common.source_files
 import sema.tags
 import std.string
 import std.core.option
-import std.collections.vec
 
 public struct TestCase {
     // `module.function`, as `prismio test` prints and filters it.

@@ -9,7 +9,6 @@
 
 import ast.nodes
 import ast.types
-import std.collections.vec
 import std.string
 import common.diagnostics
 import common.diag_codes

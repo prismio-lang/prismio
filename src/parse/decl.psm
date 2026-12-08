@@ -1797,7 +1797,7 @@ impl Parser {
     // chain, and overload resolution, ownership, AIF and codegen see exactly what
     // they saw before this existed.
     //
-    // The standard library is the reason it is worth having. `std/string.psm` has 46
+    // The standard library is the reason it is worth having. `std/string/` has 46
     // `str*`-prefixed functions and 848 call sites in `src/` alone; the prefix is
     // there because there is no namespacing. `impl String { fn trim(self) }`
     // delegating to `strTrim` is additive and costs none of that churn.

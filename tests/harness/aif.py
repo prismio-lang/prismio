@@ -3677,7 +3677,7 @@ def run_string_operator_ledger_test():
             print(f"{RED}[FAIL] string operator ledger: {allocated} allocated, "
                   f"{released} released, {leaked} leaked. An operator's lowering "
                   f"target stopped owning its result -- check that `concat`, "
-                  f"`slice`, `charAt` and `compare` in std/string.psm still carry "
+                  f"`slice`, `charAt` and `compare` in std/string/ still carry "
                   f"their bodies instead of delegating to a `str*` function{RESET}")
             return False
 

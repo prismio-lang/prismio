@@ -5942,7 +5942,7 @@ int ir_str_byte_at_long(const char *base, int index) {
 // complete, and a Prismio long string is never complete at any single point:
 // `str_with_capacity` hands back an *uninitialised* buffer and the caller fills
 // it byte by byte, which is what `strCopyRangeInto` and every builder in
-// std/string.psm do. A database materialises a value once and can stamp a prefix
+// std/string/ do. A database materialises a value once and can stamp a prefix
 // on the way; a language that lets you build one incrementally has nowhere to put
 // that hook. What is here instead is the length test, which the pair already
 // carries and which rejects most unequal pairs just as cheaply.
@@ -6485,7 +6485,7 @@ int ir_errno_constant(const char *which) {
 
 // Build the short form: `count` bytes at `base + start`, held in the pair.
 //
-// **The caller guarantees `count <= 12`.** `strSubstring` in std/string.psm tests
+// **The caller guarantees `count <= 12`.** `strSubstring` in std/string/ tests
 // it and takes the allocating path otherwise; putting the test there rather than
 // here keeps this straight-line, which is what lets it be worth having at all.
 //
@@ -6527,7 +6527,7 @@ int ir_str_inline(const char *base, const char *start, const char *count) {
     // `[off, off+n)`; `mid` says the same with four; `tiny` reads only indices 0,
     // `n>>1` and `n-1`, all below `n`. The stores land inside the sixteen-byte
     // scratch for the same reason with `n <= 12` -- the caller's obligation,
-    // established by `strSubstring` in std/string.psm.
+    // established by `strSubstring` in std/string/.
     //
     // And the union of what each case writes is exactly `[0, n)`, so the zeroed
     // tail survives: `[0,8) u [n-8,n)` is contiguous for `n <= 12` because
@@ -6622,7 +6622,7 @@ int ir_str_inline(const char *base, const char *start, const char *count) {
 
 // Join two to six strings directly into the short representation.
 //
-// std/string.psm proves that the sum is at most twelve before reaching this
+// std/string/ proves that the sum is at most twelve before reaching this
 // entry point. Keeping the operation in IR is important: a C helper would force
 // every `{ptr, i64}` operand through the platform aggregate ABI and return the
 // same aggregate through memory, while here LLVM can keep the pair in registers
@@ -9226,7 +9226,7 @@ static int link_library_modules_lazy(LLVMContextRef ctx, LLVMModuleRef dm,
 // **It used to run the backend's own in-memory module**, which is the program
 // and nothing else. A build merges each imported `.plib`'s non-generic bitcode
 // into that module before it optimises; the JIT did not, so a program using
-// `std.core.map` failed with `Symbols not found: [ _mapInitialCapacity__Void, ... ]`
+// `std.map.hash` failed with `Symbols not found: [ _mapInitialCapacity__Void, ... ]`
 // -- every standard-library function that is compiled once and shipped rather
 // than instantiated in the program. Reading the merged file is also what keeps
 // `--jit` off the emission path: codegen does not know the JIT exists.

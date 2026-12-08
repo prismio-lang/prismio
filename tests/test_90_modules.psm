@@ -54,7 +54,7 @@ fn checks() {
     // standard library here, only about the name it was imported by. The full
     // import path is the qualifier: the leaf alone is ambiguous across
     // `src/{ir,parse}/expr.psm`, and it is not even stable, because the installed
-    // layout stores `std/string.psm` at `stdlib/string.psm`.
+    // layout stores `std/fs.psm` at `stdlib/fs.plib`.
     if (std.string.trim("  x  ").equals("x") == false) {
         assert((fail("std.string.trim")) == 0, "a check failed")
         return

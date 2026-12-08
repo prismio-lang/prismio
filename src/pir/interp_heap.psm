@@ -8,8 +8,6 @@
 // (not `--pir=off`) the objects still `LIVE` when the run ends are listed, grouped by
 // `site`.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import std.io
 import std.mem

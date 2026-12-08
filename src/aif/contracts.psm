@@ -75,7 +75,7 @@ private fn aifDeclaredContract(name: String, index: Int) -> Int {
 // Concatenation remains native Prismio for its length test and long allocation
 // path. Only the already-proved short arm is a builtin, so codegen can assemble
 // the inline pair without a heap object. See the five operator targets in
-// `impl String`, std/string.psm.
+// `impl String`, std/string/.
 private fn aifCompilerBuiltinContract(name: String, index: Int) -> Int {
     if (name.equals("__builtin_string_len")) { return AIF_FFI_BORROW }
     if (name.equals("__builtin_array_len")) { return AIF_FFI_BORROW }

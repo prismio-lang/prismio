@@ -5,7 +5,6 @@
 // edit that replaces what changed: the text between the common head and the common tail, widened to
 // whole lines.
 
-import std.collections.vec
 import documents
 import positions
 import runner

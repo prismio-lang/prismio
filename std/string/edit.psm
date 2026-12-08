@@ -1,0 +1,380 @@
+// New Strings from old ones: trimming, padding, repeating, replacing, inserting and removing.
+
+module prelude part freestanding(runtime)
+import std.core.option
+import std._unicode.case
+import std.string.basic
+import std.string.search
+import std.string.casing
+import std.string.utf8
+
+// ---------------------------------------------------------------------------
+// Trimming
+// ---------------------------------------------------------------------------
+
+internal fn strTrimStart(s: String) -> String {
+    let slen = __builtin_string_len(s)
+    let mut i = 0
+    while (i < slen and charIsSpace(__builtin_string_byte_at(s, i))) {
+        i = i + 1
+    }
+    let count = slen - i
+    let out = str_with_capacity(count)
+    strCopyRangeInto(out, 0, s, i, count)
+    return out
+}
+
+internal fn strTrimEnd(s: String) -> String {
+    let mut n = __builtin_string_len(s)
+    while (n > 0 and charIsSpace(__builtin_string_byte_at(s, n - 1))) {
+        n = n - 1
+    }
+    let out = str_with_capacity(n)
+    strCopyRangeInto(out, 0, s, 0, n)
+    return out
+}
+
+internal fn strTrim(s: String) -> String {
+    let slen = __builtin_string_len(s)
+    let mut start = 0
+    while (start < slen and charIsSpace(__builtin_string_byte_at(s, start))) {
+        start = start + 1
+    }
+    let mut end = slen
+    while (end > start and charIsSpace(__builtin_string_byte_at(s, end - 1))) {
+        end = end - 1
+    }
+    let count = end - start
+    let out = str_with_capacity(count)
+    strCopyRangeInto(out, 0, s, start, count)
+    return out
+}
+
+// ---------------------------------------------------------------------------
+// Building
+//
+// Every function in this section allocates its final size once and fills it in
+// place. See the note at the top of the file: repeatedly replacing an owned
+// accumulator still leaks every intermediate under today's ownership analysis.
+// ---------------------------------------------------------------------------
+
+internal fn strRepeat(s: String, times: Int) -> String {
+    let slen = __builtin_string_len(s)
+    let mut n = times
+    if (n < 0) { n = 0 }
+    let out = str_with_capacity(slen * n)
+    let mut w = 0
+    let mut k = 0
+    while (k < n) {
+        let mut i = 0
+        while (i < slen) {
+            __builtin_string_put_byte(out, w, __builtin_string_byte_at(s, i))
+            w = w + 1
+            i = i + 1
+        }
+        k = k + 1
+    }
+    return out
+}
+
+// **`width` counts characters.** It counted bytes, which lines a column up only
+// while every value in it is ASCII: one `é` is two bytes, so a padded table with
+// one accented name in it had that row a column short. Scalars are what a reader
+// sees, so scalars are what a width means.
+//
+// Still not a *display* width -- an East Asian character occupies two terminal
+// columns and a combining mark none -- which needs tables this library does not
+// carry. For the alphabets a column of names is usually in, character count is
+// the answer; for CJK, measure with your own table and pad by bytes.
+//
+// `pad` is a `Char` and therefore one byte, so the padding itself is ASCII.
+internal fn strPadStart(s: String, width: Int, pad: Char) -> String {
+    let slen = __builtin_string_len(s)
+    let mut padLen = width - strScalarCount(s)
+    if (padLen < 0) { padLen = 0 }
+    let out = str_with_capacity(slen + padLen)
+    let mut i = 0
+    while (i < padLen) {
+        __builtin_string_put_byte(out, i, pad)
+        i = i + 1
+    }
+    strCopyRangeInto(out, padLen, s, 0, slen)
+    return out
+}
+
+internal fn strPadEnd(s: String, width: Int, pad: Char) -> String {
+    let slen = __builtin_string_len(s)
+    let mut padLen = width - strScalarCount(s)
+    if (padLen < 0) { padLen = 0 }
+    let out = str_with_capacity(slen + padLen)
+    strCopyRangeInto(out, 0, s, 0, slen)
+    let mut j = slen
+    while (j < slen + padLen) {
+        __builtin_string_put_byte(out, j, pad)
+        j = j + 1
+    }
+    return out
+}
+
+// ---------------------------------------------------------------------------
+// Replacing
+// ---------------------------------------------------------------------------
+
+// The first occurrence only. An absent or empty pattern returns a copy, so the
+// result is owned on every path.
+internal fn strReplaceFirst(s: String, old: String, new: String) -> String {
+    let slen = __builtin_string_len(s)
+    let oldLen = __builtin_string_len(old)
+    let mut at = 0 - 1
+    if (oldLen > 0) { at = strIndexOf(s, old) }
+
+    if (at < 0) {
+        let copy = str_with_capacity(slen)
+        strCopyRangeInto(copy, 0, s, 0, slen)
+        return copy
+    }
+
+    let newLen = __builtin_string_len(new)
+    let tailStart = at + oldLen
+    let tailLen = slen - tailStart
+    let out = str_with_capacity(at + newLen + tailLen)
+    strCopyRangeInto(out, 0, s, 0, at)
+    strCopyRangeInto(out, at, new, 0, newLen)
+    strCopyRangeInto(out, at + newLen, s, tailStart, tailLen)
+    return out
+}
+
+// Every occurrence, left to right, without rescanning what the replacement
+// inserted -- so replacing "a" with "aa" terminates.
+internal fn strReplaceAll(s: String, old: String, new: String) -> String {
+    let slen = __builtin_string_len(s)
+    let oldLen = __builtin_string_len(old)
+    if (oldLen == 0) {
+        let copy = str_with_capacity(slen)
+        strCopyRangeInto(copy, 0, s, 0, slen)
+        return copy
+    }
+
+    let newLen = __builtin_string_len(new)
+    let count = strCountOf(s, old)
+    let out = str_with_capacity(slen + count * (newLen - oldLen))
+    let mut readAt = 0
+    let mut writeAt = 0
+    let mut matchAt = strIndexOf(s, old)
+    while (matchAt >= 0) {
+        let prefixLen = matchAt - readAt
+        strCopyRangeInto(out, writeAt, s, readAt, prefixLen)
+        writeAt = writeAt + prefixLen
+        strCopyRangeInto(out, writeAt, new, 0, newLen)
+        writeAt = writeAt + newLen
+        readAt = matchAt + oldLen
+        matchAt = strIndexOfFrom(s, old, readAt)
+    }
+    strCopyRangeInto(out, writeAt, s, readAt, slen - readAt)
+    return out
+}
+
+// ---------------------------------------------------------------------------
+// Producers
+//
+// Same rule as the Building section above: allocate the final size once and fill
+// it. None of these grows a buffer, because an assignment releases nothing.
+// ---------------------------------------------------------------------------
+
+// The first character titlecased, the rest untouched. Deliberately not "the rest
+// lowercased": that is a different operation, it destroys `"McDonald"`, and a
+// caller who wants it can spell `s.toLower().capitalize()`.
+//
+// Titlecase, not uppercase, because the two differ: `ǆ` capitalizes to `ǅ`, not
+// `Ǆ`, and `ﬁ` to `Fi`.
+internal fn strCapitalize(s: String) -> String {
+    let slen = __builtin_string_len(s)
+    let first = strScalarAt(s, 0)
+    if (first >= 128) {
+        let width = strScalarWidthAt(s, 0)
+        let mut titled = 0
+        let mut part = 0
+        loop {
+            let mapped = unicodeTitlecase(first, part)
+            if (mapped < 0) { break }
+            titled = titled + strScalarUtf8Length(mapped)
+            part = part + 1
+        }
+        let out = str_with_capacity(titled + slen - width)
+        let mut at = 0
+        part = 0
+        loop {
+            let mapped = unicodeTitlecase(first, part)
+            if (mapped < 0) { break }
+            at = strPutScalar(out, at, mapped)
+            part = part + 1
+        }
+        strCopyRangeInto(out, titled, s, width, slen - width)
+        return out
+    }
+    let out = str_with_capacity(slen)
+    strCopyRangeInto(out, 0, s, 0, slen)
+    if (slen > 0) {
+        __builtin_string_put_byte(out, 0, charToUpper(__builtin_string_byte_at(s, 0)))
+    }
+    return out
+}
+
+// An odd amount of padding puts the extra byte at the end, so that centring a
+// run of strings to the same width keeps their left edges aligned.
+// Characters either side, for the reason `strPadStart` gives. An odd remainder
+// goes to the right, so `strPadCenter("ab", 5, '-')` is `-ab--`.
+internal fn strPadCenter(s: String, width: Int, pad: Char) -> String {
+    let slen = __builtin_string_len(s)
+    let mut total = width - strScalarCount(s)
+    if (total < 0) { total = 0 }
+    let left = total / 2
+    let outLen = slen + total
+    let out = str_with_capacity(outLen)
+    let mut i = 0
+    while (i < left) {
+        __builtin_string_put_byte(out, i, pad)
+        i = i + 1
+    }
+    strCopyRangeInto(out, left, s, 0, slen)
+    let mut j = left + slen
+    while (j < outLen) {
+        __builtin_string_put_byte(out, j, pad)
+        j = j + 1
+    }
+    return out
+}
+
+// Trim any byte that appears in `set`, from both ends. `strTrim` is this with
+// the four space bytes, kept separate because it is the common case and needs no
+// inner scan per byte.
+internal fn strTrimChars(s: String, set: String) -> String {
+    let slen = __builtin_string_len(s)
+    let mut start = 0
+    while (start < slen and strContainsChar(set, __builtin_string_byte_at(s, start))) {
+        start = start + 1
+    }
+    let mut end = slen
+    while (end > start and strContainsChar(set, __builtin_string_byte_at(s, end - 1))) {
+        end = end - 1
+    }
+    let count = end - start
+    let out = str_with_capacity(count)
+    strCopyRangeInto(out, 0, s, start, count)
+    return out
+}
+
+// `at` past the end appends rather than failing, matching how every range in
+// this file is clamped rather than refused.
+internal fn strInsert(s: String, at: Int, other: String) -> String {
+    let slen = __builtin_string_len(s)
+    let olen = __builtin_string_len(other)
+    let mut cut = at
+    if (cut < 0) { cut = 0 }
+    if (cut > slen) { cut = slen }
+    let out = str_with_capacity(slen + olen)
+    strCopyRangeInto(out, 0, s, 0, cut)
+    strCopyRangeInto(out, cut, other, 0, olen)
+    strCopyRangeInto(out, cut + olen, s, cut, slen - cut)
+    return out
+}
+
+internal fn strRemoveRange(s: String, start: Int, length: Int) -> String {
+    let slen = __builtin_string_len(s)
+    let mut first = start
+    if (first < 0) { first = 0 }
+    if (first > slen) { first = slen }
+    let mut count = length
+    if (count < 0) { count = 0 }
+    if (first + count > slen) { count = slen - first }
+    let out = str_with_capacity(slen - count)
+    strCopyRangeInto(out, 0, s, 0, first)
+    strCopyRangeInto(out, first, s, first + count, slen - first - count)
+    return out
+}
+
+// `None` when the prefix is absent -- which is the difference from
+// `strStartsWith` plus `strSubstring`, where the caller has to remember to test
+// first and gets a silently wrong slice if they do not.
+internal fn strStripPrefix(s: String, prefix: String) -> String? {
+    if (strStartsWith(s, prefix) == false) { return none }
+    let slen = __builtin_string_len(s)
+    let plen = __builtin_string_len(prefix)
+    let out = str_with_capacity(slen - plen)
+    strCopyRangeInto(out, 0, s, plen, slen - plen)
+    return out
+}
+
+internal fn strStripSuffix(s: String, suffix: String) -> String? {
+    if (strEndsWith(s, suffix) == false) { return none }
+    let slen = __builtin_string_len(s)
+    let sufLen = __builtin_string_len(suffix)
+    let out = str_with_capacity(slen - sufLen)
+    strCopyRangeInto(out, 0, s, 0, slen - sufLen)
+    return out
+}
+
+// Not `strSplit(s, '\n')`, and the two differences are the ones that bite when
+// reading a file: a trailing newline *ends* the last line rather than starting
+// an empty one, and a CRLF file does not leave a '\r' on every element.
+internal fn strLines(s: String) -> Vec<String> {
+    let slen = __builtin_string_len(s)
+    let mut out: Vec<String> = list_new()
+    let mut start = 0
+    let mut i = 0
+    while (i < slen) {
+        if (__builtin_string_byte_at(s, i) == '\n') {
+            let mut end = i
+            if (end > start and __builtin_string_byte_at(s, end - 1) == '\r') { end = end - 1 }
+            // Twelve bytes or fewer live in the pair, as strSplitWhitespace's do.
+            let partLen = end - start
+            if (partLen <= 12) {
+                list_push(out, __builtin_string_inline(s, start, partLen))
+            } else {
+                let part = str_with_capacity(partLen)
+                strCopyRangeInto(part, 0, s, start, partLen)
+                list_push(out, part)
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    if (start < slen) {
+        let mut tailEnd = slen
+        if (__builtin_string_byte_at(s, tailEnd - 1) == '\r') { tailEnd = tailEnd - 1 }
+        let tailLen = tailEnd - start
+        if (tailLen <= 12) {
+            list_push(out, __builtin_string_inline(s, start, tailLen))
+        } else {
+            let tail = str_with_capacity(tailLen)
+            strCopyRangeInto(tail, 0, s, start, tailLen)
+            list_push(out, tail)
+        }
+    }
+    return out
+}
+
+// One `Char` per **byte**, because a `Char` is a byte. For text that may not be
+// ASCII this is not the character list its name suggests -- `strScalars` is,
+// and returns `Vec<Int>` because a code point does not fit a `Char`.
+internal fn strChars(s: String) -> Vec<Char> {
+    let slen = __builtin_string_len(s)
+    let mut out: Vec<Char> = list_new()
+    let mut i = 0
+    while (i < slen) {
+        list_push(out, __builtin_string_byte_at(s, i))
+        i = i + 1
+    }
+    return out
+}
+
+internal fn strBytes(s: String) -> Vec<Int> {
+    let slen = __builtin_string_len(s)
+    let mut out: Vec<Int> = list_new()
+    let mut i = 0
+    while (i < slen) {
+        list_push(out, __builtin_string_byte_at(s, i) as Int)
+        i = i + 1
+    }
+    return out
+}

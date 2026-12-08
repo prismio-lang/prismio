@@ -6,8 +6,6 @@
 // stays Caller no matter how briefly the caller keeps it. INFERENCE 6's ownership contexts are the specified fix and a project, not a
 // clause. What is available without it is asked of the converged points-to facts and of the constraints themselves, key by key.
 
-import std.collections.vec
-import std.collections.map
 import aif.model
 import aifcore.arenas
 import aifcore.bits

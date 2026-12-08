@@ -1926,7 +1926,7 @@ def run_module_artifact_test():
                             "stdlib, `isWindows` is not defined in the program "
                             "answering true: the host-built PLIB supplied it")
 
-        # `sort` from the installed `stdlib/collections/vec.plib`, on the two element
+        # `sort` from the installed `stdlib/core/vec.plib`, on the two element
         # representations it is most used at. `sort` hands `sortBy` a closure,
         # and the closure's `call` is lowered inside the program's instantiation
         # of a `.plib` generic. It was once filtered out as a concrete stdlib
@@ -1951,7 +1951,7 @@ def run_module_artifact_test():
                 or (sorted_run.stdout or "").strip() != "sorted"):
             said = (sorted_build.stdout or "") + (sorted_build.stderr or "")
             problems.append("a program calling `sort` could not be built against "
-                            "the installed stdlib/collections/vec.plib: "
+                            "the installed stdlib/core/vec.plib: "
                             + (said.strip()[-300:] if sorted_run is None else
                                f"it ran and printed {(sorted_run.stdout or '').strip()!r}"))
 

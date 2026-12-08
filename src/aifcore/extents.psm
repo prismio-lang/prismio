@@ -14,7 +14,6 @@
 // Each range function reports through its own pair of variables: `arenaLo`/`arenaHi`, `candLo`/`candHi`, `emitLo`/`emitHi`.
 // They call one another, so one shared pair would have the inner answer overwrite the outer one.
 
-import std.collections.vec
 from aifcore import {
     arenas,
     bits,

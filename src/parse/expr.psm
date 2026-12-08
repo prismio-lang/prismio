@@ -395,7 +395,7 @@ private fn interpolationShow(value: ASTNode) -> ASTNode {
 
 impl Parser {
     // The parts as one `concat`, however many there are: `impl String` has hand-tuned
-    // overloads for two to six and a variadic one past that (std/string.psm), so a long
+    // overloads for two to six and a variadic one past that (std/string/), so a long
     // interpolation is still one allocation and not a tree of joins.
     private fn interpolationJoin(self, parts: Ptr, anchor: Token) -> ASTNode {
         let mut count = 0

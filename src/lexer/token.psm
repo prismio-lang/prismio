@@ -5,9 +5,8 @@
 // reserved word, and the two answers belong beside the enum that names them.
 
 
-import std.collections.vec
-import std.collections.map
 import std.string
+import std.set
 
 public enum TokenType {
     STRING_LITERAL,

@@ -9,7 +9,6 @@
 // Constraints are one entry per transfer-rule instance the walk discovered. Solving is re-applying all of them
 // until nothing rises.
 
-import std.collections.vec
 import aifcore.bits
 import aifcore.constants
 import symbols.names

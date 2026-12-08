@@ -11,8 +11,6 @@
 // What state the head has to carry is known only once the body has been built, so a
 // build that finds more records it as a hint and the function is built again.
 
-import std.collections.vec
-import std.collections.map
 import std.string
 import ast.nodes
 import ast.types

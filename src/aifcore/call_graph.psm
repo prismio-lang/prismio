@@ -21,7 +21,6 @@
 // Obligation 4, that the summary is a fixpoint over the call graph, is how every clause above is evaluated:
 // recursion means the transitive callee set is a closure, not a walk.
 
-import std.collections.vec
 import aif.model
 import aifcore.bits
 import aifcore.constants

@@ -11,7 +11,6 @@
 // line, and that every scalar Part 1 does not list is unchanged by both.
 // NFKC and NFKD are not implemented and not checked.
 
-import std.collections.vec
 import std.io
 import std.fs
 import std.string

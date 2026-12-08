@@ -11,8 +11,6 @@
 // The backend reads the struct and enum tables through the `_cstr` exports at the bottom, because it
 // asks in C strings and keeps the answers.
 
-import std.collections.vec
-import std.collections.map
 import common.c_text
 import std.mem
 import std.sys
