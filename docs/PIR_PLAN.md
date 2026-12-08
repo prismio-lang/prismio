@@ -656,6 +656,12 @@ only for the report, so a build costs nothing. A parameter put somewhere and rea
 parameter may be handed back (`fnAttrRecord`, `nodeFnSection`, `nodeLangMark`, `semaOwningTrait`): all four answer
 text out of a global table, so the analysis is the imprecise one.
 
+**Tried as a consumer, 2026-12-08, and not landed.** Allowing a take whose base was passed only to calls that neither
+keep nor answer it (`pirIsFresh`, `pirBaseDecline`) moved nothing more: the compiler's 7 "may be held somewhere else"
+declines stand, and the IR of 451 programs was identical. Moving a field through a call that hands it back
+(`return same(c.item)`) also needs the verifier's provenance rule, the base decline and the interpreter changed, for a
+shape no program here has. Signatures therefore still have no reader.
+
 ### 10.2 · Specialisation contexts
 
 A lambda instance is a function compiled for one **context**: per parameter, its storage class and
