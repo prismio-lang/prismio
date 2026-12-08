@@ -1,0 +1,120 @@
+// A field read out of a value that owns a call's result, and then kept somewhere else, is not
+// released with that value: returned, returned through a call or a name, pushed, put in a global or
+// an outer binding, or answered by `expect`. Each compiled and read freed memory. Where PIR moves
+// the field out it is released once; elsewhere it leaks. The same for an element of such a Vec. tools/sanitizer_smoke.py runs this file.
+
+import std.string
+
+struct N { id: Int, name: String }
+struct Mid { node: N, list: Vec<String>, maybe: N? }
+struct Box { mid: Mid, pad: String }
+
+fn text(n: Int) -> String { return "a string past twelve bytes ".concat(n.toString()) }
+fn node(n: Int) -> N { return N { id: n, name: text(n) } }
+fn src(n: Int) -> Box {
+    let mut l: Vec<String> = []
+    l.push(text(n + 1))
+    return Box { mid: Mid { node: node(n), list: l, maybe: node(n + 2) }, pad: text(n) }
+}
+
+let mut kept: N
+
+fn deep() -> N {
+    let c = src(1)
+    return c.mid.node
+}
+fn listOf() -> Vec<String> {
+    let c = src(2)
+    return c.mid.list
+}
+fn optionalOf() -> N? {
+    let c = src(3)
+    return c.mid.maybe
+}
+fn pushed(inout out: Vec<N>) {
+    let c = src(4)
+    out.push(c.mid.node)
+}
+fn global() {
+    let c = src(5)
+    kept = c.mid.node
+}
+fn outer() -> N {
+    let mut best = node(0)
+    for i in 0..<3 {
+        let c = src(10 + i)
+        best = c.mid.node
+    }
+    return best
+}
+fn named() -> N {
+    let c = src(20)
+    let m = c.mid
+    let n = m.node
+    return n
+}
+fn expected() -> N {
+    let c = src(30)
+    return expect(c.mid.maybe)
+}
+
+// Elements of a Vec bound from a call, of a type of their own so that nothing else keeps them.
+struct Row { id: Int, name: String }
+fn rows(n: Int) -> Vec<Row> {
+    let mut v: Vec<Row> = []
+    v.push(Row { id: n, name: text(n) })
+    return v
+}
+fn sameRow(r: Row) -> Row { return r }
+fn firstRow(n: Int) -> Row {
+    let v = rows(n)
+    return v[0]
+}
+fn firstThroughCall(n: Int) -> Row {
+    let v = rows(n)
+    return sameRow(v[0])
+}
+fn firstThroughName(n: Int) -> Row {
+    let v = rows(n)
+    let r = v[0]
+    return r
+}
+
+@test
+fn anElementLeftTheVecThatHeldIt() {
+    for i in 0..<20 {
+        let a = firstRow(i)
+        let b = firstThroughCall(i + 100)
+        let c = firstThroughName(i + 200)
+        let filler = rows(900 + i)
+        assert(a.name.equals(text(i)))
+        assert(b.name.equals(text(i + 100)))
+        assert(c.name.equals(text(i + 200)))
+        assert(filler.length == 1)
+    }
+}
+
+@test
+fn aFieldLeftTheValueThatHeldIt() {
+    for i in 0..<20 {
+        let a = deep()
+        let b = listOf()
+        let c = optionalOf()
+        let mut out: Vec<N> = []
+        pushed(out)
+        global()
+        let d = outer()
+        let e = named()
+        let f = expected()
+        let filler = src(500 + i)
+        assert(a.name.equals(text(1)))
+        assert(b[0].equals(text(3)))
+        assert(expect(c).name.equals(text(5)))
+        assert(out[0].name.equals(text(4)))
+        assert(kept.name.equals(text(5)))
+        assert(d.name.equals(text(12)))
+        assert(e.name.equals(text(20)))
+        assert(f.name.equals(text(32)))
+        assert(filler.pad.equals(text(500 + i)))
+    }
+}

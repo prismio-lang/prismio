@@ -665,7 +665,8 @@ private fn generateVariableDecl(stmt: ASTNode) {
                     and (chainReturnsName(irFunctionBody, varName) == false
                         or chainBindingCount(irFunctionBody, varName) == 1)))
                 and chainAssignsAliasOf(irFunctionBody, varName) == false
-                and chainRetainsAliasOf(irFunctionBody, varName) == false) {
+                and chainRetainsAliasOf(irFunctionBody, varName) == false
+                and chainLetsFieldLeave(irFunctionBody, varName) == false) {
                 if (onPaths) { pirPlanBindSlot(stmt.child2, ir_get_var_slot(varName)) }
                 if (nodeGetType(ptr_to_node(stmt.child2)).kind == TypeKind.DATAVIEW) {
                     ir_mark_droppable(varName, IR_DROP_DATAVIEW)

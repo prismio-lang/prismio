@@ -123,35 +123,13 @@ binding or a parameter keeps the one it read, in debug, release and under `--pir
 followed is closed by taking a count where `N` is reference counted, never given back for a binding, a field, a result
 or a kept argument; making these elements follow the index is not built.
 
-### A field of a local that reaches a second owner indirectly is freed with the local
+### A value whose field or element leaves it is not released
 
-Run 2026-12-08 under AddressSanitizer, heap-use-after-free, the same with the 0.3 baseline; `--debug` passes. Storing a
-borrowed parameter, or what is reached through one, is refused (`P4134`). What is left starts from a value the function
-owns. A struct field's store takes no count and its struct's release gives one back (`PIR_PLAN.md` §20.3c).
-
-- Release and `--pir=off`: the field goes through a call that answers it (`Box { item: same(c.item) }`), or is the
-  value of an `if` or `match` that is returned.
-- `--pir=off` only: the field is put into a second holder directly or through a name (`let n = c.item`,
-  `Box { item: n }`), returned from a `match` arm, or assigned to another struct's field.
-
-```prismio
-import std.io
-import std.string
-struct N { id: Int, name: String }
-struct Box { item: N, pad: String }
-fn mk(i: Int) -> N { return N { id: i, name: "a node name past twelve bytes ".concat(i.toString()) } }
-fn pad() -> String { return "a padding string past twelve".concat("!") }
-fn src() -> Box { return Box { item: mk(7), pad: pad() } }
-fn same(n: N) -> N { return n }
-fn take() -> Box { let c = src()  return Box { item: same(c.item), pad: pad() } }
-fn main() -> Int {
-    let r = take()
-    let filler = mk(66)
-    println(r.item.name)
-    println(filler.name)
-    return 0
-}
-```
+2026-12-08. A local that owns a call's result is released at the end of its scope. Where a field or an element read out
+of it is returned, stored, assigned to another name or passed to a call that keeps it, it is not released at all, and
+the whole value leaks (`chainLetsFieldLeave`, `src/ir/expr.psm`): `return same(c.item)`, `return v[0]` for a `Vec` of
+structs. A field PIR can move out of the value (`return c.item`) is released once. Releasing the rest needs the part to
+be moved out (more `take`s) or counted.
 
 ### An element argument is not followed into a value the callee builds
 
@@ -337,6 +315,7 @@ compile error (§3.3), not a repaired view.
 | A module-level value releases nothing | one location per global in the analysis (P7), and an owner at exit and at assignment, which no stage owns yet |
 | Library producers sharing one allocation site | sites per instance, §8.1 (P9) |
 | A literal beside owned values in a field or container | `clone` nodes (A9), `tag` witnesses (P6) |
+| [A value whose field or element leaves it](#a-value-whose-field-or-element-leaves-it-is-not-released) | `take` through calls and arms, or a count (P6/P7) |
 | [An empty `Vec` made in an argument](#an-empty-vec-made-in-an-argument-is-never-released) | per-path ownership of call temporaries (P5/P6) |
 | A task's result through its handle | the holder owns it, `delegate`, §13 (P6) |
 | An argument stored on some paths only | per-path ownership, `take` (P5/P6) |

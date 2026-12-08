@@ -507,6 +507,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A field or element read out of a call's result and kept was freed under its new holder** (also at `1252e51`).
+  With `c` or `v` bound from a call, `return same(c.item)`, `return v[0]` for a `Vec` of structs, and the same value
+  pushed, put in a global or given to an outer name compiled and read freed memory, in release builds too. Such a value
+  is now not released, so it leaks unless PIR moves the part out (`docs/KNOWN_ISSUES.md`; test_560). The compiler's
+  own IR and every other test's is unchanged.
 - `return t.rows[0]`, from a struct the function owns, answered the element's own bytes, and the caller read freed
   memory (also at `1252e51`). A `String` element of something the function owns is now copied where it is returned,
   put in a struct field, assigned to a field or a global, or given to a name of an outer block, and the copy is

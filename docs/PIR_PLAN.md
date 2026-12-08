@@ -1340,8 +1340,8 @@ In order:
 2. **P6, signatures, witnesses and `delegate`.** It owns the stores into a global's `Vec`, or one reached through a
    parameter, that park (§20.3b: 34 of the compiler's 45 element stores), which need to know what callers still
    view. It owns counting every holder: a struct field's store takes no count while its release gives one back
-   (§20.3c; `docs/KNOWN_ISSUES.md`, "A field of a local that reaches a second owner indirectly"; storing a
-   borrowed value has been refused since 2026-12-08, `P4134`). It unblocks the probes `factory_shared_once` and
+   (§20.3c). The use-after-free from that is closed since 2026-12-08: storing a borrowed value is refused (`P4134`), and
+   a value a part of which leaves it is not released (`chainLetsFieldLeave`); what is left is the leak. It unblocks the probes `factory_shared_once` and
    `mixed_frame_heap_binding`, `test_269`, `test_58`, `binder_rewrap_probe`, and the takes P2 refused
    because the base is passed to a call (a signature can say the call does not retain it). It is also
    what lets the compiler's own code take part: of the 6,069 allocations PIR would drop in `src/main.psm`'s build,

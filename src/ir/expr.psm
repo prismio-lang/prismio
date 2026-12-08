@@ -618,6 +618,149 @@ internal fn chainAssignsAliasOf(head: Ptr, name: String) -> Bool {
     return astAnyChain(head, |n: ASTNode| nodeAssignsAliasOf(n, name))
 }
 
+// Whether a field read out of the value `name` holds may leave it: returned, stored in a
+// field or global, assigned to another name, or passed to a call that keeps it. `name` owns a
+// call's result, and releasing it releases its fields, so then it is not released. The guards
+// above follow `name`'s own allocation; the analysis raises a view only for a value built
+// here, since a call's result is already the caller's. A field PIR moves out is no view.
+internal fn chainLetsFieldLeave(head: Ptr, name: String) -> Bool {
+    return astAnyChain(head, |n: ASTNode| nodeLetsFieldLeave(n, name))
+}
+
+private fn nodeLetsFieldLeave(n: ASTNode, name: String) -> Bool {
+    if (n.kind == NodeKind.RETURN_STATEMENT) { return irCarriesFieldOf(n.child1, name, 0) }
+    if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)) {
+        let target = ptr_to_node(n.child1)
+        // Walking a chain (`cur = cur.next`) stays inside the value.
+        if (target.kind == NodeKind.IDENTIFIER_EXPR and target.s1.equals(name)) { return false }
+        // `$v0 = c.item` is an `if` or `match` value on its way somewhere: asked where it is used.
+        if (target.kind == NodeKind.IDENTIFIER_EXPR and target.s1.startsWith("$")) { return false }
+        return irCarriesFieldOf(n.child2, name, 0)
+    }
+    if (n.kind == NodeKind.CALL_EXPR) {
+        let mut a = n.child2
+        let mut index = 0
+        while (nodeExists(a)) {
+            if (aif_call_arg_retained(node_to_ptr(n), index) == 1 and irCarriesFieldOf(a, name, 0)) {
+                return true
+            }
+            a = ptr_to_node(a).next
+            index = index + 1
+        }
+    }
+    return false
+}
+
+// A value of this type is released by whoever holds it, so a second holder of it matters. A
+// String is copied where it is stored, and an inline struct field is copied by value.
+private fn irFieldIsReleased(read: ASTNode) -> Bool {
+    if (nodeHasType(read) == false or nodeIsNull(read.child1)) { return false }
+    let object = ptr_to_node(read.child1)
+    if (nodeHasType(object) == false or nodeGetType(object).kind != TypeKind.STRUCT) { return false }
+    let kind = nodeGetType(read).kind
+    if (kind != TypeKind.STRUCT and kind != TypeKind.LIST and kind != TypeKind.OPTIONAL) { return false }
+    let structName = memberObjectStructName(object)
+    if (isStructTypeKey(ir_get_struct_field_type(structName, read.s1))) { return false }
+    return aif_field_borrows(structName, read.s1) == false
+        and aif_field_release(structName, read.s1) != AIF_ELEM_NONE
+}
+
+// Whether the value `exprPtr` denotes may be, or hold, a field read out of `name`.
+private fn irCarriesFieldOf(exprPtr: Ptr, name: String, hops: Int) -> Bool {
+    if (nodeIsNull(exprPtr)) { return false }
+    if (hops == 0) { irFieldChased = ";" }
+    if (hops > 8) { return true }
+    let e = ptr_to_node(exprPtr)
+
+    if (e.kind == NodeKind.MEMBER_ACCESS_EXPR) {
+        if (pirPlanIsTake(exprPtr) or irFieldIsReleased(e) == false) { return false }
+        return irPartRootsAt(e, name)
+    }
+    if (irReadsReleasedElement(e)) { return irPartRootsAt(e, name) }
+    if (e.kind == NodeKind.IDENTIFIER_EXPR) {
+        if (e.s1.equals(name)) { return false }
+        let chased = ";".concat(e.s1, ";")
+        if (irFieldChased.contains(chased)) { return false }
+        irFieldChased = irFieldChased.concat(chased)
+        let bound = e.s1.clone()
+        return astAnyChain(irFunctionBody, |n: ASTNode| irWritesFieldInto(n, bound, name, hops + 1))
+    }
+    if (e.kind == NodeKind.DYN_MAKE) { return irCarriesFieldOf(e.child1, name, hops + 1) }
+    if (e.kind == NodeKind.STRUCT_LITERAL_EXPR) {
+        let mut f = e.child1
+        while (nodeExists(f)) {
+            let field = ptr_to_node(f)
+            if (irCarriesFieldOf(field.child1, name, hops + 1)) { return true }
+            f = field.next
+        }
+        return false
+    }
+    if (e.kind == NodeKind.CALL_EXPR) {
+        let expects = nodeExists(e.child1) and ptr_to_node(e.child1).s1.equals("expect")
+        if (expects == false and aif_fn_may_return_param(e.s2) == 0
+                and aif_fn_may_return_view_of_param(e.s2) == 0 and irCallReturnsAlias(e) == false) {
+            return false
+        }
+        let mut a = e.child2
+        while (nodeExists(a)) {
+            if (irCarriesFieldOf(a, name, hops + 1)) { return true }
+            a = ptr_to_node(a).next
+        }
+        return false
+    }
+    return false
+}
+
+// Whether `value`, a chain of field and element reads, starts at `name`.
+private fn irPartRootsAt(value: ASTNode, name: String) -> Bool {
+    let mut root = value
+    loop {
+        if ((root.kind == NodeKind.MEMBER_ACCESS_EXPR or root.kind == NodeKind.INDEX_EXPR)
+                and nodeExists(root.child1)) {
+            root = ptr_to_node(root.child1)
+        } else if (root.kind == NodeKind.CALL_EXPR and nodeExists(root.child1)
+                and ptr_to_node(root.child1).s1.equals("list_get") and nodeExists(root.child2)) {
+            root = ptr_to_node(root.child2)
+        } else {
+            break
+        }
+    }
+    return root.kind == NodeKind.IDENTIFIER_EXPR
+        and (root.s1.equals(name) or irValueAliasesName(node_to_ptr(root), name, 0))
+}
+
+// An element read whose Vec releases it: one held by pointer, and not counted (a counted one
+// takes a count where it is stored, irGenerateStoredValue).
+private fn irReadsReleasedElement(read: ASTNode) -> Bool {
+    let mut list = ptr_null()
+    if (read.kind == NodeKind.INDEX_EXPR) {
+        list = read.child1
+    } else if (read.kind == NodeKind.CALL_EXPR and nodeExists(read.child1)
+            and ptr_to_node(read.child1).s1.equals("list_get")) {
+        list = read.child2
+    }
+    if (nodeIsNull(list)) { return false }
+    let base = ptr_to_node(list)
+    if (nodeHasType(base) == false or nodeGetType(base).kind != TypeKind.LIST) { return false }
+    if (nodeIsNull(nodeGetType(base).child) or inlineElemSizeOfList(base) > 0) { return false }
+    let element = ptr_to_type(nodeGetType(base).child)
+    if (element.kind == TypeKind.STRUCT) { return aif_type_is_counted(element.name) == 0 }
+    return element.kind == TypeKind.LIST or element.kind == TypeKind.OPTIONAL
+}
+
+private fn irWritesFieldInto(n: ASTNode, bound: String, name: String, hops: Int) -> Bool {
+    if (n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(bound)) { return irCarriesFieldOf(n.child2, name, hops) }
+    if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)) {
+        let target = ptr_to_node(n.child1)
+        if (target.kind == NodeKind.IDENTIFIER_EXPR and target.s1.equals(bound)) {
+            return irCarriesFieldOf(n.child2, name, hops)
+        }
+    }
+    return false
+}
+
+private let mut irFieldChased = ""
+
 // Whether the value `exprPtr` denotes may be the allocation `name` holds.
 //
 // Two expression kinds can carry it and the rest cannot. An identifier is either
