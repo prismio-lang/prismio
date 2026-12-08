@@ -1122,6 +1122,14 @@ def run_lsp_manifest_test():
             note(labels == ["installed", "none"], f"values of runtime: {labels}")
             labels, _ = complete(good.replace('entry = "main.psm"', 'freestanding = '), "freestanding = ", 15)
             note(labels == ["true", "false"], f"values of a flag: {labels}")
+            profiles = ("build {\n    defaultProfile = \n}\nprofiles {\n    release {\n        optimization = \n    }\n"
+                        "    fast {\n        inherits = \n    }\n}\n")
+            labels, _ = complete(profiles, "defaultProfile = ", len("defaultProfile = "))
+            note(labels == ["debug", "release", "fast"], f"profiles offered for defaultProfile: {labels}")
+            labels, _ = complete(profiles, "inherits = ", len("inherits = "))
+            note(labels == ["debug", "release"], f"a profile does not offer to inherit itself: {labels}")
+            labels, _ = complete(profiles, "optimization = ", len("optimization = "))
+            note(labels == ["none", "size", "minSize", "balanced", "performance"], f"values of optimization: {labels}")
             labels, _ = complete(good.replace('executable("demo")', 'executable("de'), "executable(\"de", 14)
             note(labels == [], f"nothing offered inside a call's arguments: {labels}")
 

@@ -8,7 +8,9 @@ project {
     prismio = "0.3.0"
     description = "Prismio compiler"
     license = "Apache-2.0"
-    authors = ["Saksham Jaiswal"]
+    authors = [
+        "Saksham Jaiswal"
+    ]
 }
 
 // `prismio build` builds `release`: that output is the project host, the compiler
@@ -17,7 +19,7 @@ project {
 // means, docs/UMS_PLAN.md §1.2) with debug info and overflow checks, written to
 // `.prismio/build/debug/`.
 build {
-    defaultProfile = "release"
+    defaultProfile = release
 }
 
 profiles {

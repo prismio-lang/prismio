@@ -46,7 +46,7 @@ default this plan builds unless someone says otherwise.
 
 ```ums
 build {
-    defaultProfile = "debug"
+    defaultProfile = debug
 }
 
 profiles {
@@ -63,7 +63,7 @@ profiles {
     }
 
     releaseSize {
-        inherits = "release"
+        inherits = release
         optimization = size
     }
 }
@@ -72,10 +72,10 @@ profiles {
 - **Profile names are user-defined.** A name is an identifier: `[a-z][A-Za-z0-9]*`, at most 32
   characters. `debug` and `release` always exist with the defaults in §1.3, so a manifest with no
   `profiles` block builds as today.
-- **`defaultProfile`** (string, because it names a user's profile) is the profile `prismio build`
+- **`defaultProfile`** (a profile's name, bare; a string is `UMS2715`) is the profile `prismio build`
   uses with no flag. Default `"debug"`. It must name a declared or built-in profile (`UMS2710`).
   This repository names `release`: its output is the project host every command here runs.
-- **`inherits = "<profile>"`** copies every setting of that profile, then applies this block's.
+- **`inherits = <profile>`** copies every setting of that profile, then applies this block's.
   One level or a chain; a cycle is `UMS2711`, an unknown name `UMS2712`. A profile without
   `inherits` starts from the `debug` defaults if its name is `debug`, from `release` if it is
   `release`, and **must** say `inherits` otherwise (`UMS2713`): a custom profile that silently
@@ -183,11 +183,14 @@ This repository's `build.ums` moves to the bare form once the host is promoted.
 - `key = value` with one space each side of `=`.
 - **Arrays and argument lists:** stay on one line if the whole statement fits in 100 columns and
   has no comment inside; otherwise one item per line at one indent deeper, closing bracket on its
-  own line at the statement's indent, with a trailing comma:
+  own line at the statement's indent, with a trailing comma. `authors` differs: two or more are
+  always one per line, a single one keeps the shape it was written in, and neither has a trailing
+  comma:
 
   ```ums
   authors = [
       "Saksham Jaiswal",
+      "Ada Lovelace"
   ]
 
   source(

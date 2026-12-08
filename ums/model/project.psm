@@ -60,7 +60,7 @@ struct UmsBuildConfiguration {
     public strictFloat: Bool,
     // An OptimizationPolicy variant: none, size, minSize, balanced or performance (ums/model/builtin_enums.psm).
     public optimization: String,
-    // What `prismio build` uses with no `--profile`: `build { defaultProfile = "..." }`, else "debug".
+    // What `prismio build` uses with no `--profile`: `build { defaultProfile = ... }`, else "debug".
     public defaultProfile: String
 }
 

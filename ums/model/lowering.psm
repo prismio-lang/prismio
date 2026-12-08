@@ -661,17 +661,14 @@ private fn umsIsBuiltinProfile(name: String) -> Bool {
     return name.equals("debug") or name.equals("release")
 }
 
-// `[a-z][A-Za-z0-9]*`, at most 32 characters.
-private fn umsIsProfileName(name: String) -> Bool {
-    if (name.length == 0 or name.length > 32) { return false }
-    for i in 0..<name.length {
-        let b = name.byteAt(i)
-        let lower = b >= 97 and b <= 122
-        let other = (b >= 65 and b <= 90) or (b >= 48 and b <= 57)
-        if (i == 0 and lower == false) { return false }
-        if (lower == false and other == false) { return false }
-    }
-    return true
+// A profile is named by the bare word, `defaultProfile = release`. A string is refused, and so is a
+// constant that holds one.
+private fn umsNamesProfile(value: UmsAstValue) -> Bool {
+    return value.kind == UmsAstValueKind.IDENTIFIER
+}
+
+private fn umsProfileNameMessage(what: String, key: String) -> String {
+    return what.concat(" takes a profile's name without quotes: `", key, " = release` (`prismio fmt --fix` rewrites a string)")
 }
 
 private fn umsProfileIndex(defs: Vec<UmsProfileDef>, name: String) -> Int {
@@ -698,7 +695,7 @@ private fn umsProfileSettings(defs: Vec<UmsProfileDef>, name: String, depth: Int
 
 impl UmsProjectModel {
 
-    // `profiles { debug { debugInfo = false } fast { inherits = "release" optimization = balanced } }`.
+    // `profiles { debug { debugInfo = false } fast { inherits = release optimization = balanced } }`.
     // Every block is checked; the selected one decides the build's settings (inheritance applied).
     private fn lowerProfiles(self, document: UmsAstDocument,
                              block: UmsAstStatement,
@@ -740,9 +737,9 @@ impl UmsProjectModel {
                         def.optimization = policy
                     }
                 } else if (setting.name.equals("inherits")) {
-                    if (setting.value.kind != UmsAstValueKind.STRING) {
+                    if (umsNamesProfile(setting.value) == false) {
                         self.lowerError(diagnostics, setting, "UMS2715",
-                            "profile setting inherits takes a string naming a profile")
+                            umsProfileNameMessage("profile setting inherits", "inherits"))
                     } else {
                         def.hasInherits = true
                         def.inherits = setting.value.text.clone()
@@ -791,7 +788,7 @@ impl UmsProjectModel {
                 }
             } else if (umsIsBuiltinProfile(defs[i].name) == false) {
                 self.lowerError(diagnostics, at, "UMS2713",
-                    "profile '".concat(defs[i].name, "' must say where it starts: inherits = \"debug\" or \"release\""))
+                    "profile '".concat(defs[i].name, "' must say where it starts: inherits = debug or release"))
             }
         }
         if (self.build.defaultProfile.equals("") == false and umsIsBuiltinProfile(self.build.defaultProfile) == false
@@ -811,14 +808,14 @@ impl UmsProjectModel {
         self.build.optimization = settings.optimization.clone()
     }
 
-    // `build { defaultProfile = "release" }`.
+    // `build { defaultProfile = release }`.
     private fn lowerBuildBlock(self, document: UmsAstDocument, block: UmsAstStatement,
                                inout diagnostics: Vec<UmsDiagnostic>) {
         for i in 0..<block.children.length {
             let setting = document.statements[block.children[i]]
             if (setting.kind == UmsAstStatementKind.ASSIGNMENT and setting.name.equals("defaultProfile")) {
-                if (setting.value.kind != UmsAstValueKind.STRING) {
-                    self.lowerError(diagnostics, setting, "UMS2715", "defaultProfile takes a string naming a profile")
+                if (umsNamesProfile(setting.value) == false) {
+                    self.lowerError(diagnostics, setting, "UMS2715", umsProfileNameMessage("defaultProfile", "defaultProfile"))
                 }
             } else {
                 self.lowerError(diagnostics, setting, "UMS2714",
@@ -900,14 +897,14 @@ impl UmsProjectModel {
 internal fn umsLowerDocument(document: UmsAstDocument, root: String, manifestPath: String,
                     profile: String, inout diagnostics: Vec<UmsDiagnostic>) -> UmsProjectModel {
     let project = umsProjectModel(root, manifestPath, profile)
-    // `build { defaultProfile = "..." }` is read first: with no profile asked for, it is the one built.
+    // `build { defaultProfile = ... }` is read first: with no profile asked for, it is the one built.
     for root in document.roots {
         let candidate = document.statements[root]
         if (candidate.kind == UmsAstStatementKind.CALL and candidate.hasBlock and candidate.name.equals("build")) {
             for child in candidate.children {
                 let setting = document.statements[child]
                 if (setting.kind == UmsAstStatementKind.ASSIGNMENT and setting.name.equals("defaultProfile")
-                        and setting.value.kind == UmsAstValueKind.STRING) {
+                        and umsNamesProfile(setting.value)) {
                     project.build.defaultProfile = setting.value.text.clone()
                 }
             }

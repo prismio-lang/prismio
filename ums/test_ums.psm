@@ -170,7 +170,7 @@ fn main() -> Int {
 
     // Profiles (docs/UMS_PLAN.md §1).
     let base = "project { name = \"http\" version = \"1.0.0\" prismio = \"1.0\" } targets { executable(\"http\") { entry = \"src/main.psm\" } } "
-    let profiled = "profiles { debug { debugInfo = false optimization = performance } fast { inherits = \"release\" optimization = balanced overflowChecks = true } small { inherits = \"fast\" optimization = minSize } } "
+    let profiled = "profiles { debug { debugInfo = false optimization = performance } fast { inherits = release optimization = balanced overflowChecks = true } small { inherits = fast optimization = minSize } } "
     let plainDebug = umsLoadText(base, "memory:profile-default", "ums/tests/fixtures/valid", "debug")
     if (plainDebug.valid == false or plainDebug.project.build.optimization.equals("none") == false
             or plainDebug.project.build.debugInfo == false or plainDebug.project.build.overflowChecks == false) {
@@ -197,7 +197,7 @@ fn main() -> Int {
             or small.project.build.overflowChecks == false) {
         return umsTestFail("inheritance follows a chain")
     }
-    let defaulted = umsLoadText("build { defaultProfile = \"fast\" } ".concat(base, profiled), "memory:profile-default-name", "ums/tests/fixtures/valid", "")
+    let defaulted = umsLoadText("build { defaultProfile = fast } ".concat(base, profiled), "memory:profile-default-name", "ums/tests/fixtures/valid", "")
     if (defaulted.valid == false or defaulted.project.build.profile.equals("fast") == false
             or defaulted.project.build.optimization.equals("balanced") == false) {
         umsDiagnosticsPrint(defaulted.diagnostics)
@@ -209,14 +209,18 @@ fn main() -> Int {
     }
     let refusals = [
         "profiles { fast { optimization = size } } ", "UMS2713",
-        "profiles { fast { inherits = \"fast\" } } ", "UMS2711",
-        "profiles { a { inherits = \"b\" } b { inherits = \"a\" } } ", "UMS2711",
-        "profiles { fast { inherits = \"nothing\" } } ", "UMS2712",
-        "profiles { Fast { inherits = \"release\" } } ", "UMS2701",
+        "profiles { fast { inherits = fast } } ", "UMS2711",
+        "profiles { a { inherits = b } b { inherits = a } } ", "UMS2711",
+        "profiles { fast { inherits = nothing } } ", "UMS2712",
+        "profiles { Fast { inherits = release } } ", "UMS2701",
         "profiles { debug { optimization = fastest } } ", "UMS2715",
         "profiles { debug { debugInfo = performance } } ", "UMS2715",
         "profiles { debug { speed = true } } ", "UMS2714",
-        "build { defaultProfile = \"nothing\" } ", "UMS2710"
+        "build { defaultProfile = nothing } ", "UMS2710",
+        "build { defaultProfile = true } ", "UMS2715",
+        "profiles { fast { inherits = \"release\" } } ", "UMS2715",
+        "build { defaultProfile = \"release\" } ", "UMS2715",
+        "const P = \"release\" build { defaultProfile = P } ", "UMS2715"
     ]
     let mut at = 0
     while (at < refusals.length) {
@@ -242,10 +246,33 @@ fn main() -> Int {
     }
     let layout = umsFormat("project{name=\"a\" authors=[\"x\",\"y\"]}  # trailing\n\n\n\ntargets { executable(\"a\") {entry=\"m\";} }",
                            "memory:layout", false, umsDiagnostics())
-    let wanted = "project {\n    name = \"a\"\n    authors = [\"x\", \"y\"]\n}  # trailing\n\ntargets {\n    executable(\"a\") {\n        entry = \"m\"\n    }\n}\n"
+    let wanted = "project {\n    name = \"a\"\n    authors = [\n        \"x\",\n        \"y\"\n    ]\n}  # trailing\n\ntargets {\n    executable(\"a\") {\n        entry = \"m\"\n    }\n}\n"
     if (layout.ok == false or layout.text.equals(wanted) == false) {
         print(layout.text)
         return umsTestFail("the layout rules should give the expected text")
+    }
+    // `authors`: a single one keeps the shape it was written in; no trailing comma either way.
+    let authorShapes = [
+        "project { authors = [\"x\",] }", "project {\n    authors = [\"x\"]\n}\n",
+        "project { authors = [\n\"x\",\n] }", "project {\n    authors = [\n        \"x\"\n    ]\n}\n",
+        "project { authors = [\n] }", "project {\n    authors = []\n}\n",
+        "project { authors = [\"x\", # first\n\"y\", # second\n] }",
+        "project {\n    authors = [\n        \"x\",  # first\n        \"y\"  # second\n    ]\n}\n"
+    ]
+    let mut shape = 0
+    while (shape < authorShapes.length) {
+        let once = umsFormat(authorShapes[shape].clone(), "memory:authors", false, umsDiagnostics())
+        let twice = umsFormat(once.text.clone(), "memory:authors-again", false, umsDiagnostics())
+        if (once.text.equals(authorShapes[shape + 1]) == false or twice.text.equals(once.text) == false) {
+            print(once.text)
+            return umsTestFail("the authors layout of ".concat(authorShapes[shape]))
+        }
+        shape = shape + 2
+    }
+    let named = umsFormat("build { defaultProfile = \"fast\" } profiles { fast { inherits = \"release\" } }", "memory:fix-profile", true, umsDiagnostics())
+    if (named.text.contains("defaultProfile = fast") == false or named.text.contains("inherits = release") == false) {
+        print(named.text)
+        return umsTestFail("--fix should write a profile's name as the bare word")
     }
     let fixed = umsFormat("targets { executable(\"a\") { runtime = \"none\" codeModel = \"kernel\" } }", "memory:fix", true, umsDiagnostics())
     if (fixed.text.contains("runtime = none") == false or fixed.text.contains("codeModel = kernel") == false) {

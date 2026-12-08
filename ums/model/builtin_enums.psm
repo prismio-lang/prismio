@@ -46,3 +46,16 @@ public fn umsVariantList(typeName: String) -> String {
     }
     return out
 }
+
+// A profile's name, `[a-z][A-Za-z0-9]*` of at most 32 characters: always writable as a bare word.
+public fn umsIsProfileName(name: String) -> Bool {
+    if (name.length == 0 or name.length > 32) { return false }
+    for i in 0..<name.length {
+        let b = name.byteAt(i)
+        let lower = b >= 97 and b <= 122
+        let other = (b >= 65 and b <= 90) or (b >= 48 and b <= 57)
+        if (i == 0 and lower == false) { return false }
+        if (lower == false and other == false) { return false }
+    }
+    return true
+}

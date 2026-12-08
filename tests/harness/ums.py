@@ -1048,7 +1048,7 @@ def run_ums_host_trust_test():
 
     # The note names the command that writes the host, which depends on the manifest.
     manifest_text = (PROJECT_ROOT / "build.ums").read_text(encoding="utf-8")
-    default = re.search(r'defaultProfile\s*=\s*"([^"]+)"', manifest_text)
+    default = re.search(r'defaultProfile\s*=\s*([A-Za-z0-9]+)', manifest_text)
     by_default = (default.group(1) if default else "debug") == HOST_PROFILE
     rebuild = " ".join(["prismio build", *([] if by_default else HOST_FLAGS)])
     if f"`{rebuild}` builds it here" not in untrusted.stderr:

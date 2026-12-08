@@ -16,7 +16,8 @@ import ums.parser.token
 // Layout: 4 spaces per block level, LF, one trailing newline, `key = value`, one blank line at most (none
 // after `{` or before `}`), and exactly one between top-level blocks. A list (an array, an argument list)
 // stays on one line when its statement fits in 100 columns and has no comment inside; otherwise it is one item
-// per line with a trailing comma.
+// per line with a trailing comma. `authors` is the exception: two or more are always one per line, a single
+// one keeps whichever of the two shapes it was written in, and neither has a trailing comma.
 //
 // The file must parse: a manifest with a lex or parse error is refused and nothing is written.
 
@@ -200,18 +201,20 @@ impl UmsFormatter {
         return out.concat(close)
     }
 
-    // The list laid out at `indent`, after `head` (the text already on the line) and before `tail`.
+    // The list laid out at `indent`, after `head` (the text already on the line) and before `tail`. `expand` asks
+    // for one item per line even when it would fit on one; `finalComma` puts a comma after the last of those.
     private fn layoutList(self, list: UmsListItems, open: String, close: String, head: String, tail: String,
-                          indent: Int) -> String {
+                          indent: Int, expand: Bool, finalComma: Bool) -> String {
         let single = self.oneLine(list, open, close)
-        if (list.hasComment == false and head.length + single.length + tail.length <= 100) {
+        if (expand == false and list.hasComment == false and head.length + single.length + tail.length <= 100) {
             return head.concat(single)
         }
         let inner = umsSpaces(indent + 4)
         let mut out = head.concat(open)
         for k in 0..<list.texts.length {
             for line in list.leading[k] { out = out.concat("\n", inner, line) }
-            out = out.concat("\n", inner, list.texts[k], ",")
+            out = out.concat("\n", inner, list.texts[k])
+            if (finalComma or k + 1 < list.texts.length) { out = out.concat(",") }
             if (list.trailing[k].equals("") == false) { out = out.concat("  ", list.trailing[k]) }
         }
         for line in list.dangling { out = out.concat("\n", inner, line) }
@@ -221,8 +224,14 @@ impl UmsFormatter {
     // The value of an assignment or constant: one token, or a list.
     private fn valueOrList(self, head: String, tail: String, indent: Int, name: String) -> String {
         if (self.kind(0) == UmsTokenKind.LEFT_BRACKET) {
+            let openLine = self.tokens[self.pos].line
             let list = self.readList(UmsTokenKind.RIGHT_BRACKET)
-            return self.layoutList(list, "[", "]", head, tail, indent)
+            let authors = name.equals("authors")
+            let mut expand = false
+            if (authors and list.texts.length > 0) {
+                expand = list.texts.length > 1 or self.tokens[self.pos - 1].line != openLine
+            }
+            return self.layoutList(list, "[", "]", head, tail, indent, expand, authors == false)
         }
         let isString = self.kind(0) == UmsTokenKind.STRING
         let text = self.value()
@@ -232,12 +241,15 @@ impl UmsFormatter {
         return head.concat(text)
     }
 
-    // `runtime = "none"` and `codeModel = "kernel"` written as bare words (0.3, §2.3).
+    // `runtime = "none"`, `codeModel = "kernel"` and a profile's name written as bare words (0.3, §1.1 and §2.3).
     private fn fixable(self, name: String, text: String) -> Bool {
         if (text.length < 2) { return false }
         let word = text.substring(1, text.length - 2)
         if (name.equals("runtime")) { return umsBuiltinEnumVariants("RuntimeMode").contains("|".concat(word, "|")) }
         if (name.equals("codeModel")) { return umsBuiltinEnumVariants("CodeModel").contains("|".concat(word, "|")) }
+        if (name.equals("defaultProfile") or name.equals("inherits")) {
+            return umsIsProfileName(word) and word.equals("true") == false and word.equals("false") == false
+        }
         return false
     }
 
@@ -329,7 +341,7 @@ impl UmsFormatter {
             let list = self.readList(UmsTokenKind.RIGHT_PAREN)
             let mut tail = "".clone()
             if (hasBlock) { tail = " {" }
-            head = self.layoutList(list, "(", ")", head, tail, indent)
+            head = self.layoutList(list, "(", ")", head, tail, indent, false, true)
         }
         if (self.kind(0) == UmsTokenKind.LEFT_BRACE) {
             return self.finish(self.body(head, indent, false))
