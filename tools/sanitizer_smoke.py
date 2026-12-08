@@ -69,6 +69,7 @@ FIXTURES = [
     ("test_554_closure_capture_reads.psm", False),
     ("test_555_returned_field_owner.psm", False),
     ("test_558_borrowed_text_into_global.psm", False),
+    ("test_559_element_text_leaves_its_owner.psm", False),
     ("test_549_borrow_writes_park.psm", False),
     ("test_551_string_outlives_owner.psm", False),
 ]

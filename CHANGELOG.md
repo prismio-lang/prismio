@@ -507,6 +507,13 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- `return t.rows[0]`, from a struct the function owns, answered the element's own bytes, and the caller read freed
+  memory (also at `1252e51`). A `String` element of something the function owns is now copied where it is returned,
+  put in a struct field, assigned to a field or a global, or given to a name of an outer block, and the copy is
+  written into the tree before the analysis runs so that it is released (test_559). The copies codegen made there
+  before were leaked, one per pass; a call that hands an element back still leaks its copy
+  (`docs/KNOWN_ISSUES.md`). Some returns now copy where nothing was copied before (a `sink` parameter's element, an
+  element of a `Vec` another function answered). The compiler's own IR is unchanged.
 - A `String` borrowed through a parameter and put into a module-level value through a call, `if`, `match` or `??`
   was stored as the caller's own bytes, and the global read freed memory once the caller let go (also at `1252e51`).
   It is copied now (test_558). A call that may either hand back its argument or build new text is copied either way,

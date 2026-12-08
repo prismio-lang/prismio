@@ -117,3 +117,38 @@ internal fn semaStoredRefuse(module: ASTNode, value: ASTNode, elements: Bool) {
         "cannot store a value borrowed through ".concat(diagQuote(root)))
     diag_note("it belongs to the caller: take the parameter as `sink`, declare the field `borrow`, or store a copy")
 }
+
+// The name `value` is read from where it is a String out of an element of something this
+// function owns (a local or a `sink` parameter, itself or through its fields), else "". Such a
+// text dies with its owner, so
+// where it is returned or stored it is copied, and the copy is written into the tree
+// (`semaMaterialised`) for the analysis to give an owner.
+internal fn semaStoredElementOwner(module: ASTNode, value: ASTNode) -> String {
+    if (nodeHasType(value) == false or nodeGetType(value).kind != TypeKind.STRING) { return "".clone() }
+    let mut at = value
+    let mut element = false
+    loop {
+        if (at.kind == NodeKind.MEMBER_ACCESS_EXPR and semaStoredIsField(at)) {
+            at = ptr_to_node(at.child1)
+        } else if (semaIsElementRead(at)) {
+            element = true
+            at = ptr_to_node(at.child2)
+        } else if (at.kind == NodeKind.INDEX_EXPR and nodeExists(at.child1)) {
+            let base = ptr_to_node(at.child1)
+            if (nodeHasType(base) == false or (nodeGetType(base).kind != TypeKind.LIST
+                    and nodeGetType(base).kind != TypeKind.ARRAY)) {
+                return "".clone()
+            }
+            element = true
+            at = base
+        } else {
+            break
+        }
+    }
+    if (element == false or at.kind != NodeKind.IDENTIFIER_EXPR or ir_has_var_type(at.s1) == 0
+            or ir_var_is_global(at.s1) == 1 or semaStoredRoot(value, true).length > 0
+            or semaReadsThroughBorrow(module, value)) {
+        return "".clone()
+    }
+    return at.s1.clone()
+}

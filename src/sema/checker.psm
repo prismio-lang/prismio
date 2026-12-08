@@ -267,6 +267,22 @@ internal fn semaBecomeCall(expr: ASTNode, name: String, args: Ptr) {
     expr.child3 = ptr_null()
 }
 
+// `value` as `strClone(value)`, where it is a String element of something that dies here
+// (semaStoredElementOwner). Written into the tree so that the analysis sees the new text and
+// gives it an owner: codegen's own copy had none and leaked it.
+private fn semaMaterialised(module: ASTNode, value: ASTNode) -> Ptr {
+    if (semaStoredElementOwner(module, value).length == 0 or semaDeclaresFunction("strClone") == false) {
+        return node_to_ptr(value)
+    }
+    let call = createNode(NodeKind.CALL_EXPR)
+    nodeSpanFrom(call, value)
+    value.next = ptr_null()
+    semaBecomeCall(call, "strClone", node_to_ptr(value))
+    semaBindToStandardString(call)
+    semaExpr(module, call)
+    return node_to_ptr(call)
+}
+
 // The operands as a fresh two-element sibling chain. Each is unlinked first:
 // they were children of the node being rewritten, and a stale `next` would splice
 // whatever followed the old node into the argument list.
@@ -3188,6 +3204,7 @@ private fn semaStructLiteralExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
             semaBorrowRefuseKeep(module, value)
             if (expr.s1.startsWith(semaClosurePrefix()) == false) { semaStoredRefuse(module, value, true) }
             semaMoveOperand(value)
+            if (expected.kind == TypeKind.STRING) { field.child1 = semaMaterialised(module, value) }
         } else if (structFieldBorrowsMut(literalDecl, field.s1)) {
             semaCheckMutablePlace(value)
         }
@@ -3874,7 +3891,7 @@ private fn semaAssignment(module: ASTNode, stmt: ASTNode, expectedReturn: TypeIn
     // "expected I64, found Int" until 2026-09-18. semaCheckValue is this path
     // plus the adoption and its range check, so only a literal is sent there --
     // and `default`, which needs the target's type to become anything at all.
-    let value = ptr_to_node(stmt.child2)
+    let mut value = ptr_to_node(stmt.child2)
     // `p = 5` on a `Ptr<mut Int>` replaces the pointer; a literal adopts the pointee's type.
     if (typeIsTypedPtr(targetT) and semaIsIntLiteral(value)
         and semaPtrAssignedItsPointee(value, targetT, typePtrPointee(targetT))) { return }
@@ -3896,6 +3913,15 @@ private fn semaAssignment(module: ASTNode, stmt: ASTNode, expectedReturn: TypeIn
             diag_note("each closure is a type of its own; give the value a function type where it is stored, as in `let f: fn(Int) -> Int = if ...`")
         }
         semaCheckArrayCopy(value, targetT, valueT)
+    }
+    // A String element given to what outlives its owner: a field, a global, a name of an
+    // outer block.
+    let owner = semaStoredElementOwner(module, value)
+    if (targetT.kind == TypeKind.STRING and owner.length > 0 and (target.kind != NodeKind.IDENTIFIER_EXPR
+            or ir_var_is_global(target.s1) == 1
+            or ir_binding_depth(target.s1) < ir_binding_depth(owner))) {
+        stmt.child2 = semaMaterialised(module, value)
+        value = ptr_to_node(stmt.child2)
     }
     // A global keeps what it is given, and so does a binding given a payload binder.
     if (target.kind == NodeKind.IDENTIFIER_EXPR
@@ -3979,6 +4005,9 @@ private fn semaReturn(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInfo) 
         // Nothing can use a value after it has been returned on the same path,
         // so skipping the mark loses no real diagnostic.
         semaCheckValue(module, ptr_to_node(stmt.child1), expectedReturn, "return")
+        if (expectedReturn.kind == TypeKind.STRING) {
+            stmt.child1 = semaMaterialised(module, ptr_to_node(stmt.child1))
+        }
 
         // `-> Array<T, N>` copies the elements out, so any array of that length
         // may be returned -- a local, a literal -- and codegen hands back the

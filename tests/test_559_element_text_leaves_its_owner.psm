@@ -1,0 +1,111 @@
+// A String read out of an element of something the function owns is copied where it leaves: a
+// result, a struct field, a field or global assignment, or a name of an outer block. The copy is
+// written into the tree before the analysis runs, so it has an owner; codegen's own copy leaked,
+// and an element of a local struct's Vec was returned with no copy and read freed memory.
+// No Vec<String> here is global: one would keep every element of that type alive and hide the
+// last fault.
+// Each case allocates and then compares the bytes; tools/sanitizer_smoke.py runs this file too.
+
+import std.string
+
+struct Row { name: String, n: Int }
+struct Table { rows: Vec<String> }
+// Only `fromStructVec` holds one, so what it holds dies with it.
+struct Held { rows: Vec<String> }
+
+fn text(n: Int) -> String { return "a string past twelve bytes ".concat(n.toString()) }
+fn words(n: Int) -> Vec<String> {
+    let mut o: Vec<String> = []
+    o.push(text(n))
+    return o
+}
+
+fn mixed(n: Int, first: Bool) -> String {
+    let o = words(n)
+    if first { return o[0] }
+    return "a literal past twelve bytes"
+}
+fn fromSink(sink o: Vec<String>) -> String { return o[0] }
+fn heldRows(n: Int) -> Vec<String> {
+    let mut o: Vec<String> = []
+    o.push("a string past twelve bytes ".concat(n.toString()))
+    return o
+}
+fn fromStructVec(n: Int) -> String {
+    let t = Held { rows: heldRows(n) }
+    return t.rows[0]
+}
+fn fieldOfElement(n: Int) -> String {
+    let mut rows: Vec<Row> = []
+    rows.push(Row { name: text(n), n: n })
+    return rows[0].name
+}
+fn fromArray(n: Int) -> String {
+    let a = [text(n), text(n + 1)]
+    return a[1]
+}
+fn inLoop(n: Int) -> String {
+    for i in 0..<3 {
+        let o = words(n + i)
+        if i == 1 { return o[0] }
+    }
+    return text(n)
+}
+fn lent(p: Vec<String>) -> String {
+    let v = p
+    return v[0]
+}
+fn getRows(t: Table) -> Vec<String> { return t.rows }
+fn viaCallResult(t: Table) -> String {
+    let v = getRows(t)
+    return v[0]
+}
+fn escapingRow(n: Int) -> Row {
+    let o = words(n)
+    return Row { name: o[0], n: n }
+}
+fn intoField(n: Int) -> Int {
+    let mut r = Row { name: text(n), n: n }
+    if n >= 0 {
+        let o = words(n + 7)
+        r.name = o[0]
+    }
+    return r.name.length
+}
+fn sameBlock(n: Int) -> Int {
+    let o = words(n)
+    let mut s = text(n)
+    s = o[0]
+    return s.length
+}
+let mut word = ""
+fn intoGlobal(n: Int) {
+    let o = words(n)
+    word = o[0]
+}
+
+@test
+fn elementsCopiedWhereTheyLeave() {
+    let kept = words(3)
+    let t = Table { rows: words(4) }
+    for i in 0..<50 {
+        assert(mixed(i, true).equals(text(i)))
+        assert(mixed(i, false).startsWith("a literal"))
+        assert(fromSink(words(i)).equals(text(i)))
+        let held = fromStructVec(i)
+        let filler = text(i + 500)
+        assert(held.equals(text(i)) and filler.length > 0)
+        assert(fieldOfElement(i).equals(text(i)))
+        assert(fromArray(i).equals(text(i + 1)))
+        assert(inLoop(i).equals(text(i + 1)))
+        assert(lent(kept).equals(text(3)))
+        assert(viaCallResult(t).equals(text(4)))
+        assert(escapingRow(i).name.equals(text(i)))
+        assert(intoField(i) > 12)
+        assert(sameBlock(i) > 12)
+        intoGlobal(i)
+        assert(word.equals(text(i)))
+    }
+    assert(kept[0].equals(text(3)))
+    assert(t.rows[0].equals(text(4)))
+}

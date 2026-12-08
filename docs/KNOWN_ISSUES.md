@@ -243,18 +243,14 @@ allocated (`aif_trace_print` in `../runtime/lang_runtime.c`; symbolise with `ato
 <exe> -l 0x100000000`, or build with `--verify -g`). **Probe with strings longer than
 twelve bytes**: a shorter one is stored inline, never reaches the ledger, and reads clean.
 
-### A `String` copied where it leaves its owner is not always released
+### A `String` handed back by a call is not always released
 
-Run 2026-12-07, `--verify`, 1,000 passes each. A `String` read out of a local `Vec` or struct is copied where it
-outlives that local. The copy is leaked, one block per pass, when it is returned as `o[0]`, returned through a call
-that hands it back, or put in a struct that does not leave; two per pass when an outer binding is given `o[0]` (the
-copy and the value it replaced). Returned as a field (`o.name`) or inside a returned struct it leaks nothing. The
-result's owner is decided by the analysis, which still sees a view there; `materialise` as a PIR node would give the
-copy an owner.
-
-2026-12-08: a global given a call's result is given a copy whenever the callee may hand an argument back and an
-argument may be someone else's text. Where that call built fresh text instead, the original is leaked: one block per
-store, beside the value the global held before.
+Run 2026-12-08, `--verify`. A `String` element of a local that is returned through a call that hands it back
+(`return same(o[0])`) is copied by codegen and the copy is leaked, one block per pass: the analysis decided the
+result's owner before the copy existed. A direct return, a struct field and an outer binding are written as
+`strClone` by sema and release. Likewise, a global given a call's result is given a copy whenever the callee may hand
+an argument back and an argument may be someone else's text; where that call built new text, the original is leaked.
+`materialise` as a PIR node, with the callee's signature, would own both.
 
 ### A module-level value releases nothing
 
