@@ -190,18 +190,20 @@ private fn cliVersion() -> Int {
     // compiling against" had no answer short of reading source. `rustc -vV`
     // and `go env` print exactly this, for exactly this reason.
     //
-    // The stdlib line reports the path that *would* be used from here, so it
-    // answers for the working directory rather than in the abstract. An
+    // The stdlib line reports the library root this compiler resolves `std` from. It asks
+    // `libraryRoot` and not for one module's file: the library moves its modules
+    // (`std.string` became a folder in 0.3), and a probe for a file that moved said
+    // "none found" with the library installed. An
     // empty answer is printed as such rather than omitted: no standard
     // library found is the single most useful thing this can tell you.
     print("compiler ")
     println(executableDirectory())
-    let stdRoot = standardModulePath("string.psm")
+    let stdRoot = libraryRoot()
     print("stdlib ")
     if (stdRoot.equals("")) {
         println("(none found)")
     } else {
-        println(directoryOf(stdRoot))
+        println(stdRoot)
     }
     return 0
 }
