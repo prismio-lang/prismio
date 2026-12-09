@@ -130,7 +130,7 @@ public fn initUmsProject(nameArg: String) -> Int {
     let entryPath = joinPath(joinPath(root, "src"), "main.psm")
     if (fileExists(entryPath) == false) {
         if (writeFile(entryPath,
-                "import std.io\n\nfn main() -> Int {\n    println(\"Hello, Prismio!\")\n    return 0\n}\n") == false) {
+                "import std.io\n\nfn main() {\n    println(\"Hope you have a wonderful day!\")\n}\n") == false) {
             diag_error_code(DIAG_PROJECT_INIT_ENTRY_NOT_WRITTEN, "could not write ".concat(entryPath))
             return 1
         }

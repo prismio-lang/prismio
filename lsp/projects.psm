@@ -53,6 +53,16 @@ fn projectStandardModuleName(path: String) -> String {
     }
 }
 
+// Whether `text` declares the program's `main`: a function at the start of a line, not the words inside a
+// string (a program that writes a template project holds `"fn main() {"` in a literal) or an indented method.
+fn projectDeclaresMain(text: String) -> Bool {
+    if (text.contains("fn main(") == false) { return false }
+    for line in text.split("\n") {
+        if (line.startsWith("fn main(") or line.startsWith("async fn main(") or line.startsWith("public fn main(")) { return true }
+    }
+    return false
+}
+
 // The manifests this server has read, and what each declares. A manifest is read by the manifest
 // language's own loader, in this process, which keeps what it lexes (the ownership analysis cannot
 // release a Vec of structs that hold strings), so it is read once per change of the file, not once
@@ -151,7 +161,7 @@ impl ProgramCache {
                 if (candidate.equals(path)) { continue }
                 if (best.equals("") == false and candidate.compare(best) > 0) { continue }
                 let candidateText = readFile(candidate)
-                if (candidateText.contains("fn main(") and projectImports(candidateText, module)) { best = candidate.clone() }
+                if (projectDeclaresMain(candidateText) and projectImports(candidateText, module)) { best = candidate.clone() }
             }
             if (best.equals("") == false) { return best }
             if (directory.equals(manifestDirectory)) { return "".clone() }
@@ -219,7 +229,7 @@ impl ProgramCache {
     // file alone, which is the last resort. The slow searches are made only when the faster ones have been tried.
     fn candidates(self, path: String, text: String, attempt: Int) -> Vec<String> {
         let mut found: Vec<String> = []
-        if (text.contains("fn main(")) {
+        if (projectDeclaresMain(text)) {
             found.push(path.concat("\t"))
             return found
         }

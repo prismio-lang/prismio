@@ -1289,6 +1289,20 @@ def run_lsp_workspace_test():
             note("missing" in shown["params"]["diagnostics"][0]["message"],
                  f"the program that reads a module is found by trying the manifest's targets in turn: {shown}")
 
+            # A module that only *quotes* `fn main(` (a template it writes out) is still a module: it is checked through
+            # the entry above it, so its imports resolve against the entry's directory, not its own.
+            (root / "quote" / "src" / "sub").mkdir(parents=True)
+            (root / "quote" / "build.ums").write_text(manifest("src/main.psm"))
+            (root / "quote" / "src" / "main.psm").write_text("import sub.writer\n\nfn main() -> Int { return emit() }\n")
+            (root / "quote" / "src" / "helper.psm").write_text("public fn five() -> Int { return 5 }\n")
+            quoted = root / "quote" / "src" / "sub" / "writer.psm"
+            quoted.write_text('import helper\n\npublic fn emit() -> Int {\n    let t = "fn main() -> Int { return 0 }"\n'
+                              '    return five() + t.length\n}\n')
+            client.notify("textDocument/didOpen", {"textDocument": {"uri": quoted.as_uri(), "languageId": "prismio",
+                                                                     "version": 1, "text": quoted.read_text()}})
+            shown = client.diagnostics_for(quoted.as_uri(), timeout=30)
+            note(shown["diagnostics"] == [], f"a string that holds `fn main(` does not make a module a program: {shown}")
+
             # No manifest: a module is checked through a program that imports it, found from the file upward.
             (root / "loose" / "sub").mkdir(parents=True)
             loose_main = root / "loose" / "main.psm"
