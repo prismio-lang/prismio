@@ -97,6 +97,15 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **A loop-local `[]` keeps its block for the next iteration.** `let mut buf: Vec<T> = []` directly in a loop's body,
+  released at the closing brace by the existing escape proof, now hands its block to the next iteration emptied
+  (`list_reset`: the elements' releases run, the length goes to 0, the grown capacity stays) instead of freeing and
+  allocating again; every way out of the loop frees the kept block. `src/ir/loop_reuse.psm`, `test_570`. A/B on the
+  hosted suite (merged compiler against `e2b45ea`, two runs each): geomean 1.0009 over 73 workloads, no workload outside
+  its run-to-run noise except `sha256` (0.91x), `transient_allocation` (0.94x) and `strided_memory` (0.95x) on the fast side and
+  `trie_search` (1.07x) and `gcd_lcm` (1.09x) on the slow one, none of which has a loop-local `[]`, so read those as
+  layout. A 2,000,000-iteration loop that builds a 16-element `Vec` each pass went from 0.07-0.09 s to under 0.01 s.
+
 - **`@unchecked` and `unsafe { }`: an index that is not compared with the length.** `@unchecked` above a function, or in
   front of a loop, and `unsafe { ... }` as a statement, leave the bounds check off an `Array<T, N>` or `[T]` index
   written inside; an index out of range there is undefined, as in C. Everywhere else the check stays. It needs no import:
