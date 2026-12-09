@@ -6,6 +6,7 @@ import ast.nodes
 import ast.tags
 import ast.types
 import ir.array_view
+import ir.loop_reuse
 import common.text
 import common.diagnostics
 import common.source_files
@@ -466,6 +467,30 @@ private fn frameFieldAssignmentNeedsOwner(objectNode: ASTNode, structName: Strin
     return irFrameStructSlots.contains(key)
 }
 
+// The list a loop-local `[]` binds: the block the previous iteration kept in `cacheName`'s
+// slot, emptied, or a new one when there is none. The slot is empty again on return.
+private fn generateReusedList(init: ASTNode, cacheSlot: String) -> String {
+    let held = ir_get_temp_name(ir_load("ptr", cacheSlot))
+    let isEmpty = ir_get_temp_name(ir_icmp_eq("ptr", held, "null"))
+    let freshLabel = ir_get_label()
+    let reuseLabel = ir_get_label()
+    let joinLabel = ir_get_label()
+    ir_cond_br_numbered(isEmpty, freshLabel, reuseLabel)
+    ir_label_numbered(freshLabel)
+    let made = irGenerateBoundValue(init)
+    ir_store("ptr", made, cacheSlot)
+    ir_br_numbered(joinLabel)
+    ir_label_numbered(reuseLabel)
+    ir_call_begin()
+    ir_call_arg("ptr", held)
+    ir_call_end("void", "list_reset")
+    ir_br_numbered(joinLabel)
+    ir_label_numbered(joinLabel)
+    let list = ir_get_temp_name(ir_load("ptr", cacheSlot))
+    ir_store("ptr", "null", cacheSlot)
+    return list
+}
+
 private fn generateVariableDecl(stmt: ASTNode) {
     let varName = stmt.s1
     let mut varType = "i32"
@@ -487,7 +512,17 @@ private fn generateVariableDecl(stmt: ASTNode) {
     let mut initVal = ""
     let hasInit = nodeExists(stmt.child2)
     let tracksView = viewsDeclNeeds(stmt)
-    if (hasInit and tracksView == false) {
+    // A loop-local `[]` the loop keeps for its next iteration (ir/loop_reuse.psm): the same
+    // proof as the release at the closing brace, below, so it is asked of the same facts.
+    let reuseName = loopReuseCacheOf(stmt)
+    let reuses = reuseName.equals("") == false and hasInit and tracksView == false
+        and nodeGetType(stmt).kind == TypeKind.LIST
+        and aif_frees_at_scope_node(stmt.child2) == 1
+        and chainAssignsName(irFunctionBody, varName) == false
+        and chainDropsName(irFunctionBody, varName) == false
+    if (reuses) {
+        initVal = generateReusedList(ptr_to_node(stmt.child2), ir_get_var_slot(reuseName))
+    } else if (hasInit and tracksView == false) {
         initVal = irGenerateBoundValue(ptr_to_node(stmt.child2))
         // `let b = a` for an array whose length is known: storage of b's own,
         // not a second name for a's. A literal already is fresh storage.
@@ -680,6 +715,10 @@ private fn generateVariableDecl(stmt: ASTNode) {
                 }
             }
         }
+    }
+    if (reuses) {
+        ir_mark_droppable(varName, IR_DROP_LIST_REUSE)
+        loopReuseBind(slot, ir_get_var_slot(reuseName))
     }
     // Not one the function reassigns: after `s = other`, `s.f` is a field of
     // another object, which may outlive this block.
@@ -1853,6 +1892,10 @@ internal fn generateStatement(stmt: ASTNode) {
     // as line, because a `for` header and its body start on the same line and a
     // breakpoint on one should not stop on the other.
     debugAt(stmt)
+    let isLoop = stmt.kind == NodeKind.WHILE_STATEMENT or stmt.kind == NodeKind.LOOP_STATEMENT
+        or stmt.kind == NodeKind.FOR_STATEMENT
+    let mut reuseCaches: Vec<String> = []
+    if (isLoop) { reuseCaches = declareLoopReuseCaches(stmt) }
     match (stmt.kind) {
         NodeKind.VARIABLE_DECL => { generateVariableDecl(stmt) }
         NodeKind.ASSIGNMENT_STATEMENT => { generateAssignment(stmt) }
@@ -1868,6 +1911,26 @@ internal fn generateStatement(stmt: ASTNode) {
         NodeKind.MATCH_STATEMENT => { generateMatch(stmt) }
         _ => { }
     }
+    // The loop ended: the block its last iteration kept goes back to the allocator.
+    for name in reuseCaches {
+        let slot = ir_get_var_slot(name)
+        ir_free_list(ir_get_temp_name(ir_load("ptr", slot)))
+        ir_store("ptr", "null", slot)
+    }
+}
+
+// The hidden bindings that hold a loop's kept lists (ir/loop_reuse.psm), declared in the
+// scope around the loop and null on entry, and droppable so that every way out frees one.
+private fn declareLoopReuseCaches(stmt: ASTNode) -> Vec<String> {
+    let names = loopReuseNames(stmt)
+    for name in names {
+        ir_set_var_type(name, loopReuseTypeOf(name))
+        let slot = ir_get_var_slot(name)
+        ir_alloca("ptr", slot)
+        ir_store("ptr", "null", slot)
+        ir_mark_droppable(name, IR_DROP_LIST)
+    }
+    return names
 }
 
 // AIF Level 2. Frees every droppable binding at or above `floor`, newest first.
@@ -2049,6 +2112,11 @@ private fn generateScopeDrops(floor: Int, keep: String) {
         ir_label_numbered(releaseLabel)
         if (kind == IR_DROP_LIST) {
             ir_free_list(value)
+        } else if (kind == IR_DROP_LIST_REUSE) {
+            // The block goes to the loop's cache for the next iteration (ir/loop_reuse.psm),
+            // and this slot is emptied so that no later drop reads it as a second owner.
+            ir_store("ptr", value, loopReuseSlotOf(ir_drop_slot(floor, i)))
+            ir_store("ptr", "null", ir_drop_slot(floor, i))
         } else if (kind == IR_DROP_DATAVIEW) {
             ir_free_data_view(value)
         } else if (kind == IR_DROP_TASK) {

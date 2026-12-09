@@ -1,0 +1,115 @@
+// Loop-scoped container reuse (docs/PERFORMANCE_PLAN.md, bufferization, MEM-039).
+//
+//     while (more) {
+//         let mut buf: Vec<Int> = []     // allocated here, released at the closing brace
+//         ...
+//     }
+//
+// Every iteration allocates the list, grows it, and frees it. This pass keeps the block
+// of the iteration that just ended and hands it to the next one, emptied: `list_reset`
+// runs the elements' releases and sets the length to 0, and the capacity the last
+// iteration grew to is the capacity this one starts with.
+//
+// **The proof is the one that already releases the binding at the closing brace.** A
+// `let` whose initialiser is an empty `[]` is released at the end of its block when the
+// memory model says its escape bottoms at that scope with a single owner and nothing
+// assigns or drops the name (generateVariableDecl). Reuse keeps the block instead of
+// freeing it, so nothing can see it later that could not already not see it: the same
+// question, answered the same way, with `free` replaced by "keep it for the next
+// iteration". No new escape analysis is written here, so none can disagree.
+//
+// The block is kept in a hidden binding, `$reuse.<name>.<n>`, declared in the scope that
+// holds the loop (its slot is null on entry and empty on exit):
+//
+//   * at the `let`: a non-null cache is taken (and reset), otherwise the initialiser
+//     allocates as it always did;
+//   * at the end of the iteration, and at `break`, `continue` and `return` (every exit
+//     reads the same drop list): the binding is IR_DROP_LIST_REUSE, whose release moves
+//     the block into the cache instead of freeing it, and empties the binding's own slot
+//     so the scope-unwind's duplicate check cannot mistake the cache for a second owner;
+//   * the cache is an ordinary droppable list, so every exit frees it through the
+//     existing scope machinery, and a normal exit frees it right after the loop so the
+//     peak is the loop's, not the enclosing block's.
+//
+// Only a `let` that is a direct child of the loop's body qualifies: a `let` under an `if`
+// is not made on every iteration, and a nested loop's own `let` belongs to that loop.
+
+import ast.nodes
+import ast.types
+import std.string
+import std.map
+import std.sys
+
+// `let` declaration node address -> the cache binding's name, for this function's loops.
+let mut loopReuseCaches: HashMap<Usize, String>
+// Cache binding name -> the type key of the list it holds.
+let mut loopReuseTypes: HashMap<String, String>
+// Slot of a reusing binding -> slot of its cache.
+let mut loopReuseSlots: HashMap<String, String>
+let mut loopReuseCounter = 0
+let mut loopReuseOpened = false
+
+// A global map is zero-filled until something makes it, and nothing runs before `main`.
+private fn loopReuseOpen() {
+    if (loopReuseOpened) { return }
+    loopReuseOpened = true
+    loopReuseCaches = HashMap<Usize, String>()
+    loopReuseTypes = HashMap<String, String>()
+    loopReuseSlots = HashMap<String, String>()
+}
+
+// An empty `[]` bound to a `Vec`: the one initialiser whose every iteration starts the
+// same, with nothing to evaluate. Sema has already rewritten the literal into the
+// argument-less call `list_new()` (semaCheckValue).
+private fn loopReuseCandidate(decl: ASTNode) -> Bool {
+    if (decl.kind != NodeKind.VARIABLE_DECL or nodeIsNull(decl.child2)) { return false }
+    if (nodeHasType(decl) == false or nodeGetType(decl).kind != TypeKind.LIST) { return false }
+    let init = ptr_to_node(decl.child2)
+    if (init.kind != NodeKind.CALL_EXPR or nodeExists(init.child2) or nodeIsNull(init.child1)) { return false }
+    return ptr_to_node(init.child1).s1.equals("list_new")
+}
+
+// The cache bindings the loop `loop` needs, named; the caller declares each in the scope
+// that holds the loop. Empty for a loop with no candidate.
+internal fn loopReuseNames(stmt: ASTNode) -> Vec<String> {
+    loopReuseOpen()
+    let mut names: Vec<String> = []
+    let bodyPtr = loopBodyOf(stmt)
+    if (nodeIsNull(bodyPtr)) { return names }
+    let body = ptr_to_node(bodyPtr)
+    if (body.kind != NodeKind.BLOCK) { return names }
+    let mut p = body.child1
+    while (nodeExists(p)) {
+        let decl = ptr_to_node(p)
+        p = decl.next
+        if (loopReuseCandidate(decl) == false) { continue }
+        loopReuseCounter = loopReuseCounter + 1
+        let name = "$reuse.".concat(decl.s1, ".", loopReuseCounter.toString())
+        loopReuseCaches.insert(addressOf(node_to_ptr(decl)), name.clone())
+        loopReuseTypes.insert(name.clone(), typeIrKey(nodeGetType(decl)))
+        names.push(name)
+    }
+    return names
+}
+
+internal fn loopReuseTypeOf(name: String) -> String {
+    loopReuseOpen()
+    return loopReuseTypes.getOr(name, "".clone())
+}
+
+// The cache binding for `decl`, or "" when it is not one the loop prepared.
+internal fn loopReuseCacheOf(decl: ASTNode) -> String {
+    loopReuseOpen()
+    return loopReuseCaches.getOr(addressOf(node_to_ptr(decl)), "".clone())
+}
+
+internal fn loopReuseBind(slot: String, cacheSlot: String) {
+    loopReuseOpen()
+    loopReuseSlots.insert(slot, cacheSlot)
+}
+
+// The cache slot a reusing binding's slot hands its block to.
+internal fn loopReuseSlotOf(slot: String) -> String {
+    loopReuseOpen()
+    return loopReuseSlots.getOr(slot.clone(), "".clone())
+}
