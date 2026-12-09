@@ -1,96 +1,59 @@
-# Security Policy
+# Security policy
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-Security issues affecting the Prismio compiler, runtime, tooling, package infrastructure, or associated ecosystem components should be reported responsibly and privately.
+Report security issues in the Prismio compiler, runtime, tooling or release infrastructure privately. Please do not open a public GitHub issue.
 
-Please do not open public GitHub issues for security vulnerabilities.
+Email [security@prismio.org](mailto:security@prismio.org) and include, where you can:
 
-Instead, report vulnerabilities confidentially via email:
-
-- security@prismio.org
-
-Include the following information where possible:
-
-- A clear description of the issue
-- Steps required to reproduce it
-- Affected component(s) and platform(s)
-- Relevant proof-of-concept code, logs, screenshots, or test cases
-- Potential impact assessment
-- Contact information for follow-up communication
-
----
+- a description of the issue
+- steps to reproduce it
+- the affected component and platform
+- proof-of-concept code, logs or a test case
+- what you think the impact is
+- how to reach you for follow-up
 
 ## Scope
 
-This policy currently applies to:
+This policy covers:
 
-- Prismio compiler
-- Runtime library
-- LLVM bridge layer
-- Package and build tooling
-- Official Prismio infrastructure and repositories
+- the Prismio compiler
+- the runtime library
+- the LLVM bridge layer
+- package and build tooling
+- the official Prismio infrastructure and repositories
+
+Vulnerabilities in third-party dependencies, including LLVM, belong with their maintainers. The compiler links one pinned LLVM (23.1.5, verified by SHA-256 when it is downloaded) statically, and the pin moves when an LLVM vulnerability requires it.
 
 ## What to trust
 
-Building a project is running code, and the policy is written with that in mind:
+Building a project is running code, and the policy is written with that in mind.
 
-- A project's `build.ums` can declare commands that run scripts, `native` blocks that
-  compile and link C sources with the system's C compiler, and a `toolchain.host`
-  that is an executable the build runs. Do not build or run a project you do not trust
-  any more than you would run its install script.
-- Release archives are published with a SHA-256 beside each one. **They are not
-  signed**; the checksum proves the download is intact, not who made it. Take both
-  from the same release page, over HTTPS.
-- The compiler links one pinned LLVM (23.1.5, verified by SHA-256 when it is
-  downloaded) statically. LLVM's own vulnerabilities are reported to LLVM, and the
-  pin is moved when they require it.
+A project's `build.ums` can declare commands that run scripts, `native` blocks that compile and link C sources with the system's C compiler, and a `toolchain.host` that is an executable the build runs. Do not build or run a project you do not trust, any more than you would run its install script.
 
-Third-party dependencies and external LLVM vulnerabilities should be reported to their respective maintainers when applicable.
+Release archives are published with a SHA-256 beside each one. They are not signed. The checksum shows the download is intact, not who made it, so take the archive and its checksum from the same release page, over HTTPS.
 
----
+## Response timeline
 
-## Response Timeline
+We aim to:
 
-Prismio aims to:
+- acknowledge a report within 48 hours
+- give an initial assessment within 7 days
+- agree a fix and disclosure date with you where the issue needs one
 
-- Acknowledge reports within 48 hours
-- Provide an initial assessment within 7 days
-- Coordinate fixes and responsible disclosure timelines where necessary
+Complex issues can take longer. We will tell you when that happens.
 
-Response times may vary depending on issue complexity and project activity.
+## Supported versions
 
----
-
-## Supported Versions
-
-Security support is currently focused on:
-
-| Version | Support Status |
+| Version | Support |
 |---|---|
-| `main` (development) | Fully supported |
-| 0.1.x, the latest release | Fully supported |
-| The previous minor release, once there is one | Critical issues only |
+| `main` (development) | Supported |
+| 0.3.x, the latest release | Supported |
+| 0.2.x, the previous minor release | Critical issues only |
 | Anything older, and pre-release candidates | Not supported |
 
-Prismio is pre-1.0: the language and library can change incompatibly between minor
-releases, and a security fix may ship only in the newest one. Stay on the latest.
+Prismio is pre-1.0. The language and library can change incompatibly between minor releases, and a security fix may ship only in the newest one. Stay on the latest.
 
----
+## Disclosure
 
-## Responsible Disclosure
-
-Please avoid publicly disclosing vulnerabilities until:
-- the issue has been verified,
-- a fix or mitigation has been prepared,
-- and coordinated disclosure has been discussed.
-
-This helps protect users and downstream projects relying on the Prismio ecosystem.
-
----
-
-## Acknowledgements
-
-Responsible security disclosures that help improve the stability and safety of the Prismio ecosystem are appreciated.
-
-Thank you for helping improve the reliability and security of the project.
+Please do not disclose a vulnerability publicly until it has been verified, a fix or mitigation exists, and we have agreed a date with you.
