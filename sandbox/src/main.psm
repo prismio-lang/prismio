@@ -1,26 +1,31 @@
 import std.io
 
+struct Count {
+    word: String
+    n: Int
+}
+
+fn countWords(text: String) -> Vec<Count> {
+    let mut seen = HashMap<String, Int>()
+
+    for word in text.split(' ') {
+        seen.set(word, seen.getOr(word, 0) + 1)
+    }
+
+    let mut counts: Vec<Count> = []
+
+    for word in seen.keys() {
+        counts.push(Count { word: word, n: seen.getOr(word, 0) })
+    }
+
+    counts.sortBy(|a: Count, b: Count| b.n - a.n)
+    return counts
+}
+
 fn main() {
-    //    let mut hits = 0
-    //    let p = &mut hits      // Ptr<mut Int>
-    //    *p = 5                 // writes hits
-    //    hits = hits + 1
-    //    println(*p)            // 6: same memory
-    //
-    //    let score = 40
-    //    let r = &score         // Ptr<Int>, read only
-    //    println(*r + 2)        // 42
-
-    let mut x = 5
-    let h = &x
-    println(h.addr)
-
-    let a: Int? = 3
-    let b: Int? = 3
-
-    let c: String = ""
-
-    if a ?? 3 == b ?? 2 {
-        println(true)
+    let text = "the cat saw the dog and the cat ran"
+    let counts = countWords(text)
+    for i in 0..<2 {
+        println("${counts[i].word}: ${counts[i].n}")
     }
 }
