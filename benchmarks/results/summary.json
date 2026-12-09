@@ -1,0 +1,4207 @@
+{
+ "schema_version": 4,
+ "generated_at": "2026-12-09T14:22:20.680173+00:00",
+ "suites": {
+  "hosted": {
+   "schema_version": 4,
+   "generated_at": "2026-12-09T14:20:49.603689+00:00",
+   "runs": 5,
+   "sampling": {
+    "mode": "adaptive",
+    "min_runs": 5,
+    "max_runs": 101,
+    "budget_ns": 300000000,
+    "retry_spread": 0.08,
+    "warmup_rounds": 1
+   },
+   "build_commands": {
+    "prismio": ".prismio/build/release/prismio build benchmarks/hosted/prismio/suite.psm -o benchmarks/build/hosted/prismio-suite",
+    "cpp": "clang++ -O3 -flto -std=c++20 -pthread benchmarks/hosted/cpp/suite.cpp benchmarks/hosted/cpp/algorithms.cpp benchmarks/hosted/cpp/data_structures.cpp benchmarks/hosted/cpp/compute.cpp benchmarks/hosted/cpp/memory.cpp benchmarks/hosted/cpp/io.cpp benchmarks/hosted/cpp/adversarial.cpp benchmarks/hosted/cpp/graph_churn.cpp -o benchmarks/build/hosted/cpp-suite",
+    "rust": "rustc -C opt-level=3 -C lto=fat -C codegen-units=1 --edition=2021 benchmarks/hosted/rust/suite.rs -o benchmarks/build/hosted/rust-suite"
+   },
+   "parity": 0.04,
+   "noise_model": {
+    "parity": 0.04,
+    "floor_ns": 25000,
+    "spread": "interquartile range over the median, larger of the two arms",
+    "rule": "win/loss needs the ratio of medians and the ratio of best runs both outside max(parity, spread, floor/median); otherwise parity"
+   },
+   "environment": {
+    "processor": "Apple M5",
+    "os": "macOS 27.2.1 (26B131)",
+    "power": "AC Power",
+    "cores": 10,
+    "memory_bytes": 17179869184,
+    "target": "arm64-apple-darwin27.2.0",
+    "toolchains": {
+     "llvm": "23.1.5",
+     "prismio": {
+      "version": "0.3.0",
+      "profile": "release"
+     },
+     "clang": "23.1.1",
+     "rustc": "1.100.0"
+    },
+    "source": {
+     "commit": "55f3507",
+     "dirty": true
+    },
+    "harness": {
+     "name": "benchmarks/run.py",
+     "schema_version": 4
+    }
+   },
+   "compile_ns": {
+    "prismio": 729598750,
+    "cpp": 2526880250,
+    "rust": 2998085375
+   },
+   "compile_cpu_ns": {
+    "prismio": 1316746000,
+    "cpp": 2425637000,
+    "rust": 2783699999
+   },
+   "compile_runs": 1,
+   "binary_bytes": {
+    "prismio": 226896,
+    "cpp": 173752,
+    "rust": 662376
+   },
+   "cached_builds": [],
+   "cached_built_at": {},
+   "compiler": {
+    "path": ".prismio/build/release/prismio",
+    "bytes": 64873584,
+    "modified": "2026-12-09 14:20 UTC"
+   },
+   "build_skipped": false,
+   "elimination_ns": 10000,
+   "benchmarks": [
+    {
+     "name": "fibonacci",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 5985853,
+     "runs": 26,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 11344500,
+       "wall_ns_median": 13798313,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.018842
+      },
+      "cpp": {
+       "elapsed_ns_median": 11609896,
+       "wall_ns_median": 13906729,
+       "peak_rss_bytes_median": 1785856,
+       "elapsed_ns_spread": 0.013872
+      },
+      "rust": {
+       "elapsed_ns_median": 11593812,
+       "wall_ns_median": 14008041,
+       "peak_rss_bytes_median": 1949696,
+       "elapsed_ns_spread": 0.017124
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9771,
+       "best_ratio": 0.9818,
+       "tolerance": 0.04,
+       "noise": 0.0188
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9785,
+       "best_ratio": 0.9815,
+       "tolerance": 0.04,
+       "noise": 0.0188
+      }
+     }
+    },
+    {
+     "name": "prime_sieve",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "result": 458935349,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 522000,
+       "wall_ns_median": 2754458,
+       "peak_rss_bytes_median": 2326528,
+       "elapsed_ns_spread": 0.095785
+      },
+      "cpp": {
+       "elapsed_ns_median": 470375,
+       "wall_ns_median": 2496542,
+       "peak_rss_bytes_median": 2211840,
+       "elapsed_ns_spread": 0.038975
+      },
+      "rust": {
+       "elapsed_ns_median": 569792,
+       "wall_ns_median": 2805500,
+       "peak_rss_bytes_median": 2392064,
+       "elapsed_ns_spread": 0.033126
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 1.1098,
+       "best_ratio": 1.0081,
+       "tolerance": 0.0958,
+       "noise": 0.0958
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9161,
+       "best_ratio": 0.8345,
+       "tolerance": 0.0958,
+       "noise": 0.0958
+      }
+     }
+    },
+    {
+     "name": "gcd_lcm",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 504265700,
+     "runs": 52,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 23898000,
+       "wall_ns_median": 26541958,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.066658
+      },
+      "cpp": {
+       "elapsed_ns_median": 21943021,
+       "wall_ns_median": 24357854,
+       "peak_rss_bytes_median": 1785856,
+       "elapsed_ns_spread": 0.055559
+      },
+      "rust": {
+       "elapsed_ns_median": 22539812,
+       "wall_ns_median": 25131188,
+       "peak_rss_bytes_median": 1966080,
+       "elapsed_ns_spread": 0.131999
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "loss",
+       "ratio": 1.0891,
+       "best_ratio": 1.0868,
+       "tolerance": 0.0667,
+       "noise": 0.0667
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.0603,
+       "best_ratio": 1.0869,
+       "tolerance": 0.132,
+       "noise": 0.132
+      }
+     }
+    },
+    {
+     "name": "binary_search",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "result": 1004850,
+     "runs": 5,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 68276000,
+       "wall_ns_median": 71321375,
+       "peak_rss_bytes_median": 3506176,
+       "elapsed_ns_spread": 0.004643
+      },
+      "cpp": {
+       "elapsed_ns_median": 67499417,
+       "wall_ns_median": 70025958,
+       "peak_rss_bytes_median": 3407872,
+       "elapsed_ns_spread": 0.006998
+      },
+      "rust": {
+       "elapsed_ns_median": 131620292,
+       "wall_ns_median": 134389750,
+       "peak_rss_bytes_median": 3588096,
+       "elapsed_ns_spread": 0.021691
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 1.0115,
+       "best_ratio": 1.0073,
+       "tolerance": 0.04,
+       "noise": 0.007
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.5187,
+       "best_ratio": 0.5188,
+       "tolerance": 0.04,
+       "noise": 0.0217
+      }
+     }
+    },
+    {
+     "name": "quicksort",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "result": 33756443,
+     "runs": 66,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 4592000,
+       "wall_ns_median": 7022417,
+       "peak_rss_bytes_median": 2326528,
+       "elapsed_ns_spread": 0.023465
+      },
+      "cpp": {
+       "elapsed_ns_median": 4501250,
+       "wall_ns_median": 6619750,
+       "peak_rss_bytes_median": 2211840,
+       "elapsed_ns_spread": 0.016799
+      },
+      "rust": {
+       "elapsed_ns_median": 4582250,
+       "wall_ns_median": 6899167,
+       "peak_rss_bytes_median": 2392064,
+       "elapsed_ns_spread": 0.01754
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 1.0202,
+       "best_ratio": 1.0219,
+       "tolerance": 0.04,
+       "noise": 0.0235
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.0021,
+       "best_ratio": 1.0132,
+       "tolerance": 0.04,
+       "noise": 0.0235
+      }
+     }
+    },
+    {
+     "name": "mergesort",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "result": 33756443,
+     "runs": 60,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 3897500,
+       "wall_ns_median": 6289708,
+       "peak_rss_bytes_median": 2736128,
+       "elapsed_ns_spread": 0.015972
+      },
+      "cpp": {
+       "elapsed_ns_median": 3724146,
+       "wall_ns_median": 5881562,
+       "peak_rss_bytes_median": 2637824,
+       "elapsed_ns_spread": 0.015664
+      },
+      "rust": {
+       "elapsed_ns_median": 5056354,
+       "wall_ns_median": 7387083,
+       "peak_rss_bytes_median": 2818048,
+       "elapsed_ns_spread": 0.012029
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "loss",
+       "ratio": 1.0465,
+       "best_ratio": 1.0523,
+       "tolerance": 0.04,
+       "noise": 0.016
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.7708,
+       "best_ratio": 0.7709,
+       "tolerance": 0.04,
+       "noise": 0.016
+      }
+     }
+    },
+    {
+     "name": "string_search",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-allocation",
+     "result": 152047993,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 62000,
+       "wall_ns_median": 2229834,
+       "peak_rss_bytes_median": 2179072,
+       "elapsed_ns_spread": 0.112903
+      },
+      "cpp": {
+       "elapsed_ns_median": 97541,
+       "wall_ns_median": 2088041,
+       "peak_rss_bytes_median": 2097152,
+       "elapsed_ns_spread": 0.05125
+      },
+      "rust": {
+       "elapsed_ns_median": 163583,
+       "wall_ns_median": 2308875,
+       "peak_rss_bytes_median": 2277376,
+       "elapsed_ns_spread": 0.061382
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.6356,
+       "best_ratio": 0.5545,
+       "tolerance": 0.2563,
+       "noise": 0.1129
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.379,
+       "best_ratio": 0.3246,
+       "tolerance": 0.1528,
+       "noise": 0.1129
+      }
+     }
+    },
+    {
+     "name": "graph_bfs",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "memory",
+     "result": 542195018,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 389000,
+       "wall_ns_median": 2553917,
+       "peak_rss_bytes_median": 3112960,
+       "elapsed_ns_spread": 0.030848
+      },
+      "cpp": {
+       "elapsed_ns_median": 654291,
+       "wall_ns_median": 2613292,
+       "peak_rss_bytes_median": 2998272,
+       "elapsed_ns_spread": 0.024454
+      },
+      "rust": {
+       "elapsed_ns_median": 656792,
+       "wall_ns_median": 2790584,
+       "peak_rss_bytes_median": 3178496,
+       "elapsed_ns_spread": 0.027596
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.5945,
+       "best_ratio": 0.5368,
+       "tolerance": 0.04,
+       "noise": 0.0308
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.5923,
+       "best_ratio": 0.5336,
+       "tolerance": 0.04,
+       "noise": 0.0308
+      }
+     }
+    },
+    {
+     "name": "knapsack",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "result": 12798,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 42000,
+       "wall_ns_median": 2176000,
+       "peak_rss_bytes_median": 1900544,
+       "elapsed_ns_spread": 0.047619
+      },
+      "cpp": {
+       "elapsed_ns_median": 146875,
+       "wall_ns_median": 2102084,
+       "peak_rss_bytes_median": 1802240,
+       "elapsed_ns_spread": 0.022979
+      },
+      "rust": {
+       "elapsed_ns_median": 167750,
+       "wall_ns_median": 2283375,
+       "peak_rss_bytes_median": 1966080,
+       "elapsed_ns_spread": 0.21113
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.286,
+       "best_ratio": 0.2868,
+       "tolerance": 0.1702,
+       "noise": 0.0476
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.2504,
+       "best_ratio": 0.2477,
+       "tolerance": 0.2111,
+       "noise": 0.2111
+      }
+     }
+    },
+    {
+     "name": "tree_traversal",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "memory",
+     "result": 294705124,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 148000,
+       "wall_ns_median": 2247666,
+       "peak_rss_bytes_median": 2490368,
+       "elapsed_ns_spread": 0.060811
+      },
+      "cpp": {
+       "elapsed_ns_median": 329584,
+       "wall_ns_median": 2264542,
+       "peak_rss_bytes_median": 2359296,
+       "elapsed_ns_spread": 0.049559
+      },
+      "rust": {
+       "elapsed_ns_median": 289083,
+       "wall_ns_median": 2370584,
+       "peak_rss_bytes_median": 2539520,
+       "elapsed_ns_spread": 0.056358
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.4491,
+       "best_ratio": 0.44,
+       "tolerance": 0.0759,
+       "noise": 0.0608
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.512,
+       "best_ratio": 0.5011,
+       "tolerance": 0.0865,
+       "noise": 0.0608
+      }
+     }
+    },
+    {
+     "name": "dijkstra_shortest_path",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "result": 16422170,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 479000,
+       "wall_ns_median": 2692833,
+       "peak_rss_bytes_median": 2359296,
+       "elapsed_ns_spread": 0.050104
+      },
+      "cpp": {
+       "elapsed_ns_median": 530333,
+       "wall_ns_median": 2595667,
+       "peak_rss_bytes_median": 2195456,
+       "elapsed_ns_spread": 0.046433
+      },
+      "rust": {
+       "elapsed_ns_median": 492083,
+       "wall_ns_median": 2695459,
+       "peak_rss_bytes_median": 2408448,
+       "elapsed_ns_spread": 0.039627
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.9032,
+       "best_ratio": 0.8309,
+       "tolerance": 0.0501,
+       "noise": 0.0501
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9734,
+       "best_ratio": 0.9361,
+       "tolerance": 0.0508,
+       "noise": 0.0501
+      }
+     }
+    },
+    {
+     "name": "lz4_compress",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "result": 50203900,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 380000,
+       "wall_ns_median": 2674041,
+       "peak_rss_bytes_median": 2031616,
+       "elapsed_ns_spread": 0.052632
+      },
+      "cpp": {
+       "elapsed_ns_median": 370042,
+       "wall_ns_median": 2465917,
+       "peak_rss_bytes_median": 1900544,
+       "elapsed_ns_spread": 0.035469
+      },
+      "rust": {
+       "elapsed_ns_median": 394083,
+       "wall_ns_median": 2654208,
+       "peak_rss_bytes_median": 2080768,
+       "elapsed_ns_spread": 0.051489
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 1.0269,
+       "best_ratio": 1.0361,
+       "tolerance": 0.0676,
+       "noise": 0.0526
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9643,
+       "best_ratio": 0.9952,
+       "tolerance": 0.0634,
+       "noise": 0.0526
+      }
+     }
+    },
+    {
+     "name": "s_expression_parse",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-allocation",
+     "result": 466763307,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 1149000,
+       "wall_ns_median": 3514708,
+       "peak_rss_bytes_median": 2310144,
+       "elapsed_ns_spread": 0.023499
+      },
+      "cpp": {
+       "elapsed_ns_median": 1668208,
+       "wall_ns_median": 3834875,
+       "peak_rss_bytes_median": 2211840,
+       "elapsed_ns_spread": 0.06494
+      },
+      "rust": {
+       "elapsed_ns_median": 2615750,
+       "wall_ns_median": 4921459,
+       "peak_rss_bytes_median": 2441216,
+       "elapsed_ns_spread": 0.043263
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.6888,
+       "best_ratio": 0.6902,
+       "tolerance": 0.0649,
+       "noise": 0.0649
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.4393,
+       "best_ratio": 0.4563,
+       "tolerance": 0.0433,
+       "noise": 0.0433
+      }
+     }
+    },
+    {
+     "name": "regex_matching",
+     "category": "algorithms",
+     "status": "unsupported",
+     "profile": "cpu-memory",
+     "missing_feature": "Regular expression engine and NFA/DFA automaton compiler in stdlib"
+    },
+    {
+     "name": "word_frequency",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-allocation-memory",
+     "result": 134410,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 246000,
+       "wall_ns_median": 2491583,
+       "peak_rss_bytes_median": 2637824,
+       "elapsed_ns_spread": 0.056911
+      },
+      "cpp": {
+       "elapsed_ns_median": 450083,
+       "wall_ns_median": 2490917,
+       "peak_rss_bytes_median": 3260416,
+       "elapsed_ns_spread": 0.051937
+      },
+      "rust": {
+       "elapsed_ns_median": 431917,
+       "wall_ns_median": 2620584,
+       "peak_rss_bytes_median": 2555904,
+       "elapsed_ns_spread": 0.042061
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.5466,
+       "best_ratio": 0.5465,
+       "tolerance": 0.0569,
+       "noise": 0.0569
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.5696,
+       "best_ratio": 0.5555,
+       "tolerance": 0.0579,
+       "noise": 0.0569
+      }
+     }
+    },
+    {
+     "name": "sort_strings",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-allocation",
+     "result": 379505043,
+     "runs": 38,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 3757500,
+       "wall_ns_median": 6185479,
+       "peak_rss_bytes_median": 3227648,
+       "elapsed_ns_spread": 0.015835
+      },
+      "cpp": {
+       "elapsed_ns_median": 7994062,
+       "wall_ns_median": 10114062,
+       "peak_rss_bytes_median": 3751936,
+       "elapsed_ns_spread": 0.017506
+      },
+      "rust": {
+       "elapsed_ns_median": 5927729,
+       "wall_ns_median": 8266208,
+       "peak_rss_bytes_median": 5275648,
+       "elapsed_ns_spread": 0.031113
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.47,
+       "best_ratio": 0.4734,
+       "tolerance": 0.04,
+       "noise": 0.0175
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.6339,
+       "best_ratio": 0.6529,
+       "tolerance": 0.04,
+       "noise": 0.0311
+      }
+     }
+    },
+    {
+     "name": "edit_distance",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "result": 179,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 601000,
+       "wall_ns_median": 2810834,
+       "peak_rss_bytes_median": 1900544,
+       "elapsed_ns_spread": 0.244592
+      },
+      "cpp": {
+       "elapsed_ns_median": 631500,
+       "wall_ns_median": 2607459,
+       "peak_rss_bytes_median": 1818624,
+       "elapsed_ns_spread": 0.248812
+      },
+      "rust": {
+       "elapsed_ns_median": 642791,
+       "wall_ns_median": 2806000,
+       "peak_rss_bytes_median": 1998848,
+       "elapsed_ns_spread": 0.191546
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9517,
+       "best_ratio": 1.0054,
+       "tolerance": 0.2488,
+       "noise": 0.2488
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.935,
+       "best_ratio": 0.9489,
+       "tolerance": 0.2446,
+       "noise": 0.2446
+      }
+     }
+    },
+    {
+     "name": "hashmap_insert_lookup",
+     "category": "data_structures",
+     "status": "implemented",
+     "profile": "memory-allocation",
+     "result": 42239213,
+     "runs": 27,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 3918000,
+       "wall_ns_median": 6510458,
+       "peak_rss_bytes_median": 8257536,
+       "elapsed_ns_spread": 0.015314
+      },
+      "cpp": {
+       "elapsed_ns_median": 5742709,
+       "wall_ns_median": 8051334,
+       "peak_rss_bytes_median": 11665408,
+       "elapsed_ns_spread": 0.034627
+      },
+      "rust": {
+       "elapsed_ns_median": 11193833,
+       "wall_ns_median": 13587209,
+       "peak_rss_bytes_median": 6864896,
+       "elapsed_ns_spread": 0.022952
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.6823,
+       "best_ratio": 0.7012,
+       "tolerance": 0.04,
+       "noise": 0.0346
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.35,
+       "best_ratio": 0.3665,
+       "tolerance": 0.04,
+       "noise": 0.023
+      }
+     }
+    },
+    {
+     "name": "vector_growth",
+     "category": "data_structures",
+     "status": "implemented",
+     "profile": "allocation",
+     "result": 995982695,
+     "runs": 27,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 3603000,
+       "wall_ns_median": 6219791,
+       "peak_rss_bytes_median": 17907712,
+       "elapsed_ns_spread": 0.038024
+      },
+      "cpp": {
+       "elapsed_ns_median": 11294750,
+       "wall_ns_median": 13712375,
+       "peak_rss_bytes_median": 34684928,
+       "elapsed_ns_spread": 0.022999
+      },
+      "rust": {
+       "elapsed_ns_median": 10333458,
+       "wall_ns_median": 12878167,
+       "peak_rss_bytes_median": 20185088,
+       "elapsed_ns_spread": 0.028254
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.319,
+       "best_ratio": 0.2573,
+       "tolerance": 0.04,
+       "noise": 0.038
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.3487,
+       "best_ratio": 0.2826,
+       "tolerance": 0.04,
+       "noise": 0.038
+      }
+     }
+    },
+    {
+     "name": "vector_iteration",
+     "category": "data_structures",
+     "status": "implemented",
+     "profile": "memory",
+     "result": 127112128,
+     "runs": 5,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 22153000,
+       "wall_ns_median": 24915083,
+       "peak_rss_bytes_median": 17907712,
+       "elapsed_ns_spread": 0.041394
+      },
+      "cpp": {
+       "elapsed_ns_median": 78279542,
+       "wall_ns_median": 80919500,
+       "peak_rss_bytes_median": 17825792,
+       "elapsed_ns_spread": 0.000668
+      },
+      "rust": {
+       "elapsed_ns_median": 76105000,
+       "wall_ns_median": 78799958,
+       "peak_rss_bytes_median": 17973248,
+       "elapsed_ns_spread": 0.002439
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.283,
+       "best_ratio": 0.2506,
+       "tolerance": 0.0414,
+       "noise": 0.0414
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.2911,
+       "best_ratio": 0.2583,
+       "tolerance": 0.0414,
+       "noise": 0.0414
+      }
+     }
+    },
+    {
+     "name": "key_value_update",
+     "category": "data_structures",
+     "status": "implemented",
+     "profile": "memory",
+     "result": 5599628,
+     "runs": 36,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 3820500,
+       "wall_ns_median": 6270958,
+       "peak_rss_bytes_median": 5144576,
+       "elapsed_ns_spread": 0.009357
+      },
+      "cpp": {
+       "elapsed_ns_median": 5382625,
+       "wall_ns_median": 7639937,
+       "peak_rss_bytes_median": 6144000,
+       "elapsed_ns_spread": 0.072442
+      },
+      "rust": {
+       "elapsed_ns_median": 8375333,
+       "wall_ns_median": 10691416,
+       "peak_rss_bytes_median": 4489216,
+       "elapsed_ns_spread": 0.01407
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.7098,
+       "best_ratio": 0.8227,
+       "tolerance": 0.0724,
+       "noise": 0.0724
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.4562,
+       "best_ratio": 0.4786,
+       "tolerance": 0.04,
+       "noise": 0.0141
+      }
+     }
+    },
+    {
+     "name": "flat_bitset",
+     "category": "data_structures",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "result": 260013339,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 1483000,
+       "wall_ns_median": 3729833,
+       "peak_rss_bytes_median": 2015232,
+       "elapsed_ns_spread": 0.042481
+      },
+      "cpp": {
+       "elapsed_ns_median": 1386375,
+       "wall_ns_median": 3434666,
+       "peak_rss_bytes_median": 1900544,
+       "elapsed_ns_spread": 0.042857
+      },
+      "rust": {
+       "elapsed_ns_median": 1366833,
+       "wall_ns_median": 3554000,
+       "peak_rss_bytes_median": 2064384,
+       "elapsed_ns_spread": 0.055694
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "loss",
+       "ratio": 1.0697,
+       "best_ratio": 1.0726,
+       "tolerance": 0.0429,
+       "noise": 0.0429
+      },
+      "rust": {
+       "outcome": "loss",
+       "ratio": 1.085,
+       "best_ratio": 1.0809,
+       "tolerance": 0.0557,
+       "noise": 0.0557
+      }
+     }
+    },
+    {
+     "name": "trie_search",
+     "category": "data_structures",
+     "status": "implemented",
+     "profile": "memory-allocation",
+     "result": 979644148,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 3945000,
+       "wall_ns_median": 6240000,
+       "peak_rss_bytes_median": 2621440,
+       "elapsed_ns_spread": 0.143726
+      },
+      "cpp": {
+       "elapsed_ns_median": 3815334,
+       "wall_ns_median": 5991917,
+       "peak_rss_bytes_median": 2473984,
+       "elapsed_ns_spread": 0.024178
+      },
+      "rust": {
+       "elapsed_ns_median": 3953084,
+       "wall_ns_median": 6261250,
+       "peak_rss_bytes_median": 2670592,
+       "elapsed_ns_spread": 0.05014
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 1.034,
+       "best_ratio": 0.9659,
+       "tolerance": 0.1437,
+       "noise": 0.1437
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.998,
+       "best_ratio": 0.9627,
+       "tolerance": 0.1437,
+       "noise": 0.1437
+      }
+     }
+    },
+    {
+     "name": "linked_list",
+     "category": "data_structures",
+     "status": "unsupported",
+     "profile": "allocation",
+     "missing_feature": "Standard LinkedList / Deque container and operations in stdlib"
+    },
+    {
+     "name": "binary_search_tree",
+     "category": "data_structures",
+     "status": "unsupported",
+     "profile": "memory-allocation",
+     "missing_feature": "Ordered balanced tree map/set (std::set / BTreeSet) in stdlib"
+    },
+    {
+     "name": "priority_queue",
+     "category": "data_structures",
+     "status": "unsupported",
+     "profile": "cpu-memory",
+     "missing_feature": "Binary heap / priority queue data structure and push/pop API in stdlib"
+    },
+    {
+     "name": "mixed_map_removal",
+     "category": "data_structures",
+     "status": "implemented",
+     "profile": "memory-allocation",
+     "result": 4266360,
+     "runs": 46,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 3410000,
+       "wall_ns_median": 5758353,
+       "peak_rss_bytes_median": 5160960,
+       "elapsed_ns_spread": 0.03937
+      },
+      "cpp": {
+       "elapsed_ns_median": 5381979,
+       "wall_ns_median": 7552541,
+       "peak_rss_bytes_median": 6144000,
+       "elapsed_ns_spread": 0.052929
+      },
+      "rust": {
+       "elapsed_ns_median": 6613396,
+       "wall_ns_median": 9052583,
+       "peak_rss_bytes_median": 4472832,
+       "elapsed_ns_spread": 0.014484
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.6336,
+       "best_ratio": 0.6334,
+       "tolerance": 0.0529,
+       "noise": 0.0529
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.5156,
+       "best_ratio": 0.509,
+       "tolerance": 0.04,
+       "noise": 0.0394
+      }
+     }
+    },
+    {
+     "name": "lock_free_queue",
+     "category": "data_structures",
+     "status": "unsupported",
+     "profile": "concurrency",
+     "missing_feature": "User-space atomic primitives (AtomicInt, CAS, memory orderings)"
+    },
+    {
+     "name": "matrix_multiply",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 346043827,
+     "runs": 69,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 4358000,
+       "wall_ns_median": 6684833,
+       "peak_rss_bytes_median": 2162688,
+       "elapsed_ns_spread": 0.016292
+      },
+      "cpp": {
+       "elapsed_ns_median": 4371625,
+       "wall_ns_median": 6506958,
+       "peak_rss_bytes_median": 2031616,
+       "elapsed_ns_spread": 0.017633
+      },
+      "rust": {
+       "elapsed_ns_median": 4382625,
+       "wall_ns_median": 6635000,
+       "peak_rss_bytes_median": 2179072,
+       "elapsed_ns_spread": 0.017892
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9969,
+       "best_ratio": 0.9958,
+       "tolerance": 0.04,
+       "noise": 0.0176
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9944,
+       "best_ratio": 0.9948,
+       "tolerance": 0.04,
+       "noise": 0.0179
+      }
+     }
+    },
+    {
+     "name": "mandelbrot",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 38776,
+     "runs": 77,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 3013000,
+       "wall_ns_median": 5295208,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.01394
+      },
+      "cpp": {
+       "elapsed_ns_median": 3069375,
+       "wall_ns_median": 5128666,
+       "peak_rss_bytes_median": 1802240,
+       "elapsed_ns_spread": 0.014389
+      },
+      "rust": {
+       "elapsed_ns_median": 3915084,
+       "wall_ns_median": 6111417,
+       "peak_rss_bytes_median": 1949696,
+       "elapsed_ns_spread": 0.013208
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9816,
+       "best_ratio": 0.9916,
+       "tolerance": 0.04,
+       "noise": 0.0144
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.7696,
+       "best_ratio": 0.7731,
+       "tolerance": 0.04,
+       "noise": 0.0139
+      }
+     }
+    },
+    {
+     "name": "fft",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 327680,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 2719000,
+       "wall_ns_median": 4965708,
+       "peak_rss_bytes_median": 1982464,
+       "elapsed_ns_spread": 0.013608
+      },
+      "cpp": {
+       "elapsed_ns_median": 2721292,
+       "wall_ns_median": 4743500,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.019384
+      },
+      "rust": {
+       "elapsed_ns_median": 3008791,
+       "wall_ns_median": 5201000,
+       "peak_rss_bytes_median": 2015232,
+       "elapsed_ns_spread": 0.017795
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9992,
+       "best_ratio": 1.0088,
+       "tolerance": 0.04,
+       "noise": 0.0194
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.9037,
+       "best_ratio": 0.9093,
+       "tolerance": 0.04,
+       "noise": 0.0178
+      }
+     }
+    },
+    {
+     "name": "numerical_integration",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 314159265,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 1138000,
+       "wall_ns_median": 3342708,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.015817
+      },
+      "cpp": {
+       "elapsed_ns_median": 2236917,
+       "wall_ns_median": 4238375,
+       "peak_rss_bytes_median": 1802240,
+       "elapsed_ns_spread": 0.012853
+      },
+      "rust": {
+       "elapsed_ns_median": 2198750,
+       "wall_ns_median": 4384417,
+       "peak_rss_bytes_median": 1949696,
+       "elapsed_ns_spread": 0.014365
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.5087,
+       "best_ratio": 0.5101,
+       "tolerance": 0.04,
+       "noise": 0.0158
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.5176,
+       "best_ratio": 0.5189,
+       "tolerance": 0.04,
+       "noise": 0.0158
+      }
+     }
+    },
+    {
+     "name": "float_sum",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 259982653,
+     "runs": 27,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 2276000,
+       "wall_ns_median": 4846833,
+       "peak_rss_bytes_median": 9928704,
+       "elapsed_ns_spread": 0.068102
+      },
+      "cpp": {
+       "elapsed_ns_median": 11435041,
+       "wall_ns_median": 13745750,
+       "peak_rss_bytes_median": 9846784,
+       "elapsed_ns_spread": 0.009406
+      },
+      "rust": {
+       "elapsed_ns_median": 10728083,
+       "wall_ns_median": 13197375,
+       "peak_rss_bytes_median": 9994240,
+       "elapsed_ns_spread": 0.011331
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.199,
+       "best_ratio": 0.1968,
+       "tolerance": 0.0681,
+       "noise": 0.0681
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.2122,
+       "best_ratio": 0.2094,
+       "tolerance": 0.0681,
+       "noise": 0.0681
+      }
+     }
+    },
+    {
+     "name": "float_dot",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 846691327,
+     "runs": 24,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 4286000,
+       "wall_ns_median": 7070208,
+       "peak_rss_bytes_median": 17989632,
+       "elapsed_ns_spread": 0.068654
+      },
+      "cpp": {
+       "elapsed_ns_median": 12997083,
+       "wall_ns_median": 15449354,
+       "peak_rss_bytes_median": 17858560,
+       "elapsed_ns_spread": 0.011798
+      },
+      "rust": {
+       "elapsed_ns_median": 11715813,
+       "wall_ns_median": 14408500,
+       "peak_rss_bytes_median": 18022400,
+       "elapsed_ns_spread": 0.007482
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.3298,
+       "best_ratio": 0.3159,
+       "tolerance": 0.0687,
+       "noise": 0.0687
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.3658,
+       "best_ratio": 0.3495,
+       "tolerance": 0.0687,
+       "noise": 0.0687
+      }
+     }
+    },
+    {
+     "name": "vector_dot",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "result": 199986180,
+     "runs": 18,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 5786500,
+       "wall_ns_median": 8505396,
+       "peak_rss_bytes_median": 33964032,
+       "elapsed_ns_spread": 0.020997
+      },
+      "cpp": {
+       "elapsed_ns_median": 17629854,
+       "wall_ns_median": 20162791,
+       "peak_rss_bytes_median": 33849344,
+       "elapsed_ns_spread": 0.00804
+      },
+      "rust": {
+       "elapsed_ns_median": 12068354,
+       "wall_ns_median": 14795229,
+       "peak_rss_bytes_median": 34013184,
+       "elapsed_ns_spread": 0.013342
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.3282,
+       "best_ratio": 0.322,
+       "tolerance": 0.04,
+       "noise": 0.021
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.4795,
+       "best_ratio": 0.473,
+       "tolerance": 0.04,
+       "noise": 0.021
+      }
+     }
+    },
+    {
+     "name": "convolution",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "result": 399934914,
+     "runs": 84,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 3593000,
+       "wall_ns_median": 6001854,
+       "peak_rss_bytes_median": 11550720,
+       "elapsed_ns_spread": 0.026162
+      },
+      "cpp": {
+       "elapsed_ns_median": 3581417,
+       "wall_ns_median": 5752312,
+       "peak_rss_bytes_median": 11436032,
+       "elapsed_ns_spread": 0.02088
+      },
+      "rust": {
+       "elapsed_ns_median": 3522458,
+       "wall_ns_median": 5860645,
+       "peak_rss_bytes_median": 11599872,
+       "elapsed_ns_spread": 0.024001
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 1.0032,
+       "best_ratio": 1.0051,
+       "tolerance": 0.04,
+       "noise": 0.0262
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.02,
+       "best_ratio": 1.0129,
+       "tolerance": 0.04,
+       "noise": 0.0262
+      }
+     }
+    },
+    {
+     "name": "monte_carlo",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 6498683,
+     "runs": 7,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 44863000,
+       "wall_ns_median": 47525000,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.001036
+      },
+      "cpp": {
+       "elapsed_ns_median": 44878750,
+       "wall_ns_median": 47304208,
+       "peak_rss_bytes_median": 1802240,
+       "elapsed_ns_spread": 0.001933
+      },
+      "rust": {
+       "elapsed_ns_median": 44940667,
+       "wall_ns_median": 47531333,
+       "peak_rss_bytes_median": 1966080,
+       "elapsed_ns_spread": 0.001212
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9996,
+       "best_ratio": 1.0006,
+       "tolerance": 0.04,
+       "noise": 0.0019
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9983,
+       "best_ratio": 0.9987,
+       "tolerance": 0.04,
+       "noise": 0.0012
+      }
+     }
+    },
+    {
+     "name": "polynomial_evaluation",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 147510845,
+     "runs": 16,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 14918000,
+       "wall_ns_median": 17412375,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.008262
+      },
+      "cpp": {
+       "elapsed_ns_median": 18881521,
+       "wall_ns_median": 21182771,
+       "peak_rss_bytes_median": 1802240,
+       "elapsed_ns_spread": 0.002086
+      },
+      "rust": {
+       "elapsed_ns_median": 18858604,
+       "wall_ns_median": 21401062,
+       "peak_rss_bytes_median": 1966080,
+       "elapsed_ns_spread": 0.003003
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.7901,
+       "best_ratio": 0.7859,
+       "tolerance": 0.04,
+       "noise": 0.0083
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.791,
+       "best_ratio": 0.7865,
+       "tolerance": 0.04,
+       "noise": 0.0083
+      }
+     }
+    },
+    {
+     "name": "ecs_component_update",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "memory",
+     "result": 166215579,
+     "runs": 87,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 3223000,
+       "wall_ns_median": 5655250,
+       "peak_rss_bytes_median": 9912320,
+       "elapsed_ns_spread": 0.035216
+      },
+      "cpp": {
+       "elapsed_ns_median": 3455875,
+       "wall_ns_median": 5681375,
+       "peak_rss_bytes_median": 9830400,
+       "elapsed_ns_spread": 0.039233
+      },
+      "rust": {
+       "elapsed_ns_median": 3265666,
+       "wall_ns_median": 5597375,
+       "peak_rss_bytes_median": 9977856,
+       "elapsed_ns_spread": 0.036689
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.9326,
+       "best_ratio": 0.9302,
+       "tolerance": 0.04,
+       "noise": 0.0392
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9869,
+       "best_ratio": 0.9833,
+       "tolerance": 0.04,
+       "noise": 0.0367
+      }
+     }
+    },
+    {
+     "name": "parallel_reduction",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu-concurrency",
+     "result": 822454185,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 7494000,
+       "wall_ns_median": 9916833,
+       "peak_rss_bytes_median": 1933312,
+       "elapsed_ns_spread": 0.106352
+      },
+      "cpp": {
+       "elapsed_ns_median": 7506875,
+       "wall_ns_median": 9760208,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.106957
+      },
+      "rust": {
+       "elapsed_ns_median": 7567459,
+       "wall_ns_median": 9870250,
+       "peak_rss_bytes_median": 1998848,
+       "elapsed_ns_spread": 0.099621
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9983,
+       "best_ratio": 0.9955,
+       "tolerance": 0.107,
+       "noise": 0.107
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9903,
+       "best_ratio": 0.992,
+       "tolerance": 0.1064,
+       "noise": 0.1064
+      }
+     }
+    },
+    {
+     "name": "sha256",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 1786242537,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 184000,
+       "wall_ns_median": 2432334,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.070652
+      },
+      "cpp": {
+       "elapsed_ns_median": 181250,
+       "wall_ns_median": 2229750,
+       "peak_rss_bytes_median": 1802240,
+       "elapsed_ns_spread": 0.037931
+      },
+      "rust": {
+       "elapsed_ns_median": 189292,
+       "wall_ns_median": 2407625,
+       "peak_rss_bytes_median": 1949696,
+       "elapsed_ns_spread": 0.035215
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 1.0152,
+       "best_ratio": 1.0112,
+       "tolerance": 0.1379,
+       "noise": 0.0707
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.972,
+       "best_ratio": 0.9714,
+       "tolerance": 0.1321,
+       "noise": 0.0707
+      }
+     }
+    },
+    {
+     "name": "blake3_chunk",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 1266501065,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 160000,
+       "wall_ns_median": 2304541,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.03125
+      },
+      "cpp": {
+       "elapsed_ns_median": 151541,
+       "wall_ns_median": 2093416,
+       "peak_rss_bytes_median": 1802240,
+       "elapsed_ns_spread": 0.016774
+      },
+      "rust": {
+       "elapsed_ns_median": 153292,
+       "wall_ns_median": 2253500,
+       "peak_rss_bytes_median": 1966080,
+       "elapsed_ns_spread": 0.019297
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 1.0558,
+       "best_ratio": 1.0478,
+       "tolerance": 0.165,
+       "noise": 0.0312
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.0438,
+       "best_ratio": 1.0372,
+       "tolerance": 0.1631,
+       "noise": 0.0312
+      }
+     }
+    },
+    {
+     "name": "raytracer_sphere",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "result": 245803119,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 334000,
+       "wall_ns_median": 2502375,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.017964
+      },
+      "cpp": {
+       "elapsed_ns_median": 363500,
+       "wall_ns_median": 2323375,
+       "peak_rss_bytes_median": 1802240,
+       "elapsed_ns_spread": 0.017422
+      },
+      "rust": {
+       "elapsed_ns_median": 435708,
+       "wall_ns_median": 2556042,
+       "peak_rss_bytes_median": 1966080,
+       "elapsed_ns_spread": 0.017117
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.9188,
+       "best_ratio": 0.9258,
+       "tolerance": 0.0688,
+       "noise": 0.018
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.7666,
+       "best_ratio": 0.7647,
+       "tolerance": 0.0574,
+       "noise": 0.018
+      }
+     }
+    },
+    {
+     "name": "channel_pipeline",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "concurrency",
+     "result": 199450484,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 562000,
+       "wall_ns_median": 2838959,
+       "peak_rss_bytes_median": 1933312,
+       "elapsed_ns_spread": 0.076512
+      },
+      "cpp": {
+       "elapsed_ns_median": 2786875,
+       "wall_ns_median": 4850375,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.073873
+      },
+      "rust": {
+       "elapsed_ns_median": 2294500,
+       "wall_ns_median": 4550334,
+       "peak_rss_bytes_median": 2048000,
+       "elapsed_ns_spread": 0.036609
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.2017,
+       "best_ratio": 0.2205,
+       "tolerance": 0.0765,
+       "noise": 0.0765
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.2449,
+       "best_ratio": 0.2374,
+       "tolerance": 0.0765,
+       "noise": 0.0765
+      }
+     }
+    },
+    {
+     "name": "async_event_loop",
+     "category": "compute",
+     "status": "unsupported",
+     "profile": "concurrency",
+     "missing_feature": "Async/await syntax, non-blocking I/O event reactor, cooperative scheduler"
+    },
+    {
+     "name": "mutex_contention",
+     "category": "compute",
+     "status": "unsupported",
+     "profile": "concurrency",
+     "missing_feature": "User-space synchronization locks (Mutex, RwLock, Condvar) in stdlib"
+    },
+    {
+     "name": "work_stealing_pool",
+     "category": "compute",
+     "status": "unsupported",
+     "profile": "concurrency",
+     "missing_feature": "Work-stealing task thread-pool runtime (Rayon / GCD equivalent)"
+    },
+    {
+     "name": "simd_vector_ops",
+     "category": "compute",
+     "status": "unsupported",
+     "profile": "cpu",
+     "missing_feature": "Explicit portable SIMD vector types (e.g. f32x8, i32x4) and target intrinsics"
+    },
+    {
+     "name": "bytecode_interpreter",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu-dispatch",
+     "result": 210156772,
+     "runs": 15,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 18963000,
+       "wall_ns_median": 21391250,
+       "peak_rss_bytes_median": 1949696,
+       "elapsed_ns_spread": 0.007251
+      },
+      "cpp": {
+       "elapsed_ns_median": 18904667,
+       "wall_ns_median": 21199417,
+       "peak_rss_bytes_median": 1818624,
+       "elapsed_ns_spread": 0.004303
+      },
+      "rust": {
+       "elapsed_ns_median": 20897208,
+       "wall_ns_median": 23466625,
+       "peak_rss_bytes_median": 1998848,
+       "elapsed_ns_spread": 0.017511
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 1.0031,
+       "best_ratio": 1.0021,
+       "tolerance": 0.04,
+       "noise": 0.0073
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.9074,
+       "best_ratio": 0.9096,
+       "tolerance": 0.04,
+       "noise": 0.0175
+      }
+     }
+    },
+    {
+     "name": "transient_allocation",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "allocation",
+     "result": 339103,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 402000,
+       "wall_ns_median": 2639834,
+       "peak_rss_bytes_median": 1949696,
+       "elapsed_ns_spread": 0.0199
+      },
+      "cpp": {
+       "elapsed_ns_median": 1388667,
+       "wall_ns_median": 3393250,
+       "peak_rss_bytes_median": 1998848,
+       "elapsed_ns_spread": 0.020283
+      },
+      "rust": {
+       "elapsed_ns_median": 1475208,
+       "wall_ns_median": 3651875,
+       "peak_rss_bytes_median": 2179072,
+       "elapsed_ns_spread": 0.020957
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.2895,
+       "best_ratio": 0.291,
+       "tolerance": 0.04,
+       "noise": 0.0203
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.2725,
+       "best_ratio": 0.2757,
+       "tolerance": 0.04,
+       "noise": 0.021
+      }
+     }
+    },
+    {
+     "name": "struct_creation",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "allocation",
+     "result": 48996500,
+     "runs": 44,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 5370500,
+       "wall_ns_median": 8206500,
+       "peak_rss_bytes_median": 41926656,
+       "elapsed_ns_spread": 0.049716
+      },
+      "cpp": {
+       "elapsed_ns_median": 6851541,
+       "wall_ns_median": 9485917,
+       "peak_rss_bytes_median": 41828352,
+       "elapsed_ns_spread": 0.030119
+      },
+      "rust": {
+       "elapsed_ns_median": 5421000,
+       "wall_ns_median": 8182291,
+       "peak_rss_bytes_median": 41992192,
+       "elapsed_ns_spread": 0.03924
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.7838,
+       "best_ratio": 0.7764,
+       "tolerance": 0.0497,
+       "noise": 0.0497
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9907,
+       "best_ratio": 0.9861,
+       "tolerance": 0.0497,
+       "noise": 0.0497
+      }
+     }
+    },
+    {
+     "name": "allocation_mutation",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "allocation-memory",
+     "result": 36000000,
+     "runs": 46,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 6541500,
+       "wall_ns_median": 9394312,
+       "peak_rss_bytes_median": 17907712,
+       "elapsed_ns_spread": 0.048766
+      },
+      "cpp": {
+       "elapsed_ns_median": 6600958,
+       "wall_ns_median": 9219479,
+       "peak_rss_bytes_median": 17825792,
+       "elapsed_ns_spread": 0.056054
+      },
+      "rust": {
+       "elapsed_ns_median": 6600292,
+       "wall_ns_median": 9257687,
+       "peak_rss_bytes_median": 17973248,
+       "elapsed_ns_spread": 0.048083
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.991,
+       "best_ratio": 1.0102,
+       "tolerance": 0.0561,
+       "noise": 0.0561
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9911,
+       "best_ratio": 1.0134,
+       "tolerance": 0.0488,
+       "noise": 0.0488
+      }
+     }
+    },
+    {
+     "name": "nested_collection",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "allocation-memory",
+     "result": 409805349,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 2117000,
+       "wall_ns_median": 4408250,
+       "peak_rss_bytes_median": 5210112,
+       "elapsed_ns_spread": 0.020312
+      },
+      "cpp": {
+       "elapsed_ns_median": 2338709,
+       "wall_ns_median": 4431500,
+       "peak_rss_bytes_median": 5111808,
+       "elapsed_ns_spread": 0.018547
+      },
+      "rust": {
+       "elapsed_ns_median": 2328417,
+       "wall_ns_median": 4596667,
+       "peak_rss_bytes_median": 5275648,
+       "elapsed_ns_spread": 0.026896
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.9052,
+       "best_ratio": 0.9039,
+       "tolerance": 0.04,
+       "noise": 0.0203
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.9092,
+       "best_ratio": 0.9111,
+       "tolerance": 0.04,
+       "noise": 0.0269
+      }
+     }
+    },
+    {
+     "name": "large_buffer_copy",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "memory",
+     "result": 90068056,
+     "runs": 52,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 5839000,
+       "wall_ns_median": 8309270,
+       "peak_rss_bytes_median": 17956864,
+       "elapsed_ns_spread": 0.017597
+      },
+      "cpp": {
+       "elapsed_ns_median": 5839562,
+       "wall_ns_median": 8082729,
+       "peak_rss_bytes_median": 17858560,
+       "elapsed_ns_spread": 0.017804
+      },
+      "rust": {
+       "elapsed_ns_median": 5729437,
+       "wall_ns_median": 8149854,
+       "peak_rss_bytes_median": 18022400,
+       "elapsed_ns_spread": 0.016361
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9999,
+       "best_ratio": 1.0012,
+       "tolerance": 0.04,
+       "noise": 0.0178
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.0191,
+       "best_ratio": 1.0156,
+       "tolerance": 0.04,
+       "noise": 0.0176
+      }
+     }
+    },
+    {
+     "name": "recursive_tree_rebuild",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "allocation",
+     "result": 4137497,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 223000,
+       "wall_ns_median": 2385083,
+       "peak_rss_bytes_median": 2211840,
+       "elapsed_ns_spread": 0.053812
+      },
+      "cpp": {
+       "elapsed_ns_median": 836833,
+       "wall_ns_median": 2797875,
+       "peak_rss_bytes_median": 2080768,
+       "elapsed_ns_spread": 0.065973
+      },
+      "rust": {
+       "elapsed_ns_median": 468500,
+       "wall_ns_median": 2601916,
+       "peak_rss_bytes_median": 2260992,
+       "elapsed_ns_spread": 0.028102
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.2665,
+       "best_ratio": 0.2805,
+       "tolerance": 0.066,
+       "noise": 0.066
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.476,
+       "best_ratio": 0.4713,
+       "tolerance": 0.0538,
+       "noise": 0.0538
+      }
+     }
+    },
+    {
+     "name": "binary_codec",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "memory",
+     "result": 574026889,
+     "runs": 29,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 10473000,
+       "wall_ns_median": 13016625,
+       "peak_rss_bytes_median": 8306688,
+       "elapsed_ns_spread": 0.011076
+      },
+      "cpp": {
+       "elapsed_ns_median": 10469167,
+       "wall_ns_median": 12703500,
+       "peak_rss_bytes_median": 8224768,
+       "elapsed_ns_spread": 0.018797
+      },
+      "rust": {
+       "elapsed_ns_median": 10448834,
+       "wall_ns_median": 12888917,
+       "peak_rss_bytes_median": 8372224,
+       "elapsed_ns_spread": 0.010181
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 1.0004,
+       "best_ratio": 1.0029,
+       "tolerance": 0.04,
+       "noise": 0.0188
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.0023,
+       "best_ratio": 1.0073,
+       "tolerance": 0.04,
+       "noise": 0.0111
+      }
+     }
+    },
+    {
+     "name": "manual_alloc_churn",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "allocation",
+     "result": 328414952,
+     "runs": 21,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 4271000,
+       "wall_ns_median": 6776667,
+       "peak_rss_bytes_median": 2129920,
+       "elapsed_ns_spread": 0.015219
+      },
+      "cpp": {
+       "elapsed_ns_median": 14583042,
+       "wall_ns_median": 16708083,
+       "peak_rss_bytes_median": 2179072,
+       "elapsed_ns_spread": 0.021963
+      },
+      "rust": {
+       "elapsed_ns_median": 14849875,
+       "wall_ns_median": 17288167,
+       "peak_rss_bytes_median": 2359296,
+       "elapsed_ns_spread": 0.032666
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.2929,
+       "best_ratio": 0.2967,
+       "tolerance": 0.04,
+       "noise": 0.022
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.2876,
+       "best_ratio": 0.2902,
+       "tolerance": 0.04,
+       "noise": 0.0327
+      }
+     }
+    },
+    {
+     "name": "arena_bump",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "allocation-memory",
+     "result": 96736116,
+     "runs": 5,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 79308000,
+       "wall_ns_median": 81872541,
+       "peak_rss_bytes_median": 2949120,
+       "elapsed_ns_spread": 0.000214
+      },
+      "cpp": {
+       "elapsed_ns_median": 79357959,
+       "wall_ns_median": 81749333,
+       "peak_rss_bytes_median": 2867200,
+       "elapsed_ns_spread": 0.000186
+      },
+      "rust": {
+       "elapsed_ns_median": 79203750,
+       "wall_ns_median": 81657000,
+       "peak_rss_bytes_median": 2473984,
+       "elapsed_ns_spread": 0.000446
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9994,
+       "best_ratio": 1.0005,
+       "tolerance": 0.04,
+       "noise": 0.0002
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.0013,
+       "best_ratio": 1.0,
+       "tolerance": 0.04,
+       "noise": 0.0004
+      }
+     }
+    },
+    {
+     "name": "custom_allocator_churn",
+     "category": "memory",
+     "status": "unsupported",
+     "profile": "allocation",
+     "missing_feature": "Custom allocator trait to pass user-defined bump/arena allocators into containers"
+    },
+    {
+     "name": "string_join",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "allocation",
+     "result": 2556572,
+     "runs": 54,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 1674000,
+       "wall_ns_median": 4073313,
+       "peak_rss_bytes_median": 8159232,
+       "elapsed_ns_spread": 0.0227
+      },
+      "cpp": {
+       "elapsed_ns_median": 4202583,
+       "wall_ns_median": 6317208,
+       "peak_rss_bytes_median": 9977856,
+       "elapsed_ns_spread": 0.055224
+      },
+      "rust": {
+       "elapsed_ns_median": 5564625,
+       "wall_ns_median": 7914979,
+       "peak_rss_bytes_median": 14057472,
+       "elapsed_ns_spread": 0.03847
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.3983,
+       "best_ratio": 0.424,
+       "tolerance": 0.0552,
+       "noise": 0.0552
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.3008,
+       "best_ratio": 0.3015,
+       "tolerance": 0.04,
+       "noise": 0.0385
+      }
+     }
+    },
+    {
+     "name": "graph_churn_single",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "allocation",
+     "result": 548645496,
+     "runs": 18,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 15423000,
+       "wall_ns_median": 18073896,
+       "peak_rss_bytes_median": 5963776,
+       "elapsed_ns_spread": 0.024023
+      },
+      "cpp": {
+       "elapsed_ns_median": 16959520,
+       "wall_ns_median": 19471937,
+       "peak_rss_bytes_median": 4325376,
+       "elapsed_ns_spread": 0.029658
+      },
+      "rust": {
+       "elapsed_ns_median": 17193459,
+       "wall_ns_median": 19862104,
+       "peak_rss_bytes_median": 4489216,
+       "elapsed_ns_spread": 0.016854
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.9094,
+       "best_ratio": 0.8942,
+       "tolerance": 0.04,
+       "noise": 0.0297
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.897,
+       "best_ratio": 0.886,
+       "tolerance": 0.04,
+       "noise": 0.024
+      }
+     }
+    },
+    {
+     "name": "graph_churn_alloc",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "allocation",
+     "result": 437329021,
+     "runs": 10,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 24403500,
+       "wall_ns_median": 27064083,
+       "peak_rss_bytes_median": 4374528,
+       "elapsed_ns_spread": 0.009138
+      },
+      "cpp": {
+       "elapsed_ns_median": 32160499,
+       "wall_ns_median": 34665437,
+       "peak_rss_bytes_median": 3088384,
+       "elapsed_ns_spread": 0.002431
+      },
+      "rust": {
+       "elapsed_ns_median": 31706604,
+       "wall_ns_median": 34302312,
+       "peak_rss_bytes_median": 3260416,
+       "elapsed_ns_spread": 0.001553
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.7588,
+       "best_ratio": 0.7591,
+       "tolerance": 0.04,
+       "noise": 0.0091
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.7697,
+       "best_ratio": 0.7688,
+       "tolerance": 0.04,
+       "noise": 0.0091
+      }
+     }
+    },
+    {
+     "name": "graph_churn_transfer",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "allocation-concurrency",
+     "result": 498705547,
+     "runs": 13,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 15121000,
+       "wall_ns_median": 17596750,
+       "peak_rss_bytes_median": 2867200,
+       "elapsed_ns_spread": 0.017922
+      },
+      "cpp": {
+       "elapsed_ns_median": 24373000,
+       "wall_ns_median": 26796708,
+       "peak_rss_bytes_median": 2097152,
+       "elapsed_ns_spread": 0.020027
+      },
+      "rust": {
+       "elapsed_ns_median": 13121041,
+       "wall_ns_median": 15746500,
+       "peak_rss_bytes_median": 2310144,
+       "elapsed_ns_spread": 0.019641
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.6204,
+       "best_ratio": 0.6168,
+       "tolerance": 0.04,
+       "noise": 0.02
+      },
+      "rust": {
+       "outcome": "loss",
+       "ratio": 1.1524,
+       "best_ratio": 1.1549,
+       "tolerance": 0.04,
+       "noise": 0.0196
+      }
+     }
+    },
+    {
+     "name": "graph_churn_full",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "allocation-concurrency",
+     "result": 304223067,
+     "runs": 5,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 54842000,
+       "wall_ns_median": 57476417,
+       "peak_rss_bytes_median": 7569408,
+       "elapsed_ns_spread": 0.001678
+      },
+      "cpp": {
+       "elapsed_ns_median": 75848958,
+       "wall_ns_median": 78561459,
+       "peak_rss_bytes_median": 5423104,
+       "elapsed_ns_spread": 0.008422
+      },
+      "rust": {
+       "elapsed_ns_median": 62020625,
+       "wall_ns_median": 64775000,
+       "peak_rss_bytes_median": 5636096,
+       "elapsed_ns_spread": 0.007551
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.723,
+       "best_ratio": 0.7218,
+       "tolerance": 0.04,
+       "noise": 0.0084
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.8843,
+       "best_ratio": 0.8821,
+       "tolerance": 0.04,
+       "noise": 0.0076
+      }
+     }
+    },
+    {
+     "name": "file_read",
+     "category": "io",
+     "status": "implemented",
+     "profile": "io",
+     "result": 21823488,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 712000,
+       "wall_ns_median": 2903666,
+       "peak_rss_bytes_median": 2195456,
+       "elapsed_ns_spread": 0.039326
+      },
+      "cpp": {
+       "elapsed_ns_median": 1267833,
+       "wall_ns_median": 3265292,
+       "peak_rss_bytes_median": 2539520,
+       "elapsed_ns_spread": 0.044828
+      },
+      "rust": {
+       "elapsed_ns_median": 702583,
+       "wall_ns_median": 2862459,
+       "peak_rss_bytes_median": 2277376,
+       "elapsed_ns_spread": 0.038904
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.5616,
+       "best_ratio": 0.5646,
+       "tolerance": 0.0448,
+       "noise": 0.0448
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.0134,
+       "best_ratio": 1.0168,
+       "tolerance": 0.04,
+       "noise": 0.0393
+      }
+     }
+    },
+    {
+     "name": "file_write",
+     "category": "io",
+     "status": "implemented",
+     "profile": "io-allocation",
+     "result": 18825216,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 785000,
+       "wall_ns_median": 2971916,
+       "peak_rss_bytes_median": 2179072,
+       "elapsed_ns_spread": 0.029299
+      },
+      "cpp": {
+       "elapsed_ns_median": 826417,
+       "wall_ns_median": 2850667,
+       "peak_rss_bytes_median": 2113536,
+       "elapsed_ns_spread": 0.043661
+      },
+      "rust": {
+       "elapsed_ns_median": 775042,
+       "wall_ns_median": 2955542,
+       "peak_rss_bytes_median": 2277376,
+       "elapsed_ns_spread": 0.044836
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.9499,
+       "best_ratio": 0.9596,
+       "tolerance": 0.0437,
+       "noise": 0.0437
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.0128,
+       "best_ratio": 1.024,
+       "tolerance": 0.0448,
+       "noise": 0.0448
+      }
+     }
+    },
+    {
+     "name": "line_processing",
+     "category": "io",
+     "status": "implemented",
+     "profile": "io-allocation",
+     "result": 8437760,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 237000,
+       "wall_ns_median": 2388000,
+       "peak_rss_bytes_median": 2965504,
+       "elapsed_ns_spread": 0.050633
+      },
+      "cpp": {
+       "elapsed_ns_median": 906791,
+       "wall_ns_median": 2869958,
+       "peak_rss_bytes_median": 3375104,
+       "elapsed_ns_spread": 0.025457
+      },
+      "rust": {
+       "elapsed_ns_median": 301791,
+       "wall_ns_median": 2376542,
+       "peak_rss_bytes_median": 2998272,
+       "elapsed_ns_spread": 0.046115
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.2614,
+       "best_ratio": 0.2497,
+       "tolerance": 0.0506,
+       "noise": 0.0506
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.7853,
+       "best_ratio": 0.7748,
+       "tolerance": 0.0828,
+       "noise": 0.0506
+      }
+     }
+    },
+    {
+     "name": "tokenization",
+     "category": "io",
+     "status": "implemented",
+     "profile": "cpu-allocation",
+     "result": 211969972,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 149000,
+       "wall_ns_median": 2289292,
+       "peak_rss_bytes_median": 2097152,
+       "elapsed_ns_spread": 0.04698
+      },
+      "cpp": {
+       "elapsed_ns_median": 250959,
+       "wall_ns_median": 2221042,
+       "peak_rss_bytes_median": 2031616,
+       "elapsed_ns_spread": 0.0865
+      },
+      "rust": {
+       "elapsed_ns_median": 145166,
+       "wall_ns_median": 2259083,
+       "peak_rss_bytes_median": 2195456,
+       "elapsed_ns_spread": 0.061137
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.5937,
+       "best_ratio": 0.6364,
+       "tolerance": 0.0996,
+       "noise": 0.0865
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.0264,
+       "best_ratio": 1.023,
+       "tolerance": 0.1722,
+       "noise": 0.0611
+      }
+     }
+    },
+    {
+     "name": "base64_codec",
+     "category": "io",
+     "status": "implemented",
+     "profile": "cpu-allocation",
+     "result": 777607308,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 770000,
+       "wall_ns_median": 2879250,
+       "peak_rss_bytes_median": 2375680,
+       "elapsed_ns_spread": 0.028571
+      },
+      "cpp": {
+       "elapsed_ns_median": 784167,
+       "wall_ns_median": 2735166,
+       "peak_rss_bytes_median": 2277376,
+       "elapsed_ns_spread": 0.028639
+      },
+      "rust": {
+       "elapsed_ns_median": 759416,
+       "wall_ns_median": 2858584,
+       "peak_rss_bytes_median": 2424832,
+       "elapsed_ns_spread": 0.034512
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9819,
+       "best_ratio": 0.9778,
+       "tolerance": 0.04,
+       "noise": 0.0286
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.0139,
+       "best_ratio": 1.0111,
+       "tolerance": 0.04,
+       "noise": 0.0345
+      }
+     }
+    },
+    {
+     "name": "csv_parse",
+     "category": "io",
+     "status": "implemented",
+     "profile": "cpu-allocation",
+     "result": 664934317,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 932000,
+       "wall_ns_median": 3162250,
+       "peak_rss_bytes_median": 2441216,
+       "elapsed_ns_spread": 0.019313
+      },
+      "cpp": {
+       "elapsed_ns_median": 1164792,
+       "wall_ns_median": 3158125,
+       "peak_rss_bytes_median": 2162688,
+       "elapsed_ns_spread": 0.034377
+      },
+      "rust": {
+       "elapsed_ns_median": 1817292,
+       "wall_ns_median": 3968875,
+       "peak_rss_bytes_median": 2441216,
+       "elapsed_ns_spread": 0.041889
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.8001,
+       "best_ratio": 0.8008,
+       "tolerance": 0.04,
+       "noise": 0.0344
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.5129,
+       "best_ratio": 0.5036,
+       "tolerance": 0.0419,
+       "noise": 0.0419
+      }
+     }
+    },
+    {
+     "name": "json_parse",
+     "category": "io",
+     "status": "unsupported",
+     "profile": "cpu-allocation",
+     "missing_feature": "Standard JSON parser and AST/DOM value model in stdlib"
+    },
+    {
+     "name": "json_serialize",
+     "category": "io",
+     "status": "unsupported",
+     "profile": "cpu-allocation",
+     "missing_feature": "Standard JSON serializer and character escaping engine in stdlib"
+    },
+    {
+     "name": "tcp_echo_server",
+     "category": "io",
+     "status": "unsupported",
+     "profile": "io-concurrency",
+     "missing_feature": "Network socket API (std.net, POSIX socket FFI wrappers)"
+    },
+    {
+     "name": "mmap_file_io",
+     "category": "io",
+     "status": "unsupported",
+     "profile": "io",
+     "missing_feature": "Memory-mapped file I/O (mmap / MapViewOfFile) in std.fs"
+    },
+    {
+     "name": "generic_serialization",
+     "category": "io",
+     "status": "unsupported",
+     "profile": "cpu-allocation",
+     "missing_feature": "Compile-time reflection, procedural macros, or derive code generation attributes"
+    },
+    {
+     "name": "pointer_chase",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "memory-latency",
+     "result": 524287256,
+     "runs": 9,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 35516000,
+       "wall_ns_median": 38131958,
+       "peak_rss_bytes_median": 8257536,
+       "elapsed_ns_spread": 0.028353
+      },
+      "cpp": {
+       "elapsed_ns_median": 36003500,
+       "wall_ns_median": 38608000,
+       "peak_rss_bytes_median": 8142848,
+       "elapsed_ns_spread": 0.060665
+      },
+      "rust": {
+       "elapsed_ns_median": 36241750,
+       "wall_ns_median": 38853417,
+       "peak_rss_bytes_median": 8306688,
+       "elapsed_ns_spread": 0.053731
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9865,
+       "best_ratio": 0.9635,
+       "tolerance": 0.0607,
+       "noise": 0.0607
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.98,
+       "best_ratio": 0.9541,
+       "tolerance": 0.0537,
+       "noise": 0.0537
+      }
+     }
+    },
+    {
+     "name": "random_gather",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "memory",
+     "result": 142595977,
+     "runs": 13,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 10437000,
+       "wall_ns_median": 13216209,
+       "peak_rss_bytes_median": 10321920,
+       "elapsed_ns_spread": 0.019642
+      },
+      "cpp": {
+       "elapsed_ns_median": 23538250,
+       "wall_ns_median": 26112334,
+       "peak_rss_bytes_median": 10223616,
+       "elapsed_ns_spread": 0.017204
+      },
+      "rust": {
+       "elapsed_ns_median": 23896125,
+       "wall_ns_median": 26684667,
+       "peak_rss_bytes_median": 14581760,
+       "elapsed_ns_spread": 0.023885
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.4434,
+       "best_ratio": 0.435,
+       "tolerance": 0.04,
+       "noise": 0.0196
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.4368,
+       "best_ratio": 0.4323,
+       "tolerance": 0.04,
+       "noise": 0.0239
+      }
+     }
+    },
+    {
+     "name": "branch_mispredict",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "cpu-control-flow",
+     "result": 956634761,
+     "runs": 8,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 12881500,
+       "wall_ns_median": 15560020,
+       "peak_rss_bytes_median": 20021248,
+       "elapsed_ns_spread": 0.060862
+      },
+      "cpp": {
+       "elapsed_ns_median": 35367812,
+       "wall_ns_median": 37975812,
+       "peak_rss_bytes_median": 19890176,
+       "elapsed_ns_spread": 0.00361
+      },
+      "rust": {
+       "elapsed_ns_median": 40892104,
+       "wall_ns_median": 43578250,
+       "peak_rss_bytes_median": 20054016,
+       "elapsed_ns_spread": 0.004733
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.3642,
+       "best_ratio": 0.3481,
+       "tolerance": 0.0609,
+       "noise": 0.0609
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.315,
+       "best_ratio": 0.3024,
+       "tolerance": 0.0609,
+       "noise": 0.0609
+      }
+     }
+    },
+    {
+     "name": "strided_memory",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "memory-layout",
+     "result": 419296629,
+     "runs": 6,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 19665500,
+       "wall_ns_median": 22714833,
+       "peak_rss_bytes_median": 18677760,
+       "elapsed_ns_spread": 0.0785
+      },
+      "cpp": {
+       "elapsed_ns_median": 59968854,
+       "wall_ns_median": 62608021,
+       "peak_rss_bytes_median": 18595840,
+       "elapsed_ns_spread": 0.001685
+      },
+      "rust": {
+       "elapsed_ns_median": 59828979,
+       "wall_ns_median": 62602021,
+       "peak_rss_bytes_median": 18759680,
+       "elapsed_ns_spread": 0.000616
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.3279,
+       "best_ratio": 0.3174,
+       "tolerance": 0.0785,
+       "noise": 0.0785
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.3287,
+       "best_ratio": 0.3179,
+       "tolerance": 0.0785,
+       "noise": 0.0785
+      }
+     }
+    },
+    {
+     "name": "allocation_escape",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "allocation",
+     "result": 8699986,
+     "runs": 32,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 4238500,
+       "wall_ns_median": 6597583,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.012681
+      },
+      "cpp": {
+       "elapsed_ns_median": 9475729,
+       "wall_ns_median": 11555249,
+       "peak_rss_bytes_median": 1785856,
+       "elapsed_ns_spread": 0.007326
+      },
+      "rust": {
+       "elapsed_ns_median": 9482187,
+       "wall_ns_median": 11782979,
+       "peak_rss_bytes_median": 1949696,
+       "elapsed_ns_spread": 0.007193
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.4473,
+       "best_ratio": 0.4436,
+       "tolerance": 0.04,
+       "noise": 0.0127
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.447,
+       "best_ratio": 0.4433,
+       "tolerance": 0.04,
+       "noise": 0.0127
+      }
+     }
+    },
+    {
+     "name": "function_call_overhead",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "cpu-calls",
+     "result": 959998845,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 11191000,
+       "wall_ns_median": 13683875,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.249486
+      },
+      "cpp": {
+       "elapsed_ns_median": 11584250,
+       "wall_ns_median": 13865375,
+       "peak_rss_bytes_median": 1785856,
+       "elapsed_ns_spread": 0.27377
+      },
+      "rust": {
+       "elapsed_ns_median": 11856292,
+       "wall_ns_median": 14437000,
+       "peak_rss_bytes_median": 1949696,
+       "elapsed_ns_spread": 0.294436
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9661,
+       "best_ratio": 1.0666,
+       "tolerance": 0.2738,
+       "noise": 0.2738
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9439,
+       "best_ratio": 1.0639,
+       "tolerance": 0.2944,
+       "noise": 0.2944
+      }
+     }
+    },
+    {
+     "name": "indirect_calls",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "cpu-dispatch",
+     "result": 308976558,
+     "runs": 8,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 37331500,
+       "wall_ns_median": 40117396,
+       "peak_rss_bytes_median": 6094848,
+       "elapsed_ns_spread": 0.007942
+      },
+      "cpp": {
+       "elapsed_ns_median": 38697333,
+       "wall_ns_median": 41299083,
+       "peak_rss_bytes_median": 6012928,
+       "elapsed_ns_spread": 0.003497
+      },
+      "rust": {
+       "elapsed_ns_median": 36938583,
+       "wall_ns_median": 39545375,
+       "peak_rss_bytes_median": 6193152,
+       "elapsed_ns_spread": 0.005456
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9647,
+       "best_ratio": 0.9618,
+       "tolerance": 0.04,
+       "noise": 0.0079
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.0106,
+       "best_ratio": 1.0077,
+       "tolerance": 0.04,
+       "noise": 0.0079
+      }
+     }
+    },
+    {
+     "name": "dependency_chain",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "cpu-ilp",
+     "result": 1621250581,
+     "runs": 17,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 18710000,
+       "wall_ns_median": 21255000,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.003795
+      },
+      "cpp": {
+       "elapsed_ns_median": 18711459,
+       "wall_ns_median": 21058375,
+       "peak_rss_bytes_median": 1785856,
+       "elapsed_ns_spread": 0.005349
+      },
+      "rust": {
+       "elapsed_ns_median": 18721750,
+       "wall_ns_median": 21147333,
+       "peak_rss_bytes_median": 1949696,
+       "elapsed_ns_spread": 0.003881
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 0.9999,
+       "best_ratio": 1.0045,
+       "tolerance": 0.04,
+       "noise": 0.0053
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9994,
+       "best_ratio": 1.0016,
+       "tolerance": 0.04,
+       "noise": 0.0039
+      }
+     }
+    },
+    {
+     "name": "aos_vs_soa",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "memory-layout",
+     "result": 754246185,
+     "runs": 31,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 8351000,
+       "wall_ns_median": 11014750,
+       "peak_rss_bytes_median": 18071552,
+       "elapsed_ns_spread": 0.027961
+      },
+      "cpp": {
+       "elapsed_ns_median": 9851250,
+       "wall_ns_median": 12277959,
+       "peak_rss_bytes_median": 17924096,
+       "elapsed_ns_spread": 0.015108
+      },
+      "rust": {
+       "elapsed_ns_median": 8971708,
+       "wall_ns_median": 11623541,
+       "peak_rss_bytes_median": 18087936,
+       "elapsed_ns_spread": 0.01791
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.8477,
+       "best_ratio": 0.8456,
+       "tolerance": 0.04,
+       "noise": 0.028
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.9308,
+       "best_ratio": 0.9233,
+       "tolerance": 0.04,
+       "noise": 0.028
+      }
+     }
+    },
+    {
+     "name": "switch_dispatch",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "cpu-control-flow",
+     "result": 535505734,
+     "runs": 6,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 47649000,
+       "wall_ns_median": 51060416,
+       "peak_rss_bytes_median": 14008320,
+       "elapsed_ns_spread": 0.010236
+      },
+      "cpp": {
+       "elapsed_ns_median": 54048583,
+       "wall_ns_median": 56466333,
+       "peak_rss_bytes_median": 13910016,
+       "elapsed_ns_spread": 0.007163
+      },
+      "rust": {
+       "elapsed_ns_median": 52855208,
+       "wall_ns_median": 55619875,
+       "peak_rss_bytes_median": 14073856,
+       "elapsed_ns_spread": 0.004002
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "win",
+       "ratio": 0.8816,
+       "best_ratio": 0.8835,
+       "tolerance": 0.04,
+       "noise": 0.0102
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.9015,
+       "best_ratio": 0.9014,
+       "tolerance": 0.04,
+       "noise": 0.0102
+      }
+     }
+    },
+    {
+     "name": "memcpy_mix",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "memory-copy",
+     "result": 72450205,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 1599000,
+       "wall_ns_median": 3777458,
+       "peak_rss_bytes_median": 2162688,
+       "elapsed_ns_spread": 0.067542
+      },
+      "cpp": {
+       "elapsed_ns_median": 1596291,
+       "wall_ns_median": 3600458,
+       "peak_rss_bytes_median": 1966080,
+       "elapsed_ns_spread": 0.025633
+      },
+      "rust": {
+       "elapsed_ns_median": 1629708,
+       "wall_ns_median": 3793167,
+       "peak_rss_bytes_median": 2146304,
+       "elapsed_ns_spread": 0.015109
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 1.0017,
+       "best_ratio": 0.9747,
+       "tolerance": 0.0675,
+       "noise": 0.0675
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 0.9812,
+       "best_ratio": 0.9636,
+       "tolerance": 0.0675,
+       "noise": 0.0675
+      }
+     }
+    },
+    {
+     "name": "register_pressure_torture",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "cpu-ilp",
+     "result": 199508657,
+     "runs": 20,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 15144500,
+       "wall_ns_median": 17659354,
+       "peak_rss_bytes_median": 1884160,
+       "elapsed_ns_spread": 0.010862
+      },
+      "cpp": {
+       "elapsed_ns_median": 15104895,
+       "wall_ns_median": 17381479,
+       "peak_rss_bytes_median": 1802240,
+       "elapsed_ns_spread": 0.009153
+      },
+      "rust": {
+       "elapsed_ns_median": 15067083,
+       "wall_ns_median": 17505770,
+       "peak_rss_bytes_median": 1949696,
+       "elapsed_ns_spread": 0.010986
+      }
+     },
+     "verdict": {
+      "cpp": {
+       "outcome": "parity",
+       "ratio": 1.0026,
+       "best_ratio": 1.0039,
+       "tolerance": 0.04,
+       "noise": 0.0109
+      },
+      "rust": {
+       "outcome": "parity",
+       "ratio": 1.0051,
+       "best_ratio": 1.0094,
+       "tolerance": 0.04,
+       "noise": 0.011
+      }
+     }
+    },
+    {
+     "name": "dead_code_elimination",
+     "category": "adversarial",
+     "status": "implemented",
+     "profile": "compiler-optimization",
+     "measure": "elimination",
+     "result": 17,
+     "runs": 101,
+     "languages": {
+      "prismio": {
+       "elapsed_ns_median": 3000,
+       "wall_ns_median": 2058208,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.666667
+      },
+      "cpp": {
+       "elapsed_ns_median": 583,
+       "wall_ns_median": 1914792,
+       "peak_rss_bytes_median": 1785856,
+       "elapsed_ns_spread": 0.142367
+      },
+      "rust": {
+       "elapsed_ns_median": 2500,
+       "wall_ns_median": 2043833,
+       "peak_rss_bytes_median": 1949696,
+       "elapsed_ns_spread": 0.1668
+      }
+     }
+    }
+   ]
+  },
+  "freestanding": {
+   "suite": "freestanding",
+   "schema_version": 1,
+   "generated_at": "2026-12-09T14:22:20.678004+00:00",
+   "metric": "instructions",
+   "metric_note": "Guest instructions executed, from QEMU `-icount shift=0` read through the generic timer (1 tick = 16 instructions). Exact and repeatable; not a time, and it models no cache or pipeline.",
+   "tick_instructions": 16,
+   "runs": 3,
+   "deterministic": true,
+   "verdict_rule": "absolute: fewer instructions is a win, more a loss, an equal count level",
+   "target": "aarch64-unknown-none-elf",
+   "machine": "QEMU virt, cortex-a57, -icount shift=0",
+   "scale": 1,
+   "languages": [
+    "prismio",
+    "c",
+    "rust"
+   ],
+   "language_labels": {
+    "prismio": "Prismio",
+    "c": "C",
+    "rust": "Rust"
+   },
+   "environment": {
+    "processor": "Apple M5",
+    "os": "macOS 27.2.1 (26B131)",
+    "power": "AC Power",
+    "cores": 10,
+    "memory_bytes": 17179869184,
+    "target": "arm64-apple-darwin27.2.0",
+    "toolchains": {
+     "llvm": "23.1.5",
+     "prismio": {
+      "version": "0.3.0",
+      "profile": "release"
+     },
+     "clang": "23.1.1",
+     "rustc": "1.100.0",
+     "qemu": "11.1.1",
+     "lld": "22.1.8"
+    },
+    "source": {
+     "commit": "55f3507",
+     "dirty": true
+    },
+    "harness": {
+     "name": "benchmarks/run.py",
+     "schema_version": 4
+    }
+   },
+   "build_commands": {
+    "prismio": [
+     ".prismio/build/release/prismio build benchmarks/freestanding/prismio/suite.psm --target aarch64-unknown-none-elf --freestanding --target-features -neon,-fp-armv8,+strict-align --link-arg benchmarks/build/freestanding/harness.o --link-arg -Wl,--gc-sections --link-arg -T --link-arg benchmarks/freestanding/harness/link.ld --link-arg -fuse-ld=lld -o benchmarks/build/freestanding/prismio-suite.elf"
+    ],
+    "c": [
+     "clang --target=aarch64-unknown-none-elf -ffreestanding -fno-pic -mgeneral-regs-only -mstrict-align -mcpu=generic -fno-stack-protector -O3 -ffunction-sections -c benchmarks/freestanding/c/suite.c -o benchmarks/build/freestanding/c-suite.o",
+     "clang --target=aarch64-unknown-none-elf -nostdlib -static -fuse-ld=lld -Wl,--gc-sections -Wl,-T,benchmarks/freestanding/harness/link.ld benchmarks/build/freestanding/harness.o benchmarks/build/freestanding/c-suite.o -o benchmarks/build/freestanding/c-suite.elf"
+    ],
+    "rust": [
+     "rustc --edition=2021 --crate-type=staticlib --target aarch64-unknown-none-softfloat --sysroot benchmarks/build/freestanding/rust-sysroot -C opt-level=3 -C lto=fat -C codegen-units=1 -C panic=abort -C relocation-model=static -C target-cpu=generic -o benchmarks/build/freestanding/rust-suite.a benchmarks/freestanding/rust/lib.rs",
+     "clang --target=aarch64-unknown-none-elf -nostdlib -static -fuse-ld=lld -Wl,--gc-sections -Wl,-T,benchmarks/freestanding/harness/link.ld benchmarks/build/freestanding/harness.o benchmarks/build/freestanding/rust-suite.a -o benchmarks/build/freestanding/rust-suite.elf"
+    ]
+   },
+   "compile_ns": {
+    "prismio": 185272333,
+    "c": 119243833,
+    "rust": 440910000
+   },
+   "compile_cpu_ns": {
+    "prismio": 153989000,
+    "c": 110535998,
+    "rust": 209652999
+   },
+   "images": {
+    "prismio": {
+     "text": 18660,
+     "rodata": 1948,
+     "data": 0,
+     "bss": 16,
+     "file": 89728,
+     "code_net": 9108
+    },
+    "c": {
+     "text": 15264,
+     "rodata": 1408,
+     "data": 0,
+     "bss": 16,
+     "file": 84888,
+     "code_net": 5712
+    },
+    "rust": {
+     "text": 16220,
+     "rodata": 2508,
+     "data": 0,
+     "bss": 16,
+     "file": 87416,
+     "code_net": 6668
+    }
+   },
+   "harness_text_bytes": 9552,
+   "summary": {
+    "c": {
+     "geomean": 0.6797,
+     "win": 20,
+     "parity": 0,
+     "loss": 0
+    },
+    "rust": {
+     "geomean": 0.6207,
+     "win": 20,
+     "parity": 0,
+     "loss": 0
+    }
+   },
+   "benchmarks": [
+    {
+     "name": "fibonacci",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu",
+     "description": "Recursive Fibonacci(27): call and return overhead with no loop to hide it.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 19305,
+       "instructions": 308880
+      },
+      "c": {
+       "ticks": 330088,
+       "instructions": 5281408
+      },
+      "rust": {
+       "ticks": 310224,
+       "instructions": 4963584
+      }
+     },
+     "result": 196418,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.0585,
+       "difference": -4972528
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.0622,
+       "difference": -4654704
+      }
+     }
+    },
+    {
+     "name": "prime_sieve",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "description": "Sieve of Eratosthenes over a 200,000-byte array in the frame.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 336485,
+       "instructions": 5383760
+      },
+      "c": {
+       "ticks": 343658,
+       "instructions": 5498528
+      },
+      "rust": {
+       "ticks": 344007,
+       "instructions": 5504112
+      }
+     },
+     "result": 17984,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.9791,
+       "difference": -114768
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.9781,
+       "difference": -120352
+      }
+     }
+    },
+    {
+     "name": "gcd_lcm",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu",
+     "description": "Euclid's algorithm over every pair up to 400: a data-dependent loop of divisions.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 293974,
+       "instructions": 4703584
+      },
+      "c": {
+       "ticks": 316474,
+       "instructions": 5063584
+      },
+      "rust": {
+       "ticks": 316475,
+       "instructions": 5063600
+      }
+     },
+     "result": 625224,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.9289,
+       "difference": -360000
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.9289,
+       "difference": -360016
+      }
+     }
+    },
+    {
+     "name": "binary_search",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "description": "100,000 lookups in a sorted 4,096-entry table.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 675106,
+       "instructions": 10801696
+      },
+      "c": {
+       "ticks": 689806,
+       "instructions": 11036896
+      },
+      "rust": {
+       "ticks": 839901,
+       "instructions": 13438416
+      }
+     },
+     "result": 83293788,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.9787,
+       "difference": -235200
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.8038,
+       "difference": -2636720
+      }
+     }
+    },
+    {
+     "name": "quicksort",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "description": "Recursive Hoare quicksort of 2,048 words, four times.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 586715,
+       "instructions": 9387440
+      },
+      "c": {
+       "ticks": 631024,
+       "instructions": 10096384
+      },
+      "rust": {
+       "ticks": 809977,
+       "instructions": 12959632
+      }
+     },
+     "result": 841304046,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.9298,
+       "difference": -708944
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.7244,
+       "difference": -3572192
+      }
+     }
+    },
+    {
+     "name": "heapsort",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "description": "Heapsort of 2,048 words, four times.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 646397,
+       "instructions": 10342352
+      },
+      "c": {
+       "ticks": 668892,
+       "instructions": 10702272
+      },
+      "rust": {
+       "ticks": 1026802,
+       "instructions": 16428832
+      }
+     },
+     "result": 1857562834,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.9664,
+       "difference": -359920
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.6295,
+       "difference": -6086480
+      }
+     }
+    },
+    {
+     "name": "knapsack",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "description": "0/1 knapsack, 64 items, capacity 1,500: a branch-free DP update.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 196198,
+       "instructions": 3139168
+      },
+      "c": {
+       "ticks": 320164,
+       "instructions": 5122624
+      },
+      "rust": {
+       "ticks": 462224,
+       "instructions": 7395584
+      }
+     },
+     "result": 16590,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.6128,
+       "difference": -1983456
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.4245,
+       "difference": -4256416
+      }
+     }
+    },
+    {
+     "name": "edit_distance",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "description": "Levenshtein distance of two 600-byte strings with two rolling rows.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 261853,
+       "instructions": 4189648
+      },
+      "c": {
+       "ticks": 349802,
+       "instructions": 5596832
+      },
+      "rust": {
+       "ticks": 368822,
+       "instructions": 5901152
+      }
+     },
+     "result": 319,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.7486,
+       "difference": -1407184
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.71,
+       "difference": -1711504
+      }
+     }
+    },
+    {
+     "name": "matrix_multiply",
+     "category": "algorithms",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "description": "64x64 integer matrix multiply.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 425744,
+       "instructions": 6811904
+      },
+      "c": {
+       "ticks": 622352,
+       "instructions": 9957632
+      },
+      "rust": {
+       "ticks": 624673,
+       "instructions": 9994768
+      }
+     },
+     "result": 100648594,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.6841,
+       "difference": -3145728
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.6815,
+       "difference": -3182864
+      }
+     }
+    },
+    {
+     "name": "crc32",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "description": "Table-driven CRC-32 over a 32 KiB buffer, four times.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 372796,
+       "instructions": 5964736
+      },
+      "c": {
+       "ticks": 536634,
+       "instructions": 8586144
+      },
+      "rust": {
+       "ticks": 538869,
+       "instructions": 8621904
+      }
+     },
+     "result": 20707667,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.6947,
+       "difference": -2621408
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.6918,
+       "difference": -2657168
+      }
+     }
+    },
+    {
+     "name": "sha256",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "description": "SHA-256 compression of 24 blocks: rotates, schedule, 64 rounds.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 375382,
+       "instructions": 6006112
+      },
+      "c": {
+       "ticks": 596629,
+       "instructions": 9546064
+      },
+      "rust": {
+       "ticks": 548632,
+       "instructions": 8778112
+      }
+     },
+     "result": 1994841204,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.6292,
+       "difference": -3539952
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.6842,
+       "difference": -2772000
+      }
+     }
+    },
+    {
+     "name": "popcount",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "description": "Bit counting with the clear-lowest-bit loop.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 515626,
+       "instructions": 8250016
+      },
+      "c": {
+       "ticks": 600001,
+       "instructions": 9600016
+      },
+      "rust": {
+       "ticks": 600001,
+       "instructions": 9600016
+      }
+     },
+     "result": 9600236,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.8594,
+       "difference": -1350000
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.8594,
+       "difference": -1350000
+      }
+     }
+    },
+    {
+     "name": "mandelbrot_fixed",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "description": "Mandelbrot set on a 96x96 grid in Q16.16 fixed point.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 487717,
+       "instructions": 7803472
+      },
+      "c": {
+       "ticks": 561851,
+       "instructions": 8989616
+      },
+      "rust": {
+       "ticks": 561851,
+       "instructions": 8989616
+      }
+     },
+     "result": 582912,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.8681,
+       "difference": -1186144
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.8681,
+       "difference": -1186144
+      }
+     }
+    },
+    {
+     "name": "bytecode_interpreter",
+     "category": "compute",
+     "status": "implemented",
+     "profile": "cpu",
+     "description": "A four-register machine, 400,000 dispatched instructions.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 478128,
+       "instructions": 7650048
+      },
+      "c": {
+       "ticks": 615627,
+       "instructions": 9850032
+      },
+      "rust": {
+       "ticks": 618752,
+       "instructions": 9900032
+      }
+     },
+     "result": 1592811371,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.7767,
+       "difference": -2199984
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.7727,
+       "difference": -2249984
+      }
+     }
+    },
+    {
+     "name": "pointer_chase",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "memory",
+     "description": "A shuffled 2,048-entry cycle followed for 400,000 dependent loads.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 377031,
+       "instructions": 6032496
+      },
+      "c": {
+       "ticks": 602018,
+       "instructions": 9632288
+      },
+      "rust": {
+       "ticks": 1052910,
+       "instructions": 16846560
+      }
+     },
+     "result": 2456425900,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.6263,
+       "difference": -3599792
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.3581,
+       "difference": -10814064
+      }
+     }
+    },
+    {
+     "name": "ring_buffer",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "cpu-memory",
+     "description": "A 1,024-slot ring with a pseudo-random producer and consumer.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 199435,
+       "instructions": 3190960
+      },
+      "c": {
+       "ticks": 276832,
+       "instructions": 4429312
+      },
+      "rust": {
+       "ticks": 276856,
+       "instructions": 4429696
+      }
+     },
+     "result": 1522658184,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.7204,
+       "difference": -1238352
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.7204,
+       "difference": -1238736
+      }
+     }
+    },
+    {
+     "name": "mem_copy",
+     "category": "memory",
+     "status": "implemented",
+     "profile": "memory",
+     "description": "Word-at-a-time copy of 32 KiB between two RAM regions, addressed by number.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 426315,
+       "instructions": 6821040
+      },
+      "c": {
+       "ticks": 592202,
+       "instructions": 9475232
+      },
+      "rust": {
+       "ticks": 592203,
+       "instructions": 9475248
+      }
+     },
+     "result": 3097287197,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.7199,
+       "difference": -2654192
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.7199,
+       "difference": -2654208
+      }
+     }
+    },
+    {
+     "name": "atomic_counter",
+     "category": "hardware",
+     "status": "implemented",
+     "profile": "atomic",
+     "description": "500,000 sequentially consistent fetch-adds on one word.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 148438,
+       "instructions": 2375008
+      },
+      "c": {
+       "ticks": 281251,
+       "instructions": 4500016
+      },
+      "rust": {
+       "ticks": 281251,
+       "instructions": 4500016
+      }
+     },
+     "result": 1250000,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.5278,
+       "difference": -2125008
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.5278,
+       "difference": -2125008
+      }
+     }
+    },
+    {
+     "name": "spinlock",
+     "category": "hardware",
+     "status": "implemented",
+     "profile": "atomic",
+     "description": "200,000 acquire, increment and release cycles on a compare-and-swap lock.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 450001,
+       "instructions": 7200016
+      },
+      "c": {
+       "ticks": 550001,
+       "instructions": 8800016
+      },
+      "rust": {
+       "ticks": 550001,
+       "instructions": 8800016
+      }
+     },
+     "result": 800000,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.8182,
+       "difference": -1600000
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.8182,
+       "difference": -1600000
+      }
+     }
+    },
+    {
+     "name": "volatile_registers",
+     "category": "hardware",
+     "status": "implemented",
+     "profile": "volatile",
+     "description": "300,000 read-modify-write cycles on a 64-register file with volatile access.",
+     "scale": 1,
+     "languages": {
+      "prismio": {
+       "ticks": 478150,
+       "instructions": 7650400
+      },
+      "c": {
+       "ticks": 562526,
+       "instructions": 9000416
+      },
+      "rust": {
+       "ticks": 618775,
+       "instructions": 9900400
+      }
+     },
+     "result": 3243131888,
+     "verdict": {
+      "c": {
+       "outcome": "win",
+       "ratio": 0.85,
+       "difference": -1350016
+      },
+      "rust": {
+       "outcome": "win",
+       "ratio": 0.7727,
+       "difference": -2250000
+      }
+     }
+    }
+   ]
+  }
+ },
+ "artifacts": {
+  "html_report": "benchmarks/results/report.html",
+  "raw_data": "benchmarks/results/results.json",
+  "summary": "benchmarks/results/summary.json"
+ }
+}

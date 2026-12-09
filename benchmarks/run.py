@@ -1086,6 +1086,43 @@ def run_freestanding(args, only):
     return report
 
 
+def scrub_checkout_path(node):
+    """Every string with the checkout's own location removed, so the results name files the
+    way a reader of the repository would and never reveal where it was built. The recorded
+    compiler path and the freestanding link commands carried it before this."""
+    prefix = str(REPO) + os.sep
+    if isinstance(node, str):
+        return node.replace(prefix, "")
+    if isinstance(node, list):
+        return [scrub_checkout_path(item) for item in node]
+    if isinstance(node, dict):
+        return {key: scrub_checkout_path(value) for key, value in node.items()}
+    return node
+
+
+def summarize_bundle(node):
+    """The results without their raw samples: every `*_samples` list is dropped, and an
+    arm's `elapsed_ns_samples` leaves only its spread, which the website shows as jitter.
+    This is what the website ships; `results.json` keeps everything."""
+    if isinstance(node, list):
+        return [summarize_bundle(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    out = {key: summarize_bundle(value) for key, value in node.items() if not key.endswith("_samples")}
+    timings = node.get("elapsed_ns_samples")
+    if isinstance(timings, list) and timings:
+        out["elapsed_ns_spread"] = round(spread(timings), 6)
+    return out
+
+
+def summary_path(output):
+    """`summary.json` beside the default `results.json`; `<name>.summary.json` for any
+    other output, so a run into a scratch directory never touches the checked-in files."""
+    if output.name == "results.json":
+        return output.with_name("summary.json")
+    return output.with_suffix(".summary.json")
+
+
 def existing_suites(path):
     """The reports a results file already holds, so running one suite leaves the
     other as it was. A file from before the suites were split is the hosted report."""
@@ -1182,14 +1219,18 @@ def main():
         "schema_version": RESULTS_SCHEMA_VERSION,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "suites": {suite: merged[suite] for suite in SUITES if suite in merged},
-        "artifacts": {"html_report": portable_part(html_path), "raw_data": portable_part(args.output)},
+        "artifacts": {"html_report": portable_part(html_path), "raw_data": portable_part(args.output),
+                      "summary": portable_part(summary_path(args.output))},
     }
+    bundle = scrub_checkout_path(bundle)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(bundle, indent=2) + "\n")
+    summary_path(args.output).write_text(json.dumps(summarize_bundle(bundle), indent=1) + "\n")
     write_html_report(bundle, html_path, args.output.name)
     print()
     print("{}Report{}   {}".format(STYLE.dim, STYLE.reset, html_path))
     print("{}Data{}     {}".format(STYLE.dim, STYLE.reset, args.output))
+    print("{}Summary{}  {}".format(STYLE.dim, STYLE.reset, summary_path(args.output)))
     if args.open:
         webbrowser.open(html_path.resolve().as_uri())
 

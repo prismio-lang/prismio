@@ -23,7 +23,7 @@ benchmarks/
   hosted/           benchmarks.json, UNSUPPORTED.md, prismio/, cpp/, rust/
   freestanding/     benchmarks.json, harness/, prismio/, c/, rust/, suite.py
   templates/        report.html and report.css, the tabbed report
-  results/          results.json (schema 4: one report per suite) and report.html
+  results/          results.json (schema 4: one report per suite), summary.json and report.html
   build/            hosted/ and freestanding/ build products (not tracked)
 ```
 
@@ -184,10 +184,13 @@ prismio bench --open
 last results in `results.json`, so a freestanding run does not discard the hosted numbers.
 
 During execution, the command maintains one progress line instead of printing
-every workload. On completion it writes two files to `benchmarks/results/`:
+every workload. On completion it writes three files to `benchmarks/results/`:
 
 - `results.json` contains build timings, checksums, raw timing samples, and
-  medians.
+  medians. It is the full record, and the one to download or diff.
+- `summary.json` is the same report without the per-run samples. Each arm keeps its
+  spread (interquartile range over the median) instead. The website ships this
+  file, which is a fraction of the size.
 - `report.html` is a self-contained interactive report with searchable and
   sortable comparisons, precise nanoseconds, Prismio ratios, build timings, and
   unsupported coverage. It needs no server or external JavaScript dependency.
