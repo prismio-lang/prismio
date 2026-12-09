@@ -3857,6 +3857,34 @@ void list_release(void* lp) {
     rt_free(l);
 }
 
+// A list emptied for reuse (ir/loop_reuse.psm): what `list_release` does to the elements, and
+// the block, capacity and element disposition kept. A loop-local `[]` the loop proved
+// dead at the end of each iteration is handed to the next one through this.
+void list_reset(void* lp) {
+    if (!lp) return;
+    RtList* l = (RtList*)lp;
+    // A list an arena serves is never kept (the proof refuses it); were one to arrive, it
+    // is left as it is rather than emptied behind the region's back.
+    if (l->arena) return;
+    if (l->elem_size) {
+        if (l->elem_own == AIF_ELEM_STRING && l->elem_size == (int)sizeof(StrPair) && l->data) {
+            StrPair* pairs = (StrPair*)l->data;
+            for (int i = l->len - 1; i >= 0; i--) {
+                if (!(pairs[i].word & (STR_WORD_INLINE | STR_WORD_VIEW | STR_WORD_BORROWED))) {
+                    rt_free((void*)pairs[i].data);
+                }
+            }
+        }
+    } else if (l->elem_own != AIF_ELEM_NONE) {
+        for (int i = l->len - 1; i >= 0; i--) {
+            void* e = l->data[i];
+            if (e) list_release_element(l, e);
+        }
+    }
+    list_release_parked(l);
+    l->len = 0;
+}
+
 void* list_get(void* lp, int index) {
     RtList* l = (RtList*)lp;
     // `index < 0 || index >= len` in one unsigned compare: `len` is a count and

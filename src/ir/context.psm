@@ -220,6 +220,9 @@ const IR_DROP_TASK = 4
 // type's fields-only release, `__aif_release_fields_T`, which the drop list
 // names from the declared type exactly as IR_DROP_TYPED does.
 const IR_DROP_FIELDS = 5
+// A list bound by a loop-local `let` that the loop keeps for its next iteration instead of
+// freeing (ir/loop_reuse.psm): its release moves the block into the loop's cache.
+const IR_DROP_LIST_REUSE = 6
 
 // The struct types a frame struct's drop has named. Their fields-only releases are
 // defined after every function, for these and no others, so a program with no such

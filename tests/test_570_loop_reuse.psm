@@ -1,0 +1,151 @@
+// A `let mut buf: Vec<T> = []` made on every iteration of a loop is kept by the loop and
+// emptied for the next iteration, when the same proof that releases it at the closing
+// brace holds (ir/loop_reuse.psm). Each case reads what a reused block must not still
+// hold -- the last iteration's length, elements or a view of them -- and the ones that
+// escape must keep behaving as before: a list that leaves the iteration is never reused.
+
+import std.io
+import std.string
+
+// Every iteration starts empty, whatever the one before held.
+fn lengths() -> Int {
+    let mut total = 0
+    for i in 0..<50 {
+        let mut buf: Vec<Int> = []
+        assert(buf.length == 0, "starts empty")
+        for j in 0..<(i * 7 % 40 + 1) { buf.push(j * i) }
+        total = total + buf.length + buf[buf.length - 1]
+    }
+    return total
+}
+
+// Owned elements are released when the block is reused: heap strings, nested lists.
+fn owned() -> Int {
+    let mut total = 0
+    for i in 0..<30 {
+        let mut names: Vec<String> = []
+        let mut grid: Vec<Vec<Int>> = []
+        for j in 0..<(i % 9 + 1) {
+            names.push("a string longer than twelve bytes ".concat((i * 100 + j).toString()))
+            grid.push([j, i, j + i])
+        }
+        assert(names.length == grid.length, "both start empty")
+        total = total + names[names.length - 1].length + grid[grid.length - 1][2]
+    }
+    return total
+}
+
+// A list moved into an outer one is not reused: the outer one owns every block.
+fn escapes() -> Int {
+    let mut all: Vec<Vec<Int>> = []
+    for i in 0..<20 {
+        let mut buf: Vec<Int> = []
+        for j in 0..<(i % 5 + 1) { buf.push(i * 10 + j) }
+        all.push(buf)
+    }
+    let mut total = 0
+    for k in 0..<all.length { total = total + all[k][0] * all[k].length }
+    return total
+}
+
+// A value read out of the list before the iteration ends is a copy.
+fn reads() -> Int {
+    let mut last = 0
+    let mut total = 0
+    for i in 0..<40 {
+        let mut buf: Vec<Int> = []
+        for j in 0..<(i % 6 + 1) { buf.push(i + j) }
+        last = buf[0]
+        total = total + last
+    }
+    return total + last
+}
+
+// `break`, `continue` and `return` leave the iteration by their own paths.
+fn jumps() -> Int {
+    let mut total = 0
+    for i in 0..<100 {
+        let mut buf: Vec<Int> = []
+        buf.push(i)
+        if (i % 3 == 0) { continue }
+        buf.push(i * 2)
+        if (i > 60) { break }
+        total = total + buf.length + buf[1]
+    }
+    return total
+}
+
+fn firstBig(limit: Int) -> Int {
+    for i in 0..<100 {
+        let mut buf: Vec<Int> = []
+        for j in 0..<i { buf.push(j) }
+        if (buf.length > limit) { return buf.length * 1000 + buf[limit] }
+    }
+    return -1
+}
+
+// An inner loop's own `let` is that loop's, and an outer one is the outer loop's.
+fn nested() -> Int {
+    let mut total = 0
+    for i in 0..<12 {
+        let mut outer: Vec<Int> = []
+        for j in 0..<(i + 1) {
+            let mut inner: Vec<Int> = []
+            for k in 0..<(j + 1) { inner.push(k) }
+            outer.push(inner.length)
+        }
+        total = total + outer.length * 100 + outer[outer.length - 1]
+    }
+    return total
+}
+
+// A `let` under a condition is not made every iteration, so nothing is reused there.
+fn conditional() -> Int {
+    let mut total = 0
+    for i in 0..<30 {
+        if (i % 2 == 0) {
+            let mut buf: Vec<Int> = []
+            for j in 0..<i { buf.push(j) }
+            total = total + buf.length
+        }
+    }
+    return total
+}
+
+// `while` and `loop`, with the list handed to a function that fills it.
+fn fill(inout buf: Vec<Int>, n: Int) {
+    for j in 0..<n { buf.push(j * 3) }
+}
+
+fn whileAndLoop() -> Int {
+    let mut total = 0
+    let mut i = 0
+    while (i < 25) {
+        let mut buf: Vec<Int> = []
+        fill(buf, i % 7 + 1)
+        total = total + buf.length + buf[buf.length - 1]
+        i = i + 1
+    }
+    let mut n = 0
+    loop {
+        let mut buf: Vec<Int> = []
+        fill(buf, n)
+        total = total + buf.length
+        n = n + 1
+        if (n == 10) { break }
+    }
+    return total
+}
+
+@test
+fn checks() {
+    assert(lengths() == 24080, "lengths")
+    assert(owned() == 1674, "owned elements")
+    assert(escapes() == 6100, "a list that leaves the iteration")
+    assert(reads() == 819, "reads")
+    assert(jumps() == 2480, "break and continue")
+    assert(firstBig(7) == 8007, "return from inside the loop")
+    assert(nested() == 7878, "nested")
+    assert(conditional() == 210, "conditional")
+    assert(whileAndLoop() == 346, "while and loop")
+}
