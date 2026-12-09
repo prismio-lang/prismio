@@ -252,6 +252,12 @@ def run_ums_build_cache_test():
         if (project / "after.log").read_text().count("ran") != 2:
             problems.append("an `after` step did not run beside a target that was up to date")
 
+        if not record.is_file():
+            problems.append(f"the build left no record at {record}")
+            for problem in problems:
+                print(f"{RED}[FAIL] ums_build_cache: {problem}{RESET}")
+            return False
+
         # A path import resolution looked for and did not find: creating it changes which
         # file an `import` names, so it has to build again.
         sought = [Path(line.split("\t")[2]) for line in record.read_text(encoding="utf-8").split("\n")
@@ -292,10 +298,11 @@ def run_ums_build_cache_test():
         # Another compiler's record, as one left by a different build of it would be.
         lines = record.read_text(encoding="utf-8").split("\n")
         lines[1] = "compiler 0000000000000000"
-        record.write_text("\n".join(lines), encoding="utf-8")
+        # Bytes: `write_text` would turn each newline into CRLF on Windows and change the header.
+        record.write_bytes("\n".join(lines).encode("utf-8"))
         expect("a record from another compiler", "stale, the compiler, build.ums")
 
-        record.write_text(record.read_text(encoding="utf-8") + "nonsense\n", encoding="utf-8")
+        record.write_bytes(record.read_bytes() + b"nonsense\n")
         expect("an unreadable record", "stale, the record is not readable")
 
         off = build({"PRISMIO_BUILD_CACHE": "0"})
@@ -478,7 +485,10 @@ def without_library_paths(ir, libraries):
     """An IR file with each of `libraries` spelled the same, and the string constants that hold a
     path under one renamed and re-measured to match."""
     data = ir.read_bytes()
-    for library in sorted((str(p).encode() for p in libraries), key=len, reverse=True):
+    # A Windows path is written into a string constant with each backslash escaped, as `\\` or `\5C`.
+    spellings = {str(p).encode() for p in libraries}
+    spellings |= {s.replace(b"\\", b"\\\\") for s in spellings} | {s.replace(b"\\", b"\\5C") for s in spellings}
+    for library in sorted(spellings, key=len, reverse=True):
         data = data.replace(library, b"LIBRARY")
     data = re.sub(rb"@\.aifprof\.[0-9a-f]+\.\d+", b"@.aifprof", data)
     return re.sub(rb'\[\d+ x i8\] c"LIBRARY', b'[N x i8] c"LIBRARY', data)
@@ -744,6 +754,15 @@ def run_ums_host_bootstrap_test():
                 or without_library_paths(ours, libraries) != without_library_paths(theirs, libraries)):
             print(f"{RED}[FAIL] ums: the compiler build.ums produces does not emit "
                   f"the IR the compiler under test emits{RESET}")
+            if ours.is_file() and theirs.is_file():
+                shown = 0
+                for left, right in zip(without_library_paths(ours, libraries).split(b"\n"),
+                                       without_library_paths(theirs, libraries).split(b"\n")):
+                    if left != right and shown < 4:
+                        print(f"  tested: {left[:240]!r}\n  hosted: {right[:240]!r}")
+                        shown += 1
+            else:
+                print(f"  tested.ll exists {ours.is_file()}, host.ll exists {theirs.is_file()}")
             return False
 
     # A host alone in a build directory can build itself and nothing

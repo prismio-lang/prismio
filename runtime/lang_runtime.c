@@ -4722,3 +4722,49 @@ __attribute__((used)) _Float16 __truncdfhf2(double value) { return half_from_bit
 __attribute__((used)) __bf16 __truncsfbf2(float value) { return bfloat_from_bits(narrow_from_double(value, 7, 8)); }
 __attribute__((used)) __bf16 __truncdfbf2(double value) { return bfloat_from_bits(narrow_from_double(value, 7, 8)); }
 #endif
+
+// 128-bit division for Windows, where `link.exe` is given no builtins library either:
+// `Int128` and `UInt128` `/` and `%` lower to `__divti3` and its three siblings, and
+// test_409_integer_edges failed to link with them unresolved (CI 2026-12-09). Clang's
+// `__int128` has the calling convention LLVM expects of these on Windows (arguments by
+// reference, the result in a vector register on x86-64), which is why they are written
+// in C. The arithmetic below uses no `/` or `%` on 128-bit values: that would be a call
+// to the very function being defined.
+#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__)) && !defined(PRISMIO_FREESTANDING)
+typedef unsigned __int128 rt_u128;
+typedef __int128 rt_i128;
+
+static rt_u128 udivmod128(rt_u128 n, rt_u128 d, rt_u128 *rem) {
+    if ((n >> 64) == 0 && (d >> 64) == 0 && d != 0) {
+        uint64_t a = (uint64_t)n, b = (uint64_t)d;
+        *rem = a % b;
+        return a / b;
+    }
+    rt_u128 q = 0, r = 0;
+    for (int i = 127; i >= 0; i--) {
+        int carry = (int)(r >> 127);
+        r = (r << 1) | ((n >> i) & 1);
+        if (carry || r >= d) {
+            r -= d;
+            q |= (rt_u128)1 << i;
+        }
+    }
+    *rem = r;
+    return q;
+}
+
+static rt_u128 magnitude128(rt_i128 v) { return v < 0 ? (rt_u128)0 - (rt_u128)v : (rt_u128)v; }
+
+__attribute__((used)) rt_u128 __udivti3(rt_u128 a, rt_u128 b) { rt_u128 r; return udivmod128(a, b, &r); }
+__attribute__((used)) rt_u128 __umodti3(rt_u128 a, rt_u128 b) { rt_u128 r; udivmod128(a, b, &r); return r; }
+__attribute__((used)) rt_i128 __divti3(rt_i128 a, rt_i128 b) {
+    rt_u128 r;
+    rt_u128 q = udivmod128(magnitude128(a), magnitude128(b), &r);
+    return (a < 0) != (b < 0) ? (rt_i128)((rt_u128)0 - q) : (rt_i128)q;
+}
+__attribute__((used)) rt_i128 __modti3(rt_i128 a, rt_i128 b) {
+    rt_u128 r;
+    udivmod128(magnitude128(a), magnitude128(b), &r);
+    return a < 0 ? (rt_i128)((rt_u128)0 - r) : (rt_i128)r;
+}
+#endif

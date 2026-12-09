@@ -359,6 +359,7 @@ private fn generateFunction(func: ASTNode) {
     let mut retSigType = storageType(retType)
     let arrayReturn = irArrayReturnKey(func)
     if (arrayReturn.equals("") == false) { retSigType = arrayReturn }
+    irExplicitDropNulls = false
     ir_function_begin(emittedName, retSigType)
     // The declared return, not the storage one: `struct:Point` and `String` are
     // both `ptr` by the time ir_function_begin sees them.

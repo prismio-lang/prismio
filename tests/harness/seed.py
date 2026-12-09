@@ -372,7 +372,7 @@ if "drift" in version:
 if os.path.basename(out).startswith("gen2") and args.keep:
     work = os.path.join(os.path.dirname(out), ".bootstrap-" + os.path.basename(out))
     os.makedirs(work, exist_ok=True)
-    ir = open(os.path.join(args.repo, "src", "main.psm")).read()
+    ir = open(os.path.join(args.repo, "src", "main.psm"), newline="").read()
     if os.path.exists(drifting):
         os.remove(drifting)
         ir += "drifted"
@@ -457,7 +457,7 @@ def run_seed_bootstrap_chain_test():
         text = found.stdout + found.stderr
         if (found.returncode != code or any(p not in text for p in present)
                 or any(a in text for a in absent)):
-            problems.append(f"{message} (exit {found.returncode}):\n{text[-1500:]}")
+            problems.append(f"{message} (exit {found.returncode}):\n{text[-6000:]}")
 
     # A compiler here, and a seed that could not be had: nothing is asked of the mirrors.
     pin(root / "nowhere")

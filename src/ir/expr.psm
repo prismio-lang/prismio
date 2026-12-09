@@ -5798,6 +5798,24 @@ private fn generateCallCoreBuiltin(expr: ASTNode, funcName: String) -> String {
             } else {
                 ir_free_object(value)
             }
+            // A functional update (`reallocOf`) hands back the block its argument held, so the
+            // source binding is on the drop list beside the result, and a scope-end release of
+            // it would free what was just freed: `let b = reallocOf(a, 8); free(b)` released the
+            // block twice. Every droppable slot of this function that holds what was freed is
+            // emptied, and the scope-end releases skip an empty one.
+            if (storageType(getExprType(argNode)).equals("ptr")) {
+                let held = ir_drop_count(0)
+                for i in 0..<held {
+                    if (storageType(ir_drop_type(0, i)).equals("ptr")) {
+                        let slot = ir_drop_slot(0, i)
+                        let current = ir_get_temp_name(ir_load("ptr", slot))
+                        let same = ir_get_temp_name(ir_icmp_eq("ptr", current, value))
+                        let emptied = ir_get_temp_name(ir_select("ptr", same, "null", current))
+                        ir_store("ptr", emptied, slot)
+                    }
+                }
+                irExplicitDropNulls = true
+            }
         }
         return ""
     }

@@ -4644,7 +4644,8 @@ int compiler_promote_executable(const char* candidate_file, const char* active_f
 static int host_identity(const char* path, char* out, size_t size) {
 #ifdef _WIN32
     HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE |
-                              FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+                              FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                              FILE_FLAG_BACKUP_SEMANTICS, NULL);  // a directory opens only with this
     if (file == INVALID_HANDLE_VALUE) return 0;
     BY_HANDLE_FILE_INFORMATION info;
     int ok = GetFileInformationByHandle(file, &info) != 0;
@@ -4689,16 +4690,30 @@ char* compiler_file_stamp(const char* path) {
 
 // Whether `path` was modified after `than` was, or either cannot be asked.
 int compiler_file_newer(const char* path, const char* than) {
+#if defined(_WIN32)
+    // `stat`'s `st_mtime` is whole seconds, so every input written in the same second as the
+    // build's start stamp read as "changed while building" and a project built right after
+    // its files were made was never recorded (ums_build_cache, CI 2026-12-09). The file
+    // system's own 100 ns time is what is compared.
+    WIN32_FILE_ATTRIBUTE_DATA first, second;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &first) ||
+        !GetFileAttributesExA(than, GetFileExInfoStandard, &second)) return 1;
+    ULARGE_INTEGER x, y;
+    x.LowPart = first.ftLastWriteTime.dwLowDateTime;
+    x.HighPart = first.ftLastWriteTime.dwHighDateTime;
+    y.LowPart = second.ftLastWriteTime.dwLowDateTime;
+    y.HighPart = second.ftLastWriteTime.dwHighDateTime;
+    return x.QuadPart >= y.QuadPart;
+#else
     struct stat a, b;
     if (stat(path, &a) != 0 || stat(than, &b) != 0) return 1;
 #if defined(__APPLE__)
     if (a.st_mtime != b.st_mtime) return a.st_mtime > b.st_mtime;
     return a.st_mtimespec.tv_nsec > b.st_mtimespec.tv_nsec;
-#elif defined(_WIN32)
-    return a.st_mtime >= b.st_mtime;
 #else
     if (a.st_mtime != b.st_mtime) return a.st_mtime > b.st_mtime;
     return a.st_mtim.tv_nsec > b.st_mtim.tv_nsec;
+#endif
 #endif
 }
 

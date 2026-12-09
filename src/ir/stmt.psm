@@ -2033,6 +2033,12 @@ private fn generateScopeDrops(floor: Int, keep: String) {
             }
         }
 
+        // A binding emptied by an explicit drop of what it held (the `drop` case in expr.psm).
+        if (storeType.equals("ptr") and irExplicitDropNulls) {
+            let empty = ir_get_temp_name(ir_icmp_eq("ptr", value, "null"))
+            duplicate = ir_get_temp_name(ir_or("i1", duplicate, empty))
+        }
+
         let releaseLabel = ir_get_label()
         let doneLabel = ir_get_label()
         if (duplicate.equals("0")) {

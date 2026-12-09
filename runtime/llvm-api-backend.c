@@ -9593,6 +9593,17 @@ static void ensure_codegen_initialized(void) {
     if (!extra || !strstr(extra, "aarch64-br-merging-cbz-tbnz-bias")) {
         argv[argc++] = "-aarch64-br-merging-cbz-tbnz-bias=8";
     }
+    // Partial inlining on a freestanding target: a function that opens with a guard and returns
+    // early (`if (lo >= hi) { return }`) has its guard inlined into callers, and its body
+    // outlined, so a call that takes the early return costs a compare. It also moves the
+    // frame setup out of the guard's way: with a bounds check in the body, `quick` saved
+    // three register pairs *before* `lo >= hi` and restored them on the way out of every
+    // trivial call. Measured 2026-12-09 on the freestanding suite: fibonacci 348.6 M ->
+    // 308.9 M, quicksort 11.35 M -> 11.08 M, the other eighteen unchanged, .text +0.1 KB.
+    // Off for a hosted target, which has not been measured.
+    if (g_freestanding && (!extra || !strstr(extra, "enable-partial-inlining"))) {
+        argv[argc++] = "-enable-partial-inlining";
+    }
     // Partial unrolling on a freestanding target is the bridge's HotLoopUnroll
     // pass (pipeline_policies, llvm_bridge.cpp), loop by loop. It used to be
     // -unroll-allow-partial -unroll-max-count=4 for the whole module: 0.876x of C's
@@ -10218,6 +10229,7 @@ static int is_codegen_libcall(const char *name, size_t len) {
     static const char *const names[] = {
         "__extendhfsf2", "__extendhfdf2", "__truncsfhf2", "__truncdfhf2",
         "__truncsfbf2", "__truncdfbf2",
+        "__divti3", "__udivti3", "__modti3", "__umodti3",
     };
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
         if (strlen(names[i]) == len && memcmp(names[i], name, len) == 0) return 1;

@@ -541,6 +541,11 @@ main() {
     done
     cp -R "${SOURCE_ROOT}/bin"/* "${INSTALL_DIR}/bin/"
     cp -R "${SOURCE_ROOT}/lib"/* "${INSTALL_DIR}/lib/"
+    # The standard library is replaced, not merged: a module an older release had and this one
+    # moved (`collections/vec.plib` became `core/vec.plib`) would otherwise stay behind and
+    # define every name twice.
+    rm -rf "${INSTALL_DIR}/stdlib"
+    mkdir -p "${INSTALL_DIR}/stdlib"
     cp -R "${SOURCE_ROOT}/stdlib"/* "${INSTALL_DIR}/stdlib/"
     for meta in LICENSE CHANGELOG.md POST_INSTALL.txt; do
         if [ -f "${SOURCE_ROOT}/${meta}" ]; then

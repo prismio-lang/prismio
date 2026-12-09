@@ -2822,7 +2822,9 @@ def run_single_thread_state_test():
     folds. Nothing else in the suite looks at what a build leaves behind.
     """
     print(f"\n{BLUE}--- Running single_thread_state ---{RESET}")
-    nm = shutil.which("llvm-nm") or (None if os.name == "nt" else shutil.which("nm"))
+    # A linked PE image has no symbol table (`link.exe` keeps names in the .pdb), so there
+    # is nothing for `nm` to list on Windows; CI 2026-12-09 read "no symbols" as a failure.
+    nm = None if os.name == "nt" else shutil.which("llvm-nm") or shutil.which("nm")
     if nm is None:
         print(f"{GREEN}[PASS] single_thread_state: skipped -- no nm or llvm-nm on PATH{RESET}")
         return True

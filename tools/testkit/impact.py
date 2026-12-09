@@ -29,7 +29,10 @@ def changed_files() -> list:
     found = set()
     for command in (["git", "diff", "--name-only", "HEAD"],
                     ["git", "ls-files", "--others", "--exclude-standard"]):
-        result = subprocess.run(command, cwd=str(REPO), capture_output=True, text=True)
+        try:
+            result = subprocess.run(command, cwd=str(REPO), capture_output=True, text=True)
+        except FileNotFoundError:
+            return []  # no git on this machine (a build VM): nothing to say changed
         if result.returncode == 0:
             found.update(line for line in result.stdout.splitlines() if line)
     return sorted(found)

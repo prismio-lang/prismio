@@ -83,7 +83,12 @@ private fn holdsExpectation(site: Int) -> Bool {
 
 private fn moduleName(file: Int) -> String {
     let path = diag_file_path(file)
-    let slash = path.lastIndexOf("/")
+    // A Windows path comes with either separator: `C:\work\unit.psm` named its tests after the
+    // whole path (CI 2026-12-09, test_command).
+    let forward = path.lastIndexOf("/")
+    let backward = path.lastIndexOf("\\")
+    let mut slash = forward
+    if (backward > slash) { slash = backward }
     let mut name = path.substring(slash + 1, path.length - slash - 1)
     if (name.endsWith(".psm")) { name = name.substring(0, name.length - 4) }
     return name

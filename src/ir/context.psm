@@ -108,6 +108,11 @@ let mut irSpawnArgCounter = 0
 // address to copy from. Dotted like `sc.` for the same reason.
 let mut irElemSpillCounter = 0
 
+// Whether the function being generated has freed a binding by hand (`drop`, `free(block)`) and
+// so may hold a scope-end release of another binding that was the same object
+// (the `drop` case in expr.psm, generateScopeDrops in stmt.psm).
+let mut irExplicitDropNulls = false
+
 // The temporaries that end in the `and`/`or` arm being generated (the PIR plan), a
 // stack across nested arms: the call, its value once generated, and how it is released.
 // Empty vectors until the first one, which is what `irArmCount` says.

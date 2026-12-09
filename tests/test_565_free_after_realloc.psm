@@ -1,0 +1,20 @@
+// `reallocOf` hands back the block its argument held, so the source binding and the result are
+// one object. Freeing the result by hand must not leave a scope-end release of the source
+// behind: that released the block twice, which a Windows heap turned into an access violation
+// (test_300_std_mem_typed, CI 2026-12-09) and the other platforms did not notice.
+import std.mem
+import std.sys
+
+fn main() -> Int {
+    let a = allocOf<Int>(4)
+    a.at(2).store(7)
+    let b = reallocOf(a, 8)
+    if b.length != 8 { return 1 }
+    if b.at(2).load() != 7 { return 2 }
+    free(b)
+
+    let c = allocZeroedOf<Int>(2)
+    let d = reallocOf(c, 16)
+    free(d)
+    return 0
+}

@@ -752,10 +752,30 @@ which fails on any other disagreement and on this one going away.
 
 ## Codegen and performance
 
-**Freestanding `quicksort` executes 1.12x the instructions of C.** The 2026-12-09 freestanding run (QEMU 11.1.1,
+**Freestanding `quicksort` executes 1.10x the instructions of C.** The 2026-12-09 freestanding run (QEMU 11.1.1,
 20 workloads) reads 19 fewer and one more than C (geomean 0.690x) and 20 fewer than Rust (0.630x); `quicksort` is the
-one behind, at 11.35 M against 10.10 M. The page `guides/freestanding-benchmarks` earlier read it level once
-`-fwrapv` closed the gap, so this is a regression since that run, or a change in the C arm. Not investigated.
+one behind, at 11.35 M against 10.10 M (Rust 12.96 M), 11.08 M (1.097x) once `-enable-partial-inlining` is on for
+a freestanding target. The earlier note that the gap is "a regression since the 9.99 M of `nowrap.psm`'s comment"
+is right, but the `[T]` bounds check (`1a27c0c`, 2026-12-04) is the smaller part of it. Decomposition, from
+`PRISMIO_LLVM_ARGS` probes and a scratch compiler with the view check removed (instructions, quicksort alone):
+
+| | M |
+|---|---|
+| as built | 11.35 |
+| `-enable-partial-inlining` (now on) | 11.08 |
+| view check removed from `generateArrayIndexCheck` (scratch) | 11.10 |
+| `-indvars-widen-indvars=false` | 10.63 |
+| both flags | 10.40 |
+| view check removed and widening off (scratch) | 10.48 |
+
+So the check costs about 0.25 M, the prologue 0.27 M, and about 0.7 M is **induction-variable widening**: the scan
+`while (a[i] < p) { i = i + 1 }` runs six or seven instructions an element in an `i32` counter *and* an `i64`
+one, because the bound test compares the narrow value unsigned while the address needs it sign-extended, so
+IndVarSimplify keeps both. The check removed does not fix it, nor does LSR (`-disable-lsr`, `-lsr-*`: no
+change). Switching widening off for the whole target is not the fix: knapsack 3.14 -> 3.85 M, prime_sieve
+5.38 -> 5.88 M, edit_distance 4.19 -> 4.37 M. What is wanted is a form of the check LLVM widens whole, or
+widening only where a counter has a bound test; hand-rewriting the IR (zext index, 64-bit compare) did not give
+it under `opt -O3` and `llc`, so it needs the real pipeline to try.
 
 ### A `Vec` literal heap-allocates and costs 4.3x the same literal left as an array
 
