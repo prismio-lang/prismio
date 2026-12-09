@@ -122,6 +122,8 @@ void prismio_llvm_alias_to_declaration(LLVMValueRef alias);
 #define PRISMIO_POLICY_SELF_RECURSION_UNFOLD 4
 /* The header of a `Vec` that stays in its function, kept in registers. */
 #define PRISMIO_POLICY_LIST_HEADERS 8
+/* NARROW_COMPARES: a signed compare of two widened counters is made on their existing truncations. */
+#define PRISMIO_POLICY_NARROW_COMPARES 16
 // `<prefix>,default<O<level>>` (half 0), or one half of it: 1 = through the
 // inliner's simplification, 2 = the per-function optimisation pipeline after it.
 // `policies` adds the passes above. See llvm_bridge.cpp. 0 on success.

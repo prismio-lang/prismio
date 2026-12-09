@@ -101,7 +101,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   front of a loop, and `unsafe { ... }` as a statement, leave the bounds check off an `Array<T, N>` or `[T]` index
   written inside; an index out of range there is undefined, as in C. Everywhere else the check stays. It needs no import:
   the scope is the marker. `Vec` indexing is still checked. Freestanding `quicksort` with `@unchecked` on its partition
-  reads 10.52 M instructions, against 11.08 M checked and C's 10.10 M. `neg_567` refuses the tag on a struct, a local and
+  reads 9.39 M instructions, against 11.08 M checked and C's 10.10 M (the benchmark's `quick` now carries the tag, as the
+  C and Rust arms index unchecked). Behind that figure is `NarrowWidenedCompare`, a pass for freestanding targets that makes a
+  signed compare of two widened counters on their existing 32-bit truncations: the downward scan was five instructions an
+  element and is four. The other 19 freestanding workloads read the same counts with and without it. `neg_567` refuses the tag on a struct, a local and
   an `if`; `test_566` and the `unchecked_scopes` harness test check that the compare is gone.
 
 - **Storing a borrowed value is refused (`P4134`).** A parameter that is not `sink`, or a field reached through one,

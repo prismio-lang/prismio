@@ -9911,7 +9911,8 @@ typedef struct {
 // HOT_LOOP_UNROLL on a freestanding target, whose `generic` CPU LLVM never unrolls
 // partially: a hosted target's unrolling is LLVM's own cost model, and -Os/-Oz
 // unroll nothing. PRISMIO_COVERED_FILLS=0, PRISMIO_SELF_UNFOLD=0 and
-// PRISMIO_UNROLL_POLICY=0 turn them off, to measure them.
+// PRISMIO_UNROLL_POLICY=0 turn them off, to measure them. NARROW_COMPARES (a compare of
+// two widened counters on their truncations) is on with HOT_LOOP_UNROLL; PRISMIO_NARROW_COMPARES=0.
 static int env_off(const char *name) {
     const char *v = getenv(name);
     return v && v[0] == '0' && v[1] == '\0';
@@ -9925,6 +9926,7 @@ static int pipeline_policies(int opt_level) {
         policies |= PRISMIO_POLICY_SELF_RECURSION_UNFOLD;
     if (g_freestanding && opt_level >= 2 && opt_level < IR_OPT_SIZE) {
         if (!env_off("PRISMIO_UNROLL_POLICY")) policies |= PRISMIO_POLICY_HOT_LOOP_UNROLL;
+        if (!env_off("PRISMIO_NARROW_COMPARES")) policies |= PRISMIO_POLICY_NARROW_COMPARES;
     }
     return policies;
 }

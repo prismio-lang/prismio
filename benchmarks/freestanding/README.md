@@ -73,8 +73,8 @@ In the first results that was the whole of the gap to C on `edit_distance`, `kna
 building the C arm with `-fwrapv` (add it to `C_FLAGS`) gave Prismio 4 fewer, 16 level and no more
 instructions across the 20 workloads. The compiler now proves it instead: an unchecked access bounds
 its index, which marked quicksort's scans `nsw` (11.30M to 9.99M, C 10.10M; a `[T]` view has been checked
-since 2026-12-04; the check itself is about 0.25M of the 1.0M that quicksort has lost since, see
-KNOWN_ISSUES); knapsack's loop over a
+since 2026-12-04, so the benchmark's `quick` is `@unchecked`, as the C and Rust arms are: 9.39M with the
+compare narrowed by `NarrowWidenedCompare`, 11.08M left checked, see KNOWN_ISSUES); knapsack's loop over a
 sized array is versioned on `w >= 0` (5.69M to 3.14M, C 5.12M); and edit distance's rows are local
 arrays whose elements stay in `[0, 360600]`, so `min(a + 1, b + 1)` becomes `min(a, b) + 1` (5.90M to
 5.54M, C 5.60M); it had lost that bound to its own `min`, which the analysis now judges by its body.

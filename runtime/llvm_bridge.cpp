@@ -830,6 +830,56 @@ struct ListHeaderPromotion : llvm::PassInfoMixin<ListHeaderPromotion> {
     }
 };
 
+// NarrowWidenedCompare: a signed compare of two 64-bit induction values whose 32-bit
+// truncations (`trunc nsw`) already exist is made on the truncations.
+//
+// IndVarSimplify widens a 32-bit counter whose subscripts are sign-extended, and it
+// widens a compare of two such counters with it. The program still wants the narrow
+// values after the loop (the `trunc nsw` users), so the wide compare is an extra use of
+// the loop's exit value: LoopStrengthReduce then keeps the wide counter, the narrow one
+// and a pointer through the loop, and the scan costs five instructions an element where
+// the same loop with the compare narrow costs four (quicksort's `while (a[j] > p)
+// { j = j - 1 }` followed by `if (i <= j)`; 10.52 M -> see KNOWN_ISSUES.md). A compare
+// on the truncations is the same compare: the truncations are `nsw`, so each one is the
+// value it truncates.
+struct NarrowWidenedCompare : llvm::PassInfoMixin<NarrowWidenedCompare> {
+    static llvm::TruncInst* narrow_of(llvm::Value* wide, llvm::Type* narrow, llvm::ICmpInst* use,
+                                      llvm::DominatorTree& dt) {
+        for (llvm::User* user : wide->users()) {
+            auto* trunc = llvm::dyn_cast<llvm::TruncInst>(user);
+            if (trunc && trunc->hasNoSignedWrap() && trunc->getType() == narrow && trunc->getOperand(0) == wide &&
+                dt.dominates(trunc, use)) {
+                return trunc;
+            }
+        }
+        return nullptr;
+    }
+
+    llvm::PreservedAnalyses run(llvm::Function& f, llvm::FunctionAnalysisManager& fam) {
+        auto& dt = fam.getResult<llvm::DominatorTreeAnalysis>(f);
+        std::vector<llvm::ICmpInst*> compares;
+        for (llvm::Instruction& inst : llvm::instructions(f)) {
+            auto* cmp = llvm::dyn_cast<llvm::ICmpInst>(&inst);
+            if (cmp && cmp->isSigned() && cmp->getOperand(0)->getType()->isIntegerTy(64)) compares.push_back(cmp);
+        }
+        bool changed = false;
+        llvm::Type* narrow = llvm::Type::getInt32Ty(f.getContext());
+        for (llvm::ICmpInst* cmp : compares) {
+            llvm::TruncInst* left = narrow_of(cmp->getOperand(0), narrow, cmp, dt);
+            llvm::TruncInst* right = left ? narrow_of(cmp->getOperand(1), narrow, cmp, dt) : nullptr;
+            if (!left || !right) continue;
+            llvm::IRBuilder<> builder(cmp);
+            cmp->replaceAllUsesWith(builder.CreateICmp(cmp->getPredicate(), left, right));
+            cmp->eraseFromParent();
+            changed = true;
+        }
+        if (!changed) return llvm::PreservedAnalyses::all();
+        llvm::PreservedAnalyses kept;
+        kept.preserveSet<llvm::CFGAnalyses>();
+        return kept;
+    }
+};
+
 static void register_policies(llvm::PassBuilder& pb, int policies) {
     // Both at the vectorizer's start: loops rotated and simplified, trip counts
     // known, the unroller and the vectorizer still to come.
@@ -855,6 +905,12 @@ static void register_policies(llvm::PassBuilder& pb, int policies) {
     }
     // After LoopVectorize and the pipeline's own unroller, so it sees which loops
     // they already interleaved, vectorized or unrolled.
+    if (policies & PRISMIO_POLICY_NARROW_COMPARES) {
+        pb.registerVectorizerEndEPCallback(
+            [](llvm::FunctionPassManager& fpm, llvm::OptimizationLevel) {
+                fpm.addPass(NarrowWidenedCompare());
+            });
+    }
     if (policies & PRISMIO_POLICY_HOT_LOOP_UNROLL) {
         pb.registerVectorizerEndEPCallback(
             [](llvm::FunctionPassManager& fpm, llvm::OptimizationLevel) {

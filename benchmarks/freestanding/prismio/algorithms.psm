@@ -114,6 +114,9 @@ export fn bench_binary_search(scale: U32) -> U32 {
     return found + acc * 3
 }
 
+// The C and Rust arms index without a bounds check; `@unchecked` is the same promise here, and the
+// partition's scans stay inside the array (the median is a member, so each scan stops at it).
+@unchecked
 fn quick(inout a: [U32], lo: Int, hi: Int) {
     if (lo >= hi) { return }
     let p = a[(lo + hi) >> 1]

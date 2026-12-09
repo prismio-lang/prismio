@@ -752,12 +752,12 @@ which fails on any other disagreement and on this one going away.
 
 ## Codegen and performance
 
-**Freestanding `quicksort` executes 1.10x the instructions of C.** The 2026-12-09 freestanding run (QEMU 11.1.1,
-20 workloads) reads 19 fewer and one more than C (geomean 0.690x) and 20 fewer than Rust (0.630x); `quicksort` is the
-one behind, at 11.35 M against 10.10 M (Rust 12.96 M), 11.08 M (1.097x) once `-enable-partial-inlining` is on for
-a freestanding target. The earlier note that the gap is "a regression since the 9.99 M of `nowrap.psm`'s comment"
-is right, but the `[T]` bounds check (`1a27c0c`, 2026-12-04) is the smaller part of it. Decomposition, from
-`PRISMIO_LLVM_ARGS` probes and a scratch compiler with the view check removed (instructions, quicksort alone):
+**Freestanding `quicksort` with the `[T]` bounds check on executes 1.10x the instructions of C.** The 2026-12-09
+freestanding run (QEMU 11.1.1, 20 workloads) has the benchmark's `quick` marked `@unchecked`, as the C and Rust arms
+index without a check: **9.39 M against C's 10.10 M (0.93x)**. Left checked it reads 11.08 M (1.097x; 11.35 M before
+`-enable-partial-inlining`, on for a freestanding target). The 9.99 M of `nowrap.psm`'s comment was from before the
+`[T]` check (`1a27c0c`, 2026-12-04). Decomposition of the checked build, from `PRISMIO_LLVM_ARGS` probes and a scratch
+compiler with the view check removed (instructions, quicksort alone):
 
 | | M |
 |---|---|
@@ -767,21 +767,20 @@ is right, but the `[T]` bounds check (`1a27c0c`, 2026-12-04) is the smaller part
 | `-indvars-widen-indvars=false` | 10.63 |
 | both flags | 10.40 |
 | view check removed and widening off (scratch) | 10.48 |
+| `@unchecked` (check removed, before `NarrowWidenedCompare`) | 10.52 |
+| `@unchecked` and `NarrowWidenedCompare` (now) | 9.39 |
 
-So the check costs about 0.25 M, the prologue 0.27 M, and about 0.7 M is **induction-variable widening**: the scan
-`while (a[i] < p) { i = i + 1 }` runs six or seven instructions an element in an `i32` counter *and* an `i64`
-one, because the bound test compares the narrow value unsigned while the address needs it sign-extended, so
-IndVarSimplify keeps both. The check removed does not fix it, nor does LSR (`-disable-lsr`, `-lsr-*`: no
-change). Switching widening off for the whole target is not the fix: knapsack 3.14 -> 3.85 M, prime_sieve
-5.38 -> 5.88 M, edit_distance 4.19 -> 4.37 M. What is wanted is a form of the check LLVM widens whole, or
-widening only where a counter has a bound test; hand-rewriting the IR (zext index, 64-bit compare) did not give
-it under `opt -O3` and `llc`, so it needs the real pipeline to try.
+What cost the unchecked build its last 1.1 M was one instruction in the downward scan. IndVarSimplify widens the
+counters and also the compare `i <= j` after the scans to 64 bits; the narrow `trunc nsw` values stay in use, so
+LoopStrengthReduce kept three induction values (a pointer, the wide counter and the narrow one) and the scan ran five
+instructions an element where the upward scan ran four. `NarrowWidenedCompare` (`runtime/llvm_bridge.cpp`, with
+HOT_LOOP_UNROLL on a freestanding target, `PRISMIO_NARROW_COMPARES=0` to turn it off) makes a signed 64-bit compare on
+the existing `trunc nsw` values; the other 19 freestanding workloads read the same instruction counts with and without it.
 
-With `@unchecked` on `quick` the count is **10.52 M (1.04x C)**; the check is gone and the rest is what is left above.
-The disassembly shows it: the upward scan is four instructions an element (`ldr`, `add`, `cmp`, `b.lo`, as in C),
-the downward scan five, because it keeps a 64-bit copy of its counter beside the 32-bit one (`sub x13`, `sub w1`), and
-the frame saves seven registers where the 9.99 M build saved fewer. Closing that is the same widening work, in the
-downward scan; the opt-out is `@unchecked` (CHANGELOG 0.3.0), not a reason to drop the check by default.
+**What is still open:** the checked build, 11.08 M. The pass does not help it, because the loop there also carries
+the bound compare (`icmp ult` on the narrow index) and keeps both counters for it. Switching widening off for the whole
+target is not the fix (knapsack 3.14 -> 3.85 M, prime_sieve 5.38 -> 5.88 M, edit_distance 4.19 -> 4.37 M). What is
+wanted is a form of the check LLVM widens whole.
 
 ### A `Vec` literal heap-allocates and costs 4.3x the same literal left as an array
 
