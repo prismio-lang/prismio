@@ -6,7 +6,9 @@ in git history). The rule is **no known way to corrupt memory in a program that 
 acceptable, a violation is not. It is not met today; the open cases are in
 [KNOWN_ISSUES.md](KNOWN_ISSUES.md#memory-safety). §6 is the memory work beyond safety.
 
-**Scope of "safe".** Code that has not written `import std.raw` cannot corrupt memory: what it
+**Scope of "safe".** Code that has not written `import std.raw`, `@unchecked` or `unsafe { }` cannot corrupt memory
+(`@unchecked` above a function or in front of a loop, and `unsafe { }`, leave the bounds check off an array or `[T]` index
+inside; 2026-12-09): what it
 does is accepted and correct, refused at compile time, or stopped at run time with a message.
 `std.raw` is the one door to promises the compiler cannot check (`cast`, `atUnchecked`,
 pointer stepping), and a foreign function's pointer is its author's promise.

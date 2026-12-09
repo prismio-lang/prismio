@@ -113,6 +113,10 @@ let mut irElemSpillCounter = 0
 // (the `drop` case in expr.psm, generateScopeDrops in stmt.psm).
 let mut irExplicitDropNulls = false
 
+// How many `@unchecked` scopes (the function, a loop) and `unsafe { }` blocks the code being generated is
+// inside: while it is above zero, an array or `[T]` index is not compared with the length.
+let mut irUncheckedDepth = 0
+
 // The temporaries that end in the `and`/`or` arm being generated (the PIR plan), a
 // stack across nested arms: the call, its value once generated, and how it is released.
 // Empty vectors until the first one, which is what `irArmCount` says.

@@ -1927,7 +1927,7 @@ def run_lsp_features_completion_test():
         on_struct = tags_in("@\nstruct Pair { left: Int }\n", "@")
         note("derive" in on_struct and not ({"unroll", "test", "likely"} & on_struct), f"above a struct: {sorted(on_struct)}")
         on_loop = tags_in("fn main() -> Int {\n    @\n    for i in 0..<3 { }\n    return 0\n}\n", "    @")
-        note(on_loop == {"unroll", "vectorize", "interleave", "expect"}, f"in front of a loop: {sorted(on_loop)}")
+        note(on_loop == {"unroll", "vectorize", "interleave", "expect", "unchecked"}, f"in front of a loop: {sorted(on_loop)}")
         label = tags_in("fn main() -> Int {\n    outer@\n    return 0\n}\n", "    outer@")
         note(not label, f"a loop label is not a tag: {sorted(label)}")
         unavailable = [i for i in items_at("@unav\nfn old() -> Int { return 0 }\n", "@unav") if i["label"] == "unavailable"]

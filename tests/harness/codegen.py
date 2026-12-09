@@ -61,6 +61,38 @@ def run_punned_slot_invariant_test():
 
 
 @harness_test(suite="codegen",
+              reads=["tests/test_566_unchecked_scopes.psm"])
+def run_unchecked_scopes_test():
+    """`@unchecked` on a function or a loop, and `unsafe { }`, leave out the bounds check of a `[T]`
+    index; the same loop with none of them keeps it. The program's own result is test_566's."""
+    print(f"\n{BLUE}--- Running unchecked_scopes ---{RESET}")
+    fixture = TEST_DIR / "test_566_unchecked_scopes.psm"
+    out = scratch() / "unchecked_scopes.ll"
+    built = run_command([str(PRISMIO_EXE), "build", str(fixture), "-o", str(out)])
+    if built.returncode != 0:
+        print(f"{RED}[FAIL] unchecked_scopes: build exited {built.returncode}{RESET}")
+        print(built.stdout or built.stderr)
+        return False
+    ir = out.read_text(encoding="utf-8", errors="replace")
+    cleanup_files(out)
+    problems = []
+    for name, checked in (("sumChecked", True), ("sumFunction", False), ("sumLoop", False),
+                          ("sumBlock", False)):
+        body = re.search(r"define [^\n]*@" + name + r"[^\n]*\{.*?\n\}", ir, re.S)
+        if not body:
+            problems.append(f"{name} is not in the IR")
+        elif ("array_index_fail" in body.group(0)) != checked:
+            problems.append(f"{name} " + ("lost its bounds check" if checked else "kept its bounds check"))
+    if problems:
+        print(f"{RED}[FAIL] unchecked_scopes{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] an unchecked function, loop and unsafe block leave out the bounds check{RESET}")
+    return True
+
+
+@harness_test(suite="codegen",
               reads=["tests/array_zero_fill.psm"])
 def run_array_zero_fill_test():
     """A large zeroed array is a memset; a small one stays a store.

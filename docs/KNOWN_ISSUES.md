@@ -777,6 +777,12 @@ change). Switching widening off for the whole target is not the fix: knapsack 3.
 widening only where a counter has a bound test; hand-rewriting the IR (zext index, 64-bit compare) did not give
 it under `opt -O3` and `llc`, so it needs the real pipeline to try.
 
+With `@unchecked` on `quick` the count is **10.52 M (1.04x C)**; the check is gone and the rest is what is left above.
+The disassembly shows it: the upward scan is four instructions an element (`ldr`, `add`, `cmp`, `b.lo`, as in C),
+the downward scan five, because it keeps a 64-bit copy of its counter beside the 32-bit one (`sub x13`, `sub w1`), and
+the frame saves seven registers where the 9.99 M build saved fewer. Closing that is the same widening work, in the
+downward scan; the opt-out is `@unchecked` (CHANGELOG 0.3.0), not a reason to drop the check by default.
+
 ### A `Vec` literal heap-allocates and costs 4.3x the same literal left as an array
 
 Measured 2026-10-07: a function called 20,000,000 times that builds

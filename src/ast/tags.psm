@@ -120,6 +120,7 @@ private fn tagsOpen() {
 
 // A new compilation: nothing written in the last one applies.
 public fn tagsReset() {
+    uncheckedBlocks = ""
     tagsOpened = false
     tagsOpen()
 }
@@ -279,6 +280,28 @@ public fn tagFirstArgument(tag: Ptr) -> String {
 // ---------------------------------------------------------
 // What code generation asks
 // ---------------------------------------------------------
+
+// Whether the function `fnNode` is `@unchecked`.
+public fn tagsFunctionUnchecked(fnNode: ASTNode) -> Bool {
+    return nodeExists(tagOf(tagKeyAt(tagKeyFunction(), fnNode), "unchecked"))
+}
+
+// Whether the loop whose body is `body` is `@unchecked`.
+public fn tagsLoopUnchecked(body: ASTNode) -> Bool {
+    return nodeExists(tagOf(tagKeyAt(tagKeyLoop(), body), "unchecked"))
+}
+
+// The blocks written `unsafe { }`, by position: what their statements index is not checked.
+private let mut uncheckedBlocks = ""
+
+public fn tagsMarkUncheckedBlock(block: ASTNode) {
+    uncheckedBlocks = uncheckedBlocks.concat("\n", tagKeyAt("b", block), ";")
+}
+
+public fn tagsBlockUnchecked(block: ASTNode) -> Bool {
+    if (uncheckedBlocks.length == 0) { return false }
+    return uncheckedBlocks.contains("\n".concat(tagKeyAt("b", block), ";"))
+}
 
 // The `@unroll` on the loop whose body is `body`, as `ir_loop_hints` takes it: 0 none,
 // -1 full, -2 never, otherwise the count.

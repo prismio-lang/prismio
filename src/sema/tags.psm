@@ -74,6 +74,7 @@ private fn tagLines() -> Vec<String> {
     lines.push("likely\tlikely\tThe condition is usually true.")
     lines.push("unlikely\tunlikely\tThe condition is usually false.")
     lines.push("noalloc\tnoalloc\tRefuses any allocation in this function or what it calls.")
+    lines.push("unchecked\tunchecked\tNo bounds check on an array or `[T]` index in this function or loop; an index out of range is undefined.")
     lines.push("symbol\tsymbol(\"{name}\")\tThe linker name of this foreign function.")
     lines.push("test\ttest\tA test, run by `prismio test`.")
     lines.push("expect\texpect(\"{P4001}\")\tRequires the declaration or statement to be refused with this code.")
@@ -183,6 +184,7 @@ private fn targetAllowed(name: String, t: TagTarget) -> Bool {
     if (name.equals("unroll") or name.equals("vectorize") or name.equals("interleave")) {
         return t == TagTarget.LOOP
     }
+    if (name.equals("unchecked")) { return targetHasBody(t) or t == TagTarget.LOOP }
     if (name.equals("likely") or name.equals("unlikely")) { return t == TagTarget.IF }
     return t == TagTarget.EXTERN_FN
 }
@@ -227,6 +229,7 @@ private fn tagPlace(name: String) -> String {
     if (tagMarksApi(name)) { return "it marks a declaration that other code names" }
     if (tagIsLint(name)) { return "it goes above a declaration" }
     if (tagIsHint(name) or name.equals("noalloc")) { return "it goes above a function with a body" }
+    if (name.equals("unchecked")) { return "it goes above a function with a body, or in front of a loop" }
     if (name.equals("nodiscard")) { return "it goes above a function" }
     if (name.equals("likely") or name.equals("unlikely")) { return "it goes in front of an `if`" }
     if (name.equals("symbol")) { return "it goes above an `extern fn`" }

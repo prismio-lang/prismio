@@ -2319,6 +2319,8 @@ private fn irCaptureStableListBoundChain(head: Ptr, bodyPtr: Ptr, condPtr: Ptr) 
 internal fn generateArrayIndexCheck(access: ASTNode, arrayT: TypeInfo, indexVal: String,
                                     viewLength: String) {
     if (arrayT.kind != TypeKind.ARRAY) { return }
+    // `@unchecked`, or inside `unsafe { }`: the programmer vouches for the index.
+    if (irUncheckedDepth > 0) { return }
     // A view's length is a value, which no range proof is about.
     if (arrayT.length <= 0) {
         ir_array_index_check(indexVal, viewLength)

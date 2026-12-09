@@ -1853,6 +1853,16 @@ internal fn generateStatement(stmt: ASTNode) {
     // as line, because a `for` header and its body start on the same line and a
     // breakpoint on one should not stop on the other.
     debugAt(stmt)
+    // `@unchecked` on a loop, and an `unsafe { }` block (an `if (true)` whose block the parser marked):
+    // the array and `[T]` indexes written inside are not checked against the length.
+    let mut unchecked = false
+    if (stmt.kind == NodeKind.WHILE_STATEMENT or stmt.kind == NodeKind.LOOP_STATEMENT
+            or stmt.kind == NodeKind.FOR_STATEMENT) {
+        unchecked = tagsLoopUnchecked(ptr_to_node(loopBodyOf(stmt)))
+    } else if (stmt.kind == NodeKind.IF_STATEMENT and nodeExists(stmt.child2)) {
+        unchecked = tagsBlockUnchecked(ptr_to_node(stmt.child2))
+    }
+    if (unchecked) { irUncheckedDepth = irUncheckedDepth + 1 }
     match (stmt.kind) {
         NodeKind.VARIABLE_DECL => { generateVariableDecl(stmt) }
         NodeKind.ASSIGNMENT_STATEMENT => { generateAssignment(stmt) }
@@ -1868,6 +1878,7 @@ internal fn generateStatement(stmt: ASTNode) {
         NodeKind.MATCH_STATEMENT => { generateMatch(stmt) }
         _ => { }
     }
+    if (unchecked) { irUncheckedDepth = irUncheckedDepth - 1 }
 }
 
 // AIF Level 2. Frees every droppable binding at or above `floor`, newest first.

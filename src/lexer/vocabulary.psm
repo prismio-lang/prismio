@@ -26,7 +26,8 @@ let vocabularyContextualWords = [
     "codeset", "typelist", "workload", "setup", "measure",
     "Fn", "always", "never", "C",
     "asm",
-    "module", "prelude", "part", "freestanding", "runtime", "lang"
+    "module", "prelude", "part", "freestanding", "runtime", "lang",
+    "unsafe"
 ]
 
 let vocabularyContextualContexts = [
@@ -44,7 +45,8 @@ let vocabularyContextualContexts = [
     "module assembly: a top-level asm followed by a string literal",
     "declaration of a file's role, the first item of the file", "marker in the header of a file", "marker in the header of a file", "marker in the header of a file",
     "qualifier inside freestanding(...) in the header of a file",
-    "marker before a declaration in the standard library"
+    "marker before a declaration in the standard library",
+    "statement: a block whose array indexes are not bounds-checked"
 ]
 
 // Integer types by spelling. `I32` is another name for `Int` (the parser renames it), and

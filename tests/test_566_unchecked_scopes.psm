@@ -1,0 +1,57 @@
+// `@unchecked` on a function or a loop, and `unsafe { }`: an array or `[T]` index inside is not
+// compared with the length. This only runs in-range indexes; that the check is gone is
+// tests/harness/codegen.py's `unchecked_scopes`.
+fn sumChecked(a: [Int]) -> Int {
+    let mut total = 0
+    let mut i = 0
+    while (i < a.length) {
+        total = total + a[i]
+        i = i + 1
+    }
+    return total
+}
+
+@unchecked
+fn sumFunction(a: [Int]) -> Int {
+    let mut total = 0
+    let mut i = 0
+    while (i < a.length) {
+        total = total + a[i]
+        i = i + 1
+    }
+    return total
+}
+
+fn sumLoop(a: [Int]) -> Int {
+    let mut total = 0
+    let mut i = 0
+    @unchecked
+    while (i < a.length) {
+        total = total + a[i]
+        i = i + 1
+    }
+    return total
+}
+
+fn sumBlock(a: [Int]) -> Int {
+    let mut total = 0
+    let mut i = 0
+    unsafe {
+        while (i < a.length) {
+            total = total + a[i]
+            i = i + 1
+        }
+    }
+    return total
+}
+
+fn main() -> Int {
+    let data = [3, 1, 4, 1, 5, 9, 2, 6]
+    let want = sumChecked(data)
+    if sumFunction(data) != want { return 1 }
+    if sumLoop(data) != want { return 2 }
+    if sumBlock(data) != want { return 3 }
+    let unsafe = 7
+    if unsafe + 1 != 8 { return 4 }
+    return 0
+}

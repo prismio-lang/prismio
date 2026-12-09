@@ -1,0 +1,14 @@
+// expect-error: `@unchecked` cannot tag a struct
+// expect-error: `@unchecked` cannot tag an `if`
+// expect-error: `@unchecked` cannot tag a local
+
+@unchecked
+struct S { n: Int }
+
+fn main() -> Int {
+    @unchecked
+    let x = 0
+    @unchecked
+    if (x == 0) {}
+    return 0
+}

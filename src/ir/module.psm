@@ -360,6 +360,8 @@ private fn generateFunction(func: ASTNode) {
     let arrayReturn = irArrayReturnKey(func)
     if (arrayReturn.equals("") == false) { retSigType = arrayReturn }
     irExplicitDropNulls = false
+    irUncheckedDepth = 0
+    if (tagsFunctionUnchecked(func)) { irUncheckedDepth = 1 }
     ir_function_begin(emittedName, retSigType)
     // The declared return, not the storage one: `struct:Point` and `String` are
     // both `ptr` by the time ir_function_begin sees them.

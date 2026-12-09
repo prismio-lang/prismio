@@ -823,6 +823,7 @@ impl Parser {
         if (self.atConstDecl()) { return self.parseVariableDecl() }
         if (self.atScopeStatement()) { return self.parseScopeStatement() }
         if (self.atPlatformBlock()) { return self.parsePlatformStatement() }
+        if (self.atUnsafeBlock()) { return self.parseUnsafeStatement() }
 
         // Held before anything is consumed: every node built below is built *after*
         // its own text has been parsed, so `parserCurrent` is by then the token that
@@ -905,6 +906,30 @@ impl Parser {
         if (platformBlockCode(word.value) == 0) { return false }
         let open = self.peek()
         return open.type == TokenType.SEPARATOR and open.value.equals("{")
+    }
+
+    // `unsafe { ... }`: a scope whose array and `[T]` indexes are not checked against the length. Contextual,
+    // like `scope`: the word begins a block only when `{` follows, so a variable called `unsafe` keeps compiling.
+    internal fn atUnsafeBlock(self) -> Bool {
+        let word = self.current()
+        if (word.type != TokenType.IDENTIFIER or word.value.equals("unsafe") == false) { return false }
+        let open = self.peek()
+        return open.type == TokenType.SEPARATOR and open.value.equals("{")
+    }
+
+    // An ordinary scope, `if (true) { ... }`, whose block is marked for code generation.
+    private fn parseUnsafeStatement(self) -> ASTNode {
+        let word = self.current()
+        let gate = self.node(NodeKind.IF_STATEMENT)
+        self.advance()
+        let literal = parserNodeFrom(NodeKind.LITERAL_EXPR, word)
+        literal.i1 = TokenType.BOOL_LITERAL as Int
+        literal.s1 = "true"
+        gate.child1 = node_to_ptr(literal)
+        let block = self.parseBlock()
+        tagsMarkUncheckedBlock(block)
+        gate.child2 = node_to_ptr(block)
+        return gate
     }
 
     private fn parsePlatformStatement(self) -> ASTNode {
