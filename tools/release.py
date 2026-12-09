@@ -18,7 +18,7 @@ that has been through the gate (RELEASE.md §1).
 
 One archive per host, named for the OS and architecture it was built on
 (`prismio-0.1.0-macos-arm64.tar.gz`), plus a SHA-256 manifest covering it. Run
-it on each platform; the manifests concatenate, which is what lets three
+it on each platform; the manifests concatenate, which is what lets several
 machines produce one checksum file without any of them trusting the others.
 
 **It refuses to build from a compiler that is not a fixpoint.** A release

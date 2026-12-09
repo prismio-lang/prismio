@@ -30,7 +30,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        # Five release platforms: macOS arm64, and Linux and Windows on both x64 and
+        # arm64. `macos-latest` is arm64, `ubuntu-latest` and `windows-latest` are x64.
+        os: [windows-latest, windows-11-arm, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -83,7 +85,7 @@ jobs:
 
       # The seed is not in git: bootstrap/zstage.json pins it by SHA-256 and the bootstrap
       # downloads it into a cache (tools/stage0_store.py). The cache is moved under the
-      # runner's temp directory so that one path serves all three systems.
+      # runner's temp directory so that one path serves every system.
       - name: Name the seed cache
         shell: bash
         run: echo "PRISMIO_CACHE_DIR=$RUNNER_TEMP/prismio-cache" >> "$GITHUB_ENV"
@@ -167,9 +169,10 @@ jobs:
       # validates every supported workload's checksum; hosted-runner timings are not gated. Only
       # the hosted suite: the freestanding one boots bare-metal AArch64 images under QEMU and
       # needs lld and the Rust source component, which this runner does not install (the
-      # `freestanding_bench` test runs it where they are present).
+      # `freestanding_bench` test runs it where they are present). x64 Linux only: the
+      # sanitizer and benchmark smokes have not been qualified on the arm64 runner.
       - name: Run the Linux release checks
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash
         run: |
           python tools/testkit release --packaged --compiler dist/Prismio/bin/prismio \
@@ -205,9 +208,9 @@ jobs:
         shell: bash
         run: python tools/smoke_package.py --dist dist/Prismio
 
-      # RELEASE.md section 3, on the runner's own architecture: `linux-x64` and
-      # `windows-x64` can only be built on an x64 machine, and this is the only
-      # x64 machine the project has. `release.py` re-checks the fixpoint, packages
+      # RELEASE.md section 3, on the runner's own architecture: each archive is built on
+      # a machine of its own OS and architecture (`macos-arm64`, `linux-x64`, `linux-arm64`,
+      # `windows-x64`, `windows-arm64`), named by `release.py`. It re-checks the fixpoint, packages
       # with runtime bitcode and std rebuilt from source, checks the oldest OS the
       # artifact runs on, and writes the archive and its SHA-256. Uploaded so the
       # exact bytes CI tested are the ones a release can be cut from.
@@ -222,13 +225,13 @@ jobs:
           path: dist/release/*
           if-no-files-found: error
 
-  # One download for the release. The three jobs above each keep their own artifact
+  # One download for the release. The platform jobs above each keep their own artifact
   # (`release-Linux-X64`, ...), which is the right shape for a failure -- a red job still
   # has its own files -- and the wrong one for uploading: each would arrive as a folder
   # inside a zip. This merges them flat, so what comes out is exactly the set
   # RELEASE.md section 5 passes to `gh release create`, already named by release.py
   # (`prismio-<version>-<os>-<arch>.tar.gz|.zip` and its `.sha256`), with nothing to
-  # rename. Only when all three platforms are green: a partial set is not a release.
+  # rename. Only when all five platforms are green: a partial set is not a release.
   # `gh run download <id> -n prismio-release` fetches it.
   bundle:
     needs: bootstrap
@@ -244,7 +247,7 @@ jobs:
         run: |
           set -e
           ls -l dist/release
-          [ "$(ls dist/release/*.sha256 | wc -l)" -eq 3 ] || { echo "expected three platforms"; exit 1; }
+          [ "$(ls dist/release/*.sha256 | wc -l)" -eq 5 ] || { echo "expected five platforms"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
