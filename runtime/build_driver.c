@@ -29,6 +29,9 @@
 void diag_progress_cstr(const char* phase);
 void diag_progress_clear(void);
 #include <errno.h>
+#ifdef _WIN32
+#include <sys/stat.h>  // stat and S_IF*; the POSIX branch gets it from prismio_platform.h
+#endif
 #ifndef _WIN32
 #include <ftw.h>
 #include <sys/wait.h>
