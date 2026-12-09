@@ -425,10 +425,10 @@ let inv = Inventory { counts: through(mapNew<String, Int>()) }   // 7 allocated,
 let m = through(mapNew<String, Int>())                           // 7 allocated, 7 released
 ```
 
-Bound to a `let`, the same call is clean, and a map literal with only plain keys
-(`mapFromEntries`) is clean in both places. One holding a computed owned key goes through
-`mapPut` and inherits both leaks: `return { p.concat("-long-suffix"): 1 }` reads 9 allocated, 8
-released, and the same literal held in a struct field reads 9 allocated, 0 released.
+Bound to a `let`, the same call is clean. A map literal holding a computed owned key is clean in both places
+now: `return { p.concat("-long-suffix-over-twelve"): 1 }` and the same literal in a struct field both read 18
+allocated, 18 released, and a 14-entry literal of computed keys reads 77 and 77 (**Re-run 2026-12-09**; they read 9
+and 8, and 9 and 0, before).
 
 ### A container field parks what it displaces, unless it is proved closed
 
@@ -751,6 +751,11 @@ programs (2026-12-05), and the `verify`/`gate` check carries it in `PIR_KNOWN` (
 which fails on any other disagreement and on this one going away.
 
 ## Codegen and performance
+
+**Freestanding `quicksort` executes 1.12x the instructions of C.** The 2026-12-09 freestanding run (QEMU 11.1.1,
+20 workloads) reads 19 fewer and one more than C (geomean 0.690x) and 20 fewer than Rust (0.630x); `quicksort` is the
+one behind, at 11.35 M against 10.10 M. The page `guides/freestanding-benchmarks` earlier read it level once
+`-fwrapv` closed the gap, so this is a regression since that run, or a change in the C arm. Not investigated.
 
 ### A `Vec` literal heap-allocates and costs 4.3x the same literal left as an array
 
@@ -1123,6 +1128,35 @@ function that ends in the call needing an explicit `return` or `unreachable()`. 
 emitted either way. Resolving the call to its declaration first needs sema's overload result, which the
 path analysis runs too early to read.
 
+### `1 | 2 =>` in a match arm is a bitwise OR, not an or-pattern
+
+An arm pattern is parsed as an expression, so `1 | 2` is the Int `3`. No diagnostic says so, and the arm
+silently fails to match `1` or `2`:
+
+```prismio
+import std.io
+fn main() {
+    let x = 2
+    match x {
+        1 | 2 => println("low"),
+        _ => println("hi"),
+    }
+}
+```
+
+Builds and prints `hi`. The docs say or-patterns are not supported (`pattern-matching`), so the fix is to
+refuse `|` at the top of a pattern. **Re-run 2026-12-09.**
+
+### Two declarations with the same name are not refused
+
+Two `struct Point` in one file, two in different imported files, and a `struct` beside an `enum` of the same
+name all build and run with no diagnostic. The language reference (`modules`, the uniqueness rule) says
+same-kind duplicates are errors. Either the compiler refuses them or the pages are softened; the pages are
+left saying what the rule is meant to be. **Re-run 2026-12-09** with `struct Point { x: Int }` twice and
+`enum Q { A }` beside `struct Q { z: Int }`.
+
+---
+
 ---
 
 ## Diagnostics
@@ -1130,6 +1164,39 @@ path analysis runs too early to read.
 **The note naming a generic body's instantiation is attached to the last error only.** A body with
 two errors says which argument types were being checked under the second; one whose error is the
 same for two instantiations is reported once, for the first.
+
+
+**A module used as a qualifier without its import says only `unknown identifier`.** `string.trim("a")` with
+no `import std.string` reports `unknown identifier `string``. The language reference says the compiler names
+the module you probably meant; it does not.
+
+**A refuted `pin(T1)` on a std call points into the library.** `let pin(T1) v = "a".concat("b")` is refused
+with P5002 (correct), but the location is `stdlib/string/methods.plib:76:35`, not the user's line, so the page
+`refuted-pin` cannot show a user-side example without an `extern fn`.
+
+**`export naked section(".text.boot") fn` aborts inside LLVM on macOS.** Mach-O needs `segment,section`; the
+compiler passes the name through and LLVM stops with `LLVM ERROR: ... mach-o section specifier requires a
+segment and section` (exit 134) and no Prismio diagnostic. A section name should be checked against the target
+object format before it reaches LLVM.
+
+**A `linux.syscall` call built for macOS runs instead of answering `-ENOSYS`.** `std/sys/syscall.psm` says that on
+a target that is not Linux the call "answers `-ENOSYS` (-38) without running anything". The by-name wrappers pick a
+number with `linuxNumber` and issue `__builtin_syscall` whatever the OS is: `let a: I64 = linux.syscall.getpid()`
+built and run on macOS arm64 ends with `SIGSYS` (exit status 140), not `-38`. Platform blocks keep the other system's
+calls out, as the page says; the missing piece is the off-target answer in `__builtin_syscall`'s lowering or in the
+wrappers. **Re-run 2026-12-09.**
+
+**A call of more than 64 arguments stops the code generator.** The front end accepts a pack call of up to 128
+arguments (the 129th is P4001), but `MAX_CALL_ARGS` in `runtime/llvm-api-backend.c` is 64, so
+`count(1, 1, ... )` with 65 to 128 arguments ends with `internal backend error: too many call arguments`. The same
+constant sizes the argument, borrow and temporary arrays of a call. Either the front end's limit drops to 64 with
+a diagnostic, or the backend's arrays grow. **Re-run 2026-12-09** (64 builds, 72 fails).
+
+**An implementation diagnostic names `Vec<T>` as `List<T>`.** `impl Display for Vec<Int>` is refused with
+"this module declares neither `Display` nor `List<Int>`"; a user writes `Vec`, never `List`.
+
+**`prismio fmt --fix` works but is not in `prismio --help-all`.** The fix-it mode is documented only in the
+package manager page.
 
 ---
 
