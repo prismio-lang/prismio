@@ -211,6 +211,60 @@ def run_source_file_limit_test():
     return True
 
 
+@harness_test("duplicate_nominal_declarations", suite="diagnostics")
+def run_duplicate_nominal_declarations_test():
+    def check(name, sources):
+        directory = scratch() / name
+        directory.mkdir()
+        for filename, source in sources.items():
+            (directory / filename).write_text(source, encoding="utf-8")
+        result = run_command([
+            str(PRISMIO_EXE), "check", str(directory / "main.psm"), "--diagnostic-format=json"
+        ])
+        records = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
+        diagnostics = [r for r in records if r.get("kind") == "diagnostic"]
+        return result.returncode, diagnostics
+
+    invalid = [
+        ("structs", {"main.psm": "struct Point { x: Int }\nstruct Point { y: Int }\n"},
+         "Point", ("main.psm", 2), ("main.psm", 1)),
+        ("imports", {"main.psm": "import left\nimport right\n", "left.psm": "public enum Choice { A }\n",
+                     "right.psm": "public enum Choice { B }\n"},
+         "Choice", ("right.psm", 1), ("left.psm", 1)),
+        ("cross_kind", {"main.psm": "enum Common { A }\nstruct Common { z: Int }\n"},
+         "Common", ("main.psm", 2), ("main.psm", 1)),
+        ("generic_payload", {"main.psm": "enum Parcel<T> { Empty, Item(T) }\nstruct Parcel<T> { x: T }\n"},
+         "Parcel", ("main.psm", 2), ("main.psm", 1)),
+    ]
+    for name, sources, type_name, duplicate, first in invalid:
+        code, diagnostics = check(name, sources)
+        expected = [
+            ("error", "P1150", *duplicate, f"duplicate type declaration `{type_name}`"),
+            ("note", None, *first, "the first declaration is here"),
+        ]
+        actual = [(d["severity"], d["code"], Path(d["file"] or "").name, d["line"], d["message"])
+                  for d in diagnostics]
+        if code == 0 or actual != expected:
+            print(f"{RED}[FAIL] {name}: exit {code}, diagnostics {actual!r}{RESET}")
+            return False
+
+    code, diagnostics = check("shared_import_and_overloads", {
+        "main.psm": (
+            "import left\nimport right\nimport shared\n"
+            "fn select(value: Int) -> Int { return value }\n"
+            "fn select(value: Bool) -> Int { return 2 }\n"
+            "fn main() -> Int { return select(true) + select(1) }\n"
+        ),
+        "left.psm": "import shared\n",
+        "right.psm": "import shared\n",
+        "shared.psm": "public enum Parcel<T> { Empty, Item(T) }\n",
+    })
+    if code != 0 or diagnostics:
+        print(f"{RED}[FAIL] shared imports and overloads: exit {code}, diagnostics {diagnostics!r}{RESET}")
+        return False
+    return True
+
+
 @harness_test("cli_check_protocol", suite="diagnostics")
 def run_check_command_test():
     """The analysis-only IDE boundary and its versioned JSON Lines output."""
