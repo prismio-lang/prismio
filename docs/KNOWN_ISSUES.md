@@ -1220,9 +1220,6 @@ a diagnostic, or the backend's arrays grow. **Re-run 2026-12-09** (64 builds, 72
 **An implementation diagnostic names `Vec<T>` as `List<T>`.** `impl Display for Vec<Int>` is refused with
 "this module declares neither `Display` nor `List<Int>`"; a user writes `Vec`, never `List`.
 
-**`prismio fmt --fix` works but is not in `prismio --help-all`.** The fix-it mode is documented only in the
-package manager page.
-
 ---
 
 ## Traits
