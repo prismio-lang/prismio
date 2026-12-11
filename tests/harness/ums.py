@@ -575,7 +575,11 @@ public fn tick() -> Int {
     return counter
 }
 public fn echo<T>(value: T) -> T { return value }
-public fn ownedName() -> String { return "flutter".clone() }
+struct PackageName { text: String }
+public fn ownedName() -> String {
+    let name = PackageName { text: "flutter".clone() }
+    return name.text
+}
 """)
         llvm = project("llvm", """\
 import flutter

@@ -34,6 +34,7 @@ import ast.types
 import ast.fn_attrs
 import ir.bridge
 import common.package_imports
+import common.library_emission
 import symbols.facts
 import std.string
 

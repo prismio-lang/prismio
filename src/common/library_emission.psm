@@ -6,6 +6,10 @@
 // does for each section.
 
 import std.string
+import ast.nodes
+import common.native
+import common.package_imports
+import common.source_files
 
 let mut emittedLibraryModule = ""
 
@@ -20,4 +24,77 @@ public fn libraryEmissionModule() -> String {
 // Whether this build is the whole program rather than a library's section.
 public fn emittingLibrary() -> Bool {
     return emittedLibraryModule.equals("") == false
+}
+
+// A PLIB contributes the original non-generic definitions for its module as
+// bitcode. Generic instantiations remain program-specific and are emitted from
+// the template carried by the interface section -- and so is the `call` of a
+// closure lowered inside one, which carries the instantiation's `genericInfo`
+// for this test (see semaLowerClosure). While a PLIB is being emitted,
+// the entry file has no qualifier and imported dependencies do.
+//
+// **Except a function that asks about the target**, which belongs to the program
+// it is compiled into. It was the whole defence while a PLIB carried one host
+// section merged into cross builds too; a PLIB now has a section per packaged
+// target and a build for any other target is refused, so what this still buys
+// is a program whose IR answers for its target before anything is merged --
+// `-o x.ll` for a foreign triple merges nothing. Such a function is left out of
+// the PLIB and compiled from the interface source by each program. The test runs
+// only for a function a PLIB could supply, so a build from source pays nothing
+// for it.
+public fn shouldEmitFunctionFromSource(func: ASTNode) -> Bool {
+    let qualifier = diag_file_module(func.file).clone()
+    let emissionModule = libraryEmissionModule()
+    let owner = packageFileOwner(func.file)
+    let emittingPackage = packageSource()
+    if (emittingPackage.equals("") == false) {
+        return owner.equals(emittingPackage) and nodeIsNull(func.genericInfo)
+    }
+    if (owner.equals("") == false and compiler_plib_module_registered(owner) == 1 and nodeIsNull(func.genericInfo)) {
+        return false
+    }
+    if (emissionModule.equals("") == false) {
+        // PLIBs own concrete definitions from their entry module only. Generic
+        // instantiations depend on the importing program's concrete type graph
+        // and are emitted there from the interface template.
+        //
+        // Two spellings of "the entry file", because the driver stamps it with
+        // the module being emitted so that v0.1 3.5's import gate can see which
+        // package it is in -- and an unstamped entry still reads "". An imported
+        // dependency is neither: it carries the name the import named it by.
+        // Testing only for "" here is what emptied every PLIB once the stamp
+        // arrived: the whole module became "not the entry" and nothing was
+        // emitted, so `println` linked against a declaration with no definition.
+        let isEntryModule = qualifier.equals("") or qualifier.equals(emissionModule)
+        if (isEntryModule == false or nodeExists(func.genericInfo)) { return false }
+        return functionAsksTarget(func.child2) == false
+    }
+    if (qualifier.equals("") == false
+        and compiler_plib_module_registered(qualifier) == 1
+        and nodeIsNull(func.genericInfo)) {
+        return functionAsksTarget(func.child2)
+    }
+    return true
+}
+
+// Test and workload builds supply their own main.
+public fn willEmitFunctionBody(func: ASTNode, replacesMain: Bool) -> Bool {
+    return (replacesMain == false or func.s1.equals("main") == false) and shouldEmitFunctionFromSource(func)
+}
+
+// A toolchain PLIB leaves target-query wrappers for the consuming compiler.
+private fn functionAsksTarget(nodePtr: Ptr) -> Bool {
+    if (nodeIsNull(nodePtr)) { return false }
+    let node = ptr_to_node(nodePtr)
+    if (node.kind == NodeKind.CALL_EXPR and nodeExists(node.child1)) {
+        let name = ptr_to_node(node.child1).s1
+        if (name.equals("__builtin_target_os") or name.equals("__builtin_target_arch")
+                or name.equals("__builtin_syscall") or name.equals("__builtin_target_env")) {
+            return true
+        }
+    }
+    if (functionAsksTarget(node.child1) or functionAsksTarget(node.child2) or functionAsksTarget(node.child3)) {
+        return true
+    }
+    return functionAsksTarget(node.next)
 }

@@ -32,70 +32,9 @@ import common.package_imports
 import sema.decl_index
 import sema.testing
 
-// A PLIB contributes the original non-generic definitions for its module as
-// bitcode. Generic instantiations remain program-specific and are emitted from
-// the template carried by the interface section -- and so is the `call` of a
-// closure lowered inside one, which carries the instantiation's `genericInfo`
-// for this test (see semaLowerClosure). While a PLIB is being emitted,
-// the entry file has no qualifier and imported dependencies do.
-//
-// **Except a function that asks about the target**, which belongs to the program
-// it is compiled into. It was the whole defence while a PLIB carried one host
-// section merged into cross builds too; a PLIB now has a section per packaged
-// target and a build for any other target is refused, so what this still buys
-// is a program whose IR answers for its target before anything is merged --
-// `-o x.ll` for a foreign triple merges nothing. Such a function is left out of
-// the PLIB and compiled from the interface source by each program. The test runs
-// only for a function a PLIB could supply, so a build from source pays nothing
-// for it.
-internal fn shouldEmitFunctionFromSource(func: ASTNode) -> Bool {
-    let qualifier = diag_file_module(func.file).clone()
-    let emissionModule = libraryEmissionModule()
-    let owner = packageFileOwner(func.file)
-    let emittingPackage = packageSource()
-    if (emittingPackage.equals("") == false) {
-        return owner.equals(emittingPackage) and nodeIsNull(func.genericInfo)
-    }
-    if (owner.equals("") == false and compiler_plib_module_registered(owner) == 1 and nodeIsNull(func.genericInfo)) {
-        return false
-    }
-    if (emissionModule.equals("") == false) {
-        // PLIBs own concrete definitions from their entry module only. Generic
-        // instantiations depend on the importing program's concrete type graph
-        // and are emitted there from the interface template.
-        //
-        // Two spellings of "the entry file", because the driver stamps it with
-        // the module being emitted so that v0.1 3.5's import gate can see which
-        // package it is in -- and an unstamped entry still reads "". An imported
-        // dependency is neither: it carries the name the import named it by.
-        // Testing only for "" here is what emptied every PLIB once the stamp
-        // arrived: the whole module became "not the entry" and nothing was
-        // emitted, so `println` linked against a declaration with no definition.
-        let isEntryModule = qualifier.equals("") or qualifier.equals(emissionModule)
-        if (isEntryModule == false or nodeExists(func.genericInfo)) { return false }
-        return functionAsksTarget(func) == false
-    }
-    if (qualifier.equals("") == false
-        and compiler_plib_module_registered(qualifier) == 1
-        and nodeIsNull(func.genericInfo)) {
-        return functionAsksTarget(func)
-    }
-    return true
-}
-
 // Whether this compilation is a PLIB, whose public functions a later program calls.
 internal fn moduleEmitsLibrary() -> Bool {
     return libraryEmissionModule().equals("") == false
-}
-
-// Whether `func`'s own body calls a target builtin. Only a direct call counts:
-// std/platform.psm has each answer read the builtin itself for that reason.
-private fn functionAsksTarget(func: ASTNode) -> Bool {
-    if (moduleTreeCallsName(func.child2, "__builtin_target_os")) { return true }
-    if (moduleTreeCallsName(func.child2, "__builtin_target_arch")) { return true }
-    // A system call is a different instruction sequence per target.
-    if (moduleTreeCallsName(func.child2, "__builtin_syscall")) { return true }
-    return moduleTreeCallsName(func.child2, "__builtin_target_env")
 }
 
 // Keep the language addition inert for programs that do not use it. Runtime
@@ -2901,17 +2840,9 @@ public fn generateModule(module: ASTNode) {
     while (nodeExists(stmtPtr2)) {
         let stmt2 = ptr_to_node(stmtPtr2)
 
-        if (stmt2.kind == NodeKind.FUNCTION) {
-            // The driver supplies `main` in a profile build, so the program's own
-            // is skipped rather than emitted and shadowed. Two definitions of one
-            // symbol is a link error, and picking which one wins by link order is
-            // exactly the kind of thing that works until it does not.
-            if ((irProfileMode or irTestMode) and stmt2.s1.equals("main")) {
-                // replaced by generateWorkloadDriver or generateTestDriver
-            } else if (shouldEmitFunctionFromSource(stmt2)) {
-                generateFunction(stmt2)
-                if (stmt2.i3 == 1) { generateTaskThunk(stmt2) }
-            }
+        if (stmt2.kind == NodeKind.FUNCTION and willEmitFunctionBody(stmt2, irProfileMode or irTestMode)) {
+            generateFunction(stmt2)
+            if (stmt2.i3 == 1) { generateTaskThunk(stmt2) }
         }
 
         // W3's other half. Definitions, so they must come after the declaration

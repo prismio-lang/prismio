@@ -10,6 +10,7 @@ import ast.nodes
 import common.diagnostics
 import common.diag_codes
 import common.source_files
+import common.library_emission
 import pir.graph
 import aifcore.param_views
 import pir.builder
@@ -44,7 +45,7 @@ public fn pirRunInterpreted(module: ASTNode, sourcePath: String, emit: String, c
 // Builds PIR with its moves at last use, verifies it, and writes each move
 // into the plan (pir.plan) the analysis and codegen read. `report` prints how many were
 // made and why the other candidates were left views.
-public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool) -> Bool {
+public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, replacesMain: Bool) -> Bool {
     let program = pirBuildProgram(module, overflowChecks, true)
     let verified = pirVerifyProgram(program)
     pirRaiseFindings(verified)
@@ -53,12 +54,13 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool) -> Bo
     let declined = pirTakesNew()
     for i in 0..<program.funcs.length {
         if (program.funcs[i].refusal.equals("") == false) { continue }
+        let emitBody = willEmitFunctionBody(ptr_to_node(program.sources[i]), replacesMain)
         pirPlanCover(program.sources[i])
         for node in 0..<program.funcs[i].op.length {
             if (program.funcs[i].op[node] == PirOp.DROP) { pirPlanDropNode(program.funcs[i], node) }
             if (program.funcs[i].op[node] != PirOp.TAKE) { continue }
             let read = program.funcs[i].nodeAst[node]
-            pirPlanTake(read)
+            pirPlanTake(read, emitBody)
             for literal in pirTakeOrigins(program.funcs[i], node) {
                 pirPlanOrigin(read, program.funcs[i].nodeAst[literal])
             }

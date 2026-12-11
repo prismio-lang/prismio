@@ -16,6 +16,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Prebuilt libraries no longer trigger `P1142` in consumers.** PIR still uses their function bodies
+  for ownership analysis and checks move emission only for bodies compiled in the current build.
 - **`prismio --version` said `stdlib (none found)` with the library installed.** It probed for `string.psm` at the
   top of the library, and `std.string` became a folder in 0.3. It prints `libraryRoot()` now, the directory `std` is
   resolved from.

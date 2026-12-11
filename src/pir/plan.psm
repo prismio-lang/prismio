@@ -12,6 +12,9 @@ import ast.nodes
 
 private let mut pirTaken: HashMap<U64, Int>
 private let mut pirTakenCount = 0
+// Already-compiled bodies remain in the analysis. Only moves in bodies this
+// build emits are owed by its code generator.
+private let mut pirExpectedCount = 0
 // Which of them codegen emitted: a planned take it never reached would leave the analysis
 // believing a value moved that the program still releases twice.
 private let mut pirEmitted: HashMap<U64, Int>
@@ -183,6 +186,7 @@ public fn pirPlanReset() {
     pirPathSlot = HashMap<U64, String>()
     pirTaken = HashMap<U64, Int>()
     pirTakenCount = 0
+    pirExpectedCount = 0
     pirEmitted = HashMap<U64, Int>()
     pirEmittedCount = 0
     pirOriginRead = []
@@ -193,12 +197,18 @@ public fn pirPlanReset() {
     pirSpillType = []
 }
 
-public fn pirPlanTake(node: Ptr) {
+public fn pirPlanTake(node: Ptr, emitBody: Bool) {
     if (pirTakenCount == 0) { pirTaken = HashMap<U64, Int>() }
     let key = addressOf(node) as U64
-    if (pirTaken.contains(key)) { return }
-    pirTaken.insert(key, 1)
-    pirTakenCount = pirTakenCount + 1
+    let previous = pirTaken.getOr(key, -1)
+    if (previous == 1) { return }
+    if (previous < 0) { pirTakenCount = pirTakenCount + 1 }
+    if (emitBody) {
+        pirTaken.set(key, 1)
+        pirExpectedCount = pirExpectedCount + 1
+    } else {
+        pirTaken.set(key, 0)
+    }
 }
 
 // Whether the read at `node` moves its value out.
@@ -240,6 +250,7 @@ public fn pirPlanSpillType(index: Int) -> String { return pirSpillType[index].cl
 
 public fn pirPlanEmitTake(node: Ptr) {
     let key = addressOf(node) as U64
+    if (pirTaken.getOr(key, 0) == 0) { return }
     if (pirEmitted.contains(key)) { return }
     pirEmitted.insert(key, 1)
     pirEmittedCount = pirEmittedCount + 1
@@ -247,7 +258,7 @@ public fn pirPlanEmitTake(node: Ptr) {
 
 // How many planned takes codegen never emitted.
 public fn pirPlanMissed() -> Int {
-    return pirTakenCount - pirEmittedCount
+    return pirExpectedCount - pirEmittedCount
 }
 
 public fn pirPlanTakes() -> Int {

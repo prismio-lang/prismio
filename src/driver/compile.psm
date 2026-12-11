@@ -272,7 +272,7 @@ public fn dumpAstCommand(path: String, plan: Bool) -> Int {
     }
 
     pirPlanReset()
-    if (plan and pirMakePlan(merged, false, false) == false) {
+    if (plan and pirMakePlan(merged, false, false, false) == false) {
         diag_finish()
         return 1
     }
@@ -372,7 +372,7 @@ public fn aifCommand(path: String, summary: Bool, ownedCollections: Bool, thetaF
 
     // What `build` analyses, so that this command describes it.
     pirPlanReset()
-    if (plan and pirMakePlan(merged, false, false) == false) {
+    if (plan and pirMakePlan(merged, false, false, false) == false) {
         diag_finish()
         return 1
     }
@@ -510,7 +510,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     pirPlanReset()
     if (options.pirPlan) {
         diag_progress("planning moves at last use")
-        if (pirMakePlan(mergedAst, options.overflowChecks, options.pirCoverage) == false) {
+        if (pirMakePlan(mergedAst, options.overflowChecks, options.pirCoverage, irTestMode) == false) {
             diag_finish()
             return 1
         }
