@@ -18,6 +18,7 @@ import std.string
 extern fn str_concat(s1: String, s2: String) -> String
 extern fn arena_objects() -> Int
 extern fn arena_regions() -> Int
+extern fn arena_current_slot() -> Int
 
 struct Wide {
     f01: String, f02: String, f03: String, f04: String, f05: String, f06: String,
@@ -159,6 +160,16 @@ fn string_escapes() -> Int {
     return held.length
 }
 
+fn deep_regions(remaining: Int) -> Int {
+    region nested {
+        let held = str_concat("long enough", " to allocate")
+        if (remaining == 0) { return arena_current_slot() + held.length }
+        let inner = deep_regions(remaining - 1)
+        return inner + held.length
+    }
+    return 0
+}
+
 fn check(label: String, got: Int, want: Int) -> Int {
     if (got == want) {
         return 0
@@ -206,6 +217,10 @@ fn main() -> Int {
     // and never undercuts one, otherwise the arena inside `many`'s loop would
     // have taken all 200 objects and `batch` would serve nothing.
     bad = bad + check("arena_regions", arena_regions(), 11)
+
+    // More than one spill capacity, with live outer allocations at both grows.
+    bad = bad + check("deep regions", deep_regions(160), 161 * 24)
+    bad = bad + check("unwind to depth zero", arena_current_slot(), 0)
 
     if (bad == 0) {
         println("PASS")

@@ -13,10 +13,8 @@
 // design, and one leaked push in a program that then exits is invisible. Both
 // halves of the fixture exist to remove those escapes:
 //
-//   * **Missed pop -> depth.** Every loop runs 80 times, above `ARENA_MAX_DEPTH`
-//     (64, `runtime/lang_runtime.c`). A pop lost on a path taken every iteration
-//     is 80 pushes and no pops, and `arena_push` exits(1) with "regions nested
-//     more than 64 deep". Deterministic, not probabilistic.
+//   * **Missed pop -> depth.** Check the runtime depth after all the loops,
+//     because a pop lost on a path taken every iteration leaves arenas live.
 //   * **Doubled pop -> data.** Every early-exit shape holds a `held` list in an
 //     *outer* arena that stays open across the loop, so the extra pop lands on
 //     something real. Chunks are pooled rather than returned to libc, so the
@@ -25,8 +23,8 @@
 //
 // Both directions verified by mutating the compiler and rebuilding it, 2026-08-28:
 //
-//   * the close at `rangeLast` emitting no `ir_region_end` -- "internal error:
-//     regions nested more than 64 deep", exit 1, on `straight_line`.
+//   * the close at `rangeLast` emitting no `ir_region_end` leaves the stack
+//     unbalanced on `straight_line`.
 //   * the close emitting no `ir_region_exit`, so the compile-time depth stays one
 //     too high and every later exit pops once too often -- four of the five
 //     shapes fail with `held` reading back 2 instead of 6.
@@ -55,6 +53,8 @@
 // fails rather than passing quietly.
 
 import std.io
+
+extern fn arena_current_slot() -> Int
 
 struct Cmd {
     id: Int,
@@ -307,6 +307,7 @@ fn main() -> Int {
     bad = bad + check("exit_by_return", exit_by_return(80), 806)
     // 80 inner lists of 2, +6 outer.
     bad = bad + check("nested_extents", nested_extents(80), 166)
+    bad = bad + check("arena depth after exits", arena_current_slot(), 0)
 
     if (bad == 0) {
         println("PASS")

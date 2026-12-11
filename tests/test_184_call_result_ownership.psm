@@ -22,6 +22,8 @@
 // 6. A scalar read straight off a temporary -- `text.split(',').length`,
 //    `makeCounted(i).count` -- releases the temporary. Both are loads, not
 //    calls, so no call's release ever reached them.
+// 7. A temporary passed to a sink changes owners, even when the sink returns
+//    it for an outer call to borrow.
 
 import std.io
 import std.core.option
@@ -49,6 +51,18 @@ fn same(s: String) -> String { return s }
 struct Counted { count: Int, name: String }
 
 fn makeCounted(n: Int) -> Counted { return Counted { count: n, name: make(n) } }
+
+struct Styled { sizes: Vec<Int> }
+
+fn style() -> Styled { return Styled { sizes: Vec<Int>() } }
+
+fn appendSize(sink base: Styled, n: Int) -> Styled {
+    let mut result = base
+    result.sizes.push(n)
+    return result
+}
+
+fn firstSize(s: Styled) -> Int { return s.sizes[0] }
 
 fn expectedLength(n: Int) -> Int {
     return 34 + n.toString().length
@@ -130,6 +144,9 @@ fn main() -> Int {
         want = want + 3 + i + 1
     }
     if (total != want) { return fail("scalar reads off temporaries") }
+
+    if (firstSize(appendSize(style(), 48)) != 48) { return fail("sink returns a temporary") }
+    if (firstSize(appendSize(Styled { sizes: Vec<Int>() }, 8)) != 8) { return fail("sink takes a literal") }
 
     println("ok")
     return 0

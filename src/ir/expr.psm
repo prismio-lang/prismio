@@ -1359,29 +1359,35 @@ private fn irFindBorrowedTemporary(e: ASTNode) -> IrHoist {
         if (e.s1.equals("and") or e.s1.equals("or")) { return irHoistNone(0 - 1) }
         return irFindBorrowedTemporary(ptr_to_node(e.child2))
     }
-    if (e.kind != NodeKind.CALL_EXPR) { return irHoistNone(0 - 1) }
+    if (e.kind != NodeKind.CALL_EXPR or nodeIsNull(e.child1)) { return irHoistNone(0 - 1) }
 
     let withholds = irCallWithholdsTemporaries(e)
     let coalesces = irCallIsCoalesce(e)
     let scalarRead = irCallIsScalarElementRead(e)
     let mut prev = ptr_null()
     let mut a = e.child2
+    let mut param = resolvedCallParams(e, ptr_to_node(e.child1).s1)
     while (nodeExists(a)) {
         let arg = ptr_to_node(a)
+        let consumed = nodeExists(param) and ptr_to_node(param).s2.equals("sink")
         // `a ?? b` evaluates `b` only sometimes, as `and`/`or` do their right
         // side, and a hoisted temporary would run always.
         if (coalesces and nodeExists(prev)) { return irHoistNone(0 - 1) }
-        if (irStructLiteralArgIsHoistable(e, arg)) {
+        if (consumed == false and irStructLiteralArgIsHoistable(e, arg)) {
             return irHoistAt(node_to_ptr(e), a, prev, 2)
         }
         let inner = irFindBorrowedTemporary(arg)
         if (inner.status == 1) { return inner }
-        if ((withholds or (scalarRead and nodeIsNull(prev))) and irArgumentIsOwnedTemporary(arg)) {
+        // A sink owns its argument. Giving that temporary a caller-owned
+        // binding after semantic analysis would schedule a second drop.
+        if (consumed == false and (withholds or (scalarRead and nodeIsNull(prev)))
+                and irArgumentIsOwnedTemporary(arg)) {
             return irHoistAt(node_to_ptr(e), a, prev, 2)
         }
         if (inner.status != 0) { return inner }
         prev = a
         a = arg.next
+        if (nodeExists(param)) { param = ptr_to_node(param).next }
     }
     return irHoistNone(0 - 1)
 }
@@ -1971,27 +1977,22 @@ private fn callIsPrismioFn(funcName: String) -> Bool {
     return false
 }
 
-// The declared storage type of parameter `index` of the Prismio function this
-// call resolved to (CALL_EXPR.s2, the symbol sema chose), or "".
-private fn calleeParamStorage(call: ASTNode, funcName: String, index: Int) -> String {
-    if (call.s2.equals("")) { return "" }
+// The parameter chain of the exact overload selected by semantic analysis.
+private fn resolvedCallParams(call: ASTNode, funcName: String) -> Ptr {
+    if (call.s2.equals("")) { return ptr_null() }
     let n = ir_decl_count(funcName)
     for i in 0..<n {
         let decl = ptr_to_node(ir_decl_at(funcName, i))
-        if (decl.kind != NodeKind.FUNCTION or decl.s2.equals(call.s2) == false) { continue }
-        let mut p = decl.child1
-        let mut k = 0
-        while (nodeExists(p)) {
-            let param = ptr_to_node(p)
-            if (k == index) {
-                if (nodeIsNull(param.child1)) { return "" }
-                return storageType(mapTypeNode(ptr_to_node(param.child1)))
-            }
-            k = k + 1
-            p = param.next
-        }
+        if (decl.kind == NodeKind.FUNCTION and decl.s2.equals(call.s2)) { return decl.child1 }
     }
-    return ""
+    return ptr_null()
+}
+
+private fn calleeParamStorage(param: Ptr) -> String {
+    if (nodeIsNull(param)) { return "" }
+    let annotation = ptr_to_node(param).child1
+    if (nodeIsNull(annotation)) { return "" }
+    return storageType(mapTypeNode(ptr_to_node(annotation)))
 }
 
 private fn inlineElemSizeOfCall(expr: ASTNode) -> Int {
@@ -7177,6 +7178,7 @@ private fn generateCall(expr: ASTNode) -> String {
     let mut sentMessage = ""
     let mut argPtr = expr.child2
     let mut argIndex = 0
+    let mut param = resolvedCallParams(expr, funcName)
     while (nodeExists(argPtr)) {
         let argNode = ptr_to_node(argPtr)
         // Query ownership before generateExpression: regular call lowering
@@ -7243,7 +7245,7 @@ private fn generateCall(expr: ASTNode) -> String {
         }
         let mut argStore = storageType(getExprType(argNode))
         if (isForeign == false and irIsSizedArray(argNode)
-                and isViewKey(calleeParamStorage(expr, funcName, argIndex))) {
+                and isViewKey(calleeParamStorage(param))) {
             argVal = irViewMake(argVal.clone(), nodeGetType(argNode).length.toString())
             argStore = "struct:prismio.view"
         }
@@ -7397,7 +7399,7 @@ private fn generateCall(expr: ASTNode) -> String {
                     ir_call_arg("ptr", scalarToSlot(argStore, argVal))
                 }
             } else if (isForeign == false and isFatStringKey(argStore)
-                    and calleeParamStorage(expr, funcName, argIndex).equals("ptr")) {
+                    and calleeParamStorage(param).equals("ptr")) {
                 // A String passed to a `String?` parameter. A parameter is a
                 // borrow, so this is the FFI borrow lowering rather than an
                 // owning copy: the pointer has to be valid, NUL-terminated,
@@ -7415,6 +7417,7 @@ private fn generateCall(expr: ASTNode) -> String {
         }
         argPtr = argNode.next
         argIndex = argIndex + 1
+        if (nodeExists(param)) { param = ptr_to_node(param).next }
     }
 
     for i in 0..<viewHandleArgs.length {

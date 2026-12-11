@@ -20,6 +20,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Nested calls no longer drop a temporary twice after passing it to a `sink` parameter.**
+  The compiler preserves the ownership transfer when the callee returns the value.
+- **Deeply nested regions grow the runtime stack.** Recursive layout no longer aborts
+  at 64 live regions.
 - **Function values work across package boundaries.** Callback-using `.plib` components
   compile from their archived source with the consumer so both use the same function-value
   layouts and dispatch tables.

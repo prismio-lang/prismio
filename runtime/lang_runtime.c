@@ -1495,7 +1495,7 @@ void heap_reset(void) { }
 // valid because earlier chunks are not moved.
 
 #define ARENA_CHUNK_MIN 8192
-#define ARENA_MAX_DEPTH 64
+#define ARENA_INLINE_DEPTH 64
 
 typedef struct ArenaChunk {
     struct ArenaChunk* next;
@@ -1504,7 +1504,9 @@ typedef struct ArenaChunk {
 } ArenaChunk;
 
 typedef struct {
-    ArenaChunk* stack[ARENA_MAX_DEPTH];
+    ArenaChunk* stack[ARENA_INLINE_DEPTH];
+    ArenaChunk** spill;
+    size_t spill_capacity;
     int depth;
     // Reported by arena_stats so a test can assert an allocation came from a
     // region rather than from malloc -- the two are indistinguishable from the
@@ -1569,23 +1571,47 @@ static ArenaChunk* arena_chunk_new(ArenaState* state, size_t need) {
     return c;
 }
 
+static ArenaChunk** arena_stack_slot(ArenaState* state, int index) {
+    if (index < ARENA_INLINE_DEPTH) return &state->stack[index];
+    return &state->spill[index - ARENA_INLINE_DEPTH];
+}
+
+static void arena_grow_stack(ArenaState* state) {
+    size_t capacity = state->spill_capacity ? state->spill_capacity * 2 : ARENA_INLINE_DEPTH;
+    ArenaChunk** spill = NULL;
+    if (capacity <= SIZE_MAX / sizeof(*spill))
+        spill = (ArenaChunk**)tmp_realloc(state->spill, capacity * sizeof(*spill));
+    if (!spill) {
+        fprintf(stderr, "runtime error: out of memory growing the region stack\n");
+        exit(1);
+    }
+    state->spill = spill;
+    state->spill_capacity = capacity;
+}
+
 void arena_push(void) {
 #ifdef PRISMIO_AIF_VERIFY
     aif_verify_arm();
 #endif
     ArenaState* state = arena_state();
-    if (state->depth >= ARENA_MAX_DEPTH) {
-        fprintf(stderr, "internal error: regions nested more than %d deep\n", ARENA_MAX_DEPTH);
+    if (state->depth == INT32_MAX) {
+        fprintf(stderr, "runtime error: region depth exceeds %d\n", INT32_MAX);
         exit(1);
     }
-    state->stack[state->depth++] = NULL;   // chunks are taken on first use
+    // Recursive code can have more than 64 live arenas. Grow the slot table
+    // without moving the chunks or changing the handles of outer regions.
+    if (state->depth >= ARENA_INLINE_DEPTH
+            && (size_t)(state->depth - ARENA_INLINE_DEPTH) == state->spill_capacity)
+        arena_grow_stack(state);
+    *arena_stack_slot(state, state->depth++) = NULL;   // chunks are taken on first use
     state->regions_entered++;
 }
 
 void arena_pop(void) {
     ArenaState* state = arena_state();
     if (state->depth <= 0) return;
-    ArenaChunk* c = state->stack[--state->depth];
+    ArenaChunk** slot = arena_stack_slot(state, --state->depth);
+    ArenaChunk* c = *slot;
     while (c) {
         ArenaChunk* next = c->next;
         if (c->cap == ARENA_CHUNK_MIN && state->pool_count < ARENA_POOL_MAX) {
@@ -1598,17 +1624,18 @@ void arena_pop(void) {
         }
         c = next;
     }
-    state->stack[state->depth] = NULL;
+    *slot = NULL;
 }
 
 static void* arena_alloc_slot(ArenaState* state, int index, size_t size) {
     size_t need = (size + 15u) & ~(size_t)15u;   // 16-byte aligned, as malloc is
-    ArenaChunk* c = state->stack[index];
+    ArenaChunk** slot = arena_stack_slot(state, index);
+    ArenaChunk* c = *slot;
     if (!c || c->used + need > c->cap) {
         ArenaChunk* fresh = arena_chunk_new(state, need);
         if (!fresh) return rt_base_alloc(size);
         fresh->next = c;
-        state->stack[index] = fresh;
+        *slot = fresh;
         c = fresh;
     }
 
@@ -1672,6 +1699,9 @@ void prismio_memory_thread_cleanup(void) {
         state->pool = next;
     }
     state->pool_count = 0;
+    tmp_free(state->spill);
+    state->spill = NULL;
+    state->spill_capacity = 0;
     rt_worker_arena_hint = 0;
     prismio_memory_worker = 0;
 }
