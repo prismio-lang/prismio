@@ -308,7 +308,9 @@ targets {
   exposes the entry module's public declarations. Reachable helper modules travel with the
   entry and keep their visibility. A library can expose additional modules with
   `exports = ["skia.paint", "skia.path"]`. These dotted source paths are relative to
-  the entry's directory and can be imported by module or by public declaration.
+  the entry's directory and can name files or folders. Exported folders support
+  direct module and declaration imports, with nested imports by full path.
+  A `.*` suffix exports the folder when a same-named file exists.
   Importing the entry does not re-export its imports. An
   app that needs to name a type declared by a transitive package must declare and import that
   package itself. Multiple separately importable libraries can be separate projects.

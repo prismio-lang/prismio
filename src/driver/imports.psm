@@ -165,6 +165,24 @@ private fn modulesIn(directory: String) -> Vec<String> {
     return listModules(directory)
 }
 
+private fn resolvedPublicPackageDirectory(module: String, directory: String) -> Bool {
+    return packagePublicDirectory(module) and directory.equals(packageImportPath(module, true))
+}
+
+// Extracted directories can hold private helpers as well as exported modules.
+private fn packageMembers(module: String, directory: String) -> Vec<String> {
+    let members = modulesIn(directory)
+    if (resolvedPublicPackageDirectory(module, directory) == false) {
+        return members
+    }
+    let mut visible: Vec<String> = []
+    for member in members {
+        let path = packageImportPath(module.concat(".", member), false)
+        if (path.equals(joinPath(directory, member.concat(".psm")))) { visible.push(member.clone()) }
+    }
+    return visible
+}
+
 // Two same-named top-level declarations of the same kind are duplicates.
 // Overloading means several `fn` nodes legitimately share a
 // name (tests/test_29_overloads.psm), and a genuinely duplicated overload has to
@@ -422,11 +440,12 @@ private fn mergeNamedModule(merged: ASTNode, site: ASTNode, moduleName: String,
         // when there is no `std/io.psm`, exactly as `import std.io.*` does. A file and a
         // directory of one name coexist, and then the name means the file alone.
         let directory = resolvePackageDirectory(baseDir, moduleName, site.file)
-        if (modulesIn(directory).length > 0) {
+        let members = packageMembers(moduleName, directory)
+        if (members.length > 0 or resolvedPublicPackageDirectory(moduleName, directory)) {
             if (packageIsLazy(site, moduleName)) {
-                return mergeLibraryPackage(merged, site, moduleName, modulesIn(directory), "".clone(), baseDir, visited)
+                return mergeLibraryPackage(merged, site, moduleName, members, "".clone(), baseDir, visited)
             }
-            return mergePackageDirectory(merged, site, moduleName, directory, baseDir, visited)
+            return mergePackageDirectory(merged, site, moduleName, directory, members, baseDir, visited)
         }
         let cut = moduleName.lastIndexOf(".")
         if (cut > 0) {
@@ -438,13 +457,14 @@ private fn mergeNamedModule(merged: ASTNode, site: ASTNode, moduleName: String,
                 ir_select_record(site.file, parent, selected)
                 return mergeNamedModule(merged, site, parent, baseDir, visited)
             }
-            let members = modulesIn(resolvePackageDirectory(baseDir, parent, site.file))
-            if (members.length > 0) {
+            let parentDirectory = resolvePackageDirectory(baseDir, parent, site.file)
+            let parentMembers = packageMembers(parent, parentDirectory)
+            if (parentMembers.length > 0 or resolvedPublicPackageDirectory(parent, parentDirectory)) {
                 selectionRecord(site, parent, selected)
                 if (packageIsLazy(site, parent)) {
-                    return mergeLibraryPackage(merged, site, parent, members, selected, baseDir, visited)
+                    return mergeLibraryPackage(merged, site, parent, parentMembers, selected, baseDir, visited)
                 }
-                return mergePackageSelection(merged, site, parent, members, selected, baseDir, visited)
+                return mergePackageSelection(merged, site, parent, parentMembers, selected, baseDir, visited)
             }
         }
     }
@@ -601,11 +621,11 @@ private fn mergeBuildModule(merged: ASTNode, site: ASTNode, baseDir: String,
 private fn mergePackageImport(merged: ASTNode, site: ASTNode, baseDir: String,
                         visited: String) -> String {
     let directory = resolvePackageDirectory(baseDir, site.s1, site.file)
-    let members = modulesIn(directory)
+    let members = packageMembers(site.s1, directory)
     if (members.length > 0 and packageIsLazy(site, site.s1)) {
         return mergeLibraryPackage(merged, site, site.s1, members, "".clone(), baseDir, visited)
     }
-    return mergePackageDirectory(merged, site, site.s1, directory, baseDir, visited)
+    return mergePackageDirectory(merged, site, site.s1, directory, members, baseDir, visited)
 }
 
 // A program's import of a library package merges only the parts it uses. A library module imports
@@ -729,9 +749,7 @@ private fn refusePartImport(stmt: ASTNode) -> Bool {
 // `packageName` is what the program wrote: `import std.io` when no `std/io.psm` exists and
 // `std/io/` does is this too, since a directory with no file of its name *is* its modules.
 private fn mergePackageDirectory(merged: ASTNode, site: ASTNode, packageName: String, dirPath: String,
-                        baseDir: String, visited: String) -> String {
-    let modules = modulesIn(dirPath)
-
+                        modules: Vec<String>, baseDir: String, visited: String) -> String {
     if (modules.length == 0) {
         diag_error_at_code(DIAG_DRIVER_PACKAGE_HAS_NO_MODULES, site.file, site.line, site.col, site.len,
             "package ".concat(diagQuote(packageName), " contains no modules: ", dirPath))
@@ -805,7 +823,11 @@ private fn selectionDeclared(parent: String, name: String) -> Bool {
         let decl = ptr_to_node(ir_decl_at(name, i))
         let declared = diag_file_module(decl.file)
         if (declared.equals(parent)) { return true }
-        if (fromPackageModule == false and moduleIsUnder(declared, parent)) { return true }
+        if (fromPackageModule == false) {
+            if (packagePublicDirectory(parent)) {
+                if (packageDirectoryCovers(parent, declared)) { return true }
+            } else if (moduleIsUnder(declared, parent)) { return true }
+        }
         if (parent.startsWith(privatePrefix) and packageRoot(declared).equals(root)
                 and moduleIsUnder(privatePrefix.concat(packageModuleSource(declared)), parent)) { return true }
     }
@@ -840,8 +862,8 @@ private fn recordImportAlias(stmt: ASTNode, baseDir: String) {
 
     if (stmt.s1.equals("build") == false and
         probeFile(resolveImportPath(baseDir, stmt.s1, stmt.file)) == false and
-        (stmt.s1.startsWith("std.") == false or
-            modulesIn(resolvePackageDirectory(baseDir, stmt.s1, stmt.file)).length == 0)) {
+        ((stmt.s1.startsWith("std.") == false and packagePublicDirectory(stmt.s1) == false) or
+            packageMembers(stmt.s1, resolvePackageDirectory(baseDir, stmt.s1, stmt.file)).length == 0)) {
         diag_error_at_code(DIAG_DRIVER_IMPORT_ALIAS_NOT_A_MODULE, stmt.file, stmt.line, stmt.col, stmt.len,
             "`as` names a module, and ".concat(diagQuote(stmt.s1), " is not one"))
         diag_note("a selective import names one declaration inside a module; drop the `as`, or alias the module it comes from")
@@ -998,7 +1020,13 @@ private fn followRename(stmt: ASTNode) {
 //
 // Answers whether it refused, like refuseImportTier.
 private fn refuseSealedModule(site: ASTNode, moduleName: String) -> Bool {
-    let importer = importerModule(site.file)
+    let mut importer = importerModule(site.file)
+    let root = packageRoot(moduleName)
+    let privatePrefix = root.concat("._package.")
+    if (moduleName.startsWith(privatePrefix) and packageFileOwner(site.file).equals(root)) {
+        let source = packageModuleSource(importer)
+        if (source.equals("") == false) { importer = privatePrefix.concat(source) }
+    }
     let segments = moduleName.split(".")
     let mut parent = "".clone()
     for i in 0..<segments.length {
@@ -1058,7 +1086,7 @@ private fn mergeModuleImports(merged: ASTNode, module: ASTNode, baseDir: String,
             // Reported; nothing to merge.
         } else if (stmt.kind == NodeKind.IMPORT_STATEMENT) {
             followRename(stmt)
-            let local = packageLocalModule(stmt.file, stmt.s1)
+            let local = packageLocalModule(stmt.file, stmt.s1, stmt.i1 == 1)
             if (local.equals("") == false and local.equals(stmt.s1) == false) {
                 if (stmt.i1 != 1 and stmt.s2.equals("") and probeFile(resolveImportPath(baseDir, local, stmt.file))) {
                     ir_import_alias_record(stmt.file, stmt.s1, local)

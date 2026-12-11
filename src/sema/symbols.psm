@@ -562,7 +562,8 @@ internal fn semaModuleWithLeaf(leaf: String) -> String {
 // library package the module is part of (`std.io.println` is declared in `std/io/output.psm`).
 public fn semaQualifierCovers(qualifier: String, declared: String) -> Bool {
     if (declared.equals(qualifier)) { return true }
-    return qualifier.startsWith("std.") and declared.startsWith(qualifier.concat("."))
+    return (qualifier.startsWith("std.") and declared.startsWith(qualifier.concat(".")))
+        or packageDirectoryCovers(qualifier, declared)
 }
 
 internal fn semaModuleDeclares(qualifier: String, name: String) -> Bool {

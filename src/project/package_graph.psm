@@ -298,14 +298,17 @@ private fn unpackPackageComponent(node: PackageNode) -> Bool {
         let file = joinPath(directory, path.replace(".", "/").concat(".psm"))
         if (compiler_package_extract(node.component, module, file) != 0) { return false }
     }
-    let mut names = "|".clone()
-    for source in node.exports.split("\n") {
-        if (source.equals("")) { continue }
+    let mut records: Vec<String> = []
+    for record in node.exports.split("\n") {
+        if (record.equals("")) { continue }
+        let source = umsLibraryExportSource(record)
         if (umsLibraryExportValid(node.name, source) == false) { return false }
-        let key = umsLibraryExportName(node.name, source).toLower().concat("|")
-        if (names.contains("|".concat(key))) { return false }
-        names = names.concat(key)
-        if (fileExists(joinPath(directory, source.replace(".", "/").concat(".psm"))) == false) { return false }
+        if (umsLibraryExportConflict(node.name, records, record).equals("") == false) { return false }
+        let path = joinPath(directory, source.replace(".", "/"))
+        if (umsLibraryExportDirectory(record)) {
+            if (directoryExists(path) == false) { return false }
+        } else if (fileExists(path.concat(".psm")) == false) { return false }
+        records.push(record.clone())
     }
     return true
 }

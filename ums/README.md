@@ -127,10 +127,16 @@ targets {
 ```
 
 Each entry is a dotted source path relative to the entry module's directory.
-Here `xefy.ui` names `framework/xefy/ui.psm`. An entry such as `ui` would name
-`framework/ui.psm` and would also be exposed as `xefy.ui`. A consumer can
-write `import xefy.ui` or select a public declaration with `import xefy.ui.Button`.
-Unlisted modules remain private to the package.
+Here `xefy.ui` can name `framework/xefy/ui.psm` or the folder `framework/xefy/ui/`.
+If both exist, `"xefy.ui"` exports the file and `"xefy.ui.*"` exports the folder.
+An entry such as `ui` instead looks for `framework/ui.psm` or `framework/ui/`,
+under the same public name `xefy.ui`.
+
+A folder export exposes its modules and nested folders, excluding any path
+with an underscore-prefixed segment. `import xefy.ui` loads the file if exported,
+or the folder's immediate modules. `import xefy.ui.*` reads the immediate modules
+explicitly. Consumers can select a public declaration with `import xefy.ui.Button`
+or import a nested module by its full path. Unlisted modules stay private.
 
 A consumer can give `path(...)` the library's project directory or a portable
 package `.plib`, relative to the consumer's `build.ums`. Use the package name as

@@ -659,7 +659,9 @@ fn main() {
         widgets = project("widgets", "public fn rootOnly() -> Int { return 1 }\n")
         manifest = widgets / "build.ums"
         manifest.write_text(manifest.read_text(encoding="utf-8").replace(
-            'entry = "main.psm"', 'entry = "main.psm" exports = ["widgets.ui", "theme", "gfx.canvas"]'),
+            'entry = "main.psm"', 'entry = "main.psm" exports = ['
+            '"widgets.ui", "theme", "gfx.canvas", "widgets.controls", "controls.outside", '
+            '"dual", "dual.*", "file_only", "panels"]'),
             encoding="utf-8")
         (widgets / "widgets").mkdir()
         (widgets / "gfx").mkdir()
@@ -670,6 +672,26 @@ fn main() {
         (widgets / "theme.psm").write_text("public fn background() -> Int { return 3 }\n", encoding="utf-8")
         (widgets / "gfx/canvas.psm").write_text(
             "import widgets.ui\npublic fn draw() -> Int { return widgets.ui.Button() }\n", encoding="utf-8")
+        folder_sources = {
+            "widgets/controls/action.psm": (
+                "import widgets.controls._secret\n"
+                "public fn ControlButton() -> Int { return secretAnswer() }\n"
+                "public fn ControlLabel() -> Int { return 2 }\n"
+                "public extern fn strlen(value: String borrow) -> Usize\n"
+            ),
+            "widgets/controls/_secret.psm": "public fn secretAnswer() -> Int { return 42 }\n",
+            "widgets/controls/layout/row.psm": "public fn ControlRow() -> Int { return 7 }\n",
+            "controls/outside.psm": "public fn Outside() -> Int { return 12 }\n",
+            "panels/deep/panel.psm": "public fn DeepPanel() -> Int { return 11 }\n",
+            "dual.psm": "public fn DualFile() -> Int { return 6 }\n",
+            "dual/child.psm": "public fn DualChild() -> Int { return 8 }\n",
+            "file_only.psm": "import file_only.child\npublic fn FileOnly() -> Int { return PrivateChild() - 1 }\n",
+            "file_only/child.psm": "public fn PrivateChild() -> Int { return 10 }\n",
+        }
+        for relative, content in folder_sources.items():
+            file = widgets / relative
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(content, encoding="utf-8")
         exported = """\
 import widgets.ui
 import widgets.theme
@@ -684,8 +706,49 @@ fn main() {
         source_deps = (("widgets", "../widgets"),)
         use_widgets = project("use_widgets", exported, source_deps, "executable")
         invoke(use_widgets, "run", "use_widgets", expected=("42", "3"))
+        folder_imports = """\
+import widgets.controls as controls
+import widgets.controls.layout.row
+import widgets.dual
+import widgets.dual.*
+import widgets.panels.deep
+import std.io
+fn main() {
+    println(controls.ControlButton())
+    println(widgets.controls.ControlLabel())
+    println(widgets.controls.layout.row.ControlRow())
+    println(widgets.dual.DualFile())
+    println(widgets.dual.DualChild())
+    println(widgets.panels.deep.DeepPanel())
+    println(controls.strlen("1234"))
+}
+"""
+        folder_result = ("42", "2", "7", "6", "8", "11", "4")
+        project("use_widgets", folder_imports, source_deps, "executable")
+        invoke(use_widgets, "run", "use_widgets", expected=folder_result)
+        invoke(widgets, "check", "main.psm")
         if invoke(widgets, "build", "widgets"):
-            artifact_deps = (("widgets", "../widgets/.prismio/build/debug/widgets.plib"),)
+            shutil.copyfile(widgets / ".prismio/build/debug/widgets.plib", root / "widgets.plib")
+            artifact_deps = (("widgets", "../widgets.plib"),)
+            project("use_widgets", folder_imports, artifact_deps, "executable")
+            invoke(use_widgets, "run", "use_widgets", expected=folder_result)
+            project("use_widgets", "import widgets.controls.ControlButton\nimport std.io\n"
+                    "fn main() { println(ControlButton()) }\n", artifact_deps, "executable")
+            invoke(use_widgets, "run", "--verify", "use_widgets", expected=("42",), verify=True)
+            project("use_widgets", "import widgets.controls.*\nfn main() -> Int { return ControlButton() - 42 }\n",
+                    artifact_deps, "executable")
+            invoke(use_widgets, "run", "use_widgets")
+            for imported in ("widgets.controls.secretAnswer", "widgets.controls.ControlRow", "widgets.controls.Outside",
+                             "widgets.file_only.child"):
+                project("use_widgets", f"import {imported}\nfn main() {{}}\n", artifact_deps, "executable")
+                invoke(use_widgets, "check", "main.psm", diagnostic="there is no module")
+            project("use_widgets", "import widgets.panels\nfn main() {}\n", artifact_deps, "executable")
+            invoke(use_widgets, "check", "main.psm", diagnostic="contains no modules")
+            project("use_widgets", "import widgets.controls._secret\nfn main() {}\n", artifact_deps, "executable")
+            invoke(use_widgets, "check", "main.psm", diagnostic="is sealed inside")
+            project("use_widgets", "import widgets.controls.ControlButton\n"
+                    "fn main() -> Int { return ControlLabel() }\n", artifact_deps, "executable")
+            invoke(use_widgets, "check", "main.psm", diagnostic="ControlLabel")
             selective = "import widgets.ui.Button\nimport std.io\nfn main() { println(Button()) }\n"
             project("use_widgets", selective, artifact_deps, "executable")
             invoke(use_widgets, "run", "--verify", "use_widgets", expected=("42",), verify=True)
@@ -705,6 +768,13 @@ fn main() {
         invoke(widgets, "check", "build.ums", diagnostic="invalid or duplicate library export")
         manifest.write_text(original.replace('"theme"', '"missing"'), encoding="utf-8")
         invoke(widgets, "check", "build.ums", diagnostic="must name a separate source file")
+        (widgets / "empty").mkdir()
+        (widgets / "empty/_hidden.psm").write_text("public fn concealed() {}\n", encoding="utf-8")
+        manifest.write_text(original.replace('"theme"', '"empty"'), encoding="utf-8")
+        invoke(widgets, "check", "build.ums", diagnostic="folder with public modules")
+        (widgets / "controls/action.psm").write_text("public fn OtherButton() {}\n", encoding="utf-8")
+        manifest.write_text(original.replace('"theme"', '"controls.action"'), encoding="utf-8")
+        invoke(widgets, "check", "build.ums", diagnostic="share a public module name")
 
     if error:
         for detail in error:

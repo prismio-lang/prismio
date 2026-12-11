@@ -12,6 +12,7 @@
 // written before selective imports existed.
 
 import common.source_files
+import common.package_imports
 import std.core.option
 import std.sys
 import std.string
@@ -283,7 +284,8 @@ public fn ir_caller_can_access_extern(callerFile: Int, qualifier: String, name: 
     for i in 0..<externFiles.length {
         if (externNames[i] != nameId) { continue }
         let declModule = externModule(i)
-        if (qualifierId >= 0 and declModule != qualifierId) { continue }
+        if (qualifierId >= 0 and declModule != qualifierId
+                and packageDirectoryCovers(qualifier, irNameText(declModule)) == false) { continue }
 
         // Rule 1: declared in the caller's own file.
         if (externFiles[i] == callerFile) { return 1 }
@@ -323,7 +325,8 @@ public fn ir_caller_extern_hidden_level(callerFile: Int, qualifier: String, name
     for i in 0..<externFiles.length {
         if (externNames[i] != nameId) { continue }
         let declModule = externModule(i)
-        if (qualifierId >= 0 and declModule != qualifierId) { continue }
+        if (qualifierId >= 0 and declModule != qualifierId
+                and packageDirectoryCovers(qualifier, irNameText(declModule)) == false) { continue }
         if (externFiles[i] == callerFile) { continue }
 
         let visibility = externVisibility[i]

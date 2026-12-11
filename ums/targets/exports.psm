@@ -1,4 +1,5 @@
 import std.string
+import std.fs
 
 // Archive source paths and manifest export paths use the same dotted spelling.
 public fn umsLibraryModulePathValid(path: String) -> Bool {
@@ -25,4 +26,97 @@ public fn umsLibraryExportValid(packageName: String, sourceModule: String) -> Bo
         if (segment.startsWith("_")) { return false }
     }
     return true
+}
+
+// A directory record and a file record can share a source path. The marker
+// keeps the resolved manifest choice intact when the archive is unpacked.
+public fn umsLibraryExportDirectory(record: String) -> Bool {
+    return record.endsWith(".*")
+}
+
+public fn umsLibraryExportSource(record: String) -> String {
+    if (umsLibraryExportDirectory(record)) { return record.substring(0, record.length - 2) }
+    return record.clone()
+}
+
+public struct UmsLibraryExports {
+    public records: Vec<String>,
+    public problem: String
+}
+
+private fn collectLibraryDirectory(packageName: String, path: String, source: String,
+                                  inout records: Vec<String>) -> Bool {
+    let mut found = false
+    for child in listDirectory(path) {
+        let childPath = joinPath(path, child)
+        let folder = directoryExists(childPath)
+        let mut leaf = child.clone()
+        if (folder == false) {
+            if (child.endsWith(".psm") == false or fileExists(childPath) == false) { continue }
+            leaf = child.substring(0, child.length - 4)
+        }
+        let member = source.concat(".", leaf)
+        if (leaf.contains(".") or umsLibraryExportValid(packageName, member) == false) { continue }
+        if (folder) {
+            if (collectLibraryDirectory(packageName, childPath, member, records)) { found = true }
+        } else {
+            records.push(member.clone())
+            found = true
+        }
+    }
+    if (found) { records.push(source.concat(".*")) }
+    return found
+}
+
+public fn umsResolveLibraryExports(packageName: String, entry: String, specs: Vec<String>) -> UmsLibraryExports {
+    let mut resolved = UmsLibraryExports { records: [], problem: "".clone() }
+    let directory = directoryOf(entry)
+    let mut declared: Vec<String> = []
+    for spec in specs {
+        let source = umsLibraryExportSource(spec)
+        let path = joinPath(directory, source.replace(".", "/"))
+        let file = path.concat(".psm")
+        let folder = umsLibraryExportDirectory(spec) or fileExists(file) == false
+        let mut selection = source.clone()
+        if (folder) { selection = selection.concat(".*") }
+        if (umsLibraryExportValid(packageName, source) == false
+                or umsLibraryExportConflict(packageName, declared, selection).equals("") == false) {
+            resolved.problem = "invalid or duplicate library export '".concat(spec, "'")
+            return resolved
+        }
+        declared.push(selection.clone())
+        let mut members: Vec<String> = []
+        if (folder) {
+            if (collectLibraryDirectory(packageName, path, source, members) == false) {
+                resolved.problem = "library export '".concat(spec, "' must name a separate source file or a folder with public modules: ", path)
+                return resolved
+            }
+        } else if (entry.equals(file)) {
+            resolved.problem = "library export '".concat(spec, "' must name a separate source file: ", file)
+            return resolved
+        } else {
+            members.push(source.clone())
+        }
+        for record in members {
+            let previous = umsLibraryExportConflict(packageName, resolved.records, record)
+            if (previous.equals(record)) { continue }
+            if (previous.equals("") == false) {
+                resolved.problem = "library exports '".concat(record, "' and '", previous, "' share a public module name")
+                return resolved
+            }
+            resolved.records.push(record.clone())
+        }
+    }
+    return resolved
+}
+
+public fn umsLibraryExportConflict(packageName: String, records: Vec<String>, candidate: String) -> String {
+    let source = umsLibraryExportSource(candidate)
+    let name = umsLibraryExportName(packageName, source).toLower()
+    for record in records {
+        let other = umsLibraryExportSource(record)
+        if (umsLibraryExportName(packageName, other).toLower().equals(name) == false) { continue }
+        if (source.equals(other) == false or record.equals(candidate)) { return record.clone() }
+    }
+    return "".clone()
 }

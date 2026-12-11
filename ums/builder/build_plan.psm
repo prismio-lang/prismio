@@ -4,6 +4,7 @@ import ums.model.project
 import ums.model.diagnostic
 import ums.parser.lexer
 import ums.targets.target
+import ums.targets.exports
 import std.string
 import std.fs
 
@@ -67,14 +68,18 @@ public fn umsBuildPlanCreate(project: UmsProjectModel,
         for step in target.after {
             plannedAfter.push(umsCommandStepCopy(step))
         }
-        let mut exports: Vec<String> = []
-        for name in target.exports { exports.push(name.clone()) }
+        let source = joinPath(project.root, target.entry)
+        let exports = umsResolveLibraryExports(target.name, source, target.exports)
+        if (exports.problem.length > 0) {
+            umsDiagnosticAdd(diagnostics, "UMS2332", project.manifestPath,
+                target.line, target.col, target.len, exports.problem)
+        }
         let planned = UmsTarget {
             kind: target.kind,
             name: target.name.clone(),
             entry: target.entry.clone(),
-            exports: exports,
-            sourcePath: joinPath(project.root, target.entry),
+            exports: exports.records,
+            sourcePath: source,
             outputPath: umsPlannedOutput(target.kind, profileRoot, target.name),
             runtime: target.runtime.clone(),
             exportDynamic: target.exportDynamic,

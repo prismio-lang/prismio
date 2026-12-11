@@ -15,7 +15,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   in `prismio.lock` and support `--verify` for package builds.
 - **Public package submodules.** A library target's `exports` list exposes selected modules
   from its `.plib` and supports both module imports such as `import xefy.ui` and selective
-  imports such as `import xefy.ui.Button`.
+  imports such as `import xefy.ui.Button`. Exports accept source files and folders, including
+  nested modules. Use a `.*` suffix to export a folder that shares its name with a source file.
 
 ### Fixed
 
