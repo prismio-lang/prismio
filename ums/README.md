@@ -115,6 +115,23 @@ same project can import the library directly. Running `prismio build name`
 produces a portable `.plib` in the selected profile's build directory, normally
 `.prismio/build/debug/name.plib`.
 
+Use `exports` to expose additional modules from the same library:
+
+```ums
+targets {
+    library("xefy") {
+        entry = "framework/xefy.psm"
+        exports = ["xefy.ui", "xefy.theme", "xefy.gfx"]
+    }
+}
+```
+
+Each entry is a dotted source path relative to the entry module's directory.
+Here `xefy.ui` names `framework/xefy/ui.psm`. An entry such as `ui` would name
+`framework/ui.psm` and would also be exposed as `xefy.ui`. A consumer can
+write `import xefy.ui` or select a public declaration with `import xefy.ui.Button`.
+Unlisted modules remain private to the package.
+
 A consumer can give `path(...)` the library's project directory or a portable
 package `.plib`, relative to the consumer's `build.ums`. Use the package name as
 the dependency key. The consumer's `lib/` holds one artifact per direct dependency.

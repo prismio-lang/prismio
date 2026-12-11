@@ -656,6 +656,56 @@ fn main() {
         (flutter / "build.ums").write_text(cycle, encoding="utf-8")
         invoke(app, "build", diagnostic="dependency cycle")
 
+        widgets = project("widgets", "public fn rootOnly() -> Int { return 1 }\n")
+        manifest = widgets / "build.ums"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+            'entry = "main.psm"', 'entry = "main.psm" exports = ["widgets.ui", "theme", "gfx.canvas"]'),
+            encoding="utf-8")
+        (widgets / "widgets").mkdir()
+        (widgets / "gfx").mkdir()
+        (widgets / "widgets/ui.psm").write_text(
+            "import hidden\npublic fn Button() -> Int { return hiddenNumber() + 1 }\n"
+            "public fn Label() -> Int { return 2 }\n", encoding="utf-8")
+        (widgets / "hidden.psm").write_text("public fn hiddenNumber() -> Int { return 41 }\n", encoding="utf-8")
+        (widgets / "theme.psm").write_text("public fn background() -> Int { return 3 }\n", encoding="utf-8")
+        (widgets / "gfx/canvas.psm").write_text(
+            "import widgets.ui\npublic fn draw() -> Int { return widgets.ui.Button() }\n", encoding="utf-8")
+        exported = """\
+import widgets.ui
+import widgets.theme
+import widgets.gfx.canvas
+import std.io
+fn main() {
+    println(widgets.ui.Button())
+    println(widgets.theme.background())
+    println(widgets.gfx.canvas.draw())
+}
+"""
+        source_deps = (("widgets", "../widgets"),)
+        use_widgets = project("use_widgets", exported, source_deps, "executable")
+        invoke(use_widgets, "run", "use_widgets", expected=("42", "3"))
+        if invoke(widgets, "build", "widgets"):
+            artifact_deps = (("widgets", "../widgets/.prismio/build/debug/widgets.plib"),)
+            selective = "import widgets.ui.Button\nimport std.io\nfn main() { println(Button()) }\n"
+            project("use_widgets", selective, artifact_deps, "executable")
+            invoke(use_widgets, "run", "--verify", "use_widgets", expected=("42",), verify=True)
+            project("use_widgets", "import widgets.hidden\nfn main() {}\n", artifact_deps, "executable")
+            invoke(use_widgets, "check", "main.psm", diagnostic="there is no module")
+            project("use_widgets", "import widgets._package.hidden\nfn main() {}\n", artifact_deps, "executable")
+            invoke(use_widgets, "check", "main.psm", diagnostic="is sealed inside")
+            project("use_widgets", "import widgets.ui.Button\nfn main() -> Int { return Label() }\n",
+                    artifact_deps, "executable")
+            invoke(use_widgets, "check", "main.psm", diagnostic="Label")
+            project("use_widgets", "import widgets\nfn main() -> Int { return Button() }\n",
+                    artifact_deps, "executable")
+            invoke(use_widgets, "check", "main.psm", diagnostic="does not import")
+
+        original = manifest.read_text(encoding="utf-8")
+        manifest.write_text(original.replace('"theme"', '"theme", "widgets.theme"'), encoding="utf-8")
+        invoke(widgets, "check", "build.ums", diagnostic="invalid or duplicate library export")
+        manifest.write_text(original.replace('"theme"', '"missing"'), encoding="utf-8")
+        invoke(widgets, "check", "build.ums", diagnostic="must name a separate source file")
+
     if error:
         for detail in error:
             print(detail)

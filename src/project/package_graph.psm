@@ -13,6 +13,7 @@ import ums.model.workspace
 import ums.model.validation
 import ums.dependency.dependency
 import ums.targets.target
+import ums.targets.exports
 import build.BUILD_VERSION
 
 public struct PackageNode {
@@ -21,6 +22,7 @@ public struct PackageNode {
     public key: String,
     public origin: String,
     public entry: String,
+    public exports: String,
     public component: String,
     public directory: String,
     public edges: Vec<Int>
@@ -140,8 +142,12 @@ impl PackageGraph {
         }
         if (current >= 0 and self.nodes[current].origin.equals(root)) { return current }
         let mut entry = "".clone()
+        let mut exports = "".clone()
         for target in workspace.project.targets {
-            if (target.kind == UmsTargetKind.LIBRARY) { entry = joinPath(root, target.entry) }
+            if (target.kind == UmsTargetKind.LIBRARY) {
+                entry = joinPath(root, target.entry)
+                exports = join(target.exports, "\n")
+            }
         }
         if (entry.equals("")) { return packageError("no library target for '".concat(name, "' in ", manifest)) }
         let mut edges: Vec<Int> = []
@@ -170,7 +176,7 @@ impl PackageGraph {
         let folder = joinPath(self.directory, name)
         let component = joinPath(folder, "component")
         self.nodes.push(PackageNode { name: name.clone(), version: version.clone(), key: key,
-            origin: root.clone(), entry: entry, component: component, directory: folder, edges: edges })
+            origin: root.clone(), entry: entry, exports: exports, component: component, directory: folder, edges: edges })
         return self.nodes.length - 1
     }
 
@@ -220,7 +226,8 @@ impl PackageGraph {
         }
         if (compiler_promote_executable(candidate, component) != 0) { return packageError("cannot stage ".concat(archive)) }
         self.nodes.push(PackageNode { name: name.clone(), version: fields[1].clone(), key: fields[2].clone(),
-            origin: archive.clone(), entry: "".clone(), component: component, directory: folder, edges: edges })
+            origin: archive.clone(), entry: "".clone(), exports: compiler_package_text(component, "exports"),
+            component: component, directory: folder, edges: edges })
         return self.nodes.length - 1
     }
 
@@ -234,7 +241,7 @@ impl PackageGraph {
         resetPackageImports()
         for i in 0..<before {
             let node = self.nodes[i]
-            addPackageImport(node.name, node.directory, self.bindingNames(node.edges))
+            addPackageImport(node.name, node.directory, self.bindingNames(node.edges), node.exports)
         }
         setPackageBindings(self.bindingNames(bindings))
     }
@@ -262,7 +269,7 @@ impl PackageGraph {
         self.setImports(index, node.edges)
         let mut metadata = node.name.concat("\t", node.version, "\t", node.key, "\t", self.compatibility, "\n")
         for child in node.edges { metadata = metadata.concat(self.nodes[child].name, "\n") }
-        if (emitPackageComponent(node.entry, node.name, node.component, metadata, options) != 0) {
+        if (emitPackageComponent(node.entry, node.name, node.component, metadata, node.exports, options) != 0) {
             packageError("could not build library '".concat(node.name, "'"))
             return false
         }
@@ -281,26 +288,24 @@ private fn unpackPackageComponent(node: PackageNode) -> Bool {
     if (compiler_package_extract(node.component, "root", joinPath(node.directory, "root.plib")) != 0
             or compiler_plib_covers_target(joinPath(node.directory, "root.plib"), node.name) == 0) { return false }
     let prefix = node.name.concat("._package.")
+    let directory = joinPath(node.directory, "source")
     let modules = compiler_package_text(node.component, "modules").split("\n")
     for module in modules {
         if (module.equals("")) { continue }
         if (module.startsWith(prefix) == false) { return false }
         let path = module.substring(prefix.length, module.length - prefix.length)
-        for segment in path.split(".") {
-            if (validPackageModuleSegment(segment) == false) { return false }
-        }
-        let file = joinPath(joinPath(node.directory, "source"), path.replace(".", "/").concat(".psm"))
+        if (umsLibraryModulePathValid(path) == false) { return false }
+        let file = joinPath(directory, path.replace(".", "/").concat(".psm"))
         if (compiler_package_extract(node.component, module, file) != 0) { return false }
     }
-    return true
-}
-
-private fn validPackageModuleSegment(value: String) -> Bool {
-    if (value.length == 0) { return false }
-    for i in 0..<value.length {
-        let c = value.charAt(i)
-        if ((c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_') { continue }
-        if (i == 0 or c < '0' or c > '9') { return false }
+    let mut names = "|".clone()
+    for source in node.exports.split("\n") {
+        if (source.equals("")) { continue }
+        if (umsLibraryExportValid(node.name, source) == false) { return false }
+        let key = umsLibraryExportName(node.name, source).toLower().concat("|")
+        if (names.contains("|".concat(key))) { return false }
+        names = names.concat(key)
+        if (fileExists(joinPath(directory, source.replace(".", "/").concat(".psm"))) == false) { return false }
     }
     return true
 }

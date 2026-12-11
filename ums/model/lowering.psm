@@ -385,11 +385,28 @@ impl UmsProjectModel {
                         target.features = property.value.text.clone()
                     }
                 }
+            } else if (property.kind == UmsAstStatementKind.ASSIGNMENT and property.name.equals("exports")) {
+                if (declared.contains("|exports|")) {
+                    self.lowerError(diagnostics, property, "UMS2102", "target exports is declared more than once")
+                } else {
+                    declared = declared.concat("|exports|")
+                    if (target.kind != UmsTargetKind.LIBRARY or property.value.kind != UmsAstValueKind.ARRAY) {
+                        self.lowerError(diagnostics, property, "UMS2332", "library exports takes an array of module name strings")
+                    } else {
+                        for value in property.arrayValues {
+                            if (value.kind == UmsAstValueKind.STRING) {
+                                target.exports.push(value.text.clone())
+                            } else {
+                                self.lowerError(diagnostics, property, "UMS2332", "library exports takes an array of module name strings")
+                            }
+                        }
+                    }
+                }
             } else if (property.kind != UmsAstStatementKind.ASSIGNMENT or
                        property.name.equals("entry") == false) {
                 self.lowerError(diagnostics, property, "UMS2101",
                     "unknown target property '".concat(property.name,
-                                                       "'; expected entry, runtime, exportDynamic, freestanding, triple, features, codeModel, noRedZone, native, link or after"))
+                                                       "'; expected entry, exports, runtime, exportDynamic, freestanding, triple, features, codeModel, noRedZone, native, link or after"))
             } else if (self.lowerString(diagnostics, property, "target entry")) {
                 if (entry.length > 0) {
                     self.lowerError(diagnostics, property, "UMS2102",

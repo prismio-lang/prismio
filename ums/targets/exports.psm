@@ -1,0 +1,28 @@
+import std.string
+
+// Archive source paths and manifest export paths use the same dotted spelling.
+public fn umsLibraryModulePathValid(path: String) -> Bool {
+    for segment in path.split(".") {
+        if (segment.length == 0) { return false }
+        for i in 0..<segment.length {
+            let c = segment.charAt(i)
+            if ((c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_') { continue }
+            if (i == 0 or c < '0' or c > '9') { return false }
+        }
+    }
+    return path.length > 0
+}
+
+public fn umsLibraryExportName(packageName: String, sourceModule: String) -> String {
+    if (sourceModule.startsWith(packageName.concat("."))) { return sourceModule.clone() }
+    return packageName.concat(".", sourceModule)
+}
+
+public fn umsLibraryExportValid(packageName: String, sourceModule: String) -> Bool {
+    if (umsLibraryModulePathValid(sourceModule) == false or sourceModule.equals(packageName)
+            or packageName.length + 10 + sourceModule.length > 255) { return false }
+    for segment in sourceModule.split(".") {
+        if (segment.startsWith("_")) { return false }
+    }
+    return true
+}

@@ -4,6 +4,7 @@ import ums.commands.command
 import ums.parser.lexer
 import ums.model.diagnostic
 import ums.targets.target
+import ums.targets.exports
 import std.string
 import std.fs
 
@@ -276,6 +277,23 @@ impl UmsProjectModel {
                     umsDiagnosticAdd(diagnostics, "UMS2313", self.manifestPath,
                         target.line, target.col, target.len,
                         "package libraries do not support native sources, link inputs or exportDynamic")
+                }
+                let directory = directoryOf(joinPath(self.root, target.entry))
+                let mut names = "|".clone()
+                for exported in target.exports {
+                    let name = umsLibraryExportName(target.name, exported)
+                    let key = name.toLower().concat("|")
+                    if (umsLibraryExportValid(target.name, exported) == false or names.contains("|".concat(key))) {
+                        umsDiagnosticAdd(diagnostics, "UMS2332", self.manifestPath, target.line, target.col, target.len,
+                            "invalid or duplicate library export '".concat(exported, "'"))
+                    } else {
+                        names = names.concat(key)
+                        let source = joinPath(directory, exported.replace(".", "/").concat(".psm"))
+                        if (source.equals(joinPath(self.root, target.entry)) or fileExists(source) == false) {
+                            umsDiagnosticAdd(diagnostics, "UMS2332", self.manifestPath, target.line, target.col, target.len,
+                                "library export '".concat(exported, "' must name a separate source file: ", source))
+                        }
+                    }
                 }
             }
             let mut linkIndex = 0

@@ -306,7 +306,10 @@ targets {
   any number of named executables and tests under the usual target rules. The package name
   must be a valid bare identifier because it is also the dependency key and import root. `import skia`
   exposes the entry module's public declarations. Reachable helper modules travel with the
-  entry and keep their visibility. Importing the entry does not re-export its imports. An
+  entry and keep their visibility. A library can expose additional modules with
+  `exports = ["skia.paint", "skia.path"]`. These dotted source paths are relative to
+  the entry's directory and can be imported by module or by public declaration.
+  Importing the entry does not re-export its imports. An
   app that needs to name a type declared by a transitive package must declare and import that
   package itself. Multiple separately importable libraries can be separate projects.
 - `prismio build skia` emits a portable package `.plib` in the profile's build directory

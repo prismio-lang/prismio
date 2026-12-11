@@ -4,38 +4,45 @@
 import std.string
 import std.fs
 import common.source_files
+import ums.targets.exports
 
 private let mut boundPackageNames: Vec<String>
 private let mut packageDirectories: Vec<String>
 private let mut packageEdges: Vec<String>
+private let mut packageExports: Vec<String>
 private let mut packageBindings = ""
 private let mut packageSourceName = ""
 private let mut packageSourceEntry = ""
+private let mut packageSourceExports = ""
 private let mut packagesReady = false
 
 public fn resetPackageImports() {
     boundPackageNames = []
     packageDirectories = []
     packageEdges = []
+    packageExports = []
     packageBindings = "".clone()
     packageSourceName = "".clone()
     packageSourceEntry = "".clone()
+    packageSourceExports = "".clone()
     packagesReady = true
 }
 
-public fn addPackageImport(name: String, directory: String, edges: String) {
+public fn addPackageImport(name: String, directory: String, edges: String, exports: String) {
     boundPackageNames.push(name.clone())
     packageDirectories.push(directory.clone())
     packageEdges.push(edges.clone())
+    packageExports.push(exports.clone())
 }
 
 public fn setPackageBindings(bindings: String) {
     packageBindings = bindings.clone()
 }
 
-public fn setPackageSource(name: String, entry: String) {
+public fn setPackageSource(name: String, entry: String, exports: String) {
     packageSourceName = name.clone()
     packageSourceEntry = entry.clone()
+    packageSourceExports = exports.clone()
 }
 
 public fn packageSource() -> String { return packageSourceName.clone() }
@@ -73,6 +80,45 @@ public fn packageAllows(file: Int, name: String) -> Bool {
     return packageBindings.contains(needle)
 }
 
+private fn packageExportSources(name: String) -> Vec<String> {
+    if (name.equals(packageSourceName)) { return packageSourceExports.split("\n") }
+    let index = packageIndex(name)
+    if (index < 0) { return [] }
+    return packageExports[index].split("\n")
+}
+
+public fn packageExportedModules(name: String) -> Vec<String> {
+    let mut modules: Vec<String> = []
+    for source in packageExportSources(name) {
+        if (source.equals("") == false) { modules.push(umsLibraryExportName(name, source)) }
+    }
+    return modules
+}
+
+// A public import and the package's own spelling of the same file must give
+// declarations the same module name and therefore the same bitcode symbols.
+public fn packageCanonicalModule(module: String) -> String {
+    if (packagesReady == false) { return module.clone() }
+    let name = packageRoot(module)
+    let prefix = name.concat("._package.")
+    if (module.startsWith(prefix) == false) { return module.clone() }
+    let source = module.substring(prefix.length, module.length - prefix.length)
+    for exported in packageExportSources(name) {
+        if (exported.equals(source)) { return umsLibraryExportName(name, source) }
+    }
+    return module.clone()
+}
+
+public fn packageModuleSource(module: String) -> String {
+    let name = packageRoot(module)
+    let prefix = name.concat("._package.")
+    if (module.startsWith(prefix)) { return module.substring(prefix.length, module.length - prefix.length) }
+    for source in packageExportSources(name) {
+        if (source.equals("") == false and umsLibraryExportName(name, source).equals(module)) { return source.clone() }
+    }
+    return "".clone()
+}
+
 public fn packageImportPath(module: String, directory: Bool) -> String {
     if (packagesReady == false) { return "".clone() }
     let name = packageRoot(module)
@@ -83,8 +129,10 @@ public fn packageImportPath(module: String, directory: Bool) -> String {
         if (name.equals(packageSourceName) and name.equals("") == false) { return packageSourceEntry.clone() }
         if (index >= 0) { return joinPath(packageDirectories[index], "root.plib") }
     }
-    if (module.startsWith(prefix)) {
-        let relative = module.substring(prefix.length, module.length - prefix.length).replace(".", "/")
+    if (directory and module.startsWith(prefix) == false) { return "".clone() }
+    let source = packageModuleSource(module)
+    if (source.equals("") == false) {
+        let relative = source.replace(".", "/")
         let mut path = "".clone()
         if (name.equals(packageSourceName)) { path = joinPath(directoryOf(packageSourceEntry), relative) }
         else if (index >= 0) { path = joinPath(joinPath(packageDirectories[index], "source"), relative) }
@@ -109,7 +157,10 @@ public fn packageLocalModule(file: Int, module: String) -> String {
     let mut probe = local.clone()
     loop {
         let candidate = packageImportPath(probe, false)
-        if (candidate.equals("") == false and fileExists(candidate)) { return local }
+        if (candidate.equals("") == false and fileExists(candidate)) {
+            let canonical = packageCanonicalModule(probe)
+            return canonical.concat(local.substring(probe.length, local.length - probe.length))
+        }
         let folder = packageImportPath(probe, true)
         if (folder.equals("") == false and directoryExists(folder)) { return local }
         let dot = probe.lastIndexOf(".")

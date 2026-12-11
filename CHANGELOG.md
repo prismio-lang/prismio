@@ -13,6 +13,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   `path(...)` dependency can name a local project or a prebuilt package, and shared transitive
   dependencies are deduplicated under `lib/shared/`. Project builds record the resolved graph
   in `prismio.lock` and support `--verify` for package builds.
+- **Public package submodules.** A library target's `exports` list exposes selected modules
+  from its `.plib` and supports both module imports such as `import xefy.ui` and selective
+  imports such as `import xefy.ui.Button`.
 
 ### Fixed
 

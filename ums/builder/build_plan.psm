@@ -67,10 +67,13 @@ public fn umsBuildPlanCreate(project: UmsProjectModel,
         for step in target.after {
             plannedAfter.push(umsCommandStepCopy(step))
         }
+        let mut exports: Vec<String> = []
+        for name in target.exports { exports.push(name.clone()) }
         let planned = UmsTarget {
             kind: target.kind,
             name: target.name.clone(),
             entry: target.entry.clone(),
+            exports: exports,
             sourcePath: joinPath(project.root, target.entry),
             outputPath: umsPlannedOutput(target.kind, profileRoot, target.name),
             runtime: target.runtime.clone(),

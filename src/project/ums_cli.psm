@@ -89,7 +89,7 @@ public fn checkUmsSource(path: String, overlays: Vec<String>, module: String, in
             let mut checkModule = "".clone()
             if (target.kind == UmsTargetKind.LIBRARY) {
                 checkModule = target.name.clone()
-                setPackageSource(target.name, path)
+                setPackageSource(target.name, path, join(target.exports, "\n"))
             }
             let result = checkCommand(path, overlays, checkModule, indexPath, cursorPath, cursorLine, cursorCol, query)
             endPackageSession(packages)

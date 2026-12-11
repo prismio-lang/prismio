@@ -88,21 +88,21 @@ private fn emitPlibIr(source: String, irFile: String, verify: Bool) -> Int {
 // code and entry interface. Private modules have individual source records so
 // the consumer uses the same definitions and generic templates.
 public fn emitPackageComponent(entry: String, name: String, output: String,
-                               metadata: String, options: CompileOptions) -> Int {
+                               metadata: String, exports: String, options: CompileOptions) -> Int {
     let root = output.concat(".root.plib")
     let normal = output.concat(".ll")
     let verify = output.concat(".verify.ll")
     setLibraryEmissionModule(name)
     setEntryModuleName(name)
-    setPackageSource(name, entry)
+    setPackageSource(name, entry, exports)
     let status = writePackageCode(entry, name, root, normal, verify, options)
     setLibraryEmissionModule("")
     setEntryModuleName("")
     deleteFile(normal)
     deleteFile(verify)
     let mut failed = status
-    if (failed == 0) { failed = archivePackageComponent(output, root, name, metadata) }
-    setPackageSource("", "")
+    if (failed == 0) { failed = archivePackageComponent(output, root, name, metadata, exports) }
+    setPackageSource("", "", "")
     deleteFile(root)
     if (failed != 0) { deleteFile(output) }
     return failed
@@ -129,16 +129,20 @@ private fn writePackageCode(entry: String, name: String, root: String, normal: S
     return compiler_plib_write(root, name, "", entry)
 }
 
-private fn archivePackageComponent(output: String, root: String, name: String, metadata: String) -> Int {
+private fn archivePackageComponent(output: String, root: String, name: String, metadata: String, exports: String) -> Int {
     if (compiler_package_start(output) != 0 or compiler_package_append_text(output, "meta", metadata) != 0
-            or compiler_package_append(output, "root", root) != 0) { return 1 }
+            or compiler_package_append(output, "root", root) != 0
+            or compiler_package_append_text(output, "exports", exports) != 0) { return 1 }
     let prefix = name.concat("._package.")
     let mut modules = "".clone()
     for file in 0..<diag_file_count() {
         let module = diag_file_module(file)
-        if (module.startsWith(prefix) and diag_file_path(file).equals(packageImportPath(module, false))) {
-            if (compiler_package_append_text(output, module, diag_file_content(file)) != 0) { return 1 }
-            modules = modules.concat(module, "\n")
+        if (packageFileOwner(file).equals(name)) {
+            let source = packageModuleSource(module)
+            if (source.equals("")) { continue }
+            let record = prefix.concat(source)
+            if (compiler_package_append_text(output, record, diag_file_content(file)) != 0) { return 1 }
+            modules = modules.concat(record, "\n")
         }
     }
     return compiler_package_append_text(output, "modules", modules)
