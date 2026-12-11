@@ -489,7 +489,11 @@ private fn mergeNamedModule(merged: ASTNode, site: ASTNode, moduleName: String,
         depsNote("plib", importPath)
         // A freestanding program for a triple the library was not packaged for compiles the module
         // from the source the PLIB carries, with the program, as a source library does.
-        if (packagePath.equals("") and compiler_is_freestanding() == 1 and compiler_plib_covers_target(importPath, moduleName) == 0) {
+        // The archived source of a callback-using package needs the same
+        // function-value layouts and dispatch tables as the rest of the build.
+        if ((packagePath.equals("") == false and packageNeedsCallbackSource(root))
+                or (packagePath.equals("") and compiler_is_freestanding() == 1
+                    and compiler_plib_covers_target(importPath, moduleName) == 0)) {
             content = compiler_plib_interface(importPath, moduleName)
         } else {
             content = compiler_plib_import(importPath, moduleName)

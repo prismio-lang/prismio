@@ -27,6 +27,10 @@ The compiler sees the whole program (libraries carry their source), so the set o
 Reynolds' defunctionalization; MLton compiles closures this way for a whole program, and Roc's lambda sets are a
 specializing form of it.
 
+In 0.4.0, package components whose compilation sees function values are marked in the `.plib`.
+Consumers compile those components from their archived source, so the dispatch table and the
+representation of stored function values are generated together with the app's callbacks.
+
 Why it fits here:
 
 - **No new memory-model work.** A function value is a payload enum: it is moved, stored, returned and released by

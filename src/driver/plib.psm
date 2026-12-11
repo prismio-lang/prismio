@@ -21,6 +21,7 @@ import driver.imports
 import common.package_imports
 import ir.bridge
 import symbols.library
+import sema.fn_types
 
 public fn emitPlib(source: String, module: String, targets: Vec<String>,
                    freestandingTargets: Vec<String>, output: String) -> Int {
@@ -95,13 +96,15 @@ public fn emitPackageComponent(entry: String, name: String, output: String,
     setLibraryEmissionModule(name)
     setEntryModuleName(name)
     setPackageSource(name, entry, exports)
-    let status = writePackageCode(entry, name, root, normal, verify, options)
+    let callbackSource = writePackageCode(entry, name, root, normal, verify, options)
     setLibraryEmissionModule("")
     setEntryModuleName("")
     deleteFile(normal)
     deleteFile(verify)
-    let mut failed = status
-    if (failed == 0) { failed = archivePackageComponent(output, root, name, metadata, exports) }
+    let mut failed = 1
+    if (callbackSource != none) {
+        failed = archivePackageComponent(output, root, name, metadata, exports, expect(callbackSource))
+    }
     setPackageSource("", "", "")
     deleteFile(root)
     if (failed != 0) { deleteFile(output) }
@@ -109,28 +112,34 @@ public fn emitPackageComponent(entry: String, name: String, output: String,
 }
 
 private fn writePackageCode(entry: String, name: String, root: String, normal: String, verify: String,
-                            options: CompileOptions) -> Int {
-    if (compiler_prepare_output_path(root) != 0) { return 1 }
+                            options: CompileOptions) -> Bool? {
+    if (compiler_prepare_output_path(root) != 0) { return none }
     compiler_plib_begin()
     options.verify = false
     options.installedRuntime = false
     options.quiet = true
     ir_renew_context()
     irResetNameCounters()
-    if (compileSource(entry, normal, options) != 0) { return 1 }
+    if (compileSource(entry, normal, options) != 0) { return none }
+    let callbackSource = fnTypeCount() > 0
     options.verify = true
     ir_renew_context()
     irResetNameCounters()
-    if (compileSource(entry, verify, options) != 0) { return 1 }
+    if (compileSource(entry, verify, options) != 0) { return none }
     let target = targetCurrent()
     let mut triple = "".clone()
     if (target.explicit) { triple = target.triple.clone() }
-    if (compiler_plib_add_section(triple, normal, verify) != 0) { return 1 }
-    return compiler_plib_write(root, name, "", entry)
+    if (compiler_plib_add_section(triple, normal, verify) != 0
+            or compiler_plib_write(root, name, "", entry) != 0) { return none }
+    return callbackSource or fnTypeCount() > 0
 }
 
-private fn archivePackageComponent(output: String, root: String, name: String, metadata: String, exports: String) -> Int {
+private fn archivePackageComponent(output: String, root: String, name: String, metadata: String,
+                                   exports: String, callbackSource: Bool) -> Int {
+    // Function-value variants and layouts belong to one compilation. A package
+    // that sees them (including through an import) must use the consumer's set.
     if (compiler_package_start(output) != 0 or compiler_package_append_text(output, "meta", metadata) != 0
+            or (callbackSource and compiler_package_append_text(output, "callback-source", "1") != 0)
             or compiler_package_append(output, "root", root) != 0
             or compiler_package_append_text(output, "exports", exports) != 0) { return 1 }
     let prefix = name.concat("._package.")

@@ -776,6 +776,44 @@ fn main() {
         manifest.write_text(original.replace('"theme"', '"controls.action"'), encoding="utf-8")
         invoke(widgets, "check", "build.ums", diagnostic="share a public module name")
 
+        callbacks = project("callbacks", """\
+public struct Callback { public apply: fn(Int) -> Int }
+fn defaultCallback(x: Int) -> Int { return x + 100 }
+public fn dispatch(cb: Callback) -> Int {
+    let apply = cb.apply
+    return apply(40)
+}
+public fn dispatchDefault() -> Int {
+    return dispatch(Callback { apply: defaultCallback })
+}
+""")
+        if invoke(callbacks, "build", "callbacks"):
+            archive = root / "callbacks.plib"
+            shutil.copyfile(callbacks / ".prismio/build/debug/callbacks.plib", archive)
+            bridge = project("bridge", """\
+import callbacks
+public fn relay(cb: Callback) -> Int { return dispatch(cb) }
+""", (("callbacks", "../callbacks.plib"),))
+            callback_app = project("callback_app", """\
+import bridge
+import callbacks
+import std.io
+fn main() {
+    let message = "captured callback".clone()
+    let offset = 2
+    let cb = Callback { apply: |x: Int| {
+        println(message)
+        return x + offset
+    } }
+    println(relay(cb))
+    println(dispatchDefault())
+}
+""", (("bridge", "../bridge"), ("callbacks", "../callbacks.plib")), "executable")
+            invoke(bridge, "build", "bridge")
+            invoke(callback_app, "run", "callback_app", expected=("captured callback", "42", "140"))
+            invoke(callback_app, "run", "--verify", "callback_app",
+                   expected=("captured callback", "42", "140"), verify=True)
+
     if error:
         for detail in error:
             print(detail)

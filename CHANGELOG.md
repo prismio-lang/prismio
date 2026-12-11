@@ -20,6 +20,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Function values work across package boundaries.** Callback-using `.plib` components
+  compile from their archived source with the consumer so both use the same function-value
+  layouts and dispatch tables.
 - **Prebuilt libraries no longer trigger `P1142` in consumers.** PIR still uses their function bodies
   for ownership analysis and checks move emission only for bodies compiled in the current build.
 - **`prismio --version` said `stdlib (none found)` with the library installed.** It probed for `string.psm` at the

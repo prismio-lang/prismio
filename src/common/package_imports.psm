@@ -10,6 +10,7 @@ private let mut boundPackageNames: Vec<String>
 private let mut packageDirectories: Vec<String>
 private let mut packageEdges: Vec<String>
 private let mut packageExports: Vec<String>
+private let mut packageCallbackSource: Vec<Bool>
 private let mut packageBindings = ""
 private let mut packageSourceName = ""
 private let mut packageSourceEntry = ""
@@ -21,6 +22,7 @@ public fn resetPackageImports() {
     packageDirectories = []
     packageEdges = []
     packageExports = []
+    packageCallbackSource = []
     packageBindings = "".clone()
     packageSourceName = "".clone()
     packageSourceEntry = "".clone()
@@ -28,11 +30,12 @@ public fn resetPackageImports() {
     packagesReady = true
 }
 
-public fn addPackageImport(name: String, directory: String, edges: String, exports: String) {
+public fn addPackageImport(name: String, directory: String, edges: String, exports: String, callbackSource: Bool) {
     boundPackageNames.push(name.clone())
     packageDirectories.push(directory.clone())
     packageEdges.push(edges.clone())
     packageExports.push(exports.clone())
+    packageCallbackSource.push(callbackSource)
 }
 
 public fn setPackageBindings(bindings: String) {
@@ -59,6 +62,11 @@ private fn packageIndex(name: String) -> Int {
         if (boundPackageNames[i].equals(name)) { return i }
     }
     return -1
+}
+
+public fn packageNeedsCallbackSource(name: String) -> Bool {
+    let index = packageIndex(name)
+    return index >= 0 and packageCallbackSource[index]
 }
 
 public fn packageFileOwner(file: Int) -> String {

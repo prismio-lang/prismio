@@ -241,7 +241,8 @@ impl PackageGraph {
         resetPackageImports()
         for i in 0..<before {
             let node = self.nodes[i]
-            addPackageImport(node.name, node.directory, self.bindingNames(node.edges), node.exports)
+            let callbackSource = compiler_package_text(node.component, "callback-source").equals("1")
+            addPackageImport(node.name, node.directory, self.bindingNames(node.edges), node.exports, callbackSource)
         }
         setPackageBindings(self.bindingNames(bindings))
     }
