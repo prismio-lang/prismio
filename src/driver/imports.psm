@@ -164,8 +164,8 @@ private fn modulesIn(directory: String) -> Vec<String> {
     return listModules(directory)
 }
 
-// Two same-named top-level declarations of the same kind are duplicates, with one
-// exception: FUNCTION. Overloading means several `fn` nodes legitimately share a
+// Two same-named top-level declarations of the same kind are duplicates.
+// Overloading means several `fn` nodes legitimately share a
 // name (tests/test_29_overloads.psm), and a genuinely duplicated overload has to
 // survive the merge so sema can reject it (tests/neg_06_duplicate_overload.psm).
 //
@@ -221,18 +221,33 @@ private fn externSignature(fnNode: ASTNode) -> String {
     return out
 }
 
+private fn isNominalTypeDeclaration(stmt: ASTNode) -> Bool {
+    return stmt.kind == NodeKind.STRUCT_DECL or stmt.kind == NodeKind.ENUM_DECL
+}
+
 // Asks the declaration index, which appendStatement() keeps current as it
 // merges, rather than rescanning everything merged so far. The scan was
 // quadratic in the number of declarations and ran before sema -- this compiler's
 // own source merges about 1 500 of them.
-private fn hasNamedTopLevel(module: ASTNode, stmt: ASTNode) -> Bool {
+private fn shouldSkipTopLevel(stmt: ASTNode) -> Bool {
     if (isNamedTopLevel(stmt) == false) {
         return false
     }
 
+    let nominal = isNominalTypeDeclaration(stmt)
     let count = ir_decl_count(stmt.s1)
     for i in 0..<count {
         let scan = ptr_to_node(ir_decl_at(stmt.s1, i))
+        // This is the source merge, before generic templates leave the chain or
+        // payload enums are lowered to structs. Report before discarding the second declaration.
+        if (nominal and isNominalTypeDeclaration(scan)) {
+            if (scan.file != stmt.file or scan.line != stmt.line or scan.col != stmt.col) {
+                diag_error_at_code(DIAG_DRIVER_DUPLICATE_NOMINAL_TYPE, stmt.file, stmt.line, stmt.col, stmt.len,
+                    "duplicate type declaration ".concat(diagQuote(stmt.s1)))
+                diag_note_at(scan.file, scan.line, scan.col, scan.len, "the first declaration is here")
+            }
+            return true
+        }
         if (sameTopLevelName(scan, stmt)) {
             return true
         }
@@ -252,7 +267,7 @@ internal fn appendStatement(module: ASTNode, stmt: ASTNode) {
     if (isExternDecl(stmt)) {
         ir_extern_decl_record(stmt.file, stmt.s1, stmt.i2)
     }
-    if (hasNamedTopLevel(module, stmt)) {
+    if (shouldSkipTopLevel(stmt)) {
         return
     }
 

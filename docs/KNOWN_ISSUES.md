@@ -1172,14 +1172,6 @@ fn main() {
 Builds and prints `hi`. The docs say or-patterns are not supported (`pattern-matching`), so the fix is to
 refuse `|` at the top of a pattern. **Re-run 2026-12-09.**
 
-### Two declarations with the same name are not refused
-
-Two `struct Point` in one file, two in different imported files, and a `struct` beside an `enum` of the same
-name all build and run with no diagnostic. The language reference (`modules`, the uniqueness rule) says
-same-kind duplicates are errors. Either the compiler refuses them or the pages are softened; the pages are
-left saying what the rule is meant to be. **Re-run 2026-12-09** with `struct Point { x: Int }` twice and
-`enum Q { A }` beside `struct Q { z: Int }`.
-
 ---
 
 ---
@@ -1219,9 +1211,6 @@ a diagnostic, or the backend's arrays grow. **Re-run 2026-12-09** (64 builds, 72
 
 **An implementation diagnostic names `Vec<T>` as `List<T>`.** `impl Display for Vec<Int>` is refused with
 "this module declares neither `Display` nor `List<Int>`"; a user writes `Vec`, never `List`.
-
-**`prismio fmt --fix` works but is not in `prismio --help-all`.** The fix-it mode is documented only in the
-package manager page.
 
 ---
 

@@ -47,6 +47,9 @@ let USAGE =
                     [--type-of <file.psm> <line> <column>]
       prismio fmt <source.psm>... [--check] [--write] [--range <from>:<to>]
                                    format source, or check that it is formatted
+      prismio fmt build.ums [--check] [--write] [--fix]
+                                   --fix prints the migrated manifest; add --write to save it
+      prismio fmt --stdin --ums    format a manifest from standard input
       prismio lsp                  the language server, over standard input and output
       prismio library-source <file.plib> <module>
                                    the source a compiled library module carries
