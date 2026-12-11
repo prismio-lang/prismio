@@ -7,6 +7,13 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ## [0.4.0] - Unreleased
 
+### Added
+
+- **Local package dependencies.** `library(...)` targets produce portable `.plib` files. A
+  `path(...)` dependency can name a local project or a prebuilt package, and shared transitive
+  dependencies are deduplicated under `lib/shared/`. Project builds record the resolved graph
+  in `prismio.lock` and support `--verify` for package builds.
+
 ### Fixed
 
 - **`prismio --version` said `stdlib (none found)` with the library installed.** It probed for `string.psm` at the
