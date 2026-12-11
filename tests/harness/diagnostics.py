@@ -85,6 +85,11 @@ def run_cli_usage_test():
               f"compiler-development commands{RESET}")
         return False
 
+    if ("prismio fmt build.ums [--check] [--write] [--fix]" not in res_all.stdout
+            or "--fix prints the migrated manifest; add --write to save it" not in res_all.stdout):
+        print(f"{RED}[FAIL] --help-all does not explain manifest migration and writing{RESET}")
+        return False
+
     print(f"{GREEN}[PASS] CLI usage and help formatting verified{RESET}")
     return True
 
