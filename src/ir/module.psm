@@ -28,6 +28,7 @@ import aifcore.layout_search
 import aifcore.param_views
 import common.native
 import common.library_emission
+import common.package_imports
 import sema.decl_index
 import sema.testing
 
@@ -50,6 +51,14 @@ import sema.testing
 internal fn shouldEmitFunctionFromSource(func: ASTNode) -> Bool {
     let qualifier = diag_file_module(func.file).clone()
     let emissionModule = libraryEmissionModule()
+    let owner = packageFileOwner(func.file)
+    let emittingPackage = packageSource()
+    if (emittingPackage.equals("") == false) {
+        return owner.equals(emittingPackage) and nodeIsNull(func.genericInfo)
+    }
+    if (owner.equals("") == false and compiler_plib_module_registered(owner) == 1 and nodeIsNull(func.genericInfo)) {
+        return false
+    }
     if (emissionModule.equals("") == false) {
         // PLIBs own concrete definitions from their entry module only. Generic
         // instantiations depend on the importing program's concrete type graph
@@ -2768,6 +2777,16 @@ public fn generateModule(module: ASTNode) {
         if (nodeIsModuleAsm(stmt)) { ir_module_asm(nodeDataSection(stmt)) }
 
         if (stmt.kind == NodeKind.VARIABLE_DECL and nodeIsModuleAsm(stmt) == false) {
+            // Package sections refer to the final program's globals. Their
+            // initializers are carried in the interface and emitted once.
+            if (packageSource().equals("") == false and packageFileOwner(stmt.file).equals("") == false) {
+                let key = typeIrKey(nodeGetType(stmt))
+                ir_global_extern(stmt.s1, storageType(key))
+                ir_register_global_name(stmt.s1)
+                ir_set_global_var_type(stmt.s1, key)
+                stmtPtr = stmt.next
+                continue
+            }
             let mut initVal = "0"
             let mut globalStrName = ""
             let mut globalStrLen = 0
@@ -2839,7 +2858,9 @@ public fn generateModule(module: ASTNode) {
             // this global rather than a reference to ours, so two copies reach
             // the linker whenever a program takes a module from a `.plib` as
             // well as from source -- which is every build outside the checkout.
-            if (nodeDataIsExported(stmt)) { ir_global_set_external(stmt.s1) } else { ir_global_set_internal(stmt.s1) }
+            if (nodeDataIsExported(stmt) or packageFileOwner(stmt.file).equals("") == false) {
+                ir_global_set_external(stmt.s1)
+            } else { ir_global_set_internal(stmt.s1) }
             if (nodeDataSection(stmt).equals("") == false) { ir_global_section(stmt.s1, nodeDataSection(stmt)) }
             if (nodeDataAlign(stmt) > 0) { ir_global_align(stmt.s1, nodeDataAlign(stmt)) }
             // `varType`, not `storageType(varType)`: the debug layer wants the

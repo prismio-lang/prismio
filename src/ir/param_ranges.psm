@@ -33,6 +33,7 @@ import ast.nodes
 import ast.types
 import ast.fn_attrs
 import ir.bridge
+import common.package_imports
 import symbols.facts
 import std.string
 
@@ -166,6 +167,7 @@ private fn paramRangeWholeProgram(decl: ASTNode) -> Bool {
 // whole program.
 private fn paramRangeCandidate(decl: ASTNode) -> Bool {
     if (decl.kind != NodeKind.FUNCTION or nodeIsNull(decl.child2)) { return false }
+    if (packageFileOwner(decl.file).equals("") == false) { return false }
     if (decl.s1.equals("main") or nodeExists(decl.genericInfo)) { return false }
     if (decl.i2 != 1 and paramRangeWholeProgram(decl) == false) { return false }
     // export (1) and async (4).

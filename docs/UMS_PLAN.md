@@ -1,15 +1,15 @@
-# UMS plan: profiles, typed values, formatter, grammar
+# UMS plan: profiles, typed values, formatter, grammar, and local libraries
 
 The manifest language itself, in three parts by release:
 
 | Part | Release | What |
 |---|---|---|
 | 1 | **v0.3.0** (kept in 0.3.0 by the maintainer, 2026-12-02) | Profiles and `optimization`, built-in enums, the `build.ums` formatter |
-| 2 | v0.4.0 | Calls as values and named arguments, for `Budget(...)` (`docs/BUDGET_PLAN.md`) |
-| 3 | v0.5.0 | String keys and `as`, for dependencies (`docs/REGISTRY_PLAN.md`) |
+| 2 | v0.4.0 | Calls as values and named arguments, `Budget(...)`, library targets, and local `.plib` dependencies |
+| 3 | v0.5.0 | Registry and Git sources, scoped string keys, and `as` (`docs/REGISTRY_PLAN.md`) |
 
 v0.3.0 needs no parser change beyond a trailing comma in argument lists: profiles and enums use bare identifiers,
-which the parser already reads. Everything later is listed in §7 without a release.
+which the parser already reads. Work without a release is listed in §7.
 
 Decided 2026-11-30 with the maintainer. Where a line says *assumed*, it was not asked and is the
 default this plan builds unless someone says otherwise.
@@ -251,12 +251,11 @@ profile change lands, since it moves debug builds to -O1.
 
 ## 5. Calls as values and named arguments
 
-Needed by `Budget(64, MB, auto)` (BUDGET_PLAN), and later by `path(...)` and `git(...)`
-(REGISTRY_PLAN). Designed here once, built in 0.4.0.
+Needed by `Budget(64, MB, auto)` (BUDGET_PLAN) and local `path(...)` in 0.4.0. The 0.5.0
+registry plan uses the same grammar for `git(...)`.
 
 ```ums
 binaryBudget = Budget(64, MB, auto)
-"@flux/llvm" = git("https://github.com/flux/llvm-bindings", ref = "v1.2.0")
 ```
 
 - **Value-position calls.** A value may be `Name(arg, ...)`. Arguments are values (recursively:
@@ -271,13 +270,128 @@ binaryBudget = Budget(64, MB, auto)
   do today. Each new form gets a fixture in `ums/tests/` and a case in `ums/test_ums.psm`.
 - The formatter (§3) learns the new form in the same change.
 
+## 5.1 Local libraries and dependencies
+
+UMS already lowers `executable`, `library`, and `test` to distinct target kinds and requires an
+`entry` file for each. Validation currently rejects `library` with `UMS2313`. The source CLI's
+`--emit plib --module <name>` writes a single module, which is the format used by the installed
+stdlib. Local path dependencies are recorded in `prismio.lock` but do not reach source imports
+or the merge (`P1081`).
+
+Use `targets.library(...)` to declare the package output. The entry is a library module with a
+public API and requires no `main`. Its imports give the compiler the reachable source modules.
+An executable has its own entry and may import its project's library by name. A file array
+would leave the public root ambiguous and duplicate the module graph. A flag on `executable`
+would make one target name select two different output and entry contracts.
+
+```ums
+// ../skia/build.ums
+project {
+    name = "skia"
+    version = "1.2.0"
+    prismio = "0.4.0"
+}
+
+targets {
+    library("skia") {
+        entry = "src/lib.psm"
+    }
+    executable("demo") {
+        entry = "examples/demo.psm"
+    }
+}
+```
+
+- In 0.4.0 a project can have one package library target, named after `project.name`, and
+  any number of named executables and tests under the usual target rules. The package name
+  must be a valid bare identifier because it is also the dependency key and import root. `import skia`
+  exposes the entry module's public declarations. Reachable helper modules travel with the
+  entry and keep their visibility. Importing the entry does not re-export its imports. An
+  app that needs to name a type declared by a transitive package must declare and import that
+  package itself. Multiple separately importable libraries can be separate projects.
+- `prismio build skia` emits a portable package `.plib` in the profile's build directory
+  (`.prismio/build/<profile>/skia.plib` by default)
+  with its non-toolchain dependency closure. Ordinary project builds include library targets.
+  An executable or test in the same project can `import skia` without a self-dependency. The
+  planner makes the library available before compiling such targets, regardless of declaration
+  order. Library targets cannot be run. The existing per-module CLI emitter still serves the
+  toolchain. Static and shared native targets are separate output modes in [INTEROP_PLAN.md](INTEROP_PLAN.md).
+
+A consuming project declares either kind of local input in `dependencies`:
+
+```ums
+dependencies {
+    llvm = path("../llvm")
+    skia = path("../skia")
+    flutter = path("../artifacts/flutter.plib")
+}
+```
+
+- `path(...)` is relative to the declaring `build.ums`. A directory needs a manifest and a
+  library target. A file needs a compatible package `.plib` with all its non-toolchain
+  dependencies embedded. The manifest key must match the package name in either case.
+  `lib/` is build output and is not an implicit import search directory.
+- A source dependency is built by the consuming toolchain for the consuming target and profile.
+  Its executable and test targets, commands, `after` steps, and toolchain settings are not run.
+  v0.4.0 packages contain Prismio modules. Native library output and packaging native inputs
+  are separate interop work. Diagnose unsupported native package inputs at the target.
+- Existing local `implementation(...)`, `api(...)`, and `testImplementation(...)` calls remain
+  readable during migration, with their existing scope. New assignments in `dependencies` are
+  production dependencies, also available to tests. Scoped string keys, `as` and the new
+  dedicated dev/build blocks follow in 0.5.0.
+
+## 5.2 Package artifacts and `lib/shared/`
+
+1. **Resolve.** Load each source manifest or prebuilt package index and intern the graph before
+   compilation. Canonical nodes carry package name, exact version, and input identity. An embedded
+   package carries its own identity, so the enclosing `.plib` hash does not determine sharing.
+   Share only when the component inputs and build compatibility agree. Report cycles and conflicting
+   resolutions with the chains that introduced them. v0.4.0 accepts one resolution per package
+   name in a graph. Multiple versions of the same package follow in 0.5.0. Reject import roots that
+   clash with declared dependencies, project modules, or reserved roots.
+2. **Place.** Each direct dependency has `lib/<name>.plib` and also serves any transitive edge to
+   the same node. Starting from those artifacts, visit dependents before their dependencies. A
+   transitive node reached from one artifact is embedded in that artifact. If reached from several,
+   give it `lib/shared/<name>-<version>.plib` and write references to it. Continue with that shared
+   artifact as the owner of its own unique dependencies. Placement can change without recompiling
+   an otherwise identical component. If LLVM and Skia both use the app's direct Flutter dependency,
+   both reference `lib/flutter.plib`. If Flutter is only transitive, both reference
+   `lib/shared/flutter-1.2.0.plib`. If only Skia uses it, Flutter is embedded in `lib/skia.plib`.
+3. **Compile and package.** Build source components in dependency order. Keep interfaces, generic
+   bodies, dependency edges, and target bitcode indexed by component inside each `.plib`, with
+   compiler/runtime compatibility and normal/verification sections. Use these records to assemble
+   both portable files and the project-local layout. A prebuilt input can be repacked into the
+   project's layout without changing the original file. Validate target, compiler/runtime ABI,
+   and codegen settings that affect semantics before using prebuilt code. Use stable package/module
+   identity across the compiler's import, type, symbol, and artifact lookup. Verify layouts and
+   ownership at the separately compiled interface. LLVM optimization runs after the final merge.
+4. **Import and merge.** Build, run, test, and editor/semantic checks use the same manifest bindings.
+   Each module imports its own declared dependencies. A package embedded in or referenced by a
+   dependency does not automatically enter the app's import scope. Read interfaces and instantiate
+   generics as needed, then merge each resolved component's bitcode once, with one copy of its
+   globals. Resolve runtime and stdlib through the consuming toolchain.
+5. **Reuse.** The local part of the v2 lockfile records the dependency graph, relative paths, resolved
+   versions, and hashes (consult [REGISTRY_PLAN.md §3.4](REGISTRY_PLAN.md#34-lockfile-v2-prismiolock)
+   for the common format). Upgrade v1 locks on resolve. Build freshness keys include source or
+   artifact inputs, dependency keys, compiler, target, and profile settings. Keep generated
+   outputs separate from user inputs. Publish complete artifacts via staging and serialize updates
+   to the project `lib/` view so concurrent builds cannot read mixed generations. `clean` removes
+   tracked generated outputs and preserves user-supplied files in `lib/`.
+
+Verify the normal project build with a library project used by a sibling executable, an external
+path consumer, and a consumer given only the portable `.plib`. Exercise generic instantiation,
+an owned value crossing the library boundary under `--verify`, and a diamond with one shared
+global through each of the three placements above. Check rebuilds after an input changes, two
+profiles using the same `lib/`, and diagnostics for missing files, cycles, incompatible prebuilt
+files and conflicting resolutions. Keep existing stdlib module artifacts working.
+
 ---
 
 # Part 3 — v0.5.0
 
 ## 6. String keys and `as`
 
-Needed only by the dependency blocks (REGISTRY_PLAN §2).
+Extend the v0.4.0 dependency assignments with scoped keys and aliases (REGISTRY_PLAN §2).
 
 ```ums
 dependencies {
@@ -297,8 +411,8 @@ dependencies {
 
 ## 7. Later (no release yet), in order
 
-1. **Library targets** (`library("x")`): declared, then refused. Needed before a registry package
-   can be anything but sources. Cross-ref REGISTRY_PLAN §4.
+1. **Native library output** from `library("x")`: static and shared formats for foreign callers.
+   Package `.plib` output is planned in §5.1. See INTEROP_PLAN, step 2.
 2. **Platform conditions** for `native` sources and flags:
    `when (os == windows) { source("runtime/win.c") }`, with `os`, `arch`, `triple` as built-ins.
 3. **`dependsOn`** between commands, and `env("NAME", "value")` for a step.

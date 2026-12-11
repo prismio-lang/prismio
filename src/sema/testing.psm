@@ -13,6 +13,7 @@ import ast.tags
 import common.diagnostics
 import common.expectations
 import common.source_files
+import common.package_imports
 import sema.tags
 import std.string
 import std.core.option
@@ -127,7 +128,8 @@ private fn caseFor(site: Int) -> TestCase {
 private fn collect() {
     for site in 0..<tagsSiteCount() {
         if (isTestSite(site) == false and isRejectedDeclaration(site) == false) { continue }
-        if (fileFromLibraryRoot(tagsSiteFile(site))) { continue }
+        let file = tagsSiteFile(site)
+        if (fileFromLibraryRoot(file) or packageFileOwner(file).equals("") == false) { continue }
         cases.push(caseFor(site))
     }
 }
@@ -138,7 +140,7 @@ private fn leavesProgram(node: ASTNode, testMode: Bool) -> Bool {
         if (rejected == false and isTestSite(site) == false) { continue }
         if (tagsSiteContains(site, node.file, node.line, node.col) == false) { continue }
         // A test build keeps the tests it can run; a skipped one is kept too, and not called.
-        if (rejected or testMode == false or holdsExpectation(site)) { return true }
+        if (rejected or testMode == false or holdsExpectation(site) or packageFileOwner(node.file).equals("") == false) { return true }
     }
     return false
 }
@@ -175,6 +177,7 @@ private fn declaresMain(module: ASTNode) -> Bool {
 private fn hasRunnableSite() -> Bool {
     for site in 0..<tagsSiteCount() {
         if (isTestSite(site) and fileFromLibraryRoot(tagsSiteFile(site)) == false
+                and packageFileOwner(tagsSiteFile(site)).equals("")
                 and isRejectedDeclaration(site) == false and holdsExpectation(site) == false) {
             return true
         }

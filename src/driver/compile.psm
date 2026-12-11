@@ -35,6 +35,7 @@ import common.native
 import common.diag_codes
 import common.build_deps
 import common.library_emission
+import common.package_imports
 import common.expectations
 import sema.testing
 import ast.lang_marks
@@ -213,6 +214,8 @@ private fn analyzedModule(path: String, prune: Bool) -> ASTNode {
     let mergedAst = resolveImports(astRoot, baseDir, path)
     lexCheckIdentifierSecurity()
 
+    checkPackageEntry(mergedAst)
+
     // Parsing recovers, so errors may already be waiting here. Type checking a
     // module with a declaration missing produces cascades, not information.
     //
@@ -241,6 +244,19 @@ private fn analyzedModule(path: String, prune: Bool) -> ASTNode {
 
 // A library module compiled on its own -- `check --module`, `--emit plib` -- is known by the name its
 // importers use, and one under `std` is the toolchain library's, as if it had been imported from there.
+private fn checkPackageEntry(module: ASTNode) {
+    if (packageSource().equals("")) { return }
+    let mut declaration = module.child1
+    while (nodeExists(declaration)) {
+        let found = ptr_to_node(declaration)
+        if (found.kind == NodeKind.FUNCTION and found.s1.equals("main")) {
+            diag_error_at_code(DIAG_DRIVER_PACKAGE_HAS_MAIN, found.file, found.line, found.col, found.len,
+                "package library source cannot define main")
+        }
+        declaration = found.next
+    }
+}
+
 private fn markEntryModule(file: Int, module: String) {
     diag_set_file_module(file, module)
     if (module.startsWith("std.")) { markFileFromLibraryRoot(file) }
@@ -462,6 +478,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     let baseDir = directoryOf(path)
     let mergedAst = resolveImports(astRoot, baseDir, path)
     lexCheckIdentifierSecurity()
+    checkPackageEntry(mergedAst)
 
     // Parsing recovers, so errors may already be waiting here. Type checking a
     // module with a declaration missing produces cascades, not information.
@@ -638,6 +655,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
         // backend's defaults, which nothing resets after a `--verify` compilation.
         ir_set_alloc_function("rt_base_alloc")
         ir_set_free_function("rt_free")
+        compiler_set_verify_mode(0)
     }
 
     // Before generateModule, because the first thing it does after starting the

@@ -107,7 +107,7 @@ opened. `toolchain.host` must also name a path under `.prismio/`, which a
 checkout does not carry.
 
 Artifact kind does not encode linkage, and nothing about a target is built into
-the toolchain. `executable`, `test`, and the future `library` describe outputs;
+the toolchain. `executable`, `test`, and `library` describe outputs;
 a target's `native` block names the C it compiles (sources, include
 directories, defines, flags, response files), its ordered `link` inputs name
 what it links, `runtime` says whether the installed runtime is merged in, and
@@ -162,9 +162,10 @@ path, which the build plan produces after validation has run.
       <target artifact>
 ```
 
-`.prismio/` is ignored by Git. Future object, metadata, and fingerprint stores
-belong under this state root. Downloaded packages and shared artifacts do not;
-they will use the platform-appropriate global Prismio cache.
+`.prismio/` is ignored by Git. Built package components are cached by profile
+here. The project root's `lib/` holds the resolved package artifacts and
+`lib/shared/` holds components shared by several direct dependencies. Registry
+downloads will use the platform-appropriate global Prismio cache.
 
 ## Module boundaries
 
@@ -180,6 +181,13 @@ they will use the platform-appropriate global Prismio cache.
 - `builder/`: deterministic build-plan and artifact-path construction
 - `tests/`: manifest fixtures; `test_ums.psm` is the native subsystem test
 
+The compiler side owns package compilation and linking. `src/project/package_graph.psm`
+resolves UMS paths and prebuilt artifacts into one graph and compiles its components.
+`package_layout.psm` chooses artifact placement and publishes the resulting files.
+`packages.psm` owns the project build session and local lockfile. `src/common/package_imports.psm`
+passes graph bindings to the compiler's module resolver and keeps package identity
+available for symbol generation and ABI decisions.
+
 ## Incremental-build extension seam
 
 The build plan already centralizes state and artifact roots. The next builder
@@ -191,11 +199,8 @@ belong in the parser or project metadata.
 
 ## Current limitations
 
-- Only executable artifacts are emitted. Library declarations produce a clear
-  validation diagnostic.
-- Local-path dependencies resolve and all dependencies are written to a
-  lockfile, but resolved sources are not added to import search or linked.
-  Registry dependencies still have no fetch implementation.
+- `library(...)` emits a package `.plib`. Static and shared native library
+  output is interop work. Registry dependencies still have no fetch implementation.
 - Profiles are `debug` and `release` only, and a `profiles` block sets two
   things for each: `debugInfo`, `overflowChecks` and `strictFloat`.
 - Native sources are C only; a C++ source would need its runtime library
@@ -211,11 +216,8 @@ belong in the parser or project metadata.
 
 1. Put a dependency CLI in front of the manifest writer, with a replacement
    strategy that cannot leave a partial `build.ums` behind.
-2. Add resolved local dependency roots to module search through an explicit
-   compiler capability interface.
-3. Introduce fingerprint/build-unit models and no-op detection.
-4. Add library emission and dependency linkage through the same capability
-   interface.
-5. Add target-selection and target-triple inputs without moving build policy
+2. Expand fingerprint/build-unit models and no-op detection.
+3. Add target-selection and target-triple inputs without moving build policy
    into project metadata.
-6. Define the registry and global-cache protocols before implementing a fetch.
+4. Extend the local package pipeline with registry sources and a global download
+   cache as described in [REGISTRY_PLAN.md](../docs/REGISTRY_PLAN.md).

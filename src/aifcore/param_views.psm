@@ -21,6 +21,7 @@ import ast.vtables
 import ast.fn_attrs
 import common.source_files
 import symbols.declarations
+import common.package_imports
 
 // What one walk of the module learns, by function.
 struct ParamViewScan {
@@ -353,7 +354,7 @@ private fn paramViewsDecide(scan: ParamViewScan) {
             if (scan.elements.contains(name) == false) { continue }
             elements = elements + 1
             if (scan.indirect.contains(symbol) or nodeIsExported(decl) or decl.s1.equals("main")
-                    or fileFromLibraryRoot(decl.file)) {
+                    or fileFromLibraryRoot(decl.file) or packageFileOwner(decl.file).equals("") == false) {
                 continue
             }
             direct = direct + 1

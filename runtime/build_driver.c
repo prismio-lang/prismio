@@ -4611,6 +4611,134 @@ char* compiler_file_hash(const char* path) {
     return out;
 }
 
+// Package containers hold named byte ranges. They have no paths supplied by an
+// archive: the caller chooses each output path after validating the graph.
+static const char package_magic[] = "PRPKG1\n";
+
+int compiler_package_start(const char* path) {
+    if (compiler_prepare_output_path(path) != 0) return 1;
+    FILE* file = fopen(path, "wb");
+    if (!file) return 1;
+    int failed = fwrite(package_magic, 1, sizeof(package_magic) - 1, file) != sizeof(package_magic) - 1;
+    return fclose(file) != 0 || failed;
+}
+
+static int package_copy(FILE* from, FILE* to, unsigned long long size) {
+    unsigned char buf[16384];
+    while (size > 0) {
+        size_t n = size < sizeof(buf) ? (size_t)size : sizeof(buf);
+        if (fread(buf, 1, n, from) != n || fwrite(buf, 1, n, to) != n) return 1;
+        size -= n;
+    }
+    return 0;
+}
+
+static FILE* package_append_record(const char* path, const char* name, unsigned long long size) {
+    size_t len = strlen(name);
+    if (!len || len > 255) return NULL;
+    FILE* file = fopen(path, "ab");
+    if (!file) return NULL;
+    unsigned char header[12];
+    write_u32_le(header, (unsigned)len);
+    write_u64_le(header + 4, size);
+    if (fwrite(header, 1, sizeof(header), file) != sizeof(header) || fwrite(name, 1, len, file) != len) {
+        fclose(file);
+        return NULL;
+    }
+    return file;
+}
+
+int compiler_package_append_text(const char* path, const char* name, const char* text) {
+    size_t size = strlen(text);
+    FILE* file = package_append_record(path, name, size);
+    if (!file) return 1;
+    int failed = fwrite(text, 1, size, file) != size;
+    return fclose(file) != 0 || failed;
+}
+
+int compiler_package_append(const char* path, const char* name, const char* input) {
+    FILE* from = fopen(input, "rb");
+    if (!from) return 1;
+    long size = (fseek(from, 0, SEEK_END) == 0) ? ftell(from) : -1;
+    FILE* to = size >= 0 && fseek(from, 0, SEEK_SET) == 0
+        ? package_append_record(path, name, (unsigned long long)size) : NULL;
+    int failed = !to || package_copy(from, to, (unsigned long long)size) != 0;
+    if (to && fclose(to) != 0) failed = 1;
+    fclose(from);
+    return failed;
+}
+
+static FILE* package_record(const char* path, const char* key, unsigned long long* length) {
+    FILE* file = fopen(path, "rb");
+    if (!file) return NULL;
+    char magic[sizeof(package_magic) - 1];
+    long end = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+    if (end < (long)sizeof(magic) || fseek(file, 0, SEEK_SET) != 0
+        || fread(magic, 1, sizeof(magic), file) != sizeof(magic)
+        || memcmp(magic, package_magic, sizeof(magic)) != 0) {
+        fclose(file);
+        return NULL;
+    }
+    unsigned char header[12];
+    while (fread(header, 1, sizeof(header), file) == sizeof(header)) {
+        unsigned size = read_u32_le(header);
+        unsigned long long bytes = read_u64_le(header + 4);
+        char name[256];
+        if (!size || size >= sizeof(name) || fread(name, 1, size, file) != size) break;
+        long offset = ftell(file);
+        if (offset < 0 || offset > end || bytes > (unsigned long long)(end - offset)) break;
+        if (strlen(key) == size && memcmp(name, key, size) == 0) {
+            *length = bytes;
+            return file;
+        }
+        if (fseek(file, offset + (long)bytes, SEEK_SET) != 0) break;
+    }
+    fclose(file);
+    return NULL;
+}
+
+char* compiler_package_text(const char* path, const char* key) {
+    unsigned long long size = 0;
+    FILE* file = package_record(path, key, &size);
+    if (!file) return plib_empty();
+    char* text = size <= 64ULL * 1024 * 1024 ? plib_read_text(file, path, size, key) : plib_empty();
+    fclose(file);
+    return text;
+}
+
+int compiler_package_extract(const char* path, const char* key, const char* output) {
+    unsigned long long size = 0;
+    FILE* from = package_record(path, key, &size);
+    if (!from) return 1;
+    FILE* to = compiler_prepare_output_path(output) == 0 ? fopen(output, "wb") : NULL;
+    int failed = !to || package_copy(from, to, size) != 0;
+    if (to && fclose(to) != 0) failed = 1;
+    fclose(from);
+    if (failed && to) delete_file(output);
+    return failed;
+}
+
+void* compiler_package_lock(const char* path) {
+    if (compiler_prepare_output_path(path) != 0) return NULL;
+    FILE* file = fopen(path, "ab");
+    if (!file) return NULL;
+#ifdef _WIN32
+    OVERLAPPED range = {0};
+    HANDLE handle = (HANDLE)_get_osfhandle(_fileno(file));
+    int failed = !LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &range);
+#else
+    int status;
+    do { status = flock(fileno(file), LOCK_EX); } while (status != 0 && errno == EINTR);
+    int failed = status != 0;
+#endif
+    if (failed) { fclose(file); return NULL; }
+    return file;
+}
+
+void compiler_package_unlock(void* lock) {
+    if (lock) fclose((FILE*)lock);
+}
+
 // Candidate and active are siblings, so this is one same-filesystem operation.
 // The child compiler has exited before it gets here, which makes replacement
 // valid on Windows too; the UMS side refuses to promote over the executable that

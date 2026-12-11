@@ -87,6 +87,13 @@ public extern fn compiler_plib_write(output: String borrow, module: String borro
                                       sourcePath: String borrow) -> Int
 // FNV-1a of a file's bytes as 16 hex digits; "" when it cannot be read.
 public extern fn compiler_file_hash(path: String borrow) -> String produce(rt_free)
+public extern fn compiler_package_start(path: String borrow) -> Int
+public extern fn compiler_package_append(path: String borrow, name: String borrow, input: String borrow) -> Int
+public extern fn compiler_package_append_text(path: String borrow, name: String borrow, text: String borrow) -> Int
+public extern fn compiler_package_extract(path: String borrow, key: String borrow, output: String borrow) -> Int
+public extern fn compiler_package_text(path: String borrow, key: String borrow) -> String produce(rt_free)
+public extern fn compiler_package_lock(path: String borrow) -> Ptr
+public extern fn compiler_package_unlock(lock: Ptr borrow)
 public extern fn compiler_use_freestanding_runtime()
 public extern fn compiler_publish_file(fromPath: String, toPath: String) -> Int
 // LAYOUT 3.2. Runs a workload driver with no argv and a wall-clock bound, so W2's

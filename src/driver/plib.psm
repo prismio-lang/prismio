@@ -18,6 +18,8 @@ import common.native
 import common.diag_codes
 import driver.compile
 import driver.imports
+import common.package_imports
+import ir.bridge
 import symbols.library
 
 public fn emitPlib(source: String, module: String, targets: Vec<String>,
@@ -80,4 +82,64 @@ private fn emitPlibIr(source: String, irFile: String, verify: Bool) -> Int {
     options.installedRuntime = false
     options.quiet = true
     return compileSource(source, irFile, options)
+}
+
+// This is the component inside a package container. Its root PLIB carries the
+// code and entry interface. Private modules have individual source records so
+// the consumer uses the same definitions and generic templates.
+public fn emitPackageComponent(entry: String, name: String, output: String,
+                               metadata: String, options: CompileOptions) -> Int {
+    let root = output.concat(".root.plib")
+    let normal = output.concat(".ll")
+    let verify = output.concat(".verify.ll")
+    setLibraryEmissionModule(name)
+    setEntryModuleName(name)
+    setPackageSource(name, entry)
+    let status = writePackageCode(entry, name, root, normal, verify, options)
+    setLibraryEmissionModule("")
+    setEntryModuleName("")
+    deleteFile(normal)
+    deleteFile(verify)
+    let mut failed = status
+    if (failed == 0) { failed = archivePackageComponent(output, root, name, metadata) }
+    setPackageSource("", "")
+    deleteFile(root)
+    if (failed != 0) { deleteFile(output) }
+    return failed
+}
+
+private fn writePackageCode(entry: String, name: String, root: String, normal: String, verify: String,
+                            options: CompileOptions) -> Int {
+    if (compiler_prepare_output_path(root) != 0) { return 1 }
+    compiler_plib_begin()
+    options.verify = false
+    options.installedRuntime = false
+    options.quiet = true
+    ir_renew_context()
+    irResetNameCounters()
+    if (compileSource(entry, normal, options) != 0) { return 1 }
+    options.verify = true
+    ir_renew_context()
+    irResetNameCounters()
+    if (compileSource(entry, verify, options) != 0) { return 1 }
+    let target = targetCurrent()
+    let mut triple = "".clone()
+    if (target.explicit) { triple = target.triple.clone() }
+    if (compiler_plib_add_section(triple, normal, verify) != 0) { return 1 }
+    return compiler_plib_write(root, name, "", entry)
+}
+
+private fn archivePackageComponent(output: String, root: String, name: String, metadata: String) -> Int {
+    if (compiler_package_start(output) != 0 or compiler_package_append_text(output, "meta", metadata) != 0
+            or compiler_package_append(output, "root", root) != 0) { return 1 }
+    let prefix = name.concat("._package.")
+    let mut modules = "".clone()
+    for file in 0..<diag_file_count() {
+        let module = diag_file_module(file)
+        if (module.startsWith(prefix) and diag_file_path(file).equals(packageImportPath(module, false))) {
+            if (compiler_package_append_text(output, module, diag_file_content(file)) != 0) { return 1 }
+            modules = modules.concat(module, "\n")
+        }
+    }
+    return compiler_package_append_text(output, "modules", modules)
 }

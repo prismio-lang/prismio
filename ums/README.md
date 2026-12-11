@@ -75,8 +75,8 @@ Supported top-level blocks and declarations are:
 - `licenseFile = "LICENSE"` as a project-relative alternative to `license`;
   the two fields are mutually exclusive
 - `targets { executable("name") { entry = "..." } }`
-- `targets { library("name") { entry = "..." } }` (modeled and validated, but
-  library artifact emission is not implemented yet)
+- `targets { library("name") { entry = "..." } }` (one package library with
+  the same bare name as `project.name`, in addition to executable and test targets)
 - `targets { test("name") { entry = "..." } }`
 - in a target, `runtime = "installed"` (the default: the Prismio runtime the
   toolchain ships is merged into the program) or `runtime = "none"` (the
@@ -101,17 +101,35 @@ Supported top-level blocks and declarations are:
   (the `debug` profile builds with `-g` and overflow checks, `release` with
   neither; a block changes that for its profile; `strictFloat = true` keeps float
   adds in source order, as `--strict-float` does)
-- `dependencies { implementation("name", "constraint") }`
-- `dependencies { implementation("name", "constraint", "../local-path") }`
-- `dependencies { api("name", "constraint") }`
-- `dependencies { testImplementation("name", "constraint") }`
+- `dependencies { name = path("../local-project") }`
+- `dependencies { name = path("../artifacts/name.plib") }`
+- Existing local `implementation`, `api`, and `testImplementation` calls with
+  a third path argument still work. `testImplementation` applies to tests.
 - `commands { command("name") { ... } }`
 
-Local-path dependencies resolve against the directory containing `build.ums`,
-and `prismio.lock` is written beside it, with paths relative to it, whenever
-the project declares a dependency. Registry-shaped dependencies are represented
-and locked, but report `UMS2211` because no registry exists yet; a resolved path
-dependency is not yet on the import search, which `P1081` says.
+## Local package libraries
+
+A library target's entry exposes its `public` declarations under `import name`.
+Source imports bring its helper modules along. An executable or test from the
+same project can import the library directly. Running `prismio build name`
+produces a portable `.plib` in the selected profile's build directory, normally
+`.prismio/build/debug/name.plib`.
+
+A consumer can give `path(...)` the library's project directory or a portable
+package `.plib`, relative to the consumer's `build.ums`. Use the package name as
+the dependency key. The consumer's `lib/` holds one artifact per direct dependency.
+A unique transitive dependency travels in its owning artifact. A transitive
+dependency shared by several artifacts is placed in `lib/shared/` unless one of
+the direct artifacts already supplies it. The compiler merges each component once.
+The v2 `prismio.lock` records the local graph, versions, paths, and input hashes.
+Registry resolution is planned for 0.5.0 and reports `UMS2211` today.
+
+Package `.plib` files must match the consumer's compiler, target, runtime,
+and profile semantics. The package targets in this release carry Prismio code.
+Native source inputs and C-facing library outputs belong to the interop plan.
+
+`prismio run --verify name` or `prismio test --verify` selects the verification
+sections and enables the runtime's allocation ledger.
 
 ## After steps
 

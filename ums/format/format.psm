@@ -223,6 +223,11 @@ impl UmsFormatter {
 
     // The value of an assignment or constant: one token, or a list.
     private fn valueOrList(self, head: String, tail: String, indent: Int, name: String) -> String {
+        if (self.kind(0) == UmsTokenKind.IDENTIFIER and self.kind(1) == UmsTokenKind.LEFT_PAREN) {
+            let call = self.value()
+            let arguments = self.readList(UmsTokenKind.RIGHT_PAREN)
+            return self.layoutList(arguments, "(", ")", head.concat(call), tail, indent, false, true)
+        }
         if (self.kind(0) == UmsTokenKind.LEFT_BRACKET) {
             let openLine = self.tokens[self.pos].line
             let list = self.readList(UmsTokenKind.RIGHT_BRACKET)

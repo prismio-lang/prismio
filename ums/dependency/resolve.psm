@@ -87,13 +87,13 @@ impl UmsProjectModel {
     private fn resolvePath(self, dependency: UmsDependency,
                               inout diagnostics: Vec<UmsDiagnostic>) -> UmsResolution {
         let candidate = joinPath(self.root, dependency.path)
-        let exists = directoryExists(candidate)
+        let exists = directoryExists(candidate) or (candidate.endsWith(".plib") and fileExists(candidate))
 
         if (exists == false) {
             umsDiagnosticAdd(diagnostics, "UMS2210", self.manifestPath,
                 dependency.line, dependency.col, dependency.len,
                 "path dependency '".concat(dependency.name,
-                                           "' does not name a directory: ",
+                                           "' does not name a directory or .plib file: ",
                                            candidate))
             return UmsResolution {
                 name: dependency.name.clone(),

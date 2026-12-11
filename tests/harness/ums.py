@@ -531,6 +531,135 @@ def run_ums_manifest_test():
     return True
 
 
+@harness_test("ums_package_libraries", suite="ums", resources={"mem": 800}, timeout=300)
+def run_ums_package_libraries_test():
+    """Check the compiler and merger, including a shared global that would expose duplicate code."""
+    with tempfile.TemporaryDirectory(prefix="prismio-local-packages-") as scratch:
+        root = Path(scratch)
+        error = []
+
+        def project(name, source, dependencies=(), kind="library"):
+            directory = root / name
+            directory.mkdir(exist_ok=True)
+            block = "\n".join(f'    {key} = path("{path}")' for key, path in dependencies)
+            (directory / "build.ums").write_text(
+                f'project {{ name = "{name}" version = "1.2.0" prismio = "0.4.0" }}\n'
+                f'targets {{ {kind}("{name}") {{ entry = "main.psm" }} }}\n'
+                f'dependencies {{\n{block}\n}}\n', encoding="utf-8",
+            )
+            (directory / "main.psm").write_text(source, encoding="utf-8")
+            return directory
+
+        def invoke(directory, *args, expected=(), diagnostic=None, verify=False):
+            ran = subprocess.run([str(PRISMIO_EXE), *args], cwd=directory,
+                                 text=True, encoding="utf-8", errors="replace", capture_output=True)
+            lines = ran.stdout.splitlines()
+            if diagnostic:
+                ok = ran.returncode != 0 and diagnostic in ran.stderr + ran.stdout
+            else:
+                ok = ran.returncode == 0 and all(line in lines for line in expected)
+                if verify:
+                    ok = ok and "0 leaked, 0 violation(s)" in ran.stderr + ran.stdout
+            if not ok:
+                error.append(f"{directory.name} {args}: {ran.returncode}\n{ran.stdout}{ran.stderr}")
+            return ok
+
+        def library_paths(directory):
+            lib = directory / "lib"
+            return {path.relative_to(lib).as_posix() for path in lib.rglob("*.plib")}
+
+        flutter = project("flutter", """\
+let mut counter: Int = 0
+public fn tick() -> Int {
+    counter = counter + 1
+    return counter
+}
+public fn echo<T>(value: T) -> T { return value }
+public fn ownedName() -> String { return "flutter".clone() }
+""")
+        llvm = project("llvm", """\
+import flutter
+import helper
+public fn llvmTick() -> Int { return tick() + helper.offset() }
+""", (("flutter", "../flutter"),))
+        (llvm / "helper.psm").write_text("internal fn offset() -> Int { return 40 }\n", encoding="utf-8")
+        llvm_manifest = llvm / "build.ums"
+        llvm_manifest.write_text(llvm_manifest.read_text(encoding="utf-8").replace(
+            'entry = "main.psm" } }', 'entry = "main.psm" } executable("demo") { entry = "demo.psm" } }'),
+            encoding="utf-8")
+        (llvm / "demo.psm").write_text("import llvm\nimport std.io\nfn main() { println(llvmTick()) }\n", encoding="utf-8")
+        invoke(llvm, "run", "demo", expected=("41",))
+        project("skia", "import flutter\npublic fn skiaTick() -> Int { return tick() }\n",
+                (("flutter", "../flutter"),))
+
+        app_source = """\
+import llvm
+import skia
+import std.io
+fn main() {
+    println(llvmTick())
+    println(skiaTick())
+}
+"""
+        paths = (("llvm", "../llvm"), ("skia", "../skia"))
+        app = project("app", app_source, paths, "executable")
+        if invoke(app, "run", "app", expected=("41", "2")):
+            if library_paths(app) != {"llvm.plib", "skia.plib", "shared/flutter-1.2.0.plib"}:
+                error.append(f"wrong shared layout: {library_paths(app)}")
+            lock = (app / "prismio.lock").read_text(encoding="utf-8")
+            if not lock.startswith("version = 2\n") or lock.count('name = "flutter"') != 1:
+                error.append(f"wrong lock graph:\n{lock}")
+            for name in ("llvm", "skia"):
+                if b"\tshared/flutter-1.2.0.plib\n" not in (app / "lib" / f"{name}.plib").read_bytes():
+                    error.append(f"{name}.plib does not reference the shared Flutter artifact")
+        invoke(app, "check", "main.psm")
+        app_manifest = app / "build.ums"
+        app_manifest.write_text(app_manifest.read_text(encoding="utf-8").replace(
+            'entry = "main.psm" } }', 'entry = "main.psm" } test("packageTest") { entry = "test.psm" } }'),
+            encoding="utf-8")
+        (app / "test.psm").write_text("import llvm\nfn main() -> Int { return llvmTick() - 41 }\n", encoding="utf-8")
+        invoke(app, "test", "packageTest")
+        project("app", "import flutter\nfn main() {}\n", paths, "executable")
+        invoke(app, "check", "main.psm", diagnostic="not a direct dependency")
+
+        if invoke(llvm, "build", "llvm"):
+            shipped = root / "llvm.plib"
+            shutil.copyfile(llvm / ".prismio" / "build" / "debug" / "llvm.plib", shipped)
+            owned_source = app_source.replace("import std.io", "import std.io\nimport flutter").replace(
+                "    println(skiaTick())", '    println(skiaTick())\n    println(echo(ownedName()))')
+            project("app", owned_source, (("llvm", "../llvm.plib"), paths[1], ("flutter", "../flutter")), "executable")
+            invoke(app, "run", "--verify", "app", expected=("41", "2", "flutter"), verify=True)
+            if library_paths(app) != {"llvm.plib", "skia.plib", "flutter.plib"}:
+                error.append(f"direct dependency did not replace shared artifact: {library_paths(app)}")
+            invoke(app, "run", "--release", "app", diagnostic="incompatible .plib")
+
+            standalone = project("standalone", "import llvm\nimport std.io\nfn main() { println(llvmTick()) }\n",
+                                 (("llvm", "../llvm.plib"),), "executable")
+            invoke(standalone, "run", "standalone", expected=("41",))
+            if library_paths(standalone) != {"llvm.plib"}:
+                error.append(f"unique transitive dependency was not embedded: {library_paths(standalone)}")
+            (standalone / "lib" / "user.plib").write_bytes(b"user file")
+            invoke(standalone, "clean")
+            if library_paths(standalone) != {"user.plib"} or not shipped.exists():
+                error.append("clean did not preserve unmanaged inputs")
+
+        project("app", app_source, paths, "executable")
+        changed = (llvm / "helper.psm")
+        changed.write_text("internal fn offset() -> Int { return 50 }\n", encoding="utf-8")
+        invoke(app, "run", "app", expected=("51", "2"))
+        cycle = (flutter / "build.ums").read_text(encoding="utf-8").replace(
+            "dependencies {\n", 'dependencies {\n    llvm = path("../llvm")\n')
+        (flutter / "build.ums").write_text(cycle, encoding="utf-8")
+        invoke(app, "build", diagnostic="dependency cycle")
+
+    if error:
+        for detail in error:
+            print(detail)
+        return False
+    print("local package libraries: source, portable artifact, shared globals, verify, clean, freshness and cycles")
+    return True
+
+
 @harness_test("ums_native_link", suite="ums", resources={"mem": 500}, timeout=300)
 def run_ums_native_link_test():
     """Native linkage declared by an executable target reaches the real link."""

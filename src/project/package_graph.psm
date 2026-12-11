@@ -1,0 +1,306 @@
+// Resolves source manifests and portable artifacts to one postordered graph.
+import std.fs
+import std.string
+import std.core.option
+import common.native
+import common.diagnostics
+import common.diag_codes
+import common.target
+import driver.compile
+import driver.plib
+import common.package_imports
+import ums.model.workspace
+import ums.model.validation
+import ums.dependency.dependency
+import ums.targets.target
+import build.BUILD_VERSION
+
+public struct PackageNode {
+    public name: String,
+    public version: String,
+    public key: String,
+    public origin: String,
+    public entry: String,
+    public component: String,
+    public directory: String,
+    public edges: Vec<Int>
+}
+
+public struct PackageGraph {
+    public nodes: Vec<PackageNode>,
+    public directory: String,
+    public cache: String,
+    public compatibility: String
+}
+
+public fn packageGraph(directory: String, cache: String, options: CompileOptions, targetSettings: String) -> PackageGraph {
+    let target = targetCurrent()
+    let flags = target.triple.concat("|", target.explicit.toString(), "|", targetSettings, "|",
+        options.strictFloat.toString(), "|", options.overflowChecks.toString())
+    let compatibility = compiler_content_hash(executablePath()).concat("|", compiler_installed_runtime_hash(), "|", flags)
+    return PackageGraph { nodes: [], directory: directory.clone(), cache: cache.clone(),
+                          compatibility: compiler_text_hash(compatibility) }
+}
+
+private fn packageError(message: String) -> Int {
+    diag_error_code(DIAG_PROJECT_PACKAGE_GRAPH_INVALID, message)
+    return -1
+}
+
+public fn prismioRequirementMet(required: String) -> Bool {
+    let wanted = required.split(".")
+    let have = BUILD_VERSION.split(".")
+    for i in 0..<3 {
+        let mut want = 0
+        let mut got = 0
+        if (i < wanted.length) { want = wanted[i].parseInt().unwrapOr(0) }
+        if (i < have.length) { got = have[i].parseInt().unwrapOr(0) }
+        if (want > got) { return false }
+        if (want < got) { return true }
+    }
+    return true
+}
+
+// Hash the source tree rather than only the entry. Directory membership affects
+// wildcard imports, and a newly created file can change a selective import.
+private fn packageTreeKey(directory: String, depth: Int) -> String {
+    if (depth > 64) { return "".clone() }
+    let mut key = "sources\n".clone()
+    for leaf in listDirectory(directory) {
+        if (leaf.startsWith(".")) { continue }
+        let path = joinPath(directory, leaf)
+        let mut digest = "".clone()
+        if (directoryExists(path)) {
+            digest = packageTreeKey(path, depth + 1)
+        } else if (leaf.endsWith(".psm")) {
+            digest = compiler_content_hash(path)
+        } else { continue }
+        if (digest.equals("")) { return "".clone() }
+        key = key.concat(leaf.length.toString(), ":", leaf, ":", digest, "\n")
+    }
+    return compiler_text_hash(key)
+}
+
+impl PackageGraph {
+    public fn findPackage(self, name: String) -> Int {
+        let folded = name.toLower()
+        for i in 0..<self.nodes.length {
+            if (self.nodes[i].name.toLower().equals(folded)) { return i }
+        }
+        return -1
+    }
+
+    private fn conflict(self, index: Int, name: String, version: String, from: String, chain: String) -> Int {
+        return packageError("conflicting resolutions of '".concat(name, "': ", self.nodes[index].version,
+            " from ", self.nodes[index].origin, " and ", version, " from ", from, " (", chain, ")"))
+    }
+
+    public fn resolvePackage(self, name: String, path: String, chain: String, depth: Int) -> Int {
+        if (umsPackageName(name) == false) { return packageError("invalid package name '".concat(name, "'")) }
+        if (depth > 64) { return packageError("package dependency depth exceeds 64: ".concat(chain)) }
+        if (chain.contains("|".concat(name, "|"))) {
+            return packageError("package dependency cycle: ".concat(chain, name))
+        }
+        let canonical = realPath(path) ?? ""
+        if (canonical.equals("")) { return packageError("package '".concat(name, "' does not exist: ", path)) }
+        let walk = chain.concat(name, "|")
+        if (directoryExists(canonical)) {
+            return self.resolvePackageSource(name, canonical, walk, depth)
+        }
+        if (path.endsWith(".plib") == false) {
+            return packageError("package path must name a project directory or a package .plib: ".concat(path))
+        }
+        let header = compiler_package_text(canonical, "package").split("\n")
+        if (header.length == 0 or header[0].equals("portable\t".concat(name)) == false) {
+            return packageError("expected a portable package .plib for '".concat(name, "': ", path))
+        }
+        return self.resolvePackageComponent(name, canonical, header, chain, depth)
+    }
+
+    private fn resolvePackageSource(self, name: String, root: String, chain: String, depth: Int) -> Int {
+        let manifest = joinPath(root, "build.ums")
+        if (fileExists(manifest) == false) { return packageError("cannot find ".concat(manifest)) }
+        let workspace = umsLoadText(readFile(manifest), manifest, root, "")
+        if (workspace.valid == false) {
+            for problem in workspace.diagnostics {
+                diag_note(problem.path.concat(":", problem.line.toString(), ": ", problem.message))
+            }
+            return packageError("invalid dependency manifest: ".concat(manifest))
+        }
+        if (workspace.project.metadata.name.equals(name) == false) {
+            return packageError("package '".concat(name, "' does not match project.name in ", manifest))
+        }
+        if (prismioRequirementMet(workspace.project.metadata.prismioVersion) == false) {
+            return packageError("package '".concat(name, "' requires Prismio ", workspace.project.metadata.prismioVersion,
+                ", and this compiler is ", BUILD_VERSION))
+        }
+        let current = self.findPackage(name)
+        if (current >= 0 and self.nodes[current].name.equals(name) == false) {
+            return self.conflict(current, name, workspace.project.metadata.version, root, chain)
+        }
+        if (current >= 0 and self.nodes[current].origin.equals(root)) { return current }
+        let mut entry = "".clone()
+        for target in workspace.project.targets {
+            if (target.kind == UmsTargetKind.LIBRARY) { entry = joinPath(root, target.entry) }
+        }
+        if (entry.equals("")) { return packageError("no library target for '".concat(name, "' in ", manifest)) }
+        let mut edges: Vec<Int> = []
+        let mut inputs = compiler_content_hash(manifest)
+        let sources = packageTreeKey(directoryOf(entry), 0)
+        if (sources.equals("")) { return packageError("cannot fingerprint package source: ".concat(entry)) }
+        inputs = inputs.concat("\n", sources)
+        for dep in workspace.project.dependencies {
+            if (dep.scope == UmsDependencyScope.TEST_IMPLEMENTATION) { continue }
+            if (dep.path.equals("")) { return packageError("registry dependencies are unavailable: ".concat(dep.name)) }
+            if (fileExists(joinPath(directoryOf(entry), dep.name.concat(".psm")))
+                    or directoryExists(joinPath(directoryOf(entry), dep.name))) {
+                return packageError("dependency '".concat(dep.name, "' clashes with a module in ", entry))
+            }
+            let index = self.resolvePackage(dep.name, joinPath(root, dep.path), chain, depth + 1)
+            if (index < 0) { return -1 }
+            inputs = inputs.concat("\n", self.nodes[index].name, ":", self.nodes[index].key)
+            edges.push(index)
+        }
+        let key = compiler_text_hash(inputs)
+        let version = workspace.project.metadata.version
+        if (current >= 0) {
+            if (self.nodes[current].key.equals(key) and self.nodes[current].version.equals(version)) { return current }
+            return self.conflict(current, name, version, root, chain)
+        }
+        let folder = joinPath(self.directory, name)
+        let component = joinPath(folder, "component")
+        self.nodes.push(PackageNode { name: name.clone(), version: version.clone(), key: key,
+            origin: root.clone(), entry: entry, component: component, directory: folder, edges: edges })
+        return self.nodes.length - 1
+    }
+
+    private fn resolvePackageComponent(self, name: String, archive: String, index: Vec<String>, chain: String, depth: Int) -> Int {
+        if (umsPackageName(name) == false or depth > 64 or chain.contains("|".concat(name, "|"))) {
+            return packageError("invalid or cyclic package dependency: ".concat(chain, name, " in ", archive))
+        }
+        let mut expected = "".clone()
+        for line in 1..<index.length {
+            let row = index[line].split("\t")
+            if (row.length == 3 and row[0].equals(name) and row[2].equals(".")) { expected = row[1].clone() }
+        }
+        if (expected.equals("")) { return packageError("missing bundled component '".concat(name, "' in ", archive)) }
+        let previous = self.findPackage(name)
+        if (previous >= 0 and self.nodes[previous].name.equals(name) and self.nodes[previous].origin.equals(archive)) { return previous }
+        let folder = joinPath(self.directory, name)
+        let component = joinPath(folder, "component")
+        let candidate = component.concat(".input")
+        if (compiler_package_extract(archive, "node.".concat(name), candidate) != 0
+                or compiler_content_hash(candidate).equals(expected) == false) {
+            return packageError("invalid compiled component '".concat(name, "' in ", archive))
+        }
+        let metadata = compiler_package_text(candidate, "meta").split("\n")
+        if (metadata.length == 0) { return packageError("missing component metadata in ".concat(archive)) }
+        let fields = metadata[0].split("\t")
+        if (fields.length != 4 or fields[0].equals(name) == false or umsValidSemver(fields[1]) == false) {
+            return packageError("invalid metadata for '".concat(name, "' in ", archive))
+        }
+        if (fields[3].equals(self.compatibility) == false) {
+            return packageError("incompatible .plib for '".concat(name, "' in ", archive,
+                "; rebuild it with this compiler, target, runtime and profile semantics"))
+        }
+        let mut edges: Vec<Int> = []
+        for line in 1..<metadata.length {
+            if (metadata[line].equals("")) { continue }
+            let next = self.resolvePackageComponent(metadata[line], archive, index, chain.concat(name, "|"), depth + 1)
+            if (next < 0) { return -1 }
+            edges.push(next)
+        }
+        if (previous >= 0) {
+            deleteFile(candidate)
+            if (self.nodes[previous].name.equals(name) and self.nodes[previous].key.equals(fields[2])
+                    and self.nodes[previous].version.equals(fields[1])) {
+                return previous
+            }
+            return self.conflict(previous, name, fields[1], archive, chain)
+        }
+        if (compiler_promote_executable(candidate, component) != 0) { return packageError("cannot stage ".concat(archive)) }
+        self.nodes.push(PackageNode { name: name.clone(), version: fields[1].clone(), key: fields[2].clone(),
+            origin: archive.clone(), entry: "".clone(), component: component, directory: folder, edges: edges })
+        return self.nodes.length - 1
+    }
+
+    public fn bindingNames(self, indices: Vec<Int>) -> String {
+        let mut names = "|".clone()
+        for index in indices { names = names.concat(self.nodes[index].name, "|") }
+        return names
+    }
+
+    public fn setImports(self, before: Int, bindings: Vec<Int>) {
+        resetPackageImports()
+        for i in 0..<before {
+            let node = self.nodes[i]
+            addPackageImport(node.name, node.directory, self.bindingNames(node.edges))
+        }
+        setPackageBindings(self.bindingNames(bindings))
+    }
+
+    public fn compilePackages(self, options: CompileOptions) -> Bool {
+        for i in 0..<self.nodes.length {
+            let node = self.nodes[i]
+            if (node.entry.equals("") == false and self.buildPackageComponent(i, options) == false) { return false }
+            if (unpackPackageComponent(node) == false) {
+                packageError("cannot read the compiled component for '".concat(node.name, "' from ", node.origin))
+                return false
+            }
+        }
+        return true
+    }
+
+    private fn buildPackageComponent(self, index: Int, options: CompileOptions) -> Bool {
+        let node = self.nodes[index]
+        let key = compiler_text_hash(node.key.concat("|", self.compatibility, "|", options.optLevel.toString(),
+            "|", options.debugInfo.toString()))
+        let cached = joinPath(self.cache, node.name.concat("-", key))
+        if (compiler_package_text(cached, "meta").equals(key) and
+            compiler_package_extract(cached, "component", node.component) == 0 and
+            compiler_package_text(cached, "digest").equals(compiler_content_hash(node.component))) { return true }
+        self.setImports(index, node.edges)
+        let mut metadata = node.name.concat("\t", node.version, "\t", node.key, "\t", self.compatibility, "\n")
+        for child in node.edges { metadata = metadata.concat(self.nodes[child].name, "\n") }
+        if (emitPackageComponent(node.entry, node.name, node.component, metadata, options) != 0) {
+            packageError("could not build library '".concat(node.name, "'"))
+            return false
+        }
+        let staging = compiler_temp_private_path(cached, "component-cache")
+        if (compiler_package_start(staging) == 0 and compiler_package_append_text(staging, "meta", key) == 0
+                and compiler_package_append_text(staging, "digest", compiler_content_hash(node.component)) == 0
+                and compiler_package_append(staging, "component", node.component) == 0) {
+            compiler_promote_executable(staging, cached)
+        }
+        deleteFile(staging)
+        return true
+    }
+}
+
+private fn unpackPackageComponent(node: PackageNode) -> Bool {
+    if (compiler_package_extract(node.component, "root", joinPath(node.directory, "root.plib")) != 0
+            or compiler_plib_covers_target(joinPath(node.directory, "root.plib"), node.name) == 0) { return false }
+    let prefix = node.name.concat("._package.")
+    let modules = compiler_package_text(node.component, "modules").split("\n")
+    for module in modules {
+        if (module.equals("")) { continue }
+        if (module.startsWith(prefix) == false) { return false }
+        let path = module.substring(prefix.length, module.length - prefix.length)
+        for segment in path.split(".") {
+            if (validPackageModuleSegment(segment) == false) { return false }
+        }
+        let file = joinPath(joinPath(node.directory, "source"), path.replace(".", "/").concat(".psm"))
+        if (compiler_package_extract(node.component, module, file) != 0) { return false }
+    }
+    return true
+}
+
+private fn validPackageModuleSegment(value: String) -> Bool {
+    if (value.length == 0) { return false }
+    for i in 0..<value.length {
+        let c = value.charAt(i)
+        if ((c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_') { continue }
+        if (i == 0 or c < '0' or c > '9') { return false }
+    }
+    return true
+}

@@ -31,6 +31,7 @@ private fn umsPlannedOutput(kind: UmsTargetKind, profileRoot: String, name: Stri
     if (kind == UmsTargetKind.EXECUTABLE or kind == UmsTargetKind.TEST) {
         return umsExecutablePath(path)
     }
+    if (kind == UmsTargetKind.LIBRARY) { return path.concat(".plib") }
     return path
 }
 

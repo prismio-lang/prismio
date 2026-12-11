@@ -1,0 +1,120 @@
+// Import bindings shared by the resolver, semantic analysis and code generation.
+// The parallel columns own their strings
+// for the duration of the compile, including generic instantiation.
+import std.string
+import std.fs
+import common.source_files
+
+private let mut boundPackageNames: Vec<String>
+private let mut packageDirectories: Vec<String>
+private let mut packageEdges: Vec<String>
+private let mut packageBindings = ""
+private let mut packageSourceName = ""
+private let mut packageSourceEntry = ""
+private let mut packagesReady = false
+
+public fn resetPackageImports() {
+    boundPackageNames = []
+    packageDirectories = []
+    packageEdges = []
+    packageBindings = "".clone()
+    packageSourceName = "".clone()
+    packageSourceEntry = "".clone()
+    packagesReady = true
+}
+
+public fn addPackageImport(name: String, directory: String, edges: String) {
+    boundPackageNames.push(name.clone())
+    packageDirectories.push(directory.clone())
+    packageEdges.push(edges.clone())
+}
+
+public fn setPackageBindings(bindings: String) {
+    packageBindings = bindings.clone()
+}
+
+public fn setPackageSource(name: String, entry: String) {
+    packageSourceName = name.clone()
+    packageSourceEntry = entry.clone()
+}
+
+public fn packageSource() -> String { return packageSourceName.clone() }
+
+public fn packageRoot(name: String) -> String {
+    let dot = name.indexOf(".")
+    if (dot < 0) { return name.clone() }
+    return name.substring(0, dot)
+}
+
+private fn packageIndex(name: String) -> Int {
+    if (packagesReady == false) { return -1 }
+    for i in 0..<boundPackageNames.length {
+        if (boundPackageNames[i].equals(name)) { return i }
+    }
+    return -1
+}
+
+public fn packageFileOwner(file: Int) -> String {
+    if (packagesReady == false) { return "".clone() }
+    let module = diag_file_module(file)
+    if (module.equals("") == false) {
+        let path = packageImportPath(module, false)
+        if (path.equals("") == false and diag_file_path(file).equals(path)) { return packageRoot(module) }
+    }
+    return "".clone()
+}
+
+public fn packageAllows(file: Int, name: String) -> Bool {
+    let owner = packageFileOwner(file)
+    if (owner.equals(name)) { return true }
+    let index = packageIndex(owner)
+    let needle = "|".concat(name, "|")
+    if (index >= 0) { return packageEdges[index].contains(needle) }
+    return packageBindings.contains(needle)
+}
+
+public fn packageImportPath(module: String, directory: Bool) -> String {
+    if (packagesReady == false) { return "".clone() }
+    let name = packageRoot(module)
+    let index = packageIndex(name)
+    let prefix = name.concat("._package.")
+    if (module.equals(name)) {
+        if (directory) { return "".clone() }
+        if (name.equals(packageSourceName) and name.equals("") == false) { return packageSourceEntry.clone() }
+        if (index >= 0) { return joinPath(packageDirectories[index], "root.plib") }
+    }
+    if (module.startsWith(prefix)) {
+        let relative = module.substring(prefix.length, module.length - prefix.length).replace(".", "/")
+        let mut path = "".clone()
+        if (name.equals(packageSourceName)) { path = joinPath(directoryOf(packageSourceEntry), relative) }
+        else if (index >= 0) { path = joinPath(joinPath(packageDirectories[index], "source"), relative) }
+        if (path.equals("") == false) {
+            if (directory) { return path }
+            return path.concat(".psm")
+        }
+    }
+    return "".clone()
+}
+
+// Translate only package-owned sources. A dependency root keeps its public
+// spelling, so its consumers see the same module name as its producer.
+public fn packageLocalModule(file: Int, module: String) -> String {
+    if (packagesReady == false) { return "".clone() }
+    let owner = packageFileOwner(file)
+    if (owner.equals("") or module.equals("build") or module.equals("std") or module.startsWith("std.")) {
+        return "".clone()
+    }
+    let prefix = owner.concat("._package.")
+    let local = prefix.concat(module)
+    let mut probe = local.clone()
+    loop {
+        let candidate = packageImportPath(probe, false)
+        if (candidate.equals("") == false and fileExists(candidate)) { return local }
+        let folder = packageImportPath(probe, true)
+        if (folder.equals("") == false and directoryExists(folder)) { return local }
+        let dot = probe.lastIndexOf(".")
+        if (dot < prefix.length) { break }
+        probe = probe.substring(0, dot)
+    }
+    return "".clone()
+}

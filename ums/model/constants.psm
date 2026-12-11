@@ -273,6 +273,12 @@ impl UmsConstants {
 
     // An assignment's value, which may name a list constant.
     private fn resolveAssignment(self, statement: UmsAstStatement) {
+        if (statement.value.kind == UmsAstValueKind.CALL) {
+            for i in 0..<statement.arguments.length {
+                statement.arguments[i] = self.resolved(statement.arguments[i])
+            }
+            return
+        }
         if (statement.value.kind == UmsAstValueKind.IDENTIFIER) {
             let index = self.find(UmsAstStatementKind.CONSTANT, statement.value.text)
             if (index >= 0) {

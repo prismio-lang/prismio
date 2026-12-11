@@ -123,6 +123,22 @@ impl UmsParser {
         }
     }
 
+    private fn parseAssignmentValue(self, statement: UmsAstStatement) {
+        if (self.at(UmsTokenKind.LEFT_BRACKET)) {
+            self.parseArray(statement)
+        } else if (self.at(UmsTokenKind.IDENTIFIER) and self.next().kind == UmsTokenKind.LEFT_PAREN) {
+            let call = self.advance()
+            self.advance()
+            statement.value = UmsAstValue {
+                kind: UmsAstValueKind.CALL, text: call.value.clone(),
+                line: call.line, col: call.col, len: call.len
+            }
+            self.parseArguments(statement)
+        } else {
+            statement.value = self.parseValue()
+        }
+    }
+
     // The token after the current one; the EOF token at the end keeps it in range
     // for any current token that is not itself EOF.
     private fn next(self) -> UmsToken {
@@ -208,11 +224,7 @@ impl UmsParser {
         if (self.take(UmsTokenKind.EQUAL)) {
             let statement = umsAstStatement(UmsAstStatementKind.ASSIGNMENT, name.value,
                                             name.offset, name.line, name.col, name.len)
-            if (self.at(UmsTokenKind.LEFT_BRACKET)) {
-                self.parseArray(statement)
-            } else {
-                statement.value = self.parseValue()
-            }
+            self.parseAssignmentValue(statement)
             self.take(UmsTokenKind.SEMICOLON)
             let index = document.statements.length
             document.statements.push(statement)

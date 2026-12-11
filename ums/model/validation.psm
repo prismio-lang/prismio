@@ -31,6 +31,18 @@ public fn umsValidName(value: String) -> Bool {
     return true
 }
 
+public fn umsPackageName(name: String) -> Bool {
+    if (name.length == 0 or name.length > 100) { return false }
+    for i in 0..<name.length {
+        let c = name.charAt(i)
+        let letter = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_'
+        if (letter == false and (i == 0 or c < '0' or c > '9')) { return false }
+    }
+    return name.equals("std") == false and name.equals("ums") == false and name.equals("build") == false
+        and name.equals("lsp") == false and name.equals("shared") == false
+        and name.equals("true") == false and name.equals("false") == false
+}
+
 // One dot-separated run of `[0-9A-Za-z-]`, as SemVer's pre-release and build
 // identifiers are. `numeric` identifiers -- all digits -- may not have a leading
 // zero in a pre-release, which is the caller's to ask for.
@@ -59,7 +71,7 @@ private fn umsSemverIdentifiers(value: String, start: Int, end: Int, rejectLeadi
 // 2.0.0 grammar. The previous check counted digit groups, so it refused
 // `1.0.0-beta.1` -- a valid version -- as "not semantic version form" and took
 // `01.02.0003.4`. A numeric component has no leading zero.
-private fn umsValidSemver(value: String) -> Bool {
+public fn umsValidSemver(value: String) -> Bool {
     let length = value.length
     let mut coreEnd = length
     let mut preStart = -1
@@ -255,9 +267,16 @@ impl UmsProjectModel {
                 }
             }
             if (target.kind == UmsTargetKind.LIBRARY) {
-                umsDiagnosticAdd(diagnostics, "UMS2313", self.manifestPath,
-                    target.line, target.col, target.len,
-                    "library targets are modeled but artifact emission is not implemented yet")
+                if (target.name.equals(self.metadata.name) == false or umsPackageName(target.name) == false) {
+                    umsDiagnosticAdd(diagnostics, "UMS2313", self.manifestPath,
+                        target.line, target.col, target.len,
+                        "the library target must have the same bare identifier as project.name")
+                }
+                if (target.natives.length > 0 or target.links.length > 0 or target.exportDynamic) {
+                    umsDiagnosticAdd(diagnostics, "UMS2313", self.manifestPath,
+                        target.line, target.col, target.len,
+                        "package libraries do not support native sources, link inputs or exportDynamic")
+                }
             }
             let mut linkIndex = 0
             while (linkIndex < target.links.length) {
@@ -316,7 +335,7 @@ impl UmsProjectModel {
                     dependency.line, dependency.col, dependency.len,
                     "invalid dependency name '".concat(dependency.name, "'"))
             }
-            if (dependency.constraint.length == 0) {
+            if (dependency.constraint.length == 0 and dependency.path.length == 0) {
                 umsDiagnosticAdd(diagnostics, "UMS2312", self.manifestPath,
                     dependency.line, dependency.col, dependency.len,
                     "dependency '".concat(dependency.name, "' has an empty version constraint"))

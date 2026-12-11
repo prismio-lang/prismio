@@ -1,0 +1,169 @@
+// The project target lifecycle for local packages: resolve, compile, publish,
+// then keep the component inputs alive until the final merge is complete.
+import std.fs
+import std.string
+import std.core.option
+import ast.nodes
+import common.native
+import common.diagnostics
+import common.diag_codes
+import driver.compile
+import common.package_imports
+import project.package_graph
+import project.package_layout
+import ums.model.workspace
+import ums.dependency.dependency
+import ums.targets.target
+
+public struct PackageSession {
+    public ok: Bool,
+    public active: Bool,
+    lock: Ptr,
+    directory: String
+}
+
+private fn packageLibraryTrack(workspace: UmsWorkspace) -> String {
+    return joinPath(workspace.plan.stateRoot, "package-layout")
+}
+
+private fn packageLockPath(workspace: UmsWorkspace) -> String {
+    return joinPath(workspace.plan.stateRoot, "package-layout.lock")
+}
+
+public fn endPackageSession(session: PackageSession) {
+    if (session.active == false) { return }
+    resetPackageImports()
+    compiler_plib_reset()
+    compiler_remove_tree(session.directory)
+    compiler_package_unlock(session.lock)
+}
+
+public fn beginPackageSession(workspace: UmsWorkspace, target: UmsTarget, options: CompileOptions, publish: Bool) -> PackageSession {
+    let mut hasLibrary = false
+    for candidate in workspace.project.targets {
+        if (candidate.kind == UmsTargetKind.LIBRARY) { hasLibrary = true }
+    }
+    if (workspace.project.dependencies.length == 0 and hasLibrary == false and fileExists(packageLibraryTrack(workspace)) == false) {
+        return PackageSession { ok: true, active: false, lock: ptr_null(), directory: "".clone() }
+    }
+    let lock = compiler_package_lock(packageLockPath(workspace))
+    if (nodeIsNull(lock)) {
+        diag_error_code(DIAG_PROJECT_PACKAGE_LAYOUT_LOCK, "cannot lock the project's package artifacts")
+        return PackageSession { ok: false, active: false, lock: ptr_null(), directory: "".clone() }
+    }
+    let directory = compiler_temp_private_path(packageLibraryTrack(workspace), "package-work")
+    compiler_remove_tree(directory)
+    let settings = target.freestanding.toString().concat("|", target.features, "|", target.codeModel, "|", target.noRedZone.toString())
+    let cache = joinPath(joinPath(workspace.plan.artifactRoot, workspace.project.build.profile), "packages")
+    let mut graph = packageGraph(directory, cache, options, settings)
+    let ok = prepareProjectPackages(workspace, target, options, graph, hasLibrary, publish)
+    let session = PackageSession { ok: ok, active: true, lock: lock, directory: directory.clone() }
+    if (ok == false) {
+        endPackageSession(session)
+        return PackageSession { ok: false, active: false, lock: ptr_null(), directory: "".clone() }
+    }
+    return session
+}
+
+private fn prepareProjectPackages(workspace: UmsWorkspace, target: UmsTarget, options: CompileOptions,
+                                  inout graph: PackageGraph, hasLibrary: Bool, publish: Bool) -> Bool {
+    let mut direct: Vec<Int> = []
+    let mut roots = "|".clone()
+    if (hasLibrary) { roots = roots.concat(workspace.project.metadata.name, "|") }
+    for dep in workspace.project.dependencies {
+        if (dep.scope == UmsDependencyScope.TEST_IMPLEMENTATION and target.kind != UmsTargetKind.TEST) { continue }
+        if (dep.path.equals("")) {
+            let code = "UMS2211"
+            diag_error_code(code, "no registry is configured; use a local path for '".concat(dep.name, "'"))
+            return false
+        }
+        if (fileExists(joinPath(directoryOf(target.sourcePath), dep.name.concat(".psm")))
+                or directoryExists(joinPath(directoryOf(target.sourcePath), dep.name))) {
+            diag_error_code(DIAG_PROJECT_PACKAGE_ROOT_CONFLICT, "dependency '".concat(dep.name, "' clashes with a module in ", target.sourcePath))
+            return false
+        }
+        let index = graph.resolvePackage(dep.name, joinPath(workspace.project.root, dep.path), roots, 0)
+        if (index < 0) { return false }
+        let mut seen = false
+        for existing in direct { if (existing == index) { seen = true } }
+        if (seen == false) { direct.push(index) }
+    }
+    let mut own = -1
+    if (hasLibrary) {
+        own = graph.resolvePackage(workspace.project.metadata.name, workspace.project.root, "|", 0)
+        if (own < 0) { return false }
+    }
+    if (graph.compilePackages(options) == false) { return false }
+    if (publish) {
+        if (target.kind == UmsTargetKind.LIBRARY and exportPackageLibrary(graph, own, target.outputPath) == false) { return false }
+        if (compiler_prepare_output_path(joinPath(graph.directory, "index")) != 0) { return false }
+        if (publishPackageLayout(graph, direct, joinPath(workspace.project.root, "lib"), packageLibraryTrack(workspace)) == false) {
+            return false
+        }
+        if (direct.length > 0 or fileExists(joinPath(workspace.project.root, "prismio.lock"))) {
+            if (writePackageLockfile(workspace, graph, own) == false) { return false }
+        }
+    }
+    if (own >= 0) { direct.push(own) }
+    graph.setImports(graph.nodes.length, direct)
+    return true
+}
+
+// Use portable manifest-relative paths even when the build started in a child
+// directory or a package was reached through a symbolic link.
+private fn relativePackagePath(from: String, path: String) -> String {
+    let parents = from.replace("\\", "/").split("/")
+    let children = path.replace("\\", "/").split("/")
+    let mut i = 0
+    while (i < parents.length and i < children.length and parents[i].equals(children[i])) { i = i + 1 }
+    let mut out = "".clone()
+    for j in i..<parents.length { out = out.concat("../") }
+    for j in i..<children.length {
+        if (j > i) { out = out.concat("/") }
+        out = out.concat(children[j])
+    }
+    if (out.equals("")) { return ".".clone() }
+    return out
+}
+
+private fn packageLockString(value: String) -> String {
+    return "\"".concat(value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r"), "\"")
+}
+
+private fn writePackageLockfile(workspace: UmsWorkspace, graph: PackageGraph, own: Int) -> Bool {
+    let root = realPath(workspace.project.root) ?? workspace.project.root.clone()
+    let mut content = "version = 2\n".clone()
+    for i in 0..<graph.nodes.length {
+        if (i == own) { continue }
+        let node = graph.nodes[i]
+        let mut source = "path".clone()
+        if (node.entry.equals("")) { source = "plib".clone() }
+        content = content.concat("\n[[package]]\nname = ", packageLockString(node.name), "\nversion = ", packageLockString(node.version),
+            "\nsource = ", packageLockString(source), "\npath = ", packageLockString(relativePackagePath(root, node.origin)),
+            "\ninput = ", packageLockString(node.key))
+        if (node.entry.equals("")) { content = content.concat("\nartifact = ", packageLockString(compiler_content_hash(node.component))) }
+        content = content.concat("\ndependencies = [")
+        for j in 0..<node.edges.length {
+            if (j > 0) { content = content.concat(", ") }
+            let child = graph.nodes[node.edges[j]]
+            content = content.concat(packageLockString(child.name.concat(" ", child.version)))
+        }
+        content = content.concat("]\n")
+    }
+    let output = joinPath(workspace.project.root, "prismio.lock")
+    if (readFile(output).equals(content)) { return true }
+    let temporary = joinPath(graph.directory, "prismio.lock")
+    if (writeFile(temporary, content) and compiler_publish_file(temporary, output) == 0) { return true }
+    diag_error_code(DIAG_PROJECT_LOCK_NOT_WRITTEN, "could not write prismio.lock")
+    return false
+}
+
+public fn cleanProjectPackages(workspace: UmsWorkspace) -> Bool {
+    let ledger = packageLibraryTrack(workspace)
+    if (fileExists(ledger) == false) { return true }
+    let lock = compiler_package_lock(packageLockPath(workspace))
+    if (nodeIsNull(lock)) { return false }
+    let ok = cleanPackageLayout(joinPath(workspace.project.root, "lib"), ledger)
+    compiler_package_unlock(lock)
+    return ok
+}

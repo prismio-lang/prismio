@@ -838,12 +838,35 @@ private fn umsDependencyScope(name: String) -> UmsDependencyScope {
 
 impl UmsProjectModel {
 
+    private fn lowerLocalDependency(self, call: UmsAstStatement, inout diagnostics: Vec<UmsDiagnostic>) {
+        if (call.value.kind != UmsAstValueKind.CALL or call.value.text.equals("path") == false
+                or call.arguments.length != 1 or call.arguments[0].kind != UmsAstValueKind.STRING
+                or call.arguments[0].text.equals("")) {
+            self.lowerError(diagnostics, call, "UMS2202", "use name = path(\"../project\") or path(\"../package.plib\")")
+            return
+        }
+        if (umsDependencyFind(self.dependencies, UmsDependencyScope.IMPLEMENTATION, call.name) >= 0) {
+            self.lowerError(diagnostics, call, "UMS2203", "dependency '".concat(call.name, "' is declared more than once"))
+            return
+        }
+        self.dependencies.push(UmsDependency {
+            scope: UmsDependencyScope.IMPLEMENTATION, name: call.name.clone(),
+            constraint: "".clone(), path: call.arguments[0].text.clone(), resolved: "".clone(),
+            line: call.line, col: call.col, len: call.len
+        })
+    }
+
     private fn lowerDependencies(self, document: UmsAstDocument,
                             block: UmsAstStatement,
                             inout diagnostics: Vec<UmsDiagnostic>) {
         let mut i = 0
         while (i < block.children.length) {
             let call = document.statements[block.children[i]]
+            if (call.kind == UmsAstStatementKind.ASSIGNMENT) {
+                self.lowerLocalDependency(call, diagnostics)
+                i = i + 1
+                continue
+            }
             let scope = umsDependencyScope(call.name)
             if (call.kind != UmsAstStatementKind.CALL or scope == UmsDependencyScope.UNKNOWN) {
                 self.lowerError(diagnostics, call, "UMS2201",

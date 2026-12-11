@@ -57,7 +57,7 @@ A failed probe shows only that the spelling tried was refused: re-run it before 
 | # | Gap | Evidence | Pri |
 |---|---|---|---|
 | E2 | A linter for programs (`prismio gate`'s lint is the compiler's own) | roadmap | P2 |
-| E3 | A package registry and version solving | roadmap, KNOWN_ISSUES | P2 |
+| E3 | Local project paths and direct package `.plib` dependencies in v0.4.0. Registry and exact-version resolution in v0.5.0 | [UMS_PLAN.md §5.1–5.2](UMS_PLAN.md#51-local-libraries-and-dependencies), [REGISTRY_PLAN.md](REGISTRY_PLAN.md) | P2 |
 | E4 | WebAssembly past IR (blocked on a libc) | roadmap | P2 |
 | E5 | An `unsafe` block; borrow-checking for `&` pointers. `&x`, `sizeOf` and `offsetOf` exist (`std/sys/raw.psm`) | `low-level.md`; KNOWN_ISSUES *Language surface* | P2 |
 
@@ -71,7 +71,9 @@ A failed probe shows only that the spelling tried was refused: re-run it before 
   in 0.3.0.
 - **Dogfooding.** `src/` can now use what 0.3.0 added (named arguments, narrowing, `match` on optionals, inferred closure
   parameters), because the seed parses it.
-- `BUDGET_PLAN.md` and `REGISTRY_PLAN.md` are scheduled in their own files; PIR resumes from `PIR_PLAN.md` §20.5.
+- **Local package builds.** `library(...)` emits a package `.plib`. Local source projects and prebuilt
+  files use the same project `lib/` and `lib/shared/` layout. See [UMS_PLAN.md §5.1–5.2](UMS_PLAN.md#51-local-libraries-and-dependencies).
+- `BUDGET_PLAN.md` is scheduled in its own file. PIR resumes from `PIR_PLAN.md` §20.5.
 - **A helper that wraps its argument in a struct it returns leaks one block** (not unsound; `KNOWN_ISSUES.md`). Needs a new
   ownership rule in AIF reconciled with the existing owners.
 - Not yet in 0.3.0's features: operator `Output` types, `@derive` on enums and generics and the `Default`/`Key` derives, checked

@@ -13,6 +13,8 @@ import std.string
 import std.core.option
 import std.process
 import driver.compile
+import common.package_imports
+import index.type_query
 import project.test_run
 import sema.testing
 import ums.ums
@@ -24,6 +26,8 @@ import ums.dependency.resolve
 import common.target
 import project.host
 import project.fresh
+import project.packages
+import project.package_graph.prismioRequirementMet
 import project.commands
 import project.commands
 import std.fs
@@ -66,6 +70,33 @@ public fn checkUmsManifest(path: String, overlays: Vec<String>) -> Int {
     if (diag_error_count() > 0) { return 1 }
     diag_result("", "Checked", path, "no problems")
     return 0
+}
+
+public fn checkUmsSource(path: String, overlays: Vec<String>, module: String, indexPath: String,
+                         cursorPath: String, cursorLine: Int, cursorCol: Int, query: TypeQuery) -> Int {
+    let workspace = umsLoadProject(directoryOf(path), "")
+    if (workspace.valid and module.equals("")) {
+        let source = realPath(path) ?? ""
+        for i in 0..<workspace.targetCount() {
+            let target = workspace.target(i)
+            if (source.equals("") or (realPath(target.sourcePath) ?? "").equals(source) == false) { continue }
+            if (configureUmsTargetLink(workspace.project.root, target) != 0) { return 1 }
+            let packages = beginPackageSession(workspace, target, umsProfileOptions(workspace), false)
+            if (packages.ok == false) {
+                diag_finish()
+                return 1
+            }
+            let mut checkModule = "".clone()
+            if (target.kind == UmsTargetKind.LIBRARY) {
+                checkModule = target.name.clone()
+                setPackageSource(target.name, path)
+            }
+            let result = checkCommand(path, overlays, checkModule, indexPath, cursorPath, cursorLine, cursorCol, query)
+            endPackageSession(packages)
+            return result
+        }
+    }
+    return checkCommand(path, overlays, module, indexPath, cursorPath, cursorLine, cursorCol, query)
 }
 
 public fn pathLeaf(path: String) -> String {
@@ -306,22 +337,33 @@ public fn umsProfileOptions(workspace: UmsWorkspace) -> CompileOptions {
 // running this command, or the one the launcher runs next, so it is staged and
 // promoted rather than written over (project/host.psm).
 public fn buildUmsTarget(workspace: UmsWorkspace, target: UmsTarget) -> Int {
+    return buildUmsTargetOptions(workspace, target, umsProfileOptions(workspace))
+}
+
+private fn buildUmsTargetOptions(workspace: UmsWorkspace, target: UmsTarget, options: CompileOptions) -> Int {
     if (configureUmsTargetLink(workspace.project.root, target) != 0) {
         return 1
     }
-    let options = umsProfileOptions(workspace)
     options.installedRuntime = target.runtime.equals("none") == false
     if (isUmsHostTarget(workspace, target)) {
         return buildUmsHostTarget(workspace, target, options)
     }
+    let packages = beginPackageSession(workspace, target, options, true)
+    if (packages.ok == false) { return 1 }
+    if (target.kind == UmsTargetKind.LIBRARY) {
+        endPackageSession(packages)
+        diag_result("Wrote ", "Wrote", target.outputPath, "")
+        return runUmsAfterSteps(workspace, target, target.outputPath)
+    }
     // `after` steps run either way: they decide for themselves what they have to redo, from
     // inputs this target's record does not name.
-    if (targetIsFresh(workspace, target, true)) {
+    if (packages.active == false and options.verify == false and targetIsFresh(workspace, target, true)) {
         diag_result("Up to date ", "Fresh", target.outputPath, "")
     } else {
         let record = recordBegin(workspace, target)
         let built = compileSource(target.sourcePath, target.outputPath, options)
-        recordEnd(record, built == 0, target.outputPath)
+        recordEnd(record, built == 0 and options.verify == false, target.outputPath)
+        endPackageSession(packages)
         if (built != 0) { return built }
     }
     return runUmsAfterSteps(workspace, target, target.outputPath)
@@ -333,6 +375,7 @@ public fn buildUmsTarget(workspace: UmsWorkspace, target: UmsTarget) -> Int {
 struct ProjectRequest {
     public valid: Bool,
     public profile: String,
+    verify: Bool,
     names: Vec<String>,
     programArgumentsFrom: Int
 }
@@ -345,6 +388,7 @@ public fn projectRequest(startIndex: Int, verb: String) -> ProjectRequest {
     let request = ProjectRequest {
         valid: true,
         profile: "".clone(),
+        verify: false,
         names: [],
         programArgumentsFrom: -1
     }
@@ -372,6 +416,8 @@ public fn projectRequest(startIndex: Int, verb: String) -> ProjectRequest {
             }
             named = true
             request.profile = chosen
+        } else if (argument.equals("--verify") and verb.equals("clean") == false) {
+            request.verify = true
         } else if (argument.equals("--")) {
             if (verb.equals("run") == false) {
                 diag_error_code(DIAG_PROJECT_BUILD_REFUSES_PROGRAM_ARGUMENTS, "`--` passes arguments to the program `run` starts, and `".concat(
@@ -405,22 +451,6 @@ public fn projectRequest(startIndex: Int, verb: String) -> ProjectRequest {
         i = i + 1
     }
     return request
-}
-
-// Whether `prismio = "X.Y"` asks for a newer compiler than this one. Compared
-// component by component; a missing patch reads as 0.
-private fn prismioRequirementMet(required: String) -> Bool {
-    let wanted = required.split(".")
-    let have = BUILD_VERSION.split(".")
-    for i in 0..<3 {
-        let mut want = 0
-        let mut got = 0
-        if (i < wanted.length) { want = wanted[i].parseInt().unwrapOr(0) }
-        if (i < have.length) { got = have[i].parseInt().unwrapOr(0) }
-        if (want > got) { return false }
-        if (want < got) { return true }
-    }
-    return true
 }
 
 // The checks a loaded, valid manifest still has to pass before this compiler
@@ -458,41 +488,11 @@ private fn requireTarget(workspace: UmsWorkspace, name: String) -> Int {
     return -1
 }
 
-// A resolved path dependency is recorded in the lockfile and is not yet on the
-// import search, so a manifest that declares one would otherwise build as if it
-// worked -- until the first import of it failed with nothing pointing here.
-private fn warnUnusedDependencies(workspace: UmsWorkspace) {
-    if (workspace.project.dependencies.length == 0) { return }
-    diag_warning_code(DIAG_PROJECT_DEPENDENCIES_NOT_IMPORTABLE, "dependencies are resolved and locked, but Prismio 0.1 does not import from them yet")
-    diag_note("vendor the source beneath your entry module and import it by its dotted path")
-}
-
 // `prismio build [target...]` and `prismio run [target] [-- args...]`.
 public fn buildUmsProject(request: ProjectRequest, runAfterBuild: Bool) -> Int {
     if (request.valid == false) { return 1 }
     let workspace = umsLoadProject(".", request.profile)
     if (umsProjectUsable(workspace) == false) { return 1 }
-
-    // v0.1 3.7. Dependencies are resolved and recorded before a single target is
-    // compiled, because a build that half-succeeds and then reports an unresolved
-    // dependency has already written artifacts against a tree it could not
-    // describe.
-    //
-    // The lockfile is written **before** the failure check, not after it. A failed
-    // resolve is exactly the case a reader wants the file for -- it records what
-    // was asked for and that it did not resolve, which is the difference between
-    // "the lockfile is stale" and "the fetch has nothing behind it".
-    let mut resolveDiagnostics = umsDiagnostics()
-    let resolutions = workspace.project.resolveDependencies(resolveDiagnostics)
-    if (workspace.project.writeLockfile(resolutions) == false) {
-        diag_error_code(DIAG_PROJECT_LOCK_NOT_WRITTEN, "could not write prismio.lock")
-        return 1
-    }
-    if (resolveDiagnostics.length > 0) {
-        umsDiagnosticsPrint(resolveDiagnostics)
-        return 1
-    }
-    warnUnusedDependencies(workspace)
 
     // The targets this build is for: the ones named, or every target except the
     // tests, for the reason `cargo build` does not build tests -- the ordinary
@@ -515,7 +515,9 @@ public fn buildUmsProject(request: ProjectRequest, runAfterBuild: Bool) -> Int {
     let mut firstExecutable = 0
     for i in 0..<selected.length {
         let target = workspace.target(selected[i])
-        if (buildUmsTarget(workspace, target) != 0) { return 1 }
+        let options = umsProfileOptions(workspace)
+        options.verify = request.verify
+        if (buildUmsTargetOptions(workspace, target, options) != 0) { return 1 }
         if (target.kind == UmsTargetKind.EXECUTABLE) {
             if (executables == 0) { firstExecutable = selected[i] }
             executables = executables + 1
@@ -603,7 +605,7 @@ public fn testUmsProject(request: ProjectRequest) -> Int {
     let mut plan: Vec<PlannedTest> = []
     for i in 0..<selected.length {
         let target = workspace.target(selected[i])
-        let built = buildUmsTestTarget(workspace, target)
+        let built = buildUmsTestTarget(workspace, target, request.verify)
         planBuilt(plan, target.name, target.outputPath, built, filters)
     }
     if (plan.length == 0) {
@@ -613,11 +615,16 @@ public fn testUmsProject(request: ProjectRequest) -> Int {
     return runTestPlan(plan, workspace.project.root)
 }
 
-private fn buildUmsTestTarget(workspace: UmsWorkspace, target: UmsTarget) -> Bool {
+private fn buildUmsTestTarget(workspace: UmsWorkspace, target: UmsTarget, verify: Bool) -> Bool {
     if (configureUmsTargetLink(workspace.project.root, target) != 0) { return false }
     let options = umsProfileOptions(workspace)
+    options.verify = verify
     options.installedRuntime = target.runtime.equals("none") == false
-    if (compileTestProgram(target.sourcePath, target.outputPath, options) == false) { return false }
+    let packages = beginPackageSession(workspace, target, options, true)
+    if (packages.ok == false) { return false }
+    let built = compileTestProgram(target.sourcePath, target.outputPath, options)
+    endPackageSession(packages)
+    if (built == false) { return false }
     // Tests the compile decided leave no program for a step to work on.
     if (testingCount() > 0 and testingHasRunnable() == false) { return true }
     return runUmsAfterSteps(workspace, target, target.outputPath) == 0
@@ -636,6 +643,7 @@ private fn buildUmsTestTarget(workspace: UmsWorkspace, target: UmsTarget) -> Boo
 public fn cleanUmsProject(requested: String) -> Int {
     let workspace = umsLoadProject(".", requested)
     if (umsProjectUsable(workspace) == false) { return 1 }
+    if (cleanProjectPackages(workspace) == false) { return 1 }
 
     let profile = workspace.project.build.profile
     let profileRoot = joinPath(workspace.plan.artifactRoot, profile)

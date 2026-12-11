@@ -27,6 +27,10 @@ This is illustrative syntax. Section 3 decision D1 explains why the language its
 new syntax: foreign code arrives as *generated Prismio modules* behind ordinary imports, and
 `build.ums` says where it comes from.
 
+The v0.4.0 `library("name")` target defaults to package `.plib` output for Prismio consumers
+([UMS_PLAN.md §5.1](UMS_PLAN.md#51-local-libraries-and-dependencies)). The `kind` and `emit`
+fields below describe later native library output for foreign callers.
+
 ```ums
 dependencies {
     c("zlib")      { header("zlib.h")                library("z") }
@@ -450,8 +454,9 @@ and Windows x64, run on each host.
 
 ### Step 2: libraries and exports to C
 
-- [ ] Emit `library(...)` targets as static and shared, with hidden visibility, `export fn`
-      only, and `dllexport` on Windows.
+- [ ] Add explicit static and shared output modes to `library(...)`, with hidden visibility,
+      `export fn` only, and `dllexport` on Windows. The default `.plib` package output is
+      specified in UMS_PLAN §5.1.
 - [ ] Runtime-in-a-library: lazy thread-local init, per-library internalised runtime, the
       panic hook (D5, D10).
 - [ ] Generate `.h` with layouts, contracts as Clang attributes (`lifetimebound`,
@@ -478,8 +483,8 @@ and Windows x64, run on each host.
 - [ ] **`static inline` functions in headers** get a generated `.c` wrapper compiled by the
       pinned clang to bitcode. LTO inlines it back, so the wrapper costs nothing.
 - [ ] Function-pointer parameters with call-scoped trampolines (D8, first half).
-- [ ] Wire generated modules, and path dependencies with them, into the import search (the
-      `P1081` gap).
+- [ ] Connect generated modules to the import resolver that v0.4.0 introduces for package
+      dependencies (UMS_PLAN §5.2).
 
 **Accepted when** zlib, sqlite3 and libcurl are imported with no hand-written declaration and
 their own examples are ported and run, with `--verify` clean.

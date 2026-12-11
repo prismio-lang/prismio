@@ -6,7 +6,8 @@ public enum UmsAstValueKind {
     INTEGER,
     BOOLEAN,
     IDENTIFIER,
-    ARRAY
+    ARRAY,
+    CALL
 }
 
 public enum UmsAstStatementKind {

@@ -22,6 +22,7 @@ import ir.*
 import sema.*
 import sema.type_aliases
 import driver.derived_impls
+import common.package_imports
 import ums.model.workspace
 import common.diagnostics
 import common.source_files
@@ -238,6 +239,16 @@ private fn shouldSkipTopLevel(stmt: ASTNode) -> Bool {
     let count = ir_decl_count(stmt.s1)
     for i in 0..<count {
         let scan = ptr_to_node(ir_decl_at(stmt.s1, i))
+        if (stmt.kind == NodeKind.VARIABLE_DECL and scan.kind == NodeKind.VARIABLE_DECL and stmt.file != scan.file) {
+            let owner = packageFileOwner(stmt.file)
+            let other = packageFileOwner(scan.file)
+            if (owner.equals("") == false or other.equals("") == false) {
+                diag_error_at_code(DIAG_DRIVER_PACKAGE_GLOBAL_CONFLICT, stmt.file, stmt.line, stmt.col, stmt.len,
+                    "package global ".concat(diagQuote(stmt.s1), " conflicts with another declaration"))
+                diag_note_at(scan.file, scan.line, scan.col, scan.len, "the other declaration is here")
+                return true
+            }
+        }
         // This is the source merge, before generic templates leave the chain or
         // payload enums are lowered to structs. Report before discarding the second declaration.
         if (nominal and isNominalTypeDeclaration(scan)) {
@@ -381,7 +392,20 @@ private fn mergeNamedModule(merged: ASTNode, site: ASTNode, moduleName: String,
         return mergeBuildModule(merged, site, baseDir, visited)
     }
     if (refuseSealedModule(site, moduleName)) { return visited }
-    let importPath = resolveImportPath(baseDir, moduleName)
+    let root = packageRoot(moduleName)
+    let mut packagePath = packageImportPath(root, false)
+    let mut importPath = resolveImportPath(baseDir, moduleName)
+    if (packagePath.equals("") == false and packageAllows(site.file, root) == false) {
+        let localRoot = joinImportPath(baseDir, root)
+        if (packageFileOwner(site.file).equals("") and (probeFile(localRoot) or probeDirectory(joinImportDir(baseDir, root)))) {
+            packagePath = "".clone()
+            importPath = joinImportPath(baseDir, moduleName)
+        } else {
+            diag_error_at_code(DIAG_DRIVER_PACKAGE_NOT_DECLARED, site.file, site.line, site.col, site.len,
+                "package ".concat(diagQuote(root), " is not a direct dependency of this module"))
+            return visited
+        }
+    }
 
     // v0.1 3.5, selective imports. `import std.string.strTrim` names a *name*
     // and not a module, and nothing but resolution can tell the two apart --
@@ -438,12 +462,17 @@ private fn mergeNamedModule(merged: ASTNode, site: ASTNode, moduleName: String,
         depsNote("plib", importPath)
         // A freestanding program for a triple the library was not packaged for compiles the module
         // from the source the PLIB carries, with the program, as a source library does.
-        if (compiler_is_freestanding() == 1 and compiler_plib_covers_target(importPath, moduleName) == 0) {
+        if (packagePath.equals("") and compiler_is_freestanding() == 1 and compiler_plib_covers_target(importPath, moduleName) == 0) {
             content = compiler_plib_interface(importPath, moduleName)
         } else {
             content = compiler_plib_import(importPath, moduleName)
         }
         if (content.equals("")) {
+            if (packagePath.equals("") == false) {
+                diag_error_at_code(DIAG_DRIVER_PACKAGE_INTERFACE_UNREADABLE, site.file, site.line, site.col, site.len,
+                    "cannot read package ".concat(diagQuote(root), ": ", compiler_plib_error()))
+                return seen
+            }
             // Its own code, not P1001's. A `.plib` that will not open is a
             // broken *installation* and the note below says to reinstall; a
             // P1001 next to it is a source file the program named and does not
@@ -505,6 +534,11 @@ private fn mergeNamedModule(merged: ASTNode, site: ASTNode, moduleName: String,
 // says which.
 private fn mergeBuildModule(merged: ASTNode, site: ASTNode, baseDir: String,
                       visited: String) -> String {
+    if (packageFileOwner(site.file).equals("") == false) {
+        diag_error_at_code(DIAG_DRIVER_PACKAGE_BUILD_GLOBALS, site.file, site.line, site.col, site.len,
+            "package libraries cannot import generated build globals")
+        return visited
+    }
     let key = importMemoKey("<build>")
     if (visited.contains(key)) { return visited }
     let seen = visited.concat(key)
@@ -997,6 +1031,13 @@ private fn mergeModuleImports(merged: ASTNode, module: ASTNode, baseDir: String,
             // Reported; nothing to merge.
         } else if (stmt.kind == NodeKind.IMPORT_STATEMENT) {
             followRename(stmt)
+            let local = packageLocalModule(stmt.file, stmt.s1)
+            if (local.equals("") == false) {
+                if (stmt.i1 != 1 and stmt.s2.equals("") and probeFile(resolveImportPath(baseDir, local))) {
+                    ir_import_alias_record(stmt.file, stmt.s1, local)
+                }
+                stmt.s1 = local
+            }
             if (refusePartImport(stmt)) {
                 // Reported; nothing to merge.
             } else if (stmt.i1 == 1) {
@@ -1006,7 +1047,7 @@ private fn mergeModuleImports(merged: ASTNode, module: ASTNode, baseDir: String,
                 recordImportAlias(stmt, baseDir)
                 seen = mergeNamedModule(merged, stmt, stmt.s1, baseDir, seen)
             }
-        } else {
+        } else if (stmt.kind != NodeKind.WORKLOAD_DECL or packageFileOwner(stmt.file).equals("")) {
             appendStatement(merged, stmt)
         }
 
@@ -1116,6 +1157,8 @@ private fn standardExists(path: String, directory: Bool) -> Bool {
 // The directory a package import reads: the library's for `std`, the project's beside the entry
 // otherwise.
 private fn resolvePackageDirectory(baseDir: String, packageName: String) -> String {
+    let packageDir = packageImportPath(packageName, true)
+    if (packageDir.equals("") == false) { return packageDir }
     let local = joinImportDir(baseDir, packageName)
     if (packageName.equals("std") == false and packageName.startsWith("std.") == false) {
         let own = entryTreePath(packageName, true)
@@ -1141,6 +1184,8 @@ private fn resolvePackageDirectory(baseDir: String, packageName: String) -> Stri
 // so a binding tested with file_exists and then returned is named twice; a fresh
 // temporary per use is a str_concat and avoids the question.
 private fn resolveImportPath(baseDir: String, moduleName: String) -> String {
+    let packagePath = packageImportPath(moduleName, false)
+    if (packagePath.equals("") == false) { return packagePath }
     if (moduleName.startsWith("std.")) {
         let library = libraryModulePath(moduleName)
         if (library.equals("") == false) { return library }

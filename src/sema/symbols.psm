@@ -11,6 +11,7 @@ import common.diagnostics
 import common.source_files
 import std.string
 import common.lang_items
+import common.package_imports
 
 internal fn semaMangleType(t: TypeInfo) -> String {
     match (t.kind) {
@@ -105,6 +106,11 @@ internal fn semaFunctionSymbol(module: ASTNode, fnNode: ASTNode) -> String {
     // asked for. An inherent method and a free function are unchanged.
     let owner = semaOwningTrait(module, fnNode)
     let signature = semaParamSignature(module, fnNode.child1)
+    if (packageFileOwner(fnNode.file).equals("") == false) {
+        let qualifier = semaFileQualifier(fnNode.file)
+        return "__prismio_package_".concat(qualifier.length.toString(), "_", qualifier.replace(".", "$"),
+            "__", owner, "_", fnNode.s1, "__", signature)
+    }
     if (owner.equals("") == false) {
         return owner.concat("_", fnNode.s1, "__", signature)
     }
@@ -587,7 +593,10 @@ internal fn semaQualifierNamesModule(qualifier: String) -> Bool {
 // The package a module belongs to: its import path without the last segment.
 // `std.string` is `std`, `ir.expr` is `ir`, and a module imported by a bare name
 // is "" -- the root package, which is also where the entry file sits.
-private fn semaPackageOf(qualifier: String) -> String {
+private fn semaPackageOf(file: Int) -> String {
+    let package = packageFileOwner(file)
+    if (package.equals("") == false) { return package }
+    let qualifier = semaFileQualifier(file)
     let dot = qualifier.lastIndexOf(".")
     if (dot < 0) { return "" }
     return qualifier.substring(0, dot)
@@ -611,8 +620,8 @@ private fn semaPackageOf(qualifier: String) -> String {
 private fn semaDeclVisibleFrom(decl: ASTNode, atFile: Int) -> Bool {
     if (decl.i2 == 0) { return true }
     if (decl.i2 == 1) { return decl.file == atFile }
-    let declPackage = semaPackageOf(semaFileQualifier(decl.file))
-    let atPackage = semaPackageOf(semaFileQualifier(atFile))
+    let declPackage = semaPackageOf(decl.file)
+    let atPackage = semaPackageOf(atFile)
     return declPackage.equals(atPackage)
 }
 
@@ -928,8 +937,8 @@ internal fn semaFindFunctionOverload(module: ASTNode, call: ASTNode, name: Strin
             if (declModule.equals("") == false
                     and semaIsReceiverMethod(stmt) == false
                     and semaOwningTrait(module, stmt).equals("")) {
-                let declPackage = semaPackageOf(declModule)
-                let callPackage = semaPackageOf(semaFileQualifier(call.file))
+                let declPackage = semaPackageOf(stmt.file)
+                let callPackage = semaPackageOf(call.file)
                 let isSamePackage = declPackage.equals("") == false and declPackage.equals(callPackage)
                 if (isSamePackage == false and ir_file_imports_module(call.file, declModule) == 0) {
                     isCandidate = false

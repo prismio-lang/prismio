@@ -1069,8 +1069,11 @@ check, and there is no parameter of one fixed length (`COLLECTIONS.md` step 3). 
 enum payload cannot hold an array yet. (`Vec<T, N>` and `Slice<T>`'s two layouts are steps 4 and
 5, not started.)
 
-**A resolved path dependency is not on the import search.** Vendor source below the entry root. A
-build that declares a dependency says so (`P1081`).
+**Local package libraries use the current flattened nominal type and global namespaces.** Two
+packages with conflicting struct, enum, or global names need distinct declarations. A package
+entry also cannot import the generated `build` globals because each project would contribute
+identical global names. Path libraries and portable `.plib` inputs otherwise use the same local
+package graph ([UMS_PLAN.md §5.1–5.2](UMS_PLAN.md#51-local-libraries-and-dependencies)).
 
 **Only `Int` and `I64` have the arithmetic that says what it does on overflow** (`wrappingAdd`,
 `checkedMul`, `saturatingSub` and their kind, `../std/math.psm`); the other widths have none.

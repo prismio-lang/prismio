@@ -1,0 +1,200 @@
+// Package placement is independent of compilation and symbol identity.
+import std.fs
+import std.string
+import std.core.option
+import common.native
+import common.diagnostics
+import common.diag_codes
+import project.package_graph
+
+private fn packageLayoutError(message: String) -> Bool {
+    diag_error_code(DIAG_PROJECT_PACKAGE_LAYOUT_INVALID, message)
+    return false
+}
+
+private fn artifactRelative(graph: PackageGraph, root: Int, direct: Vec<Int>) -> String {
+    let name = graph.nodes[root].name
+    for index in direct {
+        if (index == root) { return name.concat(".plib") }
+    }
+    return "shared/".concat(name, "-", graph.nodes[root].version, ".plib")
+}
+
+private fn markPackageClosure(graph: PackageGraph, node: Int, inout closure: Vec<Bool>) {
+    if (closure[node]) { return }
+    closure[node] = true
+    for child in graph.nodes[node].edges { markPackageClosure(graph, child, closure) }
+}
+
+// Each node is visited after its consumers. An artifact containing an embedded
+// node is itself the consumer of that node's children.
+private fn packageOwners(graph: PackageGraph, direct: Vec<Int>) -> Vec<Int> {
+    let mut owners: Vec<Int> = []
+    let mut fixed: Vec<Bool> = []
+    for i in 0..<graph.nodes.length {
+        owners.push(-1)
+        fixed.push(false)
+    }
+    for i in direct {
+        owners[i] = i
+        fixed[i] = true
+    }
+    let mut i = graph.nodes.length
+    while (i > 0) {
+        i = i - 1
+        if (owners[i] < 0) { continue }
+        for child in graph.nodes[i].edges {
+            if (fixed[child]) { continue }
+            if (owners[child] < 0 or owners[child] == owners[i]) {
+                owners[child] = owners[i]
+            } else {
+                owners[child] = child
+                fixed[child] = true
+            }
+        }
+    }
+    return owners
+}
+
+private fn writePackageArtifact(graph: PackageGraph, root: Int, output: String, owners: Vec<Int>, direct: Vec<Int>) -> Bool {
+    let mut closure: Vec<Bool> = []
+    for i in 0..<graph.nodes.length { closure.push(false) }
+    markPackageClosure(graph, root, closure)
+    let mut portable = true
+    if (owners.length > 0) {
+        for i in 0..<closure.length {
+            if (closure[i] and owners[i] != root) { portable = false }
+        }
+    }
+    let mut manifest = "layout\t".clone()
+    if (portable) { manifest = "portable\t".clone() }
+    manifest = manifest.concat(graph.nodes[root].name, "\n")
+    for i in 0..<closure.length {
+        if (closure[i] == false) { continue }
+        let node = graph.nodes[i]
+        let mut location = ".".clone()
+        if (portable == false and owners[i] != root) { location = artifactRelative(graph, owners[i], direct) }
+        manifest = manifest.concat(node.name, "\t", compiler_content_hash(node.component), "\t", location, "\n")
+    }
+    if (compiler_package_start(output) != 0 or compiler_package_append_text(output, "package", manifest) != 0) {
+        return false
+    }
+    for i in 0..<closure.length {
+        if (closure[i] and (portable or owners[i] == root)) {
+            if (compiler_package_append(output, "node.".concat(graph.nodes[i].name), graph.nodes[i].component) != 0) { return false }
+        }
+    }
+    return true
+}
+
+public fn exportPackageLibrary(graph: PackageGraph, root: Int, output: String) -> Bool {
+    let candidate = compiler_temp_private_path(output, "package-output")
+    let ok = writePackageArtifact(graph, root, candidate, [], []) and compiler_promote_executable(candidate, output) == 0
+    if (ok == false) {
+        deleteFile(candidate)
+        return packageLayoutError("cannot write ".concat(output))
+    }
+    return true
+}
+
+private fn safeArtifactRelative(path: String) -> Bool {
+    if (path.endsWith(".plib") == false or path.contains("..") or path.contains("\\")) { return false }
+    let slash = path.indexOf("/")
+    return slash < 0 or (path.startsWith("shared/") and path.lastIndexOf("/") == slash)
+}
+
+private fn oldArtifactHash(ledger: String, relative: String) -> String {
+    for line in ledger.split("\n") {
+        let row = line.split("\t")
+        if (row.length == 2 and row[0].equals(relative)) { return row[1].clone() }
+    }
+    return "".clone()
+}
+
+private fn ledgerContains(ledger: String, relative: String, hash: String) -> Bool {
+    if (hash.equals("")) { return false }
+    let record = relative.concat("\t", hash)
+    for line in ledger.split("\n") {
+        if (line.equals(record)) { return true }
+    }
+    return false
+}
+
+private fn removeOldArtifacts(lib: String, old: String, current: String) {
+    for line in old.split("\n") {
+        let row = line.split("\t")
+        if (row.length != 2 or safeArtifactRelative(row[0]) == false or oldArtifactHash(current, row[0]).equals("") == false) {
+            continue
+        }
+        let path = joinPath(lib, row[0])
+        if (compiler_content_hash(path).equals(row[1])) { deleteFile(path) }
+    }
+}
+
+private fn writablePackageLayout(lib: String) -> Bool {
+    return (readLink(lib) ?? "").equals("") and (readLink(joinPath(lib, "shared")) ?? "").equals("")
+}
+
+public fn publishPackageLayout(graph: PackageGraph, direct: Vec<Int>, lib: String, ledgerPath: String) -> Bool {
+    if (direct.length == 0 and fileExists(ledgerPath) == false) { return true }
+    if (writablePackageLayout(lib) == false) { return packageLayoutError("package output directories cannot be symlinks: ".concat(lib)) }
+    let mut old = readFile(ledgerPath)
+    let owners = packageOwners(graph, direct)
+    let mut candidates: Vec<String> = []
+    let mut destinations: Vec<String> = []
+    let mut ledger = "".clone()
+    for i in 0..<owners.length {
+        if (owners[i] != i) { continue }
+        let relative = artifactRelative(graph, i, direct)
+        let destination = joinPath(lib, relative)
+        if (fileExists(destination)) {
+            let canonical = realPath(destination) ?? ""
+            if (graph.nodes[i].origin.equals(canonical)) {
+                let mut owned = "".clone()
+                for line in old.split("\n") {
+                    if (line.startsWith(relative.concat("\t")) == false and line.equals("") == false) {
+                        owned = owned.concat(line, "\n")
+                    }
+                }
+                old = owned
+                continue
+            }
+            if (ledgerContains(old, relative, compiler_content_hash(destination)) == false) {
+                return packageLayoutError("package output would replace an unmanaged file: ".concat(destination))
+            }
+        }
+        let candidate = joinPath(graph.directory, graph.nodes[i].name.concat(".plib"))
+        if (writePackageArtifact(graph, i, candidate, owners, direct) == false
+                or compiler_prepare_output_path(destination) != 0) {
+            return packageLayoutError("cannot stage package output: ".concat(destination))
+        }
+        candidates.push(candidate.clone())
+        destinations.push(destination.clone())
+        ledger = ledger.concat(relative, "\t", compiler_content_hash(candidate), "\n")
+    }
+    let candidateLedger = joinPath(graph.directory, "layout")
+    // Retain the old and new hashes until every rename succeeds. A later build
+    // can repair an interrupted publication without treating its files as user inputs.
+    if (writeFile(candidateLedger, old.concat(ledger)) == false or compiler_publish_file(candidateLedger, ledgerPath) != 0) {
+        return packageLayoutError("cannot stage package layout ledger: ".concat(ledgerPath))
+    }
+    for i in 0..<candidates.length {
+        if (compiler_promote_executable(candidates[i], destinations[i]) != 0) {
+            return packageLayoutError("cannot install package artifact: ".concat(destinations[i]))
+        }
+    }
+    removeOldArtifacts(lib, old, ledger)
+    if (writeFile(candidateLedger, ledger) == false or compiler_publish_file(candidateLedger, ledgerPath) != 0) {
+        return packageLayoutError("cannot install package layout ledger: ".concat(ledgerPath))
+    }
+    return true
+}
+
+public fn cleanPackageLayout(lib: String, ledger: String) -> Bool {
+    if (fileExists(ledger) == false) { return true }
+    if (writablePackageLayout(lib) == false) { return packageLayoutError("package output directories cannot be symlinks: ".concat(lib)) }
+    removeOldArtifacts(lib, readFile(ledger), "")
+    removeDirectory(joinPath(lib, "shared"))
+    removeDirectory(lib)
+    return deleteFile(ledger)
+}

@@ -1,12 +1,15 @@
 # Dependencies and registry plan
 
-**Planned for v0.5.0.** Not part of v0.3.0 or v0.4.0; until then the docs describe path
-dependencies as they are today.
+**Registry and Git fetching are planned for v0.5.0.** v0.4.0 delivers library targets, local
+project paths, direct `.plib` files, and dependency placement in `lib/` and `lib/shared/`.
+[UMS_PLAN.md §5.1–5.2](UMS_PLAN.md#51-local-libraries-and-dependencies) defines that local build
+pipeline. Registry sources enter it after download and verification.
 
 How a project names packages, how they are resolved, fetched, cached and compiled, and the
 registry that serves them: `registry.prismio.org` (API, a Cloudflare Worker), `cdn.prismio.org`
 (R2 behind Cloudflare's cache), Supabase (Postgres and Auth), and `packages.prismio.org` (the
-static site). Depends on `docs/UMS_PLAN.md` §5 (calls as values, v0.4.0) and §6 (string keys, `as`, v0.5.0).
+static site). Depends on `docs/UMS_PLAN.md` §5 (local dependencies, v0.4.0) and §6 (string keys,
+`as`, v0.5.0).
 
 Decided 2026-11-30 with the maintainer. *Assumed* marks a default this plan builds that was not
 asked.
@@ -130,10 +133,13 @@ the exact version". Semantic Versioning 2.0 syntax with optional pre-release (`1
 Build metadata (`1.0.0+abc`) is refused, because SemVer ignores it for ordering, so `+a` and `+b`
 would be different archives with no order between them.
 
-### 2.3 `path("dir")`
+### 2.3 `path("dir")` and `path("file.plib")`
 
-Relative to the `build.ums` holding it. The directory must have a `build.ums` whose
-`project.name` matches the key (`UMS2906`). Locked as the relative path.
+These local inputs are planned for v0.4.0 (UMS_PLAN §5.1). Paths are relative to the declaring
+`build.ums`. A directory declares a library target in its own `build.ums`. A file carries a
+portable, compatible package `.plib`. The project or artifact package name must match the key
+(`UMS2906`). The lock records the relative path and content identity. The 0.5.0 grammar allows
+scoped keys and aliases for those inputs as well.
 
 ### 2.4 `git(url, ref = "...")`
 
@@ -151,7 +157,8 @@ Relative to the `build.ums` holding it. The directory must have a `build.ums` wh
 
 ### 2.5 Published packages
 
-`prismio publish` refuses `path(...)` and `git(...)` in `dependencies` and `buildDependencies`
+`prismio publish` refuses `path(...)` (directories and `.plib` files) and `git(...)` in
+`dependencies` and `buildDependencies`
 (`UMS2909`): a registry package must build from the registry alone. Those entries in
 `devDependencies` are dropped from the published manifest (they only ran the author's own tests),
 and the command says which ones it dropped.
@@ -203,7 +210,8 @@ Decided: when the graph has `@x/lib 1.2.0` and `@x/lib 1.3.0`, both are compiled
 
 ### 3.4 Lockfile v2 (`prismio.lock`)
 
-Beside `build.ums`, committed. One entry per graph node:
+Beside `build.ums`, committed. The v0.4.0 format records local paths and prebuilt artifacts.
+v0.5.0 adds the registry, Git, and toolchain fields below. One entry per graph node:
 
 ```
 version = 2
@@ -224,11 +232,13 @@ commit = "4b1e…"
 sha256 = "c07a…"
 ```
 
-- **The SHA-256 is checked on every build**, from cache or network. A mismatch is `UMS2914` and
-  is never bypassed by a flag.
+- **The SHA-256 of a downloaded registry or Git input is checked on every build**, from cache or
+  network. A mismatch is `UMS2914` and is never bypassed by a flag. Local inputs are editable:
+  changed bytes trigger a rebuild and refresh the local lock entry. In v0.5.0, `--locked` refuses
+  that update.
 - `--locked`: fail if the manifest needs a change to the lockfile (for CI). `--offline`: no
   network; everything must be in the cache.
-- A v1 lockfile is rewritten as v2 on the next resolve, with a note.
+- v0.4.0 rewrites a v1 lockfile as v2 on the next resolve, with a note.
 
 ## 4. Fetch, cache and build
 
@@ -282,10 +292,14 @@ code.
 
 #### 4.3.2 Shared build: the normal case
 
-- Output goes in the project, under `.prismio/build/<profile>/deps/<name>@<version>/`, as
-  `.plib`, keyed by compiler identity, target triple, the profile's codegen settings and the
-  dependency's resolved inputs. A matching key is reused. The root's profile applies to every
-  dependency.
+- Verify the registry source archive and extract it in a temporary work directory on a cache
+  miss (§4.1–4.2). Read its `build.ums` and compile its library target through the v0.4.0 package
+  build pipeline. The extracted source may be retained in the global cache for reuse.
+- Materialize direct artifacts in the consuming project's root `lib/`. Reuse them for transitive
+  references to the same node. Embed unique transitive components and put shared transitive
+  components under `lib/shared/` (UMS_PLAN §5.2). The `lib/` layout is independent of how each
+  source was fetched. Reuse compiled components by compiler identity, target triple, profile
+  codegen settings and resolved inputs. The root's profile applies to every source build.
 - Whole-program optimization sees across every package: inlining, internalizing, folding
   duplicates (§3.3).
 
@@ -329,8 +343,7 @@ failure is the fallback doing its job: upgrade the package, or the project.
 - **Nothing in a dependency runs.** Its `commands`, `after` steps, `toolchain` and `profiles` are
   ignored (a note in `-v` output says so). Its `native { }` C is compiled, which runs no code of
   the package's. There are no build scripts, so `prismio build` never executes downloaded code.
-- This needs **path dependencies to actually join import search and the link** (§0), which is
-  the first step of the work, before any network code.
+- These modes depend on the import and merge pipeline planned for v0.4.0 (UMS_PLAN §5.2).
 
 ## 5. Registry architecture
 
@@ -658,10 +671,11 @@ writes it exactly. Every command that changes the manifest edits it through
 
 ## 15. Order of work
 
-1. **Grammar** (UMS_PLAN §5, already in 0.4.0; §6 here).
-2. **The three blocks, exact versions, `path(...)`, import names and clash errors, lockfile v2**,
-   and **path dependencies joining import search and the link**: the missing piece, testable with
-   no network. Fixtures in `ums/tests/` and `tests/`.
+1. **v0.4.0 foundation** (UMS_PLAN §5–5.2): calls as values, library output, local `path(...)`
+   inputs, import and merge, the local v2 lockfile, and the `lib/` layout with shared artifacts.
+2. **v0.5.0 manifest and lock extensions** (UMS_PLAN §6): scoped keys and `as`, the dedicated
+   dev/build blocks, exact registry versions, and registry/Git lock entries. Reuse the local
+   graph, import bindings and clash diagnostics. Fixtures in `ums/tests/` and `tests/`.
 3. **Two versions in one build**: mangling, the type-error message, the native-code rule,
    `prismio tree`.
 4. **Global cache, extraction checks, `git(...)`.** Fuzz the extractor with malformed tars.

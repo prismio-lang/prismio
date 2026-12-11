@@ -15,6 +15,7 @@ import aif.model
 import ir.bridge
 import aifcore.layout_search
 import aifcore.nominals
+import common.package_imports
 
 // ---------------------------------------------------------------------------
 // Building the fact graph
@@ -310,7 +311,7 @@ internal fn aifLayoutFixStandardLibrary(module: ASTNode) {
     while (nodeExists(p)) {
         let d = ptr_to_node(p)
         if (d.kind == NodeKind.STRUCT_DECL) {
-            if (fileFromLibraryRoot(d.file)) {
+            if (fileFromLibraryRoot(d.file) or packageFileOwner(d.file).equals("") == false) {
                 aif_layout_fix(d.s1)
             }
         }

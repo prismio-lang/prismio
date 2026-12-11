@@ -454,7 +454,7 @@ private fn cliCheck() -> Int {
     if (allowExperimental) { tagsAllowExperimental() }
 
     if (sourcePath.endsWith(".ums")) { return checkUmsManifest(sourcePath, overlays) }
-    return checkCommand(sourcePath, overlays, module, indexPath, cursorPath, cursorLine, cursorCol, query)
+    return checkUmsSource(sourcePath, overlays, module, indexPath, cursorPath, cursorLine, cursorCol, query)
 }
 
 // `prismio test file.psm [name...]`: the tests of one program.
