@@ -1,0 +1,7 @@
+import std.string as string
+
+@test
+fn explicitStringAlias() {
+    assert(string.trim(" a ").equals("a"), "explicit module alias")
+    assert(trim(" b ").equals("b"), "unqualified imported member")
+}

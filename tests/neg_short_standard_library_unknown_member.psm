@@ -1,0 +1,4 @@
+// expect-error: unknown identifier `string`
+fn main() -> Int {
+    return string.unknownPrismioMember(" a ")
+}
