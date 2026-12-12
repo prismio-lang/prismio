@@ -4764,7 +4764,7 @@ private fn semaCheckImplBlocks(module: ASTNode) {
         if (stmt.kind == NodeKind.IMPL_DECL and stmt.s2.equals("") == false) {
             let first = semaFirstOverlappingTraitImpl(module, stmt)
             if (first.file != stmt.file or first.line != stmt.line or first.col != stmt.col) {
-                let targetText = semaAnnotationText(ptr_to_node(stmt.child3).child1)
+                let targetText = semaDiagnosticAnnotationText(ptr_to_node(stmt.child3).child1)
                 let traitText = monoTraitRefText(ptr_to_node(stmt.child3).child2)
                 if (semaImplsExactlyAgree(first, stmt)) {
                     semaErrorAt(stmt, "duplicate impl ".concat(diagQuote(traitText),
@@ -5499,7 +5499,7 @@ private fn semaCheckOrphan(module: ASTNode, implNode: ASTNode) {
 
     if (semaModuleDeclaresType(module, semaAnnotationBaseName(header.child1), here)) { return }
 
-    let targetText = semaAnnotationText(header.child1)
+    let targetText = semaDiagnosticAnnotationText(header.child1)
     semaErrorAt(implNode,
                 "this module declares neither ".concat(diagQuote(monoTraitRefText(header.child2)),
                                                        " nor ",
@@ -5848,7 +5848,7 @@ private fn semaCheckConformance(module: ASTNode, implNode: ASTNode) {
             semaCheckMethodConventions(signature, ptr_to_node(conformingPtr))
         }
         if (nodeIsNull(conformingPtr)) {
-            let targetText = semaAnnotationText(ptr_to_node(implNode.child3).child1)
+            let targetText = semaDiagnosticAnnotationText(ptr_to_node(implNode.child3).child1)
             semaErrorAt(implNode, diagQuote(targetText).concat(" does not implement ",
                                                                diagQuote(monoTraitRefText(header.child2)),
                                                                ": no ",
@@ -5880,7 +5880,7 @@ private fn semaCheckConformance(module: ASTNode, implNode: ASTNode) {
 // branch here that can forget.
 private fn semaCheckTraitMembers(module: ASTNode, implNode: ASTNode, header: ASTNode,
                                  traitDecl: ASTNode) {
-    let targetText = semaAnnotationText(header.child1)
+    let targetText = semaDiagnosticAnnotationText(header.child1)
 
     let mut declaredPtr = traitDecl.child3
     while (nodeExists(declaredPtr)) {
@@ -6292,19 +6292,29 @@ private fn semaSignatureText(signature: ASTNode) -> String {
 }
 
 private fn semaAnnotationText(annotationPtr: Ptr) -> String {
+    return semaFormatAnnotationText(annotationPtr, false)
+}
+
+private fn semaDiagnosticAnnotationText(annotationPtr: Ptr) -> String {
+    return semaFormatAnnotationText(annotationPtr, true)
+}
+
+private fn semaFormatAnnotationText(annotationPtr: Ptr, diagnostic: Bool) -> String {
     if (nodeIsNull(annotationPtr)) { return "" }
     let annotation = ptr_to_node(annotationPtr)
     if (annotation.i1 == 1) {
-        return "[".concat(semaAnnotationText(annotation.child1), "]")
+        return "[".concat(semaFormatAnnotationText(annotation.child1, diagnostic), "]")
     }
     if (annotation.i2 == 1) {
         let mut text = annotation.s1.concat("<")
+        // The parser stores Vec as List for type comparisons and code generation.
+        if (diagnostic and annotation.s1.equals("List")) { text = "Vec<" }
         let mut argPtr = annotation.child1
         let mut first = true
         while (nodeExists(argPtr)) {
             if (first == false) { text = text.concat(", ") }
             first = false
-            text = text.concat(semaAnnotationText(argPtr))
+            text = text.concat(semaFormatAnnotationText(argPtr, diagnostic))
             argPtr = ptr_to_node(argPtr).next
         }
         return text.concat(">")
