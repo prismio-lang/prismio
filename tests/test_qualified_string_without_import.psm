@@ -1,0 +1,6 @@
+@test
+fn qualifiedAndMethodCalls() {
+    assert(std.string.trim(" a ").equals("a"), "fully qualified prelude call")
+    let string = " b "
+    assert(string.trim().equals("b"), "local receiver")
+}

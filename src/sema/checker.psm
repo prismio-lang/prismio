@@ -2177,6 +2177,15 @@ private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
                 nodeSetType(expr, typeInvalid())
                 return typeInvalid()
             }
+            if (target.kind == NodeKind.IDENTIFIER_EXPR and modulePath.equals(target.s1)) {
+                let qualified = semaQualifiedLibraryHint(modulePath, callee.s1, expr.file)
+                if (qualified.equals("") == false) {
+                    semaErrorAt(target, "unknown identifier ".concat(diagQuote(modulePath)))
+                    diag_note("did you mean ".concat(diagQuote(qualified), "?"))
+                    nodeSetType(expr, typeInvalid())
+                    return typeInvalid()
+                }
+            }
         }
 
         // Vec's methods, before the general rewrite: the ones that store or

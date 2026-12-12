@@ -1,0 +1,8 @@
+// expect-error: no module `source`
+// expect-error: a module is qualified by its full import path -- did you mean `trait_vis.source`?
+import trait_vis.source
+
+fn main() -> Int {
+    source.greeting(Host { n: 0 })
+    return 0
+}

@@ -575,6 +575,27 @@ internal fn semaModuleDeclares(qualifier: String, name: String) -> Bool {
     return false
 }
 
+// The public module of a reachable standard-library member with this short qualifier.
+internal fn semaQualifiedLibraryHint(leaf: String, member: String, atFile: Int) -> String {
+    let mut matchModule = ""
+    for i in 0..<ir_decl_count(member) {
+        let decl = ptr_to_node(ir_decl_at(member, i))
+        if (decl.kind != NodeKind.FUNCTION or semaDeclVisibleFrom(decl, atFile) == false) { continue }
+        let declared = semaFileQualifier(decl.file)
+        if (declared.startsWith("std.") == false) { continue }
+        if (semaIsReceiverMethod(decl) == false and ir_file_imports_module(atFile, declared) == 0) {
+            continue
+        }
+        let candidate = libraryPublicModule(declared)
+        let dot = candidate.lastIndexOf(".")
+        if (candidate.substring(dot + 1, candidate.length - dot - 1).equals(leaf) == false) { continue }
+        if (matchModule.equals("") == false and matchModule.equals(candidate) == false) { return "" }
+        matchModule = candidate
+    }
+    if (matchModule.equals("")) { return "" }
+    return matchModule.concat(".", member)
+}
+
 // Whether any file in the registry is a module by this name.
 //
 // Asked only when a `q.f(...)` failed to find `f` in a module `q`, so the walk
