@@ -264,20 +264,25 @@ internal fn monoGenericParamAt(infoPtr: Ptr, index: Int) -> Ptr {
 // ---------------------------------------------------------
 
 private fn monoAnnotationText(annotationPtr: Ptr) -> String {
+    return monoFormatAnnotationText(annotationPtr, false)
+}
+
+private fn monoFormatAnnotationText(annotationPtr: Ptr, diagnostic: Bool) -> String {
     if (nodeIsNull(annotationPtr)) { return "" }
     let annotation = ptr_to_node(annotationPtr)
     if (annotation.i1 == 1) {
-        return "[".concat(monoAnnotationText(annotation.child1), "]")
+        return "[".concat(monoFormatAnnotationText(annotation.child1, diagnostic), "]")
     }
     let mut text = annotation.s1.clone()
     if (annotation.i2 == 1) {
+        if (diagnostic and annotation.s1.equals("List")) { text = "Vec" }
         text = text.concat("<")
         let mut argPtr = annotation.child1
         let mut first = true
         while (nodeExists(argPtr)) {
             if (first == false) { text = text.concat(", ") }
             first = false
-            text = text.concat(monoAnnotationText(argPtr))
+            text = text.concat(monoFormatAnnotationText(argPtr, diagnostic))
             argPtr = ptr_to_node(argPtr).next
         }
         text = text.concat(">")
@@ -287,10 +292,18 @@ private fn monoAnnotationText(annotationPtr: Ptr) -> String {
 }
 
 internal fn monoTraitRefText(traitRefPtr: Ptr) -> String {
+    return monoFormatTraitRefText(traitRefPtr, false)
+}
+
+internal fn monoDiagnosticTraitRefText(traitRefPtr: Ptr) -> String {
+    return monoFormatTraitRefText(traitRefPtr, true)
+}
+
+private fn monoFormatTraitRefText(traitRefPtr: Ptr, diagnostic: Bool) -> String {
     if (nodeIsNull(traitRefPtr)) { return "" }
     let traitRef = ptr_to_node(traitRefPtr)
     if (nodeIsCallableBound(traitRef)) {
-        return monoCallableText(traitRef.child1, traitRef.child3)
+        return monoCallableText(traitRef.child1, traitRef.child3, diagnostic)
     }
     if (traitRef.i2 == 0) { return traitRef.s1.clone() }
 
@@ -300,7 +313,7 @@ internal fn monoTraitRefText(traitRefPtr: Ptr) -> String {
     while (nodeExists(argPtr)) {
         if (first == false) { text = text.concat(", ") }
         first = false
-        text = text.concat(monoAnnotationText(argPtr))
+        text = text.concat(monoFormatAnnotationText(argPtr, diagnostic))
         argPtr = ptr_to_node(argPtr).next
     }
 
@@ -313,24 +326,24 @@ internal fn monoTraitRefText(traitRefPtr: Ptr) -> String {
         let constraint = ptr_to_node(constraintPtr)
         if (first == false) { text = text.concat(", ") }
         first = false
-        text = text.concat(constraint.s1, " = ", monoAnnotationText(constraint.child1))
+        text = text.concat(constraint.s1, " = ", monoFormatAnnotationText(constraint.child1, diagnostic))
         constraintPtr = constraint.next
     }
     return text.concat(">")
 }
 
 // `Fn(A, B) -> R`, from a chain of parameter annotations and a result.
-private fn monoCallableText(paramsPtr: Ptr, resultPtr: Ptr) -> String {
+private fn monoCallableText(paramsPtr: Ptr, resultPtr: Ptr, diagnostic: Bool) -> String {
     let mut text = "Fn("
     let mut argPtr = paramsPtr
     let mut first = true
     while (nodeExists(argPtr)) {
         if (first == false) { text = text.concat(", ") }
         first = false
-        text = text.concat(monoAnnotationText(argPtr))
+        text = text.concat(monoFormatAnnotationText(argPtr, diagnostic))
         argPtr = ptr_to_node(argPtr).next
     }
-    return text.concat(") -> ", monoAnnotationText(resultPtr))
+    return text.concat(") -> ", monoFormatAnnotationText(resultPtr, diagnostic))
 }
 
 // The `call` function a closure of type `t` lowered to (semaLowerClosure), or

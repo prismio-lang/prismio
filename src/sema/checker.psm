@@ -5510,7 +5510,7 @@ private fn semaCheckOrphan(module: ASTNode, implNode: ASTNode) {
 
     let targetText = semaDiagnosticAnnotationText(header.child1)
     semaErrorAt(implNode,
-                "this module declares neither ".concat(diagQuote(monoTraitRefText(header.child2)),
+                "this module declares neither ".concat(diagQuote(monoDiagnosticTraitRefText(header.child2)),
                                                        " nor ",
                                                        diagQuote(targetText),
                                                        ", so it may not implement one for the other"))
@@ -5835,7 +5835,7 @@ private fn semaCheckConformance(module: ASTNode, implNode: ASTNode) {
         semaErrorAt(implNode, diagQuote(traitDecl.s1).concat(" takes trait parameters <",
                                                              traitDecl.s2,
                                                              ">, and the arguments in ",
-                                                             diagQuote(monoTraitRefText(header.child2)),
+                                                             diagQuote(monoDiagnosticTraitRefText(header.child2)),
                                                              " do not match"))
         return
     }
@@ -5859,7 +5859,7 @@ private fn semaCheckConformance(module: ASTNode, implNode: ASTNode) {
         if (nodeIsNull(conformingPtr)) {
             let targetText = semaDiagnosticAnnotationText(ptr_to_node(implNode.child3).child1)
             semaErrorAt(implNode, diagQuote(targetText).concat(" does not implement ",
-                                                               diagQuote(monoTraitRefText(header.child2)),
+                                                               diagQuote(monoDiagnosticTraitRefText(header.child2)),
                                                                ": no ",
                                                                diagQuote(signature.s1)))
             diag_note("the trait declares it as ".concat(semaSignatureText(signature),
@@ -5901,7 +5901,7 @@ private fn semaCheckTraitMembers(module: ASTNode, implNode: ASTNode, header: AST
             if (declared.kind == NodeKind.ASSOC_TYPE) { spelling = ": no `type " }
             semaErrorAt(implNode,
                         diagQuote(targetText).concat(" does not implement ",
-                                                     diagQuote(monoTraitRefText(header.child2)),
+                                                     diagQuote(monoDiagnosticTraitRefText(header.child2)),
                                                      spelling, declared.s1, "`"))
             diag_note_at(declared.file, declared.line, declared.col, declared.len,
                          "the trait declares it here")
@@ -6031,7 +6031,7 @@ private fn semaCheckSupertraits(module: ASTNode, implNode: ASTNode, traitDecl: A
                         diagQuote(targetText).concat(" implements ",
                                                      diagQuote(traitDecl.s1),
                                                      ", so it must also implement ",
-                                                     diagQuote(monoTraitRefText(superPtr))))
+                                                     diagQuote(monoDiagnosticTraitRefText(superPtr))))
             diag_note_at(traitDecl.file, traitDecl.line, traitDecl.col, traitDecl.len,
                          "the supertrait is required here")
         }
@@ -6290,12 +6290,12 @@ private fn semaSignatureText(signature: ASTNode) -> String {
         let param = ptr_to_node(paramPtr)
         if (first == false) { text = text.concat(", ") }
         first = false
-        text = text.concat(param.s1, ": ", semaAnnotationText(param.child1))
+        text = text.concat(param.s1, ": ", semaDiagnosticAnnotationText(param.child1))
         paramPtr = param.next
     }
     text = text.concat(")")
     if (nodeExists(signature.child3)) {
-        text = text.concat(" -> ", semaAnnotationText(signature.child3))
+        text = text.concat(" -> ", semaDiagnosticAnnotationText(signature.child3))
     }
     return text
 }

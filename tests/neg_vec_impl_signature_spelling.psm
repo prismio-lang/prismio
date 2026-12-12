@@ -1,0 +1,18 @@
+// expect-error: values: Vec<Int>) -> Vec<Vec<ListItem>>
+// expect-error: `Thing` does not implement `Wrap<Vec<Int>>`: no `run`
+
+struct Thing {}
+struct ListItem { value: Int }
+
+trait Explain {
+    fn explain(self, values: Vec<Int>) -> Vec<Vec<ListItem>>
+}
+
+trait Wrap<T> {
+    fn run(self) -> String
+}
+
+impl Explain for Thing {}
+impl Wrap<Vec<Int>> for Thing {}
+
+fn main() -> Int { return 0 }
