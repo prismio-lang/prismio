@@ -26,6 +26,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Trait implementation diagnostics use the public `Vec` spelling.** Orphan, conformance, method signature,
+  and duplicate or overlapping implementation messages no longer expose the internal `List` name for vectors.
 - **Nested calls no longer drop a temporary twice after passing it to a `sink` parameter.**
   The compiler preserves the ownership transfer when the callee returns the value.
 - **Deeply nested regions grow the runtime stack.** Recursive layout no longer aborts

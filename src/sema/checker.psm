@@ -4828,7 +4828,7 @@ private fn semaCheckImplBlocks(module: ASTNode) {
             let first = semaFirstOverlappingTraitImpl(module, stmt)
             if (first.file != stmt.file or first.line != stmt.line or first.col != stmt.col) {
                 let targetText = semaDiagnosticAnnotationText(ptr_to_node(stmt.child3).child1)
-                let traitText = monoTraitRefText(ptr_to_node(stmt.child3).child2)
+                let traitText = monoDiagnosticTraitRefText(ptr_to_node(stmt.child3).child2)
                 if (semaImplsExactlyAgree(first, stmt)) {
                     semaErrorAt(stmt, "duplicate impl ".concat(diagQuote(traitText),
                                                                " for ",

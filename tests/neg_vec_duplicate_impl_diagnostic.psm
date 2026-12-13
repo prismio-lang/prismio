@@ -1,0 +1,16 @@
+// expect-error: duplicate impl `Wrap<Vec<Int>>` for `Thing`
+trait Wrap<T> {
+    fn run(self) -> String
+}
+
+struct Thing {}
+
+impl Wrap<Vec<Int>> for Thing {
+    fn run(self) -> String { return "a" }
+}
+
+impl Wrap<Vec<Int>> for Thing {
+    fn run(self) -> String { return "b" }
+}
+
+fn main() {}
