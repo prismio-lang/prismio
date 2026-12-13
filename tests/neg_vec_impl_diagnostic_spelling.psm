@@ -1,0 +1,17 @@
+// expect-error: this module declares neither `Display` nor `Vec<Int>`
+// expect-error: `Vec<Int>` does not implement `Display`: no `show`
+// expect-error: with `Self` standing for `Vec<Int>`
+// expect-error: `Vec<Vec<ListItem>>` does not implement `Explain`: no `explain`
+// expect-error: with `Self` standing for `Vec<Vec<ListItem>>`
+import std.core.display
+
+struct ListItem { value: Int }
+
+trait Explain {
+    fn explain(self) -> String
+}
+
+impl Display for Vec<Int> {}
+impl Explain for Vec<Vec<ListItem>> {}
+
+fn main() -> Int { return 0 }
