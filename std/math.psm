@@ -25,6 +25,8 @@
 // named, so it costs nothing and puts no global in the importing program --
 // which a module `let` in std/ would (prismio-module-let-is-a-global).
 
+module freestanding
+
 // ---------------------------------------------------------------------------
 // Int
 // ---------------------------------------------------------------------------
@@ -192,9 +194,22 @@ impl Int {
     // The largest `r` with `r * r <= self`; 0 for a negative number. Exact for
     // every Int: a double holds 53 bits, and a correctly rounded square root of
     // an integer below 2^52 never rounds up past the next integer.
+    @hosted
     public fn isqrt(self) -> Int {
         if (self <= 0) { return 0 }
         return __builtin_f64_sqrt(self as Float) as Int
+    }
+
+    // Search below the first integer whose square exceeds Int.MAX.
+    @freestanding
+    public fn isqrt(self) -> Int {
+        let mut low = 0
+        let mut high = 46341
+        while (high - low > 1) {
+            let mid = (low + high) / 2
+            if (mid * mid <= self) { low = mid } else { high = mid }
+        }
+        return low
     }
 
     public prop isEven(self) -> Bool { return (self & 1) == 0 }
@@ -467,18 +482,24 @@ impl Float {
 
     // -- rounding -------------------------------------------------------------
 
+    @hosted
     public fn floor(self) -> Float { return __builtin_f64_floor(self) }
+    @hosted
     public fn ceil(self) -> Float { return __builtin_f64_ceil(self) }
     // Toward zero.
+    @hosted
     public fn trunc(self) -> Float { return __builtin_f64_trunc(self) }
     // To the nearest integer, halves away from zero: 2.5 -> 3.0, -2.5 -> -3.0.
     // C's `round`.
+    @hosted
     public fn round(self) -> Float { return __builtin_f64_round(self) }
     // To the nearest integer, halves to the even one: 2.5 -> 2.0, 3.5 -> 4.0.
     // IEEE 754's roundTiesToEven, which does not drift when summed. Lowered as
     // `rint`, which is that rounding in the default mode (float_builtins.psm).
+    @hosted
     public fn roundEven(self) -> Float { return __builtin_f64_rint(self) }
     // What `trunc` removed, with `self`'s sign: -3.75 -> -0.75.
+    @hosted
     public fn fract(self) -> Float { return self - __builtin_f64_trunc(self) }
 
     // To Int, saturating: toward zero, clamped to Int's range, NaN -> 0. The
@@ -489,11 +510,14 @@ impl Float {
     // -- powers and roots -----------------------------------------------------
 
     // NaN for a negative number; -0.0 for -0.0.
+    @hosted
     public fn sqrt(self) -> Float { return __builtin_f64_sqrt(self) }
     // Defined for negative numbers: `-8.0.cbrt()` is -2.0.
+    @hosted
     public fn cbrt(self) -> Float { return __builtin_f64_cbrt(self) }
     // C's `pow`. LLVM rewrites a constant exponent it recognises: `x.pow(2.0)`
     // compiles to `x * x`, and `x.pow(0.5)` to a square root with pow's edge cases.
+    @hosted
     public fn pow(self, exponent: Float) -> Float { return __builtin_f64_pow(self, exponent) }
 
     // An integer power by squaring: log2(n) multiplications and no libm call,
@@ -514,47 +538,70 @@ impl Float {
 
     // sqrt(self² + other²), without the overflow or underflow squaring would
     // cause on the way.
+    @hosted
     public fn hypot(self, other: Float) -> Float { return __builtin_f64_hypot(self, other) }
 
     // self * a + b with one rounding (IEEE fusedMultiplyAdd). One instruction
     // on AArch64 and on x86-64 with FMA; a libm call on an x86-64 without it.
+    @hosted
     public fn mulAdd(self, a: Float, b: Float) -> Float { return __builtin_f64_fma(self, a, b) }
 
     // -- exponentials and logarithms ------------------------------------------
 
+    @hosted
     public fn exp(self) -> Float { return __builtin_f64_exp(self) }
+    @hosted
     public fn exp2(self) -> Float { return __builtin_f64_exp2(self) }
     // e^self - 1, accurate where `self` is near zero and `exp() - 1.0` is not.
+    @hosted
     public fn expm1(self) -> Float { return __builtin_f64_expm1(self) }
 
     // The natural logarithm. -inf for 0.0, NaN for a negative number.
+    @hosted
     public fn ln(self) -> Float { return __builtin_f64_log(self) }
     // ln(1 + self), accurate where `self` is near zero.
+    @hosted
     public fn ln1p(self) -> Float { return __builtin_f64_log1p(self) }
+    @hosted
     public fn log2(self) -> Float { return __builtin_f64_log2(self) }
+    @hosted
     public fn log10(self) -> Float { return __builtin_f64_log10(self) }
     // The logarithm in any base; `log2` and `log10` are exact where this rounds.
+    @hosted
     public fn log(self, base: Float) -> Float {
         return __builtin_f64_log(self) / __builtin_f64_log(base)
     }
 
     // -- trigonometry, in radians ---------------------------------------------
 
+    @hosted
     public fn sin(self) -> Float { return __builtin_f64_sin(self) }
+    @hosted
     public fn cos(self) -> Float { return __builtin_f64_cos(self) }
+    @hosted
     public fn tan(self) -> Float { return __builtin_f64_tan(self) }
+    @hosted
     public fn asin(self) -> Float { return __builtin_f64_asin(self) }
+    @hosted
     public fn acos(self) -> Float { return __builtin_f64_acos(self) }
+    @hosted
     public fn atan(self) -> Float { return __builtin_f64_atan(self) }
     // The angle of the point (x, self) -- `y.atan2(x)`, in C's argument order --
     // in (-PI, PI], with the quadrant the one-argument `atan` cannot know.
+    @hosted
     public fn atan2(self, x: Float) -> Float { return __builtin_f64_atan2(self, x) }
 
+    @hosted
     public fn sinh(self) -> Float { return __builtin_f64_sinh(self) }
+    @hosted
     public fn cosh(self) -> Float { return __builtin_f64_cosh(self) }
+    @hosted
     public fn tanh(self) -> Float { return __builtin_f64_tanh(self) }
+    @hosted
     public fn asinh(self) -> Float { return __builtin_f64_asinh(self) }
+    @hosted
     public fn acosh(self) -> Float { return __builtin_f64_acosh(self) }
+    @hosted
     public fn atanh(self) -> Float { return __builtin_f64_atanh(self) }
 
     public fn toRadians(self) -> Float { return self * 0.017453292519943295 }

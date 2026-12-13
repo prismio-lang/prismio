@@ -39,7 +39,7 @@ impl Parser {
     // Remembers the first tuple spelling, for the import. `at` is where the tuple is, so
     // an error in the import points at it.
     internal fn noteTuple(self, at: Token) {
-        if (nodeExists(self.tupleImport)) { return }
+        if (self.inactiveAvailability or nodeExists(self.tupleImport)) { return }
         let needed = parserNodeFrom(NodeKind.IMPORT_STATEMENT, at)
         needed.s1 = "$lang.".concat(langItemId(LangItem.TUPLE2))
         self.tupleImport = node_to_ptr(needed)

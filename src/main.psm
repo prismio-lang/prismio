@@ -41,7 +41,7 @@ let USAGE =
                      [--target-features <list>] [--code-model <model>] [--no-red-zone]]
       prismio run <source.psm> [-o output] [-g] [--overflow-checks] [--jit]
                     [-- args...]
-      prismio check <source.psm> [--diagnostic-format=json] [--partial] [--experimental] [--expect-headers]
+      prismio check <source.psm> [--freestanding] [--target <triple>] [--diagnostic-format=json] [--partial] [--experimental] [--expect-headers]
                     [--overlay <file.psm> <text>]... [--module <name>]
                     [--emit-index <file> [--complete <file.psm> <line> <column>]]
                     [--type-of <file.psm> <line> <column>]
@@ -378,6 +378,18 @@ private fn cliCheck() -> Int {
         let option = parser.peek()
         if (option.equals("--diagnostic-format=json")) {
             parser.advance()
+        } else if (option.equals("--freestanding")) {
+            compiler_set_freestanding(1)
+            parser.advance()
+        } else if (parser.matchesOption("--target")) {
+            let value = parser.consumeOptionValue("--target", DIAG_CLI_CHECK_UNKNOWN_ARGUMENT,
+                                                  "`--target` needs a target triple")
+            if (value == none) { return 1 }
+            let triple = expect(value)
+            if (targetSelect(triple) == false) {
+                diag_error_code(DIAG_CLI_CHECK_UNKNOWN_ARGUMENT, "unknown target triple ".concat(diagQuote(triple)))
+                return 1
+            }
         } else if (option.equals("--expect-headers")) {
             expectHeaders = true
             parser.advance()

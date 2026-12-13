@@ -12,6 +12,8 @@ import common.source_files
 import std.string
 import common.lang_items
 import common.package_imports
+import ast.fn_attrs
+import common.diag_codes
 
 internal fn semaMangleType(t: TypeInfo) -> String {
     match (t.kind) {
@@ -261,6 +263,47 @@ internal fn semaCacheFunctionSymbols(module: ASTNode) {
 private fn semaSameForeignSignature(module: ASTNode, a: ASTNode, b: ASTNode) -> Bool {
     if (a.kind != NodeKind.EXTERN_FUNCTION or b.kind != NodeKind.EXTERN_FUNCTION) { return true }
     return semaParamSignature(module, a.child1).equals(semaParamSignature(module, b.child1))
+}
+
+internal fn semaReportModeConflict(first: ASTNode, second: ASTNode) -> Bool {
+    let firstMode = nodeFunctionMode(first)
+    let secondMode = nodeFunctionMode(second)
+    if (firstMode == secondMode) { return false }
+    let mut mode = "hosted"
+    if (firstMode == fnAttrBitFreestanding() or secondMode == fnAttrBitFreestanding()) { mode = "freestanding" }
+    let mut errorSite = node_to_ptr(second)
+    let mut noteSite = node_to_ptr(first)
+    if (first.file == second.file and (first.line > second.line or (first.line == second.line and first.col > second.col))) {
+        errorSite = node_to_ptr(first)
+        noteSite = node_to_ptr(second)
+    }
+    let at = ptr_to_node(errorSite)
+    let other = ptr_to_node(noteSite)
+    diag_error_at_code(DIAG_SEMA_FUNCTION_MODE, at.file, at.line, at.col, at.len,
+        diagQuote(semaModeSignatureText(at)).concat(" has two definitions in ", mode, " builds"))
+    diag_note_at(other.file, other.line, other.col, other.len, "the other definition is here")
+    let mut bare = node_to_ptr(first)
+    if (firstMode != 0) { bare = node_to_ptr(second) }
+    let shared = ptr_to_node(bare)
+    let mut tag = "@freestanding"
+    if (mode.equals("freestanding")) { tag = "@hosted" }
+    diag_help_at(shared.file, shared.line, shared.col, shared.len,
+        "add `".concat(tag, "` to restrict the untagged definition to the other build mode"))
+    return true
+}
+
+// Same-file conflicts are knowable while checking either build mode. Compare
+// the inactive declaration's signature without adding it to the overload set.
+internal fn semaCheckInactiveModeConflict(module: ASTNode, active: ASTNode) {
+    if (nodeFunctionMode(active) != 0 or nodeIsNull(active.genericInfo) == false) { return }
+    for i in 0..<inactiveFunctionCount() {
+        let other = ptr_to_node(inactiveFunctionAt(i))
+        if (other.file != active.file or other.s1.equals(active.s1) == false
+                or nodeIsNull(other.genericInfo) == false) { continue }
+        if (semaParamSignature(module, other.child1).equals(semaParamSignature(module, active.child1))) {
+            let ignored = semaReportModeConflict(active, other)
+        }
+    }
 }
 
 internal fn semaSamePosition(a: ASTNode, b: ASTNode) -> Bool {
@@ -752,7 +795,7 @@ private fn semaNoteArgumentTypes(argPtr: Ptr) {
 // An instance made from a generic or a pack is named for its template and the types it was made
 // for (`println$pack$Int`), and a selective import names the template (`import std.io.println`).
 // A name written in source has no `$`, so what comes before the first one is the template's.
-private fn semaTemplateName(name: String) -> String {
+internal fn semaTemplateName(name: String) -> String {
     let separator = monoSeparator().charAt(0)
     for i in 0..<name.length {
         if (name.charAt(i) == separator) { return name.substring(0, i) }
@@ -814,6 +857,58 @@ private fn semaReportLibraryFunction(call: ASTNode, written: String) -> Bool {
     semaErrorAt(call, diagQuote(written).concat(" is declared in ", diagQuote(base), ", which this file does not import"))
     diag_note_add_import(base, "add `import ".concat(base, "`"))
     return true
+}
+
+public fn diagFunctionModeUnavailable(at: ASTNode, decl: ASTNode, name: String) {
+    let mut mode = "freestanding"
+    if (nodeFunctionMode(decl) == fnAttrBitHosted()) { mode = "hosted" }
+    diag_error_at_code(DIAG_SEMA_FUNCTION_MODE, at.file, at.line, at.col, at.len,
+        diagQuote(name).concat(" is available only in ", mode, " builds"))
+    diag_note_at(decl.file, decl.line, decl.col, decl.len, "the function is declared here")
+    if (mode.equals("hosted")) { semaSuggestHostedCaller() }
+}
+
+private fn semaInactiveFunctionVisible(at: ASTNode, decl: ASTNode, qualifier: String) -> Bool {
+    if (semaDeclVisibleFrom(decl, at.file) == false) { return false }
+    let declared = semaFileQualifier(decl.file)
+    if (qualifier.equals("") == false and semaQualifierCovers(qualifier, declared) == false) {
+        return false
+    }
+    if (ir_select_any(at.file, declared) == 1 and ir_select_has(at.file, declared, decl.s1) == 0
+            and ir_select_has(at.file, declared, semaOwnerName(decl, decl.s1)) == 0) {
+        return false
+    }
+    if (decl.file == at.file or declared.equals("") or semaIsReceiverMethod(decl)) { return true }
+    let owner = semaPackageOf(decl.file)
+    return ir_file_imports_module(at.file, declared) == 1
+        or (owner.equals("") == false and owner.equals(semaPackageOf(at.file)))
+}
+
+internal fn semaReportInactiveFunction(at: ASTNode, name: String) -> Bool {
+    for i in 0..<inactiveFunctionCount() {
+        let decl = ptr_to_node(inactiveFunctionAt(i))
+        if (decl.s1.equals(name) and semaInactiveFunctionVisible(at, decl, "")) {
+            diagFunctionModeUnavailable(at, decl, name)
+            return true
+        }
+    }
+    return false
+}
+
+private fn semaReportInactiveOverload(module: ASTNode, call: ASTNode, name: String, args: Ptr, activeName: Bool) -> Bool {
+    let written = semaTemplateName(name)
+    for i in 0..<inactiveFunctionCount() {
+        let decl = ptr_to_node(inactiveFunctionAt(i))
+        if (decl.s1.equals(written) == false or semaInactiveFunctionVisible(call, decl, call.s1) == false) {
+            continue
+        }
+        if (nodeIsNull(decl.genericInfo)) {
+            if (semaSignatureMatchesCall(module, decl, args) == false) { continue }
+        } else if (activeName) { continue }
+        diagFunctionModeUnavailable(call, decl, written)
+        return true
+    }
+    return false
 }
 
 internal fn semaFindFunctionOverload(module: ASTNode, call: ASTNode, name: String, argPtr: Ptr) -> ASTNode {
@@ -1007,6 +1102,9 @@ internal fn semaFindFunctionOverload(module: ASTNode, call: ASTNode, name: Strin
     }
     // An instance is named for its types (`println$pack$Int`); the reader wrote the template's name.
     let written = semaTemplateName(name)
+    if (traitQualified == false and semaReportInactiveOverload(module, call, name, argPtr, nameSeen)) {
+        return createNode(NodeKind.MODULE)
+    }
     if (nameSeen) {
         semaErrorAt(call, "no overload of ".concat(diagQuote(written),
                                                    " accepts these argument types"))

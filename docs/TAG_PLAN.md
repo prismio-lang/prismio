@@ -9,6 +9,26 @@ What is still open for tags. What landed is described in the docs (`apps/docs` `
 - A tag never changes what a program computes: it is metadata, a hint or a check. Anything
   that changes meaning or a contract with outside code is a keyword (`repr`, `naked`,
   `section`, `align`, `extern`, `export`, `async`, `const`, the ownership words).
+  The build-mode tags are the explicit exception.
+
+## Build-mode tags
+
+`@hosted` and `@freestanding` select declarations by the build mode. They take
+no arguments and apply to top-level functions and inherent methods. Untagged
+functions in a `module freestanding` or `module freestanding(runtime)` file
+are available in both modes. The module header still controls import
+eligibility and the allocator tier. Imports at file scope obey that tier.
+
+Two copies of one signature can coexist when one is `@hosted` and the other
+is `@freestanding`. A tagged declaration and an untagged declaration of the
+same signature conflict in the mode they share. Diagnose both locations and
+suggest the opposite tag on the untagged declaration. Mode selection precedes
+name lookup and overload ranking. There is no runtime dispatch.
+
+A shared body must work in a freestanding build under its module tier. A
+disallowed dependency is diagnosed at the use, with a note and a suggestion
+at the declaration. A direct reference to a function excluded from the
+current build has a separate availability diagnostic.
 - Built in only: an unknown tag is an error. Arguments are positional, then named.
 - One tag per line, above what it tags (the formatter enforces it).
 

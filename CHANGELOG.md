@@ -17,6 +17,12 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   from its `.plib` and supports both module imports such as `import xefy.ui` and selective
   imports such as `import xefy.ui.Button`. Exports accept source files and folders, including
   nested modules. Use a `.*` suffix to export a folder that shares its name with a source file.
+- **Hosted and freestanding function tags.** In freestanding modules, untagged functions are
+  available in both build modes. Use `@hosted` and `@freestanding` to restrict individual functions
+  or provide separate implementations of the same signature. Diagnostics point to conflicting
+  declarations and dependencies. `prismio check` accepts `--freestanding` and `--target`.
+- **Freestanding math.** Freestanding builds can import `std.math` for integer operations,
+  constants, and portable floating-point helpers. Operations that may require libm are hosted-only.
 
 ### Fixed
 

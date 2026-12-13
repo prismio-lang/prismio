@@ -866,6 +866,9 @@ private fn semaCheckBuiltinNumeric(module: ASTNode, call: ASTNode, name: String,
 
     let floatArity = floatBuiltinArity(name)
     if (floatArity > 0) {
+        if (floatBuiltinMayNeedLibm(name)) {
+            semaFreestandingDependency(call, diagQuote(floatBuiltinSymbol(name)).concat(" can require libm"))
+        }
         if (semaCheckArity(call, name, argPtr, floatArity) == false) { return true }
         let mut operandPtr = argPtr
         while (nodeExists(operandPtr)) {
@@ -877,6 +880,7 @@ private fn semaCheckBuiltinNumeric(module: ASTNode, call: ASTNode, name: String,
     }
 
     if (name.equals("__builtin_console_write")) {
+        semaFreestandingDependency(call, "console output requires an operating system")
         if (semaCheckArity(call, name, argPtr, 3) == false) { return true }
         let fd = ptr_to_node(argPtr)
         semaCheckValue(module, fd, typeInt(), "console write descriptor")
@@ -886,6 +890,9 @@ private fn semaCheckBuiltinNumeric(module: ASTNode, call: ASTNode, name: String,
         return true
     }
 
+    if (name.equals("__builtin_errno")) {
+        semaFreestandingDependency(call, "reading errno requires the C library")
+    }
     if (name.equals("__builtin_errno")
         or name.equals("__builtin_errno_intr")
         or name.equals("__builtin_errno_again")
@@ -1051,6 +1058,7 @@ private fn semaCheckBuiltinString(module: ASTNode, call: ASTNode, name: String, 
 // The part of `semaCheckBuiltinCall` for `list_new`, `list_len`, `soa`, `aos`, `data_len` and `list_get`: true when `name` is one of them and the call has been checked.
 private fn semaCheckBuiltinContainer(module: ASTNode, call: ASTNode, name: String, argPtr: Ptr) -> Bool {
     if (name.equals("list_new")) {
+        semaFreestandingRuntimeDependency(call, "creating a Vec")
         semaCheckArity(call, name, argPtr, 0)
         return true
     }
@@ -1058,6 +1066,7 @@ private fn semaCheckBuiltinContainer(module: ASTNode, call: ASTNode, name: Strin
     // so there is nothing here for the analysis to trust and no annotation budget
     // to spend. Worth 0.926x on g2's per-frame list; see runtime/lang_runtime.c.
     if (name.equals("list_new_with_capacity")) {
+        semaFreestandingRuntimeDependency(call, "allocating capacity for a Vec")
         if (semaCheckArity(call, name, argPtr, 1) == false) { return true }
         semaCheckValue(module, ptr_to_node(argPtr), typeInt(), "list_new_with_capacity")
         return true
@@ -1067,6 +1076,7 @@ private fn semaCheckBuiltinContainer(module: ASTNode, call: ASTNode, name: Strin
     // literal was re-typed there the way `let x: U8 = 0` re-types one, and
     // semaExpr here reads that answer back.
     if (name.equals("list_new_filled")) {
+        semaFreestandingRuntimeDependency(call, "creating a filled Vec")
         if (semaCheckArity(call, name, argPtr, 2) == false) { return true }
         let countNode = ptr_to_node(argPtr)
         semaCheckValue(module, countNode, typeInt(), "list_new_filled")

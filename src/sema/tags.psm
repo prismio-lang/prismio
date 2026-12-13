@@ -3,8 +3,8 @@
 //
 // The parser (parse/tags.psm) accepts any `@name` anywhere and records it. Everything that
 // can be wrong about one is decided here, from one table, so a tag has a single place that
-// says what it is. Deleting a tag never changes what a program computes: nothing here
-// rewrites the tree.
+// says what it is. Build-mode tags are also read during declaration merging,
+// before the active declarations reach semantic analysis.
 //
 // Hint tags on functions (`@inline`, `@hot`, `@cold`, `@noreturn`) are already attribute
 // bits by now, and are only checked. Loop and branch hints are read by code generation
@@ -65,6 +65,8 @@ private fn tagLines() -> Vec<String> {
     lines.push("warn\twarn({deprecated})\tReports the named warnings inside this declaration.")
     lines.push("deny\tdeny({deprecated})\tMakes the named warnings errors inside this declaration.")
     lines.push("inline\tinline\tWorth inlining; `@inline(always)` and `@inline(never)` insist.")
+    lines.push("hosted\thosted\tIncludes this function only in hosted builds.")
+    lines.push("freestanding\tfreestanding\tIncludes this function only in freestanding builds.")
     lines.push("hot\thot\tRuns often.")
     lines.push("cold\tcold\tRuns rarely; never inlined.")
     lines.push("noreturn\tnoreturn\tNever returns to its caller, which is checked.")
@@ -174,6 +176,9 @@ private fn targetIsStatement(t: TagTarget) -> Bool {
 private fn targetAllowed(name: String, t: TagTarget) -> Bool {
     if (tagMarksApi(name)) { return targetIsApi(t) }
     if (tagIsLint(name)) { return targetIsDeclaration(t) }
+    if (name.equals("hosted") or name.equals("freestanding")) {
+        return t == TagTarget.FUNCTION or t == TagTarget.METHOD
+    }
     if (name.equals("test")) { return t == TagTarget.FUNCTION }
     if (name.equals("derive")) { return t == TagTarget.STRUCT or t == TagTarget.ENUM }
     if (name.equals("expect")) { return targetIsRejectable(t) or targetIsStatement(t) }
@@ -233,6 +238,9 @@ private fn tagPlace(name: String) -> String {
     if (name.equals("nodiscard")) { return "it goes above a function" }
     if (name.equals("likely") or name.equals("unlikely")) { return "it goes in front of an `if`" }
     if (name.equals("symbol")) { return "it goes above an `extern fn`" }
+    if (name.equals("hosted") or name.equals("freestanding")) {
+        return "it goes above a top-level function or inherent method"
+    }
     if (name.equals("test")) { return "it goes above a top-level function" }
     if (name.equals("expect")) {
         return "it goes above a function, struct, enum or global, or a statement of a `@test` function"
@@ -564,6 +572,7 @@ private fn checkSite(site: Int) {
             continue
         }
         seen = seen.concat(tag.s1, "|")
+        checkConflict(list, tag, "hosted", "freestanding")
         checkConflict(list, tag, "likely", "unlikely")
         checkConflict(list, tag, "deprecated", "unavailable")
         checkConflict(list, tag, "experimental", "unavailable")

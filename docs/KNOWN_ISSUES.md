@@ -940,14 +940,6 @@ at 0.53x to 0.86x of C's instructions: `sha256` 964 bytes against 604, `binary_s
 MachineOutliner for the cold failure paths, and choosing the unroll budget per workload from a profile
 rather than the static estimate (`PRISMIO_UNROLL_BUDGET`).
 
-### A freestanding program has no `min` or `max`
-
-`std.math` is hosted (it has no `module freestanding` header), because some of its
-functions are instructions on one target and C library calls on another; integer `min` and `max` are
-neither, but come with it. A freestanding program writes its own, as the benchmark suite does. The
-interval walk recognises a hand-written `min`/`max` by its body (`nowrapSelection`), so nothing is
-lost to the analysis; the gap is the library surface.
-
 ---
 
 ## Language surface

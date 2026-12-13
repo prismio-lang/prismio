@@ -35,6 +35,7 @@ import common.build_deps
 import common.lang_items
 import ast.lang_marks
 import ast.module_header
+import ast.fn_attrs
 import common.prelude_needs
 import index.lowered
 
@@ -809,12 +810,24 @@ private fn reportMissingSelections() {
     for i in 0..<selectionSites.length {
         if (selectionDeclared(selectionParents[i], selectionNames[i])) { continue }
         let site = ptr_to_node(selectionSites[i])
+        if (reportInactiveSelection(site, selectionParents[i], selectionNames[i])) { continue }
         let whole = selectionParents[i].concat(".", selectionNames[i])
         diag_error_at_code(DIAG_DRIVER_IMPORT_NAME_MISSING, site.file, site.line, site.col, site.len,
             "there is no module ".concat(diagQuote(whole), ", and ", diagQuote(selectionParents[i]),
                 " declares no ", diagQuote(selectionNames[i])))
         diag_note_dropped_everything()
     }
+}
+
+private fn reportInactiveSelection(site: ASTNode, parent: String, name: String) -> Bool {
+    for i in 0..<inactiveFunctionCount() {
+        let decl = ptr_to_node(inactiveFunctionAt(i))
+        if (decl.s1.equals(name) == false or decl.i2 == 1) { continue }
+        if (moduleIsUnder(diag_file_module(decl.file), parent) == false) { continue }
+        diagFunctionModeUnavailable(site, decl, name)
+        return true
+    }
+    return false
 }
 
 // Whether `parent`, or a module below it when it is a package, declares `name`.
@@ -935,6 +948,15 @@ private fn refuseImportTier(site: ASTNode, moduleName: String, flags: Int, fromL
         diag_error_at_code(DIAG_DRIVER_MODULE_TIER, site.file, site.line, site.col, site.len,
             "this module is `".concat(headerTierWords(importerTier), "`, so it cannot import ",
                 diagQuote(libraryPublicModule(moduleName)), ", which is ", headerTierWords(tier)))
+        let enclosing = freestandingFunctionContaining(site)
+        if (nodeExists(enclosing)) {
+            let fnNode = ptr_to_node(enclosing)
+            diag_note_at(fnNode.file, fnNode.line, fnNode.col, fnNode.len, "the function is declared here")
+            if (nodeFunctionMode(fnNode) == 0) {
+                diag_help_at(fnNode.file, fnNode.line, fnNode.col, fnNode.len,
+                    "mark this function `@hosted` if it needs this dependency")
+            }
+        }
         diag_note_dropped_everything()
         return true
     }
@@ -1106,6 +1128,8 @@ private fn mergeModuleImports(merged: ASTNode, module: ASTNode, baseDir: String,
                 recordImportAlias(stmt, baseDir)
                 seen = mergeNamedModule(merged, stmt, stmt.s1, baseDir, seen)
             }
+        } else if (nodeFunctionExcluded(stmt, compiler_is_freestanding() == 1)) {
+            recordInactiveFunction(stmt)
         } else if (stmt.kind != NodeKind.WORKLOAD_DECL or packageFileOwner(stmt.file).equals("")) {
             appendStatement(merged, stmt)
         }
@@ -1505,6 +1529,7 @@ public fn resolveImports(module: ASTNode, baseDir: String, entryPath: String) ->
     // rather than at the start of sema, so that every consumer of a resolved
     // module sees the same thing: a chain of concrete declarations, plus
     // whatever instantiation later appends to it.
+    semaCheckModeTemplateConflicts(merged)
     monoCollectTemplates(merged)
 
     // After the templates are out of the way, so that a *generic* payload enum

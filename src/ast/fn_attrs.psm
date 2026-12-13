@@ -21,12 +21,19 @@ import std.core.option
 //   how likely it is to run     cold, hot -- at most one
 //   what it promises            noreturn (never returns to its caller),
 //                               const (may also run at compile time)
+//   which builds include it    @hosted, @freestanding
 let mut fnAttrTable = ""
+private let mut hasFunctionMode = false
+private let mut inactiveFunctions: Vec<Ptr>
+private let mut freestandingSpans: Vec<Ptr>
 
 // A new compilation. `--emit plib` compiles one module twice in a process, and a bit a
 // tag merged into the first parse would read as a modifier already written to the second.
 public fn fnAttrsReset() {
     fnAttrTable = ""
+    hasFunctionMode = false
+    inactiveFunctions = []
+    freestandingSpans = []
 }
 
 private fn fnAttrKey(fnNode: ASTNode) -> String {
@@ -35,6 +42,7 @@ private fn fnAttrKey(fnNode: ASTNode) -> String {
 }
 
 public fn nodeSetFnAttrs(fnNode: ASTNode, flags: Int, align: Int, section: String) {
+    if ((flags & (fnAttrBitHosted() | fnAttrBitFreestanding())) != 0) { hasFunctionMode = true }
     let head = fnAttrKey(fnNode).concat(flags.toString(), "|", align.toString())
     fnAttrTable = fnAttrTable.concat(head, "|", section)
 }
@@ -101,6 +109,53 @@ public fn fnAttrBitCold() -> Int { return 64 }
 public fn fnAttrBitHot() -> Int { return 128 }
 public fn fnAttrBitNoreturn() -> Int { return 256 }
 public fn fnAttrBitConst() -> Int { return 512 }
+
+public fn fnAttrBitHosted() -> Int { return 1024 }
+public fn fnAttrBitFreestanding() -> Int { return 2048 }
+
+public fn functionModeTagsSeen() -> Bool { return hasFunctionMode }
+
+// Zero means the function follows its module's availability. Conflicting tags
+// are validated together by sema, so keep the declaration in that case.
+public fn nodeFunctionMode(fnNode: ASTNode) -> Int {
+    if (hasFunctionMode == false or fnNode.kind != NodeKind.FUNCTION) { return 0 }
+    let modes = nodeFnAttrFlags(fnNode) & (fnAttrBitHosted() | fnAttrBitFreestanding())
+    if (modes == fnAttrBitHosted() or modes == fnAttrBitFreestanding()) { return modes }
+    return 0
+}
+
+public fn nodeFunctionExcluded(fnNode: ASTNode, freestanding: Bool) -> Bool {
+    let mode = nodeFunctionMode(fnNode)
+    if (freestanding) { return mode == fnAttrBitHosted() }
+    return mode == fnAttrBitFreestanding()
+}
+
+// Excluded declarations keep their spans and signatures for diagnostics only.
+public fn recordInactiveFunction(fnNode: ASTNode) { inactiveFunctions.push(node_to_ptr(fnNode)) }
+public fn inactiveFunctionCount() -> Int { return inactiveFunctions.length }
+public fn inactiveFunctionAt(index: Int) -> Ptr { return inactiveFunctions[index] }
+
+// A lazy import is resolved before sema has an enclosing function. Keep the
+// source extent of freestanding-module functions for those diagnostics.
+public fn recordFreestandingFunctionSpan(fnNode: ASTNode, endLine: Int, endColumn: Int) {
+    let span = createNode(NodeKind.TAG)
+    span.child1 = node_to_ptr(fnNode)
+    span.line = endLine
+    span.col = endColumn
+    freestandingSpans.push(node_to_ptr(span))
+}
+
+public fn freestandingFunctionContaining(site: ASTNode) -> Ptr {
+    for spanPtr in freestandingSpans {
+        let span = ptr_to_node(spanPtr)
+        let fnNode = ptr_to_node(span.child1)
+        if (fnNode.file != site.file or site.line < fnNode.line or site.line > span.line) { continue }
+        if ((site.line == fnNode.line and site.col < fnNode.col)
+                or (site.line == span.line and site.col >= span.col)) { continue }
+        return span.child1
+    }
+    return ptr_null()
+}
 
 private fn nodeHasFnAttr(fnNode: ASTNode, bit: Int) -> Bool {
     if (fnAttrTable.equals("") or fnNode.kind != NodeKind.FUNCTION) { return false }

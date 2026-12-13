@@ -51,9 +51,11 @@ public fn parseReport(stderr: String) -> CheckReport {
         let doc = parseJson(text)
         if (doc.ok == false) { continue }
         let kind = doc.text(doc.member(doc.root, "kind").unwrapOr(0 - 1))
-        let isNote = kind.equals("diagnostic") and doc.text(doc.member(doc.root, "severity").unwrapOr(0 - 1)).equals("note")
-        if (isNote) {
-            message = message.concat("\n", doc.text(doc.member(doc.root, "message").unwrapOr(0 - 1)))
+        let level = doc.text(doc.member(doc.root, "severity").unwrapOr(0 - 1))
+        if (kind.equals("diagnostic") and (level.equals("note") or level.equals("help"))) {
+            let mut prefix = "\n"
+            if (level.equals("help")) { prefix = "\nhelp: " }
+            message = message.concat(prefix, doc.text(doc.member(doc.root, "message").unwrapOr(0 - 1)))
             let addImport = doc.path(doc.root, "fix.addImport")
             if (addImport != none) { fix = doc.text(expect(addImport)) }
             continue

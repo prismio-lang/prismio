@@ -14,6 +14,97 @@ from pathlib import Path
 from harness.common import *
 
 
+@harness_test("function_build_modes", suite="targets")
+def run_function_build_modes():
+    """Mode filtering happens before overload resolution, with navigable errors."""
+    directory = scratch()
+    directory.mkdir(parents=True, exist_ok=True)
+    target = ["--freestanding", "--target", "aarch64-unknown-none-elf"]
+    failures = []
+
+    def fixture(name, lines):
+        path = directory / (name + ".psm")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return path
+
+    def compiler(*args):
+        return subprocess.run(
+            [str(PRISMIO_EXE), *map(str, args)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+
+    sample = fixture("selected", [
+        "module freestanding",
+        "import std.math",
+        "@hosted",
+        "fn chosen() -> Int { return 11 }",
+        "@freestanding",
+        "fn chosen() -> Int { return 22 }",
+        "export fn probe(n: Int) -> Int { return max(min(n, 9), 1) + chosen() }",
+    ])
+    for mode, flags, expected, excluded in (
+        ("hosted", [], 11, 22), ("bare", target, 22, 11),
+    ):
+        output = directory / (mode + ".ll")
+        result = compiler("build", sample, *flags, "-o", output)
+        if result.returncode:
+            failures.append(result.stderr)
+            continue
+        ir = output.read_text(encoding="utf-8")
+        if f"ret i32 {expected}" not in ir or f"ret i32 {excluded}" in ir:
+            failures.append(f"{mode}: expected only the definition returning {expected}")
+
+    cases = [
+        ("overlap", [
+            "module freestanding",
+            "fn choose(a: Int) -> Int { return a }",
+            "@freestanding",
+            "fn choose(a: Int) -> Int { return 0 }",
+        ], [], "P4141", 4, 2, 2, "add `@hosted`"),
+        ("generic_overlap", [
+            "module freestanding",
+            "fn choose<T>(a: T) -> T { return a }",
+            "@freestanding",
+            "fn choose<U>(a: U) -> U { return a }",
+        ], [], "P4141", 4, 2, 2, "add `@hosted`"),
+        ("runtime_dependency", [
+            "module freestanding",
+            "fn allocates() { let items: Vec<Int> = [] }",
+        ], target, "P4142", 2, 2, 2, "mark this function `@hosted`"),
+        ("implicit_runtime_dependency", [
+            "module freestanding",
+            "fn allocates() {",
+            "    let items: Vec<Int> = [1, 2]",
+            "}",
+        ], target, "P1130", 3, 2, 2, "mark this function `@hosted`"),
+        ("excluded_call", [
+            "import std.math",
+            "fn trig(value: Float) -> Float { return value.sin() }",
+        ], target, "P4141", 2, None, None, ""),
+        ("excluded_import", [
+            "import std.math.sin",
+        ], target, "P4141", 1, None, None, ""),
+    ]
+    for name, lines, flags, code, line, note_line, help_line, help_text in cases:
+        path = fixture(name, lines)
+        result = compiler("check", path, *flags, "--diagnostic-format=json")
+        records = [json.loads(row) for row in result.stderr.splitlines() if row.startswith("{")]
+        errors = [record for record in records if record.get("severity") == "error"]
+        notes = [record for record in records if record.get("severity") == "note" and record.get("line", 0) > 0]
+        helps = [record for record in records if record.get("severity") == "help"]
+        if (result.returncode == 0 or len(errors) != 1
+                or errors[0]["code"] != code or errors[0]["line"] != line or errors[0]["column"] < 1
+                or not notes or (note_line is not None and notes[0]["line"] != note_line)
+                or (help_line is not None and not any(
+                    item["line"] == help_line and help_text in item["message"] for item in helps
+                ))):
+            failures.append(f"{name}: unexpected diagnostics\n{result.stderr}")
+
+    for failure in failures:
+        print(failure)
+    return not failures
+
+
 @harness_test(suite="targets", resources={"cpu": 2, "mem": 800, "qemu": EXCLUSIVE}, timeout=900)
 def run_freestanding_test():
     """`--freestanding`: a program with no operating system under it.
@@ -92,6 +183,11 @@ def run_freestanding_test():
     core = build("imports_core.psm", out_dir / "core.elf")
     if core.returncode != 0:
         failures.append(f"a program importing std.core.option and std.platform did not link:\n{core.stderr}")
+
+    # Math uses neither the OS nor the allocator in its freestanding build.
+    math = build("imports_math.psm", out_dir / "math.elf")
+    if math.returncode != 0:
+        failures.append(f"portable std.math did not link bare:\n{math.stderr}")
 
     # 2. The import gate: a module that needs an operating system.
     gated = build("imports_io.psm", out_dir / "gated.elf")

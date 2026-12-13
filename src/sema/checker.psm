@@ -10,8 +10,10 @@ import ast.nodes
 import lexer.token
 import ast.types
 import ast.fn_attrs
+import ast.module_header
 import ir.bridge
 import common.diagnostics
+import common.native
 import std.string
 import std.core.option
 import sema.decl_index
@@ -931,7 +933,10 @@ private fn semaPropertyRewrite(module: ASTNode, expr: ASTNode) -> Int {
     if (semaDeclaresFunction(name) == false) {
         // A method of a generic type (`impl<T, E> Result<T, E>`) is a template, which
         // the declaration index does not hold; `r.isOk` has to find it too.
-        if (monoHasTemplate(module, name, NodeKind.FUNCTION) == false) { return 0 }
+        if (monoHasTemplate(module, name, NodeKind.FUNCTION) == false) {
+            if (semaReportInactiveFunction(expr, name)) { return 2 }
+            return 0
+        }
         // No template of the name takes only a receiver, so the rewritten call
         // could not resolve, and would say "unknown function" of a method the
         // program can plainly call. The concrete case reaches
@@ -1144,7 +1149,9 @@ private fn semaIsNarrowed(name: String) -> Bool {
 
 private fn semaIdentifierExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     if (ir_has_var_type(expr.s1) == 0) {
-        semaErrorAt(expr, "unknown identifier ".concat(diagQuote(expr.s1)))
+        if (semaReportInactiveFunction(expr, expr.s1) == false) {
+            semaErrorAt(expr, "unknown identifier ".concat(diagQuote(expr.s1)))
+        }
         nodeSetType(expr, typeInvalid())
         return typeInvalid()
     }
@@ -2368,6 +2375,7 @@ private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         return typeInvalid()
     }
     tagsUseCall(expr, fnNode, callee)
+    semaCheckCalleeTier(expr, fnNode)
 
     // `free(block)` ends the block here, in the caller, which is what `drop` does.
     if (fnNode.kind == NodeKind.FUNCTION and langIsDeclaration(fnNode, LangItem.BLOCK_FREE)) {
@@ -4366,10 +4374,12 @@ internal fn semaPredeclareFunction(module: ASTNode, fnNode: ASTNode) {
     // declarations cannot begin at the same file, line and column, so this
     // is exact.
     if (semaSamePosition(first, fnNode) == false) {
+        if (semaReportModeConflict(first, fnNode)) { return }
         semaErrorAt(fnNode, "duplicate definition of ".concat(diagQuote(fnNode.s1),
                                                               " with the same parameter types"))
         diag_note_at(first.file, first.line, first.col, first.len, "the first definition is here")
     }
+    semaCheckInactiveModeConflict(module, fnNode)
     ir_set_fn_return_type(symbol, typeSemKey(retT))
 }
 
@@ -4603,7 +4613,50 @@ private fn semaCheckParameterDefaults(fnNode: ASTNode) {
     }
 }
 
+private let mut semaModeFunction: Ptr
+
+internal fn semaFreestandingDependency(at: ASTNode, reason: String) {
+    if (compiler_is_freestanding() != 1 or nodeIsNull(semaModeFunction)) { return }
+    let enclosing = ptr_to_node(semaModeFunction)
+    diag_error_at_code(DIAG_SEMA_FREESTANDING_DEPENDENCY, at.file, at.line, at.col, at.len,
+        diagQuote(semaTemplateName(enclosing.s1)).concat(" cannot be used in a freestanding build: ", reason))
+    diag_note_at(enclosing.file, enclosing.line, enclosing.col, enclosing.len, "the function is declared here")
+    semaSuggestHosted(enclosing)
+}
+
+private fn semaSuggestHosted(fnNode: ASTNode) {
+    if (nodeFunctionMode(fnNode) == 0) {
+        diag_help_at(fnNode.file, fnNode.line, fnNode.col, fnNode.len,
+            "mark this function `@hosted` if it needs this dependency")
+    }
+}
+
+internal fn semaSuggestHostedCaller() {
+    if (compiler_is_freestanding() != 1 or nodeIsNull(semaModeFunction)) { return }
+    let enclosing = ptr_to_node(semaModeFunction)
+    if (headerIsFreestanding(diag_file_header(enclosing.file))) { semaSuggestHosted(enclosing) }
+}
+
+internal fn semaFreestandingRuntimeDependency(at: ASTNode, operation: String) {
+    if (compiler_is_freestanding() != 1 or nodeIsNull(semaModeFunction)) { return }
+    let enclosing = ptr_to_node(semaModeFunction)
+    if (headerTier(diag_file_header(enclosing.file)) == 0) {
+        semaFreestandingDependency(at, operation.concat(" requires the Prismio runtime"))
+    }
+}
+
+private fn semaCheckCalleeTier(at: ASTNode, decl: ASTNode) {
+    if (compiler_is_freestanding() != 1 or nodeIsNull(semaModeFunction)) { return }
+    let enclosing = ptr_to_node(semaModeFunction)
+    let callerTier = headerTier(diag_file_header(enclosing.file))
+    let calleeTier = headerTier(diag_file_header(decl.file))
+    if (callerTier != 0 or calleeTier != 1) { return }
+    semaFreestandingRuntimeDependency(at, "calling ".concat(diagQuote(semaTemplateName(decl.s1))))
+}
+
 private fn semaFunction(module: ASTNode, fnNode: ASTNode) {
+    let previousModeFunction = semaModeFunction
+    semaModeFunction = node_to_ptr(fnNode)
     semaCheckPropertyDecl(module, fnNode)
     if (nodeIsExported(fnNode)) { semaCheckForeignArrays(fnNode, "`export fn`") }
     semaCheckParameterDefaults(fnNode)
@@ -4714,6 +4767,7 @@ private fn semaFunction(module: ASTNode, fnNode: ASTNode) {
     }
 
     ir_scope_pop()
+    semaModeFunction = previousModeFunction
     closureEnclosingGenerics = ptr_null()
     semaAsyncContext = 0
     semaScopeDepth = 0
@@ -6289,6 +6343,82 @@ private fn semaSignatureText(signature: ASTNode) -> String {
         text = text.concat(" -> ", semaAnnotationText(signature.child3))
     }
     return text
+}
+
+internal fn semaModeSignatureText(fnNode: ASTNode) -> String {
+    let mut params = "".clone()
+    let mut p = fnNode.child1
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        if (params.length > 0) { params = params.concat(", ") }
+        if (param.i1 == 1) { params = params.concat("...") }
+        params = params.concat(semaAnnotationText(param.child1))
+        p = param.next
+    }
+    return fnNode.s1.concat("(", params, ")")
+}
+
+// Run before generics and packs leave the declaration index. Ordinary concrete
+// functions are checked by their resolved signatures in semaPredeclareFunction.
+public fn semaCheckModeTemplateConflicts(module: ASTNode) {
+    if (functionModeTagsSeen() == false) { return }
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let fnNode = ptr_to_node(p)
+        p = fnNode.next
+        if (fnNode.kind != NodeKind.FUNCTION or nodeFunctionMode(fnNode) != 0
+                or (fnNode.s2.equals("") and packHasPackParameter(fnNode) == false)) { continue }
+
+        for i in 0..<ir_decl_count(fnNode.s1) {
+            let other = ptr_to_node(ir_decl_at(fnNode.s1, i))
+            if (other.file == fnNode.file and nodeFunctionMode(other) != 0
+                    and semaModeTemplateParamsAgree(fnNode, other)) {
+                let ignored = semaReportModeConflict(fnNode, other)
+            }
+        }
+        for i in 0..<inactiveFunctionCount() {
+            let other = ptr_to_node(inactiveFunctionAt(i))
+            if (other.file == fnNode.file and other.s1.equals(fnNode.s1)
+                    and semaModeTemplateParamsAgree(fnNode, other)) {
+                let ignored = semaReportModeConflict(fnNode, other)
+            }
+        }
+    }
+}
+
+private fn semaModeTemplateParamsAgree(a: ASTNode, b: ASTNode) -> Bool {
+    if (monoParamCount(a.s2) != monoParamCount(b.s2)) { return false }
+    let mut aPtr = a.child1
+    let mut bPtr = b.child1
+    while (nodeExists(aPtr) and nodeExists(bPtr)) {
+        let aParam = ptr_to_node(aPtr)
+        let bParam = ptr_to_node(bPtr)
+        if (aParam.i1 != bParam.i1 or semaModeTypeSyntaxAgrees(aParam.child1, bParam.child1, a.s2, b.s2) == false) {
+            return false
+        }
+        aPtr = aParam.next
+        bPtr = bParam.next
+    }
+    return nodeIsNull(aPtr) and nodeIsNull(bPtr)
+}
+
+private fn semaModeTypeSyntaxAgrees(aPtr: Ptr, bPtr: Ptr, aParams: String, bParams: String) -> Bool {
+    if (nodeIsNull(aPtr) and nodeIsNull(bPtr)) { return true }
+    if (nodeIsNull(aPtr) or nodeIsNull(bPtr)) { return false }
+    let a = ptr_to_node(aPtr)
+    let b = ptr_to_node(bPtr)
+    if (a.i1 != b.i1 or a.i2 != b.i2 or a.i3 != b.i3) { return false }
+    let aIndex = monoParamIndex(aParams, a.s1)
+    let bIndex = monoParamIndex(bParams, b.s1)
+    if (aIndex != bIndex or (aIndex < 0 and a.s1.equals(b.s1) == false)) { return false }
+    let mut aArg = a.child1
+    let mut bArg = b.child1
+    while (nodeExists(aArg) and nodeExists(bArg)) {
+        if (semaModeTypeSyntaxAgrees(aArg, bArg, aParams, bParams) == false) { return false }
+        aArg = ptr_to_node(aArg).next
+        bArg = ptr_to_node(bArg).next
+    }
+    return nodeIsNull(aArg) and nodeIsNull(bArg)
 }
 
 private fn semaAnnotationText(annotationPtr: Ptr) -> String {

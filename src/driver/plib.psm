@@ -35,15 +35,15 @@ public fn emitPlib(source: String, module: String, targets: Vec<String>,
     }
 
     // The host first: compiling it is also what reads the header that decides the other sections.
-    if (emitPlibSection(source, "", output) != 0) { return 1 }
+    if (emitPlibSection(source, "", output, false) != 0) { return 1 }
     let header = diag_file_header(diag_add_file(source, ""))
 
     for target in targets {
-        if (emitPlibSection(source, target, output) != 0) { return 1 }
+        if (emitPlibSection(source, target, output, false) != 0) { return 1 }
     }
     if (headerIsFreestanding(header)) {
         for target in freestandingTargets {
-            if (emitPlibSection(source, target, output) != 0) { return 1 }
+            if (emitPlibSection(source, target, output, true) != 0) { return 1 }
         }
     }
 
@@ -60,15 +60,18 @@ public fn emitPlib(source: String, module: String, targets: Vec<String>,
 
 // One target's section ("" for the host): the module's IR as a build and as a `--verify` build
 // emit it.
-private fn emitPlibSection(source: String, target: String, output: String) -> Int {
+private fn emitPlibSection(source: String, target: String, output: String, freestanding: Bool) -> Int {
     if (targetSelect(target) == false) {
         diag_error_code(DIAG_DRIVER_PLIB_UNKNOWN_TARGET, "unknown target triple ".concat(diagQuote(target)))
         return 1
     }
     let normal = compiler_temp_private_path(output, "plib.ll")
     let verify = compiler_temp_private_path(output, "plib.verify.ll")
+    let previous = compiler_is_freestanding()
+    if (freestanding) { compiler_set_freestanding(1) }
     let mut status = emitPlibIr(source, normal, false)
     if (status == 0) { status = emitPlibIr(source, verify, true) }
+    if (freestanding) { compiler_set_freestanding(previous) }
     if (status == 0 and compiler_plib_add_section(target, normal, verify) != 0) { status = 1 }
     deleteFile(normal)
     deleteFile(verify)

@@ -1804,9 +1804,9 @@ private fn nowrapMinMax(e: ASTNode) -> Int {
     return nowrapProgramSelection(callee.s1)
 }
 
-// A program's own `min` or `max`, judged by its body rather than its name. A
-// freestanding program cannot import std.math and writes one; asking for the name
-// cost edit_distance its element bound, and C's count (5.90M instructions to 5.60M).
+// A program's own `min` or `max`, judged by its body rather than its name.
+// Asking for the name cost edit_distance its element bound and C's count
+// (5.90M instructions to 5.60M).
 // Every declaration of the name must make the same selection.
 private fn nowrapProgramSelection(name: String) -> Int {
     let count = ir_decl_count(name)

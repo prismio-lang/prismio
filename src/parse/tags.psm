@@ -19,6 +19,7 @@ import ast.fn_attrs
 import ast.tags
 import common.diagnostics
 import common.diag_codes
+import common.native
 import std.string
 import std.core.option
 
@@ -128,7 +129,10 @@ impl Parser {
         if (self.dead == 0 and (self.check(TokenType.EOF) or self.checkVal(TokenType.SEPARATOR, "}"))) {
             self.fatal("a tag goes above a declaration, and none follows this one")
         }
+        let previous = self.inactiveAvailability
+        self.inactiveAvailability = previous or parseModeExcluded(tags.head)
         let declaration = self.parseDeclaration()
+        self.inactiveAvailability = previous
         let kind = declaration.kind
         if (kind == NodeKind.FUNCTION) {
             self.recordTags(tags, TagTarget.FUNCTION, declaration, tagKeyFunction())
@@ -163,6 +167,12 @@ impl Parser {
     }
 }
 
+internal fn parseModeExcluded(tags: Ptr) -> Bool {
+    let flags = tagHintFlags(tags, TagTarget.FUNCTION) & (fnAttrBitHosted() | fnAttrBitFreestanding())
+    if (compiler_is_freestanding() == 1) { return flags == fnAttrBitHosted() }
+    return flags == fnAttrBitFreestanding()
+}
+
 // The function attribute bits a list's hint tags ask for. A malformed one asks for
 // nothing here and is reported by sema.
 private fn tagHintFlags(tags: Ptr, target: TagTarget) -> Int {
@@ -176,7 +186,13 @@ private fn tagHintFlags(tags: Ptr, target: TagTarget) -> Int {
         let tag = ptr_to_node(p)
         let argument = tagFirstArgument(p)
         let bare = nodeIsNull(tag.child1)
-        if (tag.s1.equals("inline")) {
+        if (bare and (target == TagTarget.FUNCTION or target == TagTarget.METHOD)
+                and tag.s1.equals("hosted")) {
+            flags = flags | fnAttrBitHosted()
+        } else if (bare and (target == TagTarget.FUNCTION or target == TagTarget.METHOD)
+                and tag.s1.equals("freestanding")) {
+            flags = flags | fnAttrBitFreestanding()
+        } else if (tag.s1.equals("inline")) {
             if (bare) { flags = flags | fnAttrBitInline() }
             if (argument.equals("always")) { flags = flags | fnAttrBitInlineAlways() }
             if (argument.equals("never")) { flags = flags | fnAttrBitNoinline() }

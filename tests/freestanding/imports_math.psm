@@ -1,0 +1,22 @@
+module freestanding
+
+import std.math
+
+@hosted
+fn hostedOnly() -> Int {
+    fn count() -> Int {
+        let values: Vec<Int> = [1, 2, 3]
+        return values.length
+    }
+    return count()
+}
+
+// These calls are linked even without libc, libm or the Prismio allocator.
+@freestanding
+export fn probe(value: Int) -> Int {
+    return max(min(value, 5, 6, 7), value.isqrt())
+}
+
+export fn _start() {
+    loop {}
+}

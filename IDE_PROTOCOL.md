@@ -33,14 +33,15 @@ Located and unlocated messages use this schema:
 {"kind":"diagnostic","schemaVersion":1,"severity":"error","code":"P4001","file":"src/main.psm","line":12,"column":5,"length":4,"message":"unknown name `item`"}
 ```
 
-- `severity` is `error`, `warning`, `note`, or `expected`. An `expected` diagnostic
+- `severity` is `error`, `warning`, `note`, `help`, or `expected`. An `expected` diagnostic
   is one the program asked for, with `@expect` or, under `--expect-headers`, with an
   `// expect-error:` line: it is not counted in the summary, a run that has only those
   succeeds, and an editor shows it as a hint, never as a problem. A `note` explains the diagnostic
   immediately before it, usually with no location of its own; show it with that
-  diagnostic, not as a finding of its own.
+  diagnostic, not as a finding of its own. A `help` suggests a change related to the
+  same primary diagnostic and can carry the location of the declaration to edit.
 - `code` is the stable `P####` compiler diagnostic identifier for errors and
-  warnings. It is `null` for a secondary `note`. Consumers should key fixes and
+  warnings. It is `null` for secondary `note` and `help` entries. Consumers should key fixes and
   suppressions on this field rather than on message prose.
 - `file` is the registered source path, or `null` for a command/toolchain error.
 - `line` and `column` are 1-based. They are `0` when the message has no source

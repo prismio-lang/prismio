@@ -14,6 +14,7 @@
 import std.string
 import lexer.token
 import lexer.scanner
+import ast.tags
 
 // Parallel columns: need `i` is `preludeNames[i]`, looked up first at the token
 // `preludeFiles[i]`:`preludeLines[i]`:`preludeCols[i]`. A lang item is `lang:<id>`.
@@ -84,9 +85,9 @@ public fn preludeProgramLooks(name: String) -> Bool {
 }
 
 // Every lookup written in a file, from its first token.
-public fn preludeNoteTokens(head: Ptr) {
+public fn preludeNoteTokens(head: Ptr, excluded: Vec<Int>) {
     if (preludeOpened == false) { return }
-    let bound = preludeBoundNames(head)
+    let bound = preludeBoundNames(head, excluded)
     // A file that writes the type `String` and an operator or a member may join, compare or measure
     // one with no literal in sight.
     let mut writtenString = false
@@ -99,6 +100,11 @@ public fn preludeNoteTokens(head: Ptr) {
     loop {
         let token = ptr_to_token(at)
         if (token.type == TokenType.EOF) { break }
+        if (preludeTokenExcluded(token, excluded)) {
+            at = token.tokNext
+            previous = "".clone()
+            continue
+        }
         // An import's path names modules, not things the file looks up.
         if (token.value.equals("import") or token.value.equals("from")) {
             at = preludeNextLine(token)
@@ -152,6 +158,13 @@ public fn preludeNoteTokens(head: Ptr) {
     }
 }
 
+private fn preludeTokenExcluded(token: Token, excluded: Vec<Int>) -> Bool {
+    for site in excluded {
+        if (tagsSiteContains(site, token.file, token.line, token.col)) { return true }
+    }
+    return false
+}
+
 // The first token past the line `token` is on.
 private fn preludeNextLine(token: Token) -> Ptr {
     let line = token.line
@@ -176,13 +189,18 @@ private fn preludeComparesOrJoins(word: String) -> Bool {
 
 // The names a file binds: what follows `fn`, `let`, `mut` or `for`, and what is written before a `:`
 // (a parameter, a field). A bare name outside this set is something the file got from elsewhere.
-private fn preludeBoundNames(head: Ptr) -> HashMap<String, Int> {
+private fn preludeBoundNames(head: Ptr, excluded: Vec<Int>) -> HashMap<String, Int> {
     let mut bound = HashMap<String, Int>()
     let mut at = head
     let mut previous = "".clone()
     loop {
         let token = ptr_to_token(at)
         if (token.type == TokenType.EOF) { break }
+        if (preludeTokenExcluded(token, excluded)) {
+            at = token.tokNext
+            previous = "".clone()
+            continue
+        }
         if (token.type == TokenType.IDENTIFIER) {
             if (previous.equals("fn") or previous.equals("let") or previous.equals("mut") or previous.equals("for")
                     or ptr_to_token(token.tokNext).value.equals(":")) {

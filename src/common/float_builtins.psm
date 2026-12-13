@@ -90,6 +90,15 @@ public fn floatBuiltinArity(name: String) -> Int {
     return 0
 }
 
+// Operations whose LLVM lowering can require libm on a supported target.
+// Keep the portable subset explicit so a new builtin starts out hosted.
+public fn floatBuiltinMayNeedLibm(name: String) -> Bool {
+    if (floatBuiltinArity(name) == 0) { return false }
+    let op = name.substring(floatBuiltinPrefix().length, name.length - floatBuiltinPrefix().length)
+    return op.equals("abs") == false and op.equals("copysign") == false
+        and op.equals("minnum") == false and op.equals("maxnum") == false
+}
+
 // The symbol a call to the builtin becomes. Only meaningful when
 // `floatBuiltinArity(name) > 0`.
 public fn floatBuiltinSymbol(name: String) -> String {

@@ -510,6 +510,17 @@ public fn diag_note_add_import(module: String, message: String) {
     diag_note(message)
 }
 
+public fn diag_help_at(file: Int, line: Int, col: Int, len: Int, message: String) {
+    if (dropNotes) { return }
+    if (diagJsonMode()) {
+        emit("help", "", file, line, col, len, message)
+        return
+    }
+    diag_progress_clear()
+    let label = "  ".concat(sgr(2, SGR_CYAN), "help", sgr(2, SGR_RESET), ": ", message, "\n")
+    eprint(label.concat(renderSpan(file, line, col, len, SGR_CYAN)))
+}
+
 public fn diag_note(message: String) {
     expectNote(-1, message)
     if (dropNotes) { return }
