@@ -3387,3 +3387,108 @@ def run_tags_test():
         return False
     print(f"{GREEN}[PASS] tags warn where marked and lower to what they name{RESET}")
     return True
+
+@harness_test(suite="codegen")
+def run_wide_call_arity_test():
+    """Check wide direct, indirect, sret and foreign calls, including debug signatures."""
+    root = scratch()
+    source = root / "wide_arity.psm"
+    exe = root / ("wide_arity.exe" if platform.system() == "Windows" else "wide_arity")
+    values = list(range(1, 129))
+    arguments = ", ".join(map(str, values))
+
+    fixed = ", ".join(f"p{i}: Int" for i in range(65))
+    fixed_arguments = ", ".join(map(str, values[:65]))
+    pack_checks = "\n".join(
+        f'    assert(packSum({", ".join(map(str, values[:arity]))}) == {sum(values[:arity])}, "pack {arity}")'
+        for arity in (64, 65, 100, 128)
+    )
+    foreign_args = ", ".join(["piece"] * 68 + ["last"])
+    foreign_format = "%s" * 69
+    foreign_expected = "xy" * 68 + "zz"
+    source.write_text(f"""
+import std.mem
+import std.string
+import std.sys
+
+extern fn snprintf(buffer: Ptr, size: Usize, format: String borrow, ...) -> Int
+
+fn packSum(...xs: Int) -> Int {{
+    let mut total = 0
+    for x in xs {{ total = total + x }}
+    return total
+}}
+
+fn packedArray(fixed: Int, ...xs: Int) -> Array<Int, 1024> {{
+    let mut result: Array<Int, 1024>
+    result[0] = fixed
+    result[1023] = packSum(...xs)
+    return result
+}}
+
+fn fixedArity({fixed}) -> Int {{ return p0 + p64 }}
+
+trait Wide {{
+    fn invoke(self, {fixed}) -> Array<Int, 1024>
+}}
+
+struct Probe {{ first: Int }}
+
+impl Wide for Probe {{
+    fn invoke(self, {fixed}) -> Array<Int, 1024> {{
+        let mut result: Array<Int, 1024>
+        result[0] = self.first + p0
+        result[1023] = p64
+        return result
+    }}
+}}
+
+fn indirect(probe: dyn Wide) -> Array<Int, 1024> {{
+    return invoke(probe, {fixed_arguments})
+}}
+
+fn main() -> Int {{
+{pack_checks}
+    let wide = packedArray(17, {arguments})
+    assert(wide[0] == 17 and wide[1023] == {sum(values)}, "pack and hidden result")
+    assert(fixedArity({fixed_arguments}) == 66, "non-variadic call")
+    let through = indirect(Probe {{ first: 12 }})
+    assert(through[0] == 13 and through[1023] == 65, "indirect call and hidden result")
+
+    let backing = "prefix-".concat("xyzz", "-suffix-to-keep-a-long-string")
+    let piece = backing[7..<9]
+    let last = backing[9..<11]
+    let block = alloc(256)
+    let buffer = pointerAt(block)
+    let written = snprintf(buffer, 256, "{foreign_format}", {foreign_args})
+    assert(written == {len(foreign_expected)} and stringFromCString(buffer) == "{foreign_expected}", "wide C varargs")
+    free(block)
+    return 0
+}}
+""", encoding="utf-8")
+    built = run_command([str(PRISMIO_EXE), "build", str(source), "-g", "--verify", "-o", str(exe)])
+    if built.returncode != 0:
+        print(f"{RED}[FAIL] wide arity build: {elide_middle(built.stdout + built.stderr)}{RESET}")
+        return False
+
+    ran = run_command([str(exe)])
+    log = ran.stdout + ran.stderr
+    if ran.returncode != 0 or "0 leaked, 0 violation(s)" not in log:
+        print(f"{RED}[FAIL] wide arity run (exit {ran.returncode}): {elide_middle(log)}{RESET}")
+        return False
+
+    too_many = root / "too_many_variadic.psm"
+    too_many.write_text(
+        "fn count(fixed: Int, ...xs: Int) -> Int { return fixed + xs.length }\n"
+        f"fn main() -> Int {{ return count(9, {arguments}, 129) }}\n",
+        encoding="utf-8",
+    )
+    refused = run_command([str(PRISMIO_EXE), "check", str(too_many), "--diagnostic-format=json"])
+    diagnostic = refused.stdout + refused.stderr
+    if (refused.returncode == 0 or "P4001" not in diagnostic
+            or "129 variadic arguments; the limit is 128" not in diagnostic):
+        print(f"{RED}[FAIL] expected the 129-variadic diagnostic: {elide_middle(diagnostic)}{RESET}")
+        return False
+
+    print(f"{GREEN}[PASS] wide calls preserve variadic, scalar, indirect and hidden return layouts{RESET}")
+    return True

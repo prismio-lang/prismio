@@ -73,19 +73,7 @@ static void (*const libc_free_fn)(void *) = free;
 // counts -- so this one is a bound on how many locals or parameters one function
 // may have, and 4096 of either is not a program anyone is writing.
 #define MAX_NAMED 4096
-#define MAX_CALL_DEPTH 64
-#define MAX_CALL_ARGS 64
-#define MAX_PENDING_PARAMS 64
 #define NAME_LEN 128
-// A function's symbol is a mangled name -- the method, then every parameter's
-// type -- and a method on a model type with four struct parameters is already
-// past 128 bytes: `lowerNativeBlock__Struct_UmsProjectModel_..._List_Struct_UmsDiagnostic`
-// is 128. The definition used to be copied into a NAME_LEN buffer, the call site
-// was not, and the two symbols differed in their last byte: an undefined symbol
-// at link time naming a function that plainly exists. So a function name has
-// its own, larger buffer, and anything copied into a fixed buffer that would not
-// fit is a backend error rather than a silently different name.
-#define FN_NAME_LEN 1024
 
 static LLVMContextRef g_ctx;
 static LLVMModuleRef g_module;
@@ -117,16 +105,33 @@ typedef struct {
 
 static NamedValue g_allocas[MAX_NAMED];
 static int g_alloca_count;
-static NamedValue g_params[MAX_PENDING_PARAMS];
+static NamedValue *g_params;
+static int g_param_capacity;
 static int g_param_count;
 
 // Function currently being built.
 static LLVMValueRef g_function;
-static char g_pending_fn_name[FN_NAME_LEN];
+static char *g_pending_fn_name;
+static int g_pending_fn_name_capacity;
 static LLVMTypeRef g_pending_ret;
-static LLVMTypeRef g_pending_params[MAX_PENDING_PARAMS];
-static char g_pending_param_names[MAX_PENDING_PARAMS][NAME_LEN];
+typedef struct {
+    LLVMTypeRef type;
+    char name[NAME_LEN];
+    long long range_lo;
+    long long range_hi;
+    unsigned align;
+    int extension;
+    char noalias;
+    char pointer;
+    char readonly;
+    char ranged;
+} PendingParam;
+
+static PendingParam *g_pending_params;
+static int g_pending_param_capacity;
 static int g_pending_param_count;
+static LLVMTypeRef *g_parameter_types;
+static int g_parameter_type_capacity;
 static int g_declaring; // 1 while building a `declare`, 0 for a definition
 
 // A function declared `-> Array<T, N>` hands its elements back by value, which for
@@ -145,22 +150,27 @@ static LLVMValueRef g_cur_sret;     // the definition being built: its out point
 
 // Call being assembled.
 typedef struct {
-    LLVMValueRef args[MAX_CALL_ARGS];
+    LLVMValueRef *args;
+    int arg_capacity;
     // FFI 5.2 `borrow`, per argument: the contract table (developers.prismio.org/
     // runtime/supported-surface) defines it as "the callee reads the argument and
     // does not retain it", which is exactly what
     // LLVM spells `readonly nocapture`. Recorded here and applied to the call in
     // ir_call_end.
-    int borrow[MAX_CALL_ARGS];
+    int *borrow;
+    int borrow_capacity;
     // NUL-terminated copies made for this call and owned by it. A view has no
     // terminator of its own, so one is made on the way into C and released on the
     // way out -- see ir_call_arg_cstr. Null entries are the common case and
     // `rt_free` takes them.
-    LLVMValueRef temps[MAX_CALL_ARGS];
+    LLVMValueRef *temps;
+    int temp_capacity;
     int temp_count;
     int count;
 } CallFrame;
-static CallFrame g_calls[MAX_CALL_DEPTH];
+// Reuse each depth's buffers across calls and modules, like the value and label tables.
+static CallFrame *g_calls;
+static int g_call_capacity;
 static int g_call_depth;
 
 static int g_has_returned;
@@ -253,6 +263,16 @@ static void grow_table(void **items, int *capacity, int wanted, size_t item_size
            (size_t)(next - *capacity) * item_size);
     *items = grown;
     *capacity = next;
+}
+
+// LLVM copies these types when it creates a function type. Its C API takes a
+// flat array, so one scratch table serves definitions, calls and debug info.
+static LLVMTypeRef *parameter_types(unsigned count) {
+    if (count) {
+        grow_table((void **)&g_parameter_types, &g_parameter_type_capacity, count - 1,
+                   sizeof(*g_parameter_types), 16, "LLVM parameter types");
+    }
+    return g_parameter_types;
 }
 
 static int intern_value(LLVMValueRef v) {
@@ -1133,19 +1153,7 @@ void ir_module_start(const char *module_name) {
 
 void ir_module_end(void) { /* nothing to flush -- the module is already built */ }
 
-static int g_pending_param_noalias[MAX_PENDING_PARAMS];
 static int g_pending_ret_noalias;
-// A typed `Ptr<T>` parameter: what the type promises about the pointer, spelled as the
-// attributes LLVM acts on. `align` is the pointee's ABI alignment. See
-// ir_function_param_pointer.
-static unsigned g_pending_param_align[MAX_PENDING_PARAMS];
-static char g_pending_param_pointer[MAX_PENDING_PARAMS];
-static char g_pending_param_readonly[MAX_PENDING_PARAMS];
-// An integer parameter every caller passes inside [lo, hi] (ir/param_ranges.psm),
-// spelled as LLVM's `range` attribute. See ir_function_param_range.
-static char g_pending_param_ranged[MAX_PENDING_PARAMS];
-static long long g_pending_param_lo[MAX_PENDING_PARAMS];
-static long long g_pending_param_hi[MAX_PENDING_PARAMS];
 
 // C's rule for a `bool`, a `char` or an 8- or 16-bit integer crossing a call. On
 // most targets the *caller* widens it to 32 bits and the callee trusts that, so a
@@ -1160,7 +1168,6 @@ static long long g_pending_param_hi[MAX_PENDING_PARAMS];
 // too) and wasm extend all of them; x86-64 Windows, MSVC and MinGW alike, only
 // `bool`; every other AArch64 none.
 enum { ABI_EXT_NONE, ABI_EXT_ZERO, ABI_EXT_SIGN, ABI_EXT_BOOL };
-static int g_pending_param_ext[MAX_PENDING_PARAMS];
 static int g_pending_ret_ext;
 
 static int abi_ext_kind(const char *kind) {
@@ -1199,14 +1206,14 @@ static void add_abi_ext_attr(LLVMValueRef fn, unsigned index, int ext) {
 static void apply_abi_extensions(LLVMValueRef fn) {
     unsigned first = g_pending_sret ? 2u : 1u;
     for (int i = 0; i < g_pending_param_count; i++) {
-        add_abi_ext_attr(fn, first + (unsigned)i, g_pending_param_ext[i]);
+        add_abi_ext_attr(fn, first + (unsigned)i, g_pending_params[i].extension);
     }
     if (!g_pending_sret) add_abi_ext_attr(fn, 0u /* LLVMAttributeReturnIndex */, g_pending_ret_ext);
 }
 
 void ir_function_param_extend(const char *kind) {
     if (g_pending_param_count == 0) backend_fail("ir_function_param_extend before any parameter", kind);
-    g_pending_param_ext[g_pending_param_count - 1] = abi_ext_kind(kind);
+    g_pending_params[g_pending_param_count - 1].extension = abi_ext_kind(kind);
 }
 
 void ir_function_return_extend(const char *kind) { g_pending_ret_ext = abi_ext_kind(kind); }
@@ -1229,18 +1236,16 @@ static void mark_sret_param(LLVMValueRef fn, LLVMTypeRef ty) {
 }
 
 void ir_function_begin(const char *name, const char *ret_type) {
-    if (strlen(name) >= FN_NAME_LEN) backend_fail("function name too long", name);
-    snprintf(g_pending_fn_name, sizeof(g_pending_fn_name), "%s", name);
+    // Pack symbols carry their expanded parameter types, so their names grow
+    // with the arity as well.
+    size_t name_length = strlen(name);
+    grow_table((void **)&g_pending_fn_name, &g_pending_fn_name_capacity, name_length,
+               sizeof(*g_pending_fn_name), NAME_LEN, "function name");
+    memcpy(g_pending_fn_name, name, name_length + 1);
     g_pending_sret = array_return_via_pointer(ret_type, &g_pending_sret_ty);
     g_pending_ret = g_pending_sret ? LLVMVoidTypeInContext(g_ctx) : type_from_key(ret_type);
     g_pending_param_count = 0;
-    memset(g_pending_param_noalias, 0, sizeof(g_pending_param_noalias));
-    memset(g_pending_param_pointer, 0, sizeof(g_pending_param_pointer));
-    memset(g_pending_param_readonly, 0, sizeof(g_pending_param_readonly));
-    memset(g_pending_param_align, 0, sizeof(g_pending_param_align));
-    memset(g_pending_param_ranged, 0, sizeof(g_pending_param_ranged));
     g_pending_ret_noalias = 0;
-    memset(g_pending_param_ext, 0, sizeof(g_pending_param_ext));
     g_pending_ret_ext = ABI_EXT_NONE;
     g_declaring = 0;
 }
@@ -1251,13 +1256,11 @@ void ir_declare_function_begin(const char *name, const char *ret_type) {
 }
 
 void ir_function_param(const char *param_type, const char *param_name) {
-    if (g_pending_param_count >= MAX_PENDING_PARAMS)
-        backend_fail("too many parameters", g_pending_fn_name);
-    g_pending_params[g_pending_param_count] = type_from_key(param_type);
-    strncpy(g_pending_param_names[g_pending_param_count], param_name ? param_name : "",
-            NAME_LEN - 1);
-    g_pending_param_names[g_pending_param_count][NAME_LEN - 1] = '\0';
-    g_pending_param_count++;
+    grow_table((void **)&g_pending_params, &g_pending_param_capacity, g_pending_param_count,
+               sizeof(*g_pending_params), 16, "pending parameters");
+    PendingParam *param = &g_pending_params[g_pending_param_count++];
+    *param = (PendingParam){.type = type_from_key(param_type)};
+    snprintf(param->name, sizeof(param->name), "%s", param_name ? param_name : "");
 }
 
 void ir_declare_function_param(const char *param_type) {
@@ -1275,7 +1278,7 @@ void ir_declare_function_param(const char *param_type) {
 void ir_function_param_unique(const char *param_type, const char *param_name) {
     int i = g_pending_param_count;
     ir_function_param(param_type, param_name);
-    if (i < MAX_PENDING_PARAMS) g_pending_param_noalias[i] = 1;
+    g_pending_params[i].noalias = 1;
 }
 
 // The last parameter declared is a typed `Ptr<T>` (PTR_PLAN (removed; git history)): non-null, defined
@@ -1292,11 +1295,11 @@ void ir_function_param_unique(const char *param_type, const char *param_name) {
 // a function does read its pointer on every path, LLVM proves the fact itself.
 void ir_function_param_pointer(const char *pointee_key, int readonly) {
     int i = g_pending_param_count - 1;
-    if (i < 0 || i >= MAX_PENDING_PARAMS) backend_fail("ir_function_param_pointer before any parameter", pointee_key);
+    if (i < 0) backend_fail("ir_function_param_pointer before any parameter", pointee_key);
     LLVMTypeRef pointee = type_from_key(pointee_key);
-    g_pending_param_pointer[i] = 1;
-    g_pending_param_readonly[i] = readonly != 0;
-    g_pending_param_align[i] = LLVMABIAlignmentOfType(LLVMGetModuleDataLayout(g_module), pointee);
+    g_pending_params[i].pointer = 1;
+    g_pending_params[i].readonly = readonly != 0;
+    g_pending_params[i].align = LLVMABIAlignmentOfType(LLVMGetModuleDataLayout(g_module), pointee);
 }
 
 // The last parameter declared is an integer every call passes inside [lo, hi], the
@@ -1308,25 +1311,25 @@ void ir_function_param_pointer(const char *pointee_key, int readonly) {
 // instructions, C 10.70M).
 void ir_function_param_range(long long lo, long long hi) {
     int i = g_pending_param_count - 1;
-    if (i < 0 || i >= MAX_PENDING_PARAMS) backend_fail("ir_function_param_range before any parameter", "");
-    g_pending_param_ranged[i] = 1;
-    g_pending_param_lo[i] = lo;
-    g_pending_param_hi[i] = hi;
+    if (i < 0) backend_fail("ir_function_param_range before any parameter", "");
+    g_pending_params[i].ranged = 1;
+    g_pending_params[i].range_lo = lo;
+    g_pending_params[i].range_hi = hi;
 }
 
 static void apply_range_param_attrs(LLVMValueRef fn) {
     unsigned k_range = LLVMGetEnumAttributeKindForName("range", 5);
     if (!k_range) return;
     for (int i = 0; i < g_pending_param_count; i++) {
-        if (!g_pending_param_ranged[i]) continue;
-        if (LLVMGetTypeKind(g_pending_params[i]) != LLVMIntegerTypeKind) continue;
-        unsigned bits = LLVMGetIntTypeWidth(g_pending_params[i]);
+        if (!g_pending_params[i].ranged) continue;
+        if (LLVMGetTypeKind(g_pending_params[i].type) != LLVMIntegerTypeKind) continue;
+        unsigned bits = LLVMGetIntTypeWidth(g_pending_params[i].type);
         if (bits == 0 || bits > 64) continue;
         uint64_t mask = bits == 64 ? ~0ull : ((1ull << bits) - 1);
         // Half-open and wrapping in `bits`: [lo, hi + 1). A range covering every value
         // has lower == upper, which LLVM reads as empty, so it is left off.
-        uint64_t lower = (uint64_t)g_pending_param_lo[i] & mask;
-        uint64_t upper = ((uint64_t)g_pending_param_hi[i] + 1) & mask;
+        uint64_t lower = (uint64_t)g_pending_params[i].range_lo & mask;
+        uint64_t upper = ((uint64_t)g_pending_params[i].range_hi + 1) & mask;
         if (lower == upper) continue;
         unsigned at = (unsigned)(i + 1 + (g_pending_sret ? 1 : 0));
         LLVMAddAttributeAtIndex(fn, at, LLVMCreateConstantRangeAttribute(g_ctx, k_range, bits, &lower, &upper));
@@ -1339,14 +1342,14 @@ static void apply_pointer_param_attrs(LLVMValueRef fn) {
     unsigned k_align = LLVMGetEnumAttributeKindForName("align", 5);
     unsigned k_readonly = LLVMGetEnumAttributeKindForName("readonly", 8);
     for (int i = 0; i < g_pending_param_count; i++) {
-        if (!g_pending_param_pointer[i]) continue;
-        if (LLVMGetTypeKind(g_pending_params[i]) != LLVMPointerTypeKind) continue;
+        if (!g_pending_params[i].pointer) continue;
+        if (LLVMGetTypeKind(g_pending_params[i].type) != LLVMPointerTypeKind) continue;
         unsigned at = (unsigned)(i + 1 + (g_pending_sret ? 1 : 0));
         if (k_nonnull) LLVMAddAttributeAtIndex(fn, at, LLVMCreateEnumAttribute(g_ctx, k_nonnull, 0));
         if (k_noundef) LLVMAddAttributeAtIndex(fn, at, LLVMCreateEnumAttribute(g_ctx, k_noundef, 0));
-        if (k_align && g_pending_param_align[i] > 0)
-            LLVMAddAttributeAtIndex(fn, at, LLVMCreateEnumAttribute(g_ctx, k_align, g_pending_param_align[i]));
-        if (k_readonly && g_pending_param_readonly[i])
+        if (k_align && g_pending_params[i].align > 0)
+            LLVMAddAttributeAtIndex(fn, at, LLVMCreateEnumAttribute(g_ctx, k_align, g_pending_params[i].align));
+        if (k_readonly && g_pending_params[i].readonly)
             LLVMAddAttributeAtIndex(fn, at, LLVMCreateEnumAttribute(g_ctx, k_readonly, 0));
     }
 }
@@ -1357,12 +1360,12 @@ static void apply_param_attrs(LLVMValueRef fn) {
     unsigned kind = LLVMGetEnumAttributeKindForName("noalias", 7);
     if (!kind) return;
     for (int i = 0; i < g_pending_param_count; i++) {
-        if (!g_pending_param_noalias[i]) continue;
+        if (!g_pending_params[i].noalias) continue;
         // LLVM permits `noalias` on pointers only, and a fat `String` parameter
         // is `{ptr, i64}` -- `unique` on one is still a true statement about the
         // buffer, but there is no pointer parameter to hang it on. Dropping the
         // attribute loses an optimisation hint; applying it is a verifier error.
-        if (LLVMGetTypeKind(g_pending_params[i]) != LLVMPointerTypeKind) continue;
+        if (LLVMGetTypeKind(g_pending_params[i].type) != LLVMPointerTypeKind) continue;
         LLVMAddAttributeAtIndex(fn, (unsigned)(i + 1 + (g_pending_sret ? 1 : 0)),
                                 LLVMCreateEnumAttribute(g_ctx, kind, 0));
     }
@@ -1411,10 +1414,10 @@ static int g_pending_vararg;
 void ir_declare_function_vararg(void) { g_pending_vararg = 1; }
 
 static LLVMValueRef materialize_function(void) {
-    LLVMTypeRef all[MAX_PENDING_PARAMS + 1];
+    LLVMTypeRef *all = parameter_types((unsigned)(g_pending_param_count + g_pending_sret));
     unsigned n = 0;
     if (g_pending_sret) all[n++] = LLVMPointerTypeInContext(g_ctx, 0);
-    for (int i = 0; i < g_pending_param_count; i++) all[n++] = g_pending_params[i];
+    for (int i = 0; i < g_pending_param_count; i++) all[n++] = g_pending_params[i].type;
     LLVMTypeRef fnty = LLVMFunctionType(g_pending_ret, all, n, g_pending_vararg);
     g_pending_vararg = 0;
     LLVMValueRef existing = LLVMGetNamedFunction(g_module, g_pending_fn_name);
@@ -1478,12 +1481,13 @@ void ir_function_body_start(void) {
     LLVMPositionBuilderAtEnd(g_builder, g_entry_block);
 
     for (int i = 0; i < g_pending_param_count; i++) {
-        if (!g_pending_param_names[i][0]) continue;
-        strncpy(g_params[g_param_count].name, g_pending_param_names[i], NAME_LEN - 1);
-        g_params[g_param_count].name[NAME_LEN - 1] = '\0';
+        if (!g_pending_params[i].name[0]) continue;
+        grow_table((void **)&g_params, &g_param_capacity, g_param_count,
+                   sizeof(*g_params), 16, "named parameters");
+        memcpy(g_params[g_param_count].name, g_pending_params[i].name, NAME_LEN);
         g_params[g_param_count].value =
             LLVMGetParam(g_function, (unsigned)(i + (g_pending_sret ? 1 : 0)));
-        g_params[g_param_count].type = g_pending_params[i];
+        g_params[g_param_count].type = g_pending_params[i].type;
         g_param_count++;
     }
 }
@@ -5091,10 +5095,18 @@ int ir_fptrunc(const char *from_type, const char *value, const char *to_type) {
 }
 
 void ir_call_begin(void) {
-    if (g_call_depth >= MAX_CALL_DEPTH) backend_fail("call nesting too deep", NULL);
-    g_calls[g_call_depth].count = 0;
-    g_calls[g_call_depth].temp_count = 0;
-    g_call_depth++;
+    grow_table((void **)&g_calls, &g_call_capacity, g_call_depth,
+               sizeof(*g_calls), 8, "call frames");
+    CallFrame *frame = &g_calls[g_call_depth++];
+    frame->count = 0;
+    frame->temp_count = 0;
+}
+
+static void reserve_call_argument(CallFrame *frame) {
+    grow_table((void **)&frame->args, &frame->arg_capacity, frame->count,
+               sizeof(*frame->args), 16, "call arguments");
+    grow_table((void **)&frame->borrow, &frame->borrow_capacity, frame->count,
+               sizeof(*frame->borrow), 16, "call borrow flags");
 }
 
 // A String argument crossing into C, as a `char*` the callee can read to a NUL.
@@ -5209,7 +5221,7 @@ static LLVMValueRef str_cstr_for_call(LLVMValueRef pair, LLVMValueRef *owned_out
 void ir_call_arg_cstr(const char *arg_value, int is_borrow) {
     if (g_call_depth <= 0) backend_fail("call argument outside a call", arg_value);
     CallFrame *f = &g_calls[g_call_depth - 1];
-    if (f->count >= MAX_CALL_ARGS) backend_fail("too many call arguments", NULL);
+    reserve_call_argument(f);
     LLVMValueRef pair = resolve_value(arg_value, "struct:prismio.str");
     if (!is_prismio_str(pair)) {
         // A folded literal pair, which is always the long form and already
@@ -5220,7 +5232,11 @@ void ir_call_arg_cstr(const char *arg_value, int is_borrow) {
     }
     LLVMValueRef owned = NULL;
     LLVMValueRef arg = str_cstr_for_call(pair, &owned);
-    if (owned) f->temps[f->temp_count++] = owned;
+    if (owned) {
+        grow_table((void **)&f->temps, &f->temp_capacity, f->temp_count,
+                   sizeof(*f->temps), 8, "call temporaries");
+        f->temps[f->temp_count++] = owned;
+    }
     f->borrow[f->count] = is_borrow;
     f->args[f->count++] = arg;
 }
@@ -5228,7 +5244,7 @@ void ir_call_arg_cstr(const char *arg_value, int is_borrow) {
 void ir_call_arg(const char *arg_type, const char *arg_value) {
     if (g_call_depth <= 0) backend_fail("call argument outside a call", arg_value);
     CallFrame *f = &g_calls[g_call_depth - 1];
-    if (f->count >= MAX_CALL_ARGS) backend_fail("too many call arguments", NULL);
+    reserve_call_argument(f);
     f->borrow[f->count] = 0;
     f->args[f->count++] = coerce_for(resolve_value(arg_value, arg_type), arg_type);
 }
@@ -5245,7 +5261,7 @@ void ir_call_arg(const char *arg_type, const char *arg_value) {
 void ir_call_arg_borrow(const char *arg_type, const char *arg_value) {
     if (g_call_depth <= 0) backend_fail("call argument outside a call", arg_value);
     CallFrame *f = &g_calls[g_call_depth - 1];
-    if (f->count >= MAX_CALL_ARGS) backend_fail("too many call arguments", NULL);
+    reserve_call_argument(f);
     f->borrow[f->count] = 1;
     f->args[f->count++] = coerce_for(resolve_value(arg_value, arg_type), arg_type);
 }
@@ -5279,11 +5295,9 @@ static void release_call_temps(const CallFrame *f) {
 // pushed in front of the arguments as the callee's hidden `sret` parameter. The
 // slot's address is the call's value, which ir_array_from_value reads back.
 static LLVMValueRef prepend_sret_slot(CallFrame *f, LLVMTypeRef arr) {
-    if (f->count >= MAX_CALL_ARGS) backend_fail("too many call arguments", "array return");
-    for (int i = f->count; i > 0; i--) {
-        f->args[i] = f->args[i - 1];
-        f->borrow[i] = f->borrow[i - 1];
-    }
+    reserve_call_argument(f);
+    memmove(f->args + 1, f->args, (size_t)f->count * sizeof(*f->args));
+    memmove(f->borrow + 1, f->borrow, (size_t)f->count * sizeof(*f->borrow));
     LLVMValueRef slot = array_slot(arr);
     f->args[0] = slot;
     f->borrow[0] = 0;
@@ -5319,7 +5333,7 @@ static void apply_borrow_attrs(LLVMValueRef call, const CallFrame *f) {
 static int call_matches_signature(LLVMTypeRef fnty, CallFrame *f, const char *ret_type, int is_void) {
     unsigned declared = LLVMCountParamTypes(fnty);
     if (LLVMIsFunctionVarArg(fnty) ? (unsigned)f->count < declared : declared != (unsigned)f->count) return 0;
-    LLVMTypeRef params[MAX_CALL_ARGS];
+    LLVMTypeRef *params = parameter_types(declared);
     LLVMGetParamTypes(fnty, params);
     for (unsigned i = 0; i < declared; i++) {
         if (params[i] != LLVMTypeOf(f->args[i])) return 0;
@@ -5356,7 +5370,7 @@ int ir_call_end(const char *ret_type, const char *func_name) {
         // already type-checked the call, so the argument types are the
         // definition's parameter types, and materialize_function() reuses this
         // same LLVMValueRef when the definition is finally built.
-        LLVMTypeRef param_types[MAX_CALL_ARGS];
+        LLVMTypeRef *param_types = parameter_types((unsigned)f->count);
         for (int i = 0; i < f->count; i++) param_types[i] = LLVMTypeOf(f->args[i]);
         LLVMTypeRef rty = is_void ? LLVMVoidTypeInContext(g_ctx) : type_from_key(ret_type);
         LLVMTypeRef synth = LLVMFunctionType(rty, param_types, (unsigned)f->count, 0);
@@ -5369,7 +5383,7 @@ int ir_call_end(const char *ret_type, const char *func_name) {
     // are opaque, so a call may carry any function type for a callee that has no body here;
     // a function the module defines is held to its definition.
     if (LLVMCountBasicBlocks(fn) == 0 && !call_matches_signature(fnty, f, ret_type, is_void)) {
-        LLVMTypeRef param_types[MAX_CALL_ARGS];
+        LLVMTypeRef *param_types = parameter_types((unsigned)f->count);
         for (int i = 0; i < f->count; i++) param_types[i] = LLVMTypeOf(f->args[i]);
         LLVMTypeRef rty = is_void ? LLVMVoidTypeInContext(g_ctx) : type_from_key(ret_type);
         fnty = LLVMFunctionType(rty, param_types, (unsigned)f->count, 0);
@@ -5408,7 +5422,7 @@ int ir_call_end_indirect(const char *ret_type, const char *fn_value) {
         is_void = 1;
     }
 
-    LLVMTypeRef param_types[MAX_CALL_ARGS];
+    LLVMTypeRef *param_types = parameter_types((unsigned)f->count);
     for (int i = 0; i < f->count; i++) param_types[i] = LLVMTypeOf(f->args[i]);
     LLVMTypeRef rty = is_void ? LLVMVoidTypeInContext(g_ctx) : type_from_key(ret_type);
     LLVMTypeRef fn_ty = LLVMFunctionType(rty, param_types, (unsigned)f->count, 0);
@@ -5416,10 +5430,11 @@ int ir_call_end_indirect(const char *ret_type, const char *fn_value) {
     LLVMValueRef callee = resolve_value(fn_value, "ptr");
     LLVMValueRef call = LLVMBuildCall2(g_builder, fn_ty, callee, f->args,
                                        (unsigned)f->count, "");
-    if (sret_slot) {
-        mark_sret_call(call, sret_ty);
-        return intern_value(sret_slot);
-    }
+    apply_borrow_attrs(call, f);
+    if (sret_slot) mark_sret_call(call, sret_ty);
+    release_call_temps(f);
+
+    if (sret_slot) return intern_value(sret_slot);
     return is_void ? -1 : intern_value(call);
 }
 
@@ -5431,7 +5446,7 @@ int ir_asm_call(const char *ret_type, const char *template_text, const char *con
     if (g_call_depth <= 0) backend_fail("asm call without begin", template_text);
     CallFrame *f = &g_calls[--g_call_depth];
     int is_void = (!ret_type || !*ret_type || strcmp(ret_type, "void") == 0);
-    LLVMTypeRef param_types[MAX_CALL_ARGS];
+    LLVMTypeRef *param_types = parameter_types((unsigned)f->count);
     for (int i = 0; i < f->count; i++) param_types[i] = LLVMTypeOf(f->args[i]);
     LLVMTypeRef rty = is_void ? LLVMVoidTypeInContext(g_ctx) : type_from_key(ret_type);
     LLVMTypeRef fnty = LLVMFunctionType(rty, param_types, (unsigned)f->count, 0);
@@ -7020,15 +7035,23 @@ void ir_debug_location(int file_id, int line, int col);
 // whose real argc/argv are prepended by codegen, and a mismatch means the two
 // have gone out of step -- in which case the storage types are still true, just
 // coarser, and that is what gets emitted.
-static char g_di_sig_key[MAX_PENDING_PARAMS + 1][NAME_LEN];
-static char g_di_sig_name[MAX_PENDING_PARAMS + 1][NAME_LEN];
+typedef struct {
+    char key[NAME_LEN];
+    char name[NAME_LEN];
+} DebugSignatureType;
+
+static DebugSignatureType *g_di_signature;
+static int g_di_signature_capacity;
 static int g_di_sig_count;
+static LLVMMetadataRef *g_di_parameter_types;
+static int g_di_parameter_type_capacity;
 
 static void sig_push(const char *key, const char *name) {
-    if (g_di_sig_count > MAX_PENDING_PARAMS) return;
-    snprintf(g_di_sig_key[g_di_sig_count], NAME_LEN, "%s", key ? key : "");
-    snprintf(g_di_sig_name[g_di_sig_count], NAME_LEN, "%s", name ? name : "");
-    g_di_sig_count++;
+    grow_table((void **)&g_di_signature, &g_di_signature_capacity, g_di_sig_count,
+               sizeof(*g_di_signature), 16, "debug signature");
+    DebugSignatureType *type = &g_di_signature[g_di_sig_count++];
+    snprintf(type->key, sizeof(type->key), "%s", key ? key : "");
+    snprintf(type->name, sizeof(type->name), "%s", name ? name : "");
 }
 
 void ir_debug_signature(const char *ret_key, const char *ret_name) {
@@ -7716,22 +7739,23 @@ void ir_debug_function_begin(const char *name, const char *linkage_name,
     if (!file || line <= 0) return; // no span to point at: no subprogram
 
     LLVMTypeRef fn_ty = LLVMGlobalGetValueType(g_function);
-    LLVMMetadataRef types[MAX_PENDING_PARAMS + 1];
-    unsigned n = 0;
     unsigned pc = LLVMCountParamTypes(fn_ty);
-    if (pc > MAX_PENDING_PARAMS) pc = MAX_PENDING_PARAMS;
+    grow_table((void **)&g_di_parameter_types, &g_di_parameter_type_capacity, pc,
+               sizeof(*g_di_parameter_types), 16, "debug parameter types");
+    LLVMMetadataRef *types = g_di_parameter_types;
+    unsigned n = 0;
 
     if (g_di_sig_count == (int)pc + 1) {
         // The declared signature. Preferred because it distinguishes the five
         // different things that are all `ptr` in the LLVM type.
         for (int i = 0; i < g_di_sig_count; i++) {
-            types[n++] = di_type_for(g_di_sig_key[i], g_di_sig_name[i]);
+            types[n++] = di_type_for(g_di_signature[i].key, g_di_signature[i].name);
         }
     } else {
         // Storage-level, from the function LLVM built. Coarser and still true.
         LLVMTypeRef ret = LLVMGetReturnType(fn_ty);
         types[n++] = LLVMGetTypeKind(ret) == LLVMVoidTypeKind ? NULL : di_type_for_llvm(ret);
-        LLVMTypeRef params[MAX_PENDING_PARAMS];
+        LLVMTypeRef *params = parameter_types(pc);
         LLVMGetParamTypes(fn_ty, params);
         for (unsigned i = 0; i < pc; i++) types[n++] = di_type_for_llvm(params[i]);
     }

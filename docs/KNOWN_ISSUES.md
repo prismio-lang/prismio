@@ -1198,12 +1198,6 @@ built and run on macOS arm64 ends with `SIGSYS` (exit status 140), not `-38`. Pl
 calls out, as the page says; the missing piece is the off-target answer in `__builtin_syscall`'s lowering or in the
 wrappers. **Re-run 2026-12-09.**
 
-**A call of more than 64 arguments stops the code generator.** The front end accepts a pack call of up to 128
-arguments (the 129th is P4001), but `MAX_CALL_ARGS` in `runtime/llvm-api-backend.c` is 64, so
-`count(1, 1, ... )` with 65 to 128 arguments ends with `internal backend error: too many call arguments`. The same
-constant sizes the argument, borrow and temporary arrays of a call. Either the front end's limit drops to 64 with
-a diagnostic, or the backend's arrays grow. **Re-run 2026-12-09** (64 builds, 72 fails).
-
 **An implementation diagnostic names `Vec<T>` as `List<T>`.** `impl Display for Vec<Int>` is refused with
 "this module declares neither `Display` nor `List<Int>`"; a user writes `Vec`, never `List`.
 
