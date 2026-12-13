@@ -1,0 +1,5 @@
+// expect-error: unknown identifier `string`
+// expect-error: did you mean `std.string.trim`?
+fn main() -> Int {
+    return string.trim(" a ").length
+}
