@@ -345,7 +345,7 @@ fn collectModules(directory: String, prefix: String, inout modules: Vec<String>)
         let path = joinPath(directory, entry)
         if (directoryExists(path)) {
             collectModules(path, prefix.concat(entry, "/"), modules)
-        } else if (entry.endsWith(".psm")) {
+        } else if (entry.endsWith(".psm") and (prefix.equals("") == false or entry.equals("package.psm") == false)) {
             modules.push(prefix.concat(entry.substring(0, entry.length - 4)))
         }
     }
@@ -384,17 +384,55 @@ fn fileHashes(self: Layout, files: Vec<String>) -> Vec<String> {
     return hashes
 }
 
+// Standard sources used for PLIB emission are staged inside the selected
+// toolchain. An arbitrary input passed with --module cannot acquire that origin.
 fn buildLibrary(self: Layout) -> Int {
     let sources = joinPath(self.root, "std")
-    let library = joinPath(self.out, "stdlib")
-    if (makeDirectory(library) == false) { return fail("cannot create ".concat(library)) }
+    let staged = joinPath(directoryOf(self.compiler), ".stdlib-build")
+    if (directoryExists(staged)) { return fail("standard-library staging directory is already in use: ".concat(staged)) }
+    if (makeDirectory(staged) == false) { return fail("cannot create ".concat(staged)) }
+
     let mut modules: Vec<String> = []
     collectModules(sources, "", modules)
-    removeStaleModules(library, "", modules)
+    let status = buildStagedLibrary(self, sources, staged, modules)
+    clearLibraryStage(staged)
+    return status
+}
 
-    let mut files: Vec<String> = [self.compiler.clone()]
+fn clearLibraryStage(directory: String) {
+    for entry in listDirectory(directory) {
+        let path = joinPath(directory, entry)
+        if (directoryExists(path)) { clearLibraryStage(path) }
+        else { deleteFile(path) }
+    }
+    removeDirectory(directory)
+}
+
+fn stageLibraryFile(sources: String, staged: String, relative: String) -> Bool {
+    let destination = joinPath(staged, relative)
+    if (makeDirectory(directoryOf(destination)) == false) { return false }
+    let text = tryReadFile(joinPath(sources, relative))
+    if (text == none) { return false }
+    return writeFile(destination, expect(text))
+}
+
+fn buildStagedLibrary(self: Layout, sources: String, staged: String, modules: Vec<String>) -> Int {
+    if (stageLibraryFile(sources, staged, "build.ums") == false
+            or stageLibraryFile(sources, staged, "package.psm") == false) {
+        return fail("cannot stage the standard-library manifest")
+    }
     for module in modules {
-        files.push(joinPath(sources, module.concat(".psm")))
+        if (stageLibraryFile(sources, staged, module.concat(".psm")) == false) {
+            return fail("cannot stage std.".concat(module.replace("/", ".")))
+        }
+    }
+    let index = outputOf(self.compiler, ["--internal-stdlib-index", staged.clone()]) ?? ""
+    if (index.equals("")) { return fail("could not resolve the standard-library exports") }
+    let library = joinPath(self.out, "stdlib")
+    if (makeDirectory(library) == false) { return fail("cannot create ".concat(library)) }
+    let mut files: Vec<String> = [self.compiler.clone(), joinPath(staged, "build.ums")]
+    for module in modules {
+        files.push(joinPath(staged, module.concat(".psm")))
     }
     let hashes = fileHashes(self, files)
     if (hashes.length != files.length) { return fail("could not hash the compiler and std/") }
@@ -405,12 +443,12 @@ fn buildLibrary(self: Layout) -> Int {
         let module = modules[i]
         let name = "std.".concat(module.replace("/", "."))
         let output = joinPath(library, module.concat(".plib"))
-        let key = hashes[0].concat(":", hashes[i + 1], ":", targets)
+        let key = hashes[0].concat(":", hashes[1], ":", hashes[i + 2], ":", targets)
         if (held(self, name, key) and fileExists(output)) {
             report(self, "reused", name)
         } else {
             report(self, "rebuilt", name)
-            let mut arguments: Vec<String> = ["build", files[i + 1].clone(), "--emit", "plib", "--module", name.clone()]
+            let mut arguments: Vec<String> = ["build", files[i + 2].clone(), "--emit", "plib", "--module", name.clone()]
             for target in self.targets {
                 arguments.push("--target")
                 arguments.push(target.clone())
@@ -426,6 +464,15 @@ fn buildLibrary(self: Layout) -> Int {
         record(self, name, key)
         built = built + 1
     }
+    let indexPath = joinPath(library, "stdlib.index")
+    if ((tryReadFile(indexPath) ?? "").equals(index) == false) {
+        let temporary = indexPath.concat(".tmp")
+        if (writeFile(temporary, index) == false or rename(temporary, indexPath) == false) {
+            deleteFile(temporary)
+            return fail("cannot publish ".concat(indexPath))
+        }
+    }
+    removeStaleModules(library, "", modules)
     eprintln("toolchain: ".concat(self.out, " (", built.toString(), " standard-library modules)"))
     return 0
 }

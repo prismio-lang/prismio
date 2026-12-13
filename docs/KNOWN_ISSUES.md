@@ -1291,7 +1291,7 @@ arithmetic is `__addtf3`, `__multf3`, `__extendhfsf2` and their kind. They resol
 link, because `link.exe` is given no builtins library. Not run on Linux or Windows.
 
 **`F128` prints as the double nearest it** (`../std/core/number.psm`): the decimal machinery in
-`../std/_fmt/float.psm` works on a double's 53 bits.
+`../std/internal/format/float.psm` works on a double's 53 bits.
 
 ---
 

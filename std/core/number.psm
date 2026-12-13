@@ -27,7 +27,7 @@ module freestanding(runtime)
 
 import std.string
 import std.core.vec
-import std._fmt.float
+import std.internal.format.float
 
 // `value` is an integer of `bits` bits, signed or not. `bits` and `signed` are what
 // sema knows of `T` and the generic cannot ask.
@@ -103,7 +103,7 @@ private fn decimalFromDigits(inout digits: Vec<U32>, negative: Bool) -> String {
 //
 // **The fewest digits that read back as the same number *in its own type*.** `Float`
 // prints with the fewest of up to fifteen that read back as the same double
-// (std/_fmt/float.psm). An `F32` widened to a double is a number with a longer
+// (std/internal/format/float.psm). An `F32` widened to a double is a number with a longer
 // expansion than anyone wrote -- 0.1 as an `F32` is 0.10000000149011612 -- so printing
 // it as a double would show digits the type never had. Instead the search is run
 // against the type: take the digits one at a time, read each rounding back as a double,

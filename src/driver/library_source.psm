@@ -7,6 +7,7 @@
 // open it. The text goes to standard output exactly as the module was packaged.
 
 import symbols.library
+import symbols.stdlib_manifest
 import driver.imports
 import std.io
 import std.process
@@ -15,6 +16,14 @@ import common.diagnostics
 import driver.imports
 import common.native
 import common.diag_codes
+
+public fn stdlibIndexCommand() -> Int {
+    if (process.args.count != 3) { return 1 }
+    let index = stdlibIndexFromManifest(process.args[2])
+    if (index.equals("")) { return 1 }
+    print(index)
+    return 0
+}
 
 public fn librarySourceCommand() -> Int {
     if (process.args.count != 4) {

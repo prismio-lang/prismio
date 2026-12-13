@@ -1,0 +1,34 @@
+// The toolchain binds this library as std. A folder wildcard exports its
+// source modules recursively. Keep private helpers under internal/.
+// A file marked module part contributes to its containing public module.
+project {
+    name = "stdlib"
+    version = "0.4.0"
+    prismio = "0.3.0"
+}
+
+targets {
+    library("stdlib") {
+        entry = "package.psm"
+        exports = [
+            "core.*",
+            "fs",
+            "io.*",
+            "iter",
+            "json",
+            "map.*",
+            "math",
+            "mem",
+            "platform",
+            "process",
+            "random",
+            "set.*",
+            "string.*",
+            "sys.*",
+            "task.*",
+            "term",
+            "time",
+            "unicode",
+        ]
+    }
+}

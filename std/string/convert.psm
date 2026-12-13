@@ -2,7 +2,7 @@
 
 module prelude part freestanding(runtime)
 import std.core.option
-import std._fmt.float
+import std.internal.format.float
 import std.string.basic
 import std.string.search
 import std.string.methods
@@ -140,7 +140,7 @@ internal fn strParseBool(s: String) -> Bool? {
 // **Reads back what `strFromFloat` writes, and more: whatever `strtod` reads.**
 // The result is the double nearest the text, ties to even, for every input --
 // `"1e+21"`, which is what `strFromFloat` produces for a large value, a
-// hexadecimal `"0x1p-3"`, `"inf"` and `"nan"`. The work is std/_fmt/float.psm.
+// hexadecimal `"0x1p-3"`, `"inf"` and `"nan"`. The work is std/internal/format/float.psm.
 //
 // Stricter than C: the whole string must be a number, so `"1.5kg"` and `" 1.5"`
 // are `none` rather than 1.5.
@@ -165,7 +165,7 @@ internal fn strParseIntOr(s: String, fallback: Int) -> Int {
 // built into a message. Fifteen is DBL_DIG, so every decimal literal prints as
 // written and `0.1 + 0.2` is `0.3`; a value that needs more digits to
 // round-trip, like `1.0 / 3.0`, prints fifteen. The formatting is
-// std/_fmt/float.psm; this copies its bytes into a String of the right length.
+// std/internal/format/float.psm; this copies its bytes into a String of the right length.
 //
 // **`print(f)` writes exactly this text**, because std.io prints the String this
 // returns. A value that reaches the console and the same value converted to a

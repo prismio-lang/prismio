@@ -17,11 +17,19 @@ import std.fs
 import std.string
 import common.native
 import common.lang_items
+import common.diagnostics
+import common.diag_codes
+import common.build_deps
+import common.source_files
+import symbols.stdlib_manifest
 
 // The directory the library's modules are read from, `std/` of a source tree or `stdlib/` of a
 // toolchain; "" when none was found. Whether its functions are offered as imports for unknown names.
 let mut libraryDirectory = ""
 let mut libraryOffersImports = true
+private let mut libraryIndexed = false
+private let mut libraryExports: Vec<String>
+private let mut libraryExportOwners: HashMap<String, String>
 // The modules and their files, listed on the first question: module `m` is `libraryModules[m]` at
 // `libraryPaths[m]`.
 let mut libraryModules: Vec<String>
@@ -70,23 +78,105 @@ public fn libraryUseDirectory(directory: String, offerImports: Bool) {
     libraryPreludeRead = false
     libraryMembersOpened = false
     libraryFactsOpened = false
+    libraryIndexed = false
+    libraryExports = []
+    libraryExportOwners = HashMap<String, String>()
+    if (directory.equals("")) { return }
+    let path = joinPath(directory, "stdlib.index")
+    let manifest = joinPath(directory, "build.ums")
+    let mut index = ""
+    if (fileExists(path)) {
+        depsNote("source", path)
+        libraryIndexed = true
+        index = readFile(path)
+    } else if (fileExists(manifest)) {
+        depsNote("absent", path)
+        depsNote("source", manifest)
+        libraryIndexed = true
+        index = stdlibIndexFromManifest(directory)
+        if (index.equals("")) { return }
+    }
+    if (libraryIndexed == false) {
+        depsNote("absent", path)
+        depsNote("absent", manifest)
+        return
+    }
+    let lines = index.split("\n")
+    if (lines.length == 0 or lines[0].equals(STDLIB_INDEX_HEADER) == false) {
+        diag_error_code(DIAG_DRIVER_STDLIB_INDEX, "invalid standard-library index ".concat(diagQuote(path)))
+        return
+    }
+    for i in 1..<lines.length {
+        if (lines[i].equals("")) { continue }
+        let parts = lines[i].split(" ")
+        if (parts.length != 2 or parts[0].startsWith("std.") == false
+                or (parts[1].equals(parts[0]) == false and parts[0].startsWith(parts[1].concat(".")) == false)) {
+            diag_error_code(DIAG_DRIVER_STDLIB_INDEX, "invalid standard-library export ".concat(diagQuote(lines[i])))
+            return
+        }
+        libraryExports.push(parts[0].clone())
+        libraryExportOwners.set(parts[0], parts[1])
+    }
+}
+
+// An older toolchain can still bootstrap the compiler using its original layout.
+public fn libraryHasExportIndex() -> Bool { return libraryIndexed }
+
+public fn libraryExportedFile(module: String) -> Bool {
+    return libraryIndexed == false or libraryExports.contains(module)
+}
+
+// Non-exported helpers are also hidden when an exported module has loaded
+// them into the shared declaration tree. Prelude membership is independent.
+public fn libraryDeclarationVisible(declFile: Int, atFile: Int) -> Bool {
+    if (libraryIndexed == false or fileFromLibraryRoot(declFile) == false or fileFromLibraryRoot(atFile)) {
+        return true
+    }
+    let module = diag_file_module(declFile)
+    return libraryExportedFile(module) or libraryModuleIsPrelude(module)
+}
+
+// Resolve a full path before treating its tail as a selective declaration.
+// Public namespaces may have both exported and private children.
+public fn libraryPrivateImport(module: String) -> String {
+    if (libraryIndexed == false or module.startsWith("std.") == false) { return "" }
+    libraryList()
+    let mut candidate = module.clone()
+    while (candidate.startsWith("std.")) {
+        if (libraryExports.contains(candidate)) { return "" }
+        if (libraryModules.contains(candidate)) { return candidate }
+        let prefix = candidate.concat(".")
+        let mut privateNamespace = false
+        for name in libraryModules {
+            if (name.startsWith(prefix)) { privateNamespace = true }
+        }
+        for name in libraryExports {
+            if (name.startsWith(prefix)) { return "" }
+        }
+        if (privateNamespace) { return candidate }
+        candidate = candidate.substring(0, candidate.lastIndexOf("."))
+    }
+    return ""
 }
 
 // Whether `module` is one file of a package: a program imports the package, never the file.
 public fn libraryModuleIsPart(module: String) -> Bool {
-    return libraryHeaderHas(libraryFactsOf(module), "part")
+    if (libraryIndexed and libraryExportOwners.contains(module)) {
+        return libraryExportOwners.getOr(module, module).equals(module) == false
+    }
+    return stdlibHeaderHas(libraryFactsOf(module), "part")
 }
 
 // What `module` needs, from its header: 0 nothing, 1 the runtime's allocator, 2 an operating system.
 public fn libraryModuleTier(module: String) -> Int {
     let facts = libraryFactsOf(module)
-    if (libraryHeaderHas(facts, "freestanding(runtime)")) { return 1 }
-    if (libraryHeaderHas(facts, "freestanding")) { return 0 }
+    if (stdlibHeaderHas(facts, "freestanding(runtime)")) { return 1 }
+    if (stdlibHeaderHas(facts, "freestanding")) { return 0 }
     return 2
 }
 
 public fn libraryModuleIsPrelude(module: String) -> Bool {
-    return libraryHeaderHas(libraryFactsOf(module), "prelude")
+    return stdlibHeaderHas(libraryFactsOf(module), "prelude")
 }
 
 // Every name a program could write after `import std.`, a package's once, with ` prelude` after the
@@ -95,7 +185,9 @@ public fn libraryImportableModules() -> Vec<String> {
     libraryList()
     let mut found: Vec<String> = []
     let mut names: Vec<String> = []
-    for m in 0..<libraryModules.length { names.push(libraryModules[m].clone()) }
+    for m in 0..<libraryModules.length {
+        if (libraryExportedFile(libraryModules[m])) { names.push(libraryModules[m].clone()) }
+    }
     for name in names {
         let mut line = libraryPublicModule(name)
         // The module a wide number asks for is read for the syntax too, never imported.
@@ -121,20 +213,26 @@ public fn libraryImportFiles(module: String) -> Vec<String> {
     let mut exact = false
     for m in 0..<libraryModules.length {
         let name = libraryModules[m].clone()
-        if (name.equals(module) or libraryPublicModule(name).equals(module)) {
+        if (libraryExportedFile(name) == false) { continue }
+        if ((name.equals(module) and libraryModuleIsPart(name) == false) or libraryPublicModule(name).equals(module)) {
             exact = true
             found.push(name.concat(" ", libraryPaths[m]))
         }
     }
     if (exact) { return found }
     for m in 0..<libraryModules.length {
-        if (libraryModules[m].startsWith(below)) { found.push(libraryModules[m].concat(" ", libraryPaths[m])) }
+        if (libraryExportedFile(libraryModules[m]) and libraryModules[m].startsWith(below)) {
+            found.push(libraryModules[m].concat(" ", libraryPaths[m]))
+        }
     }
     return found
 }
 
 // The name a program imports to reach `module`: the package, for a part of one.
 public fn libraryPublicModule(module: String) -> String {
+    if (libraryIndexed and libraryExportOwners.contains(module)) {
+        return libraryExportOwners.getOr(module, module)
+    }
     if (module.equals("") or libraryModuleIsPart(module) == false) { return module.clone() }
     return module.substring(0, module.lastIndexOf("."))
 }
@@ -245,7 +343,7 @@ public fn libraryModulesDeclaring(name: String) -> Vec<String> {
     if (libraryOffersImports == false) { return found }
     libraryReadFunctions()
     for i in 0..<libraryNames.length {
-        if (libraryNames[i].equals(name) == false) { continue }
+        if (libraryNames[i].equals(name) == false or libraryExportedFile(libraryModules[libraryOwners[i]]) == false) { continue }
         let owner = libraryPublicModule(libraryModules[libraryOwners[i]])
         let mut seen = false
         for earlier in found {
@@ -264,7 +362,7 @@ public fn libraryModulesDeclaringType(name: String) -> Vec<String> {
     for i in 0..<libraryTypes.length {
         if (libraryTypes[i].equals(name) == false) { continue }
         let declared = libraryModules[libraryTypeOwners[i]].clone()
-        if (libraryModuleIsPrelude(declared)) { continue }
+        if (libraryExportedFile(declared) == false or libraryModuleIsPrelude(declared)) { continue }
         let owner = libraryPublicModule(declared)
         if (owner.startsWith("std.sys")) { continue }
         let mut seen = false
@@ -377,12 +475,12 @@ private fn libraryList() {
     libraryListDirectory(libraryDirectory, "std")
 }
 
-// The modules of one directory of the library, then of each directory below it. A path segment that
-// begins with `_` is sealed to the library (the driver refuses an import of it from outside), so a
-// program is never offered one.
+// Discover all sources for internal resolution and the lazy prelude. Public
+// queries see only the export index. Older toolchains retain their sealed paths.
 private fn libraryListDirectory(directory: String, prefix: String) {
     for entry in listDirectory(directory) {
-        if (entry.startsWith("_") or entry.startsWith(".")) { continue }
+        if (entry.startsWith(".") or (libraryIndexed == false and entry.startsWith("_"))) { continue }
+        if (entry.equals("package.psm") and prefix.equals("std")) { continue }
         let path = joinPath(directory, entry)
         if (directoryExists(path)) {
             libraryListDirectory(path, prefix.concat(".", entry))
@@ -470,26 +568,12 @@ private fn libraryReadPrelude() {
     libraryPreludeNames = []
     libraryPreludeOwners = []
     for m in 0..<libraryModules.length {
-        if (libraryHeaderHas(libraryModuleFacts(m), "prelude") == false) { continue }
+        if (stdlibHeaderHas(libraryModuleFacts(m), "prelude") == false) { continue }
         for name in libraryDeclarationNames(libraryModuleText(m)) {
             libraryPreludeNames.push(name.clone())
             libraryPreludeOwners.push(m)
         }
     }
-}
-
-// Whether a module's header has the word `flag`: the first line that is neither blank nor a comment,
-// in its source or in the metadata a compiled module records.
-private fn libraryHeaderHas(text: String, flag: String) -> Bool {
-    for line in text.split("\n") {
-        if (line.equals("") or line.startsWith("//")) { continue }
-        if (line.startsWith("module ") == false) { return false }
-        for word in line.split(" ") {
-            if (word.equals(flag)) { return true }
-        }
-        return false
-    }
-    return false
 }
 
 // Every name a module declares that a program could look up: its types, traits, type lists and

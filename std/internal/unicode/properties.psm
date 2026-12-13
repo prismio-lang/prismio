@@ -12,7 +12,7 @@
 //   ucd/DerivedNormalizationProps.txt    sha256 98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd
 //   ucd/auxiliary/GraphemeBreakProperty.txt sha256 0839dcb79e4ac639ecd538b1abf7c9d22e3f9dd265b7e182d33627aa4d75b45a
 //   ucd/emoji/emoji-data.txt             sha256 80d00f8e616a0ef27fd6b8de3b758c06383b5d917e2977709578e68baf733bf1
-// Generator:       tools/generate_unicode_tables.py sha256 64811ce63e72af80034853e39a89d333536ad52e3d2a391248608257a084068b
+// Generator:       tools/generate_unicode_tables.py sha256 f5dd1a3167f55069f44814ad4c19105e7dbf69f8ccb8e474b074f1330a11ef48
 //
 // Each table is a RangeTable: an array literal of sorted, disjoint scalar
 // ranges, binary-searched. Compiled, it is one constant in .rodata that the

@@ -464,6 +464,7 @@ internal fn semaLiteralTakes(e: ASTNode, t: TypeInfo) -> Bool {
 // Whether a declaration at `level` -- 0 public, 1 the declaring file, 2 the declaring
 // package -- is visible from `atFile`. The same three levels a function has.
 internal fn semaVisibleFrom(level: Int, declFile: Int, atFile: Int) -> Bool {
+    if (libraryDeclarationVisible(declFile, atFile) == false) { return false }
     if (level == 0 or declFile == atFile) { return true }
     if (level == 1) { return false }
     return ir_same_package(declFile, atFile) == 1
@@ -502,6 +503,10 @@ private fn semaWrittenTypeName(name: String) -> String {
 // Whether the struct or enum `decl` may be named from `at`, reporting the use when it
 // may not. `name` is the one the author wrote, which is not `decl.s1` for a generic.
 internal fn semaCheckDeclVisible(at: ASTNode, decl: ASTNode, name: String) -> Bool {
+    if (libraryDeclarationVisible(decl.file, at.file) == false) {
+        semaErrorAt(at, diagQuote(name).concat(" is private to the standard library"))
+        return false
+    }
     if (semaVisibleFrom(decl.i2, decl.file, at.file)) { return true }
     // A generic's body naming a program's type is the type argument arriving, which
     // was checked where the program wrote it.

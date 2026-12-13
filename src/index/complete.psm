@@ -268,6 +268,7 @@ public fn ixVisibleFrom(ix: Ix, id: Int, file: Int) -> Bool {
     if (ix.dVis[id] == 1 and ix.dFile[id] != file) { return false }
     if (ix.dVis[id] == 2 and ix.dUser[id] == false) { return false }
     if (ix.dUser[id]) { return true }
+    if (libraryDeclarationVisible(ix.dFile[id], file) == false) { return false }
     let module = diag_file_module(ix.dFile[id])
     if (module.equals("") or libraryModuleIsPrelude(module)) { return true }
     let written = libraryPublicModule(module)
@@ -348,6 +349,7 @@ public fn ixCompleteModule(inout ix: Ix, inout src: IxSources, path: String, fil
         let nameable = kind.equals("fn") or kind.equals("extern") or kind.equals("struct") or kind.equals("enum")
             or kind.equals("trait") or kind.equals("global") or kind.equals("const") or kind.equals("externvar")
         if (top and nameable and semaQualifierCovers(path, diag_file_module(ix.dFile[id])) and ix.dName[id].startsWith("$") == false
+                and libraryDeclarationVisible(ix.dFile[id], file)
                 and (ix.dUser[id] or (ix.dVis[id] != 1 and ix.dVis[id] != 2))) {
             ixCompleteDecl(ix, src, id, 1)
         }

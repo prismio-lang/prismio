@@ -13,18 +13,16 @@ project {
     ]
 }
 
-// `prismio build` builds `release`: that output is the project host, the compiler
-// every command in this checkout runs, and the one `suite`, `verify` and `gate`
-// test. `debug` is for stepping through the compiler: -O1 (what `optimization = none`
-// means, docs/UMS_PLAN.md §1.2) with debug info and overflow checks, written to
-// `.prismio/build/debug/`.
 build {
     defaultProfile = release
 }
 
 profiles {
     debug {
+        // `optimization = none` is equivalent to `-O1`.
+        // prismio does not support `-O0`.
         optimization = none
+
         debugInfo = true
         overflowChecks = true
     }

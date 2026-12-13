@@ -1,0 +1,58 @@
+// The same UMS exports drive source toolchains and the installed module index.
+import ums.model.workspace
+import ums.targets.target
+import ums.targets.exports
+import std.fs
+import std.string
+import common.diagnostics
+import common.diag_codes
+
+public const STDLIB_INDEX_HEADER = "prismio-stdlib-index 1"
+
+public fn stdlibIndexFromManifest(root: String) -> String {
+    let path = joinPath(root, "build.ums")
+    let workspace = umsLoadText(readFile(path), path, root, "")
+    if (workspace.valid == false) {
+        diag_error_code(DIAG_DRIVER_STDLIB_INDEX, "invalid standard-library manifest ".concat(diagQuote(path)))
+        for problem in workspace.diagnostics {
+            diag_note(problem.path.concat(":", problem.line.toString(), ": ", problem.message))
+        }
+        return ""
+    }
+
+    for target in workspace.project.targets {
+        if (target.kind != UmsTargetKind.LIBRARY) { continue }
+        let mut index = STDLIB_INDEX_HEADER.concat("\n")
+        for entry in target.exports {
+            if (umsLibraryExportDirectory(entry) == false) {
+                let module = umsLibraryExportName("std", entry)
+                let modulePath = joinPath(root, entry.replace(".", "/").concat(".psm"))
+                let source = readFile(modulePath)
+                let mut owner = module.clone()
+                if (stdlibHeaderHas(source, "part")) {
+                    let dot = owner.lastIndexOf(".")
+                    owner = owner.substring(0, dot)
+                }
+                index = index.concat(module, " ", owner, "\n")
+            }
+        }
+        return index
+    }
+    diag_error_code(DIAG_DRIVER_STDLIB_INDEX, "standard-library manifest declares no library target")
+    return ""
+}
+
+// Whether a module's header has the word `flag`: the first line that is neither blank nor a comment,
+// in its source or in the metadata a compiled module records.
+public fn stdlibHeaderHas(text: String, flag: String) -> Bool {
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if (line.equals("") or line.startsWith("//")) { continue }
+        if (line.startsWith("module ") == false) { return false }
+        for word in line.split(" ") {
+            if (word.equals(flag)) { return true }
+        }
+        return false
+    }
+    return false
+}

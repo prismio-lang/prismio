@@ -1,14 +1,14 @@
 // Unicode case mapping: `toUpper`, `toLower` and case-insensitive comparison.
 
 module prelude part freestanding(runtime)
-import std._unicode.case
+import std.internal.unicode.case
 import std.string.basic
 import std.string.utf8
 
 // **Unicode's full case mapping, locale-independent** (The Unicode Standard,
 // 3.13): `ß` uppercases to `SS`, `ﬁ` to `FI`, `İ` lowercases to `i` and a
 // combining dot, and a Greek capital sigma lowercases to `ς` at the end of a word
-// and `σ` elsewhere. The tables are std/_unicode/case.psm, generated from the
+// and `σ` elsewhere. The tables are std/internal/unicode/case.psm, generated from the
 // pinned UCD. Turkish and Lithuanian rules are not applied: they depend on the
 // text's language, which a String does not carry.
 //

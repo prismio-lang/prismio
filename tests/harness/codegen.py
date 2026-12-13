@@ -321,7 +321,7 @@ def run_proved_index_nsw_test():
 
 
 @harness_test(suite="codegen",
-              reads=["std/_fmt/float.psm", "tests/test_386_float_reductions.psm"])
+              reads=["std/internal/format/float.psm", "tests/test_386_float_reductions.psm"])
 def run_float_reductions_test():
     """`reassoc` is on the update of a loop reduction, and on nothing else.
 
@@ -330,7 +330,7 @@ def run_float_reductions_test():
     row of the developer docs' Float loop reductions table that is a reduction carries the flag
     (on the `llvm.fmuladd` of a dot product too), and every row that is not carries
     none. `--strict-float` removes every mark. The trace names the same sites, and
-    std._fmt.float, whose correct rounding depends on the order of its arithmetic,
+    std.internal.format.float, whose correct rounding depends on the order of its arithmetic,
     takes none.
     """
     print(f"\n{BLUE}--- Running float_reductions ---{RESET}")
@@ -394,22 +394,22 @@ def run_float_reductions_test():
     with tempfile.TemporaryDirectory(prefix="prismio-float-plib-") as plib_dir:
         plib = Path(plib_dir) / "float_text.plib"
         env = dict(os.environ, PRISMIO_REDUCTION_TRACE="1", PRISMIO_INTERNAL_HOSTED="1")
-        text = subprocess.run([str(PRISMIO_EXE), "build", str(PROJECT_ROOT / "std" / "_fmt" / "float.psm"),
-                               "--emit", "plib", "--module", "std._fmt.float", "-o", str(plib)],
+        text = subprocess.run([str(PRISMIO_EXE), "build", str(PROJECT_ROOT / "std" / "internal" / "format" / "float.psm"),
+                               "--emit", "plib", "--module", "std.internal.format.float", "-o", str(plib)],
                               capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
                               cwd=str(PROJECT_ROOT))
         llvm_dis = pinned_llvm_tool("llvm-dis")
         if text.returncode != 0:
-            problems.append(f"std._fmt.float did not build: {text.stderr}")
+            problems.append(f"std.internal.format.float did not build: {text.stderr}")
         elif "float reduction" in text.stderr:
-            problems.append("std._fmt.float takes a reduction mark")
+            problems.append("std.internal.format.float takes a reduction mark")
         elif llvm_dis:
             code = Path(plib_dir) / "float_text.bc"
             code.write_bytes(plib_sections(plib)[0][1])
             shown = subprocess.run([str(llvm_dis), str(code), "-o", "-"], capture_output=True, text=True,
                                    encoding="utf-8", errors="replace")
             if "reassoc" in shown.stdout:
-                problems.append("std._fmt.float takes a reduction mark")
+                problems.append("std.internal.format.float takes a reduction mark")
 
     if problems:
         print(f"{RED}[FAIL] float reductions{RESET}")
@@ -417,7 +417,7 @@ def run_float_reductions_test():
             print(f"  {problem}")
         return False
     print(f"{GREEN}[PASS] reassoc on {len(reductions)} reduction functions, none on "
-          f"{len(sequential)} sequential ones; --strict-float and std._fmt.float take none{RESET}")
+          f"{len(sequential)} sequential ones; --strict-float and std.internal.format.float take none{RESET}")
     return True
 
 

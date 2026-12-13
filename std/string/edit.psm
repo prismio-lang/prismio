@@ -2,7 +2,7 @@
 
 module prelude part freestanding(runtime)
 import std.core.option
-import std._unicode.case
+import std.internal.unicode.case
 import std.string.basic
 import std.string.search
 import std.string.casing

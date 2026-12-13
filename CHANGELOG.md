@@ -9,6 +9,13 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Manifest-defined standard-library exports.** The toolchain ships a public module index
+  resolved from `std/build.ums`, alongside separate `.plib` modules for lazy loading. Public
+  folders use wildcard exports, and implementation modules under `std/internal/` stay private.
+  The internal UMS target is named `stdlib`, and existing `std.*` imports are preserved.
+- **Standard-library intrinsic access follows verified source.** A module name supplied with
+  `--module` cannot grant access to the compiler's internal builtins.
+
 - **Local package dependencies.** `library(...)` targets produce portable `.plib` files. A
   `path(...)` dependency can name a local project or a prebuilt package, and shared transitive
   dependencies are deduplicated under `lib/shared/`. Project builds record the resolved graph
@@ -37,6 +44,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   layouts and dispatch tables.
 - **Prebuilt libraries no longer trigger `P1142` in consumers.** PIR still uses their function bodies
   for ownership analysis and checks move emission only for bodies compiled in the current build.
+- **Duplicate struct and enum names are now diagnosed.** `P1150` points to the later declaration and notes the first,
+  including when declarations come from different imported files. Function overloads remain supported.
+- **Formatter migration was missing from the help.** `prismio --help-all` now lists `fmt --fix` for manifests and
+  explains that `--write` saves the migrated output.
 - **`prismio --version` said `stdlib (none found)` with the library installed.** It probed for `string.psm` at the
   top of the library, and `std.string` became a folder in 0.3. It prints `libraryRoot()` now, the directory `std` is
   resolved from.

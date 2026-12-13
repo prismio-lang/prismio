@@ -37,7 +37,7 @@ def run_engine_keys_test():
     work.mkdir()
     program = work / "canary.psm"
     module = work / "canary_lib.psm"
-    text = ("import std.io\nimport canary_lib\n\n"
+    text = ("import std.io\nimport canary_lib.canary\n\n"
             "fn main() -> Int {\n    println(canary(20) + 1)\n    return 0\n}\n")
     library = "public fn canary(a: Int) -> Int {\n    return a + a\n}\n"
     program.write_text(text, encoding="utf-8")
@@ -59,6 +59,9 @@ def run_engine_keys_test():
            f"--emit-deps does not name a compiled library module: {deps}")
     expect(any(d.startswith("absent ") for d in deps),
            f"--emit-deps does not name a file that was looked for and not found: {deps}")
+    if (fingerprint.copy.root / "stdlib" / "stdlib.index").is_file():
+        expect("source $toolchain/stdlib/stdlib.index" in deps,
+               f"--emit-deps does not track the standard-library export index: {deps}")
 
     # ----- K1
     base = fingerprint.k1(deps, spec)
@@ -70,13 +73,15 @@ def run_engine_keys_test():
     expect(fingerprint.k1(deps, spec) != base, "K1 missed an edit to an imported module")
     module.write_text(library, encoding="utf-8")
     expect(fingerprint.k1(deps, spec) == base, "K1 did not return once the edits were undone")
-    absent = next(fingerprint._resolve(d.split(" ", 1)[1]) for d in deps
-                  if d.startswith("absent ") and str(work.name) in d)
-    absent.parent.mkdir(parents=True, exist_ok=True)
-    absent.write_text("", encoding="utf-8")
-    expect(fingerprint.k1(deps, spec) != base,
-           f"K1 missed a file appearing where the resolver had looked: {absent}")
-    absent.unlink()
+    absent = next((fingerprint._resolve(d.split(" ", 1)[1]) for d in deps
+                   if d.startswith("absent ") and str(work.name) in d), None)
+    expect(absent is not None, f"--emit-deps does not track the selective-import file probe: {deps}")
+    if absent is not None:
+        absent.parent.mkdir(parents=True, exist_ok=True)
+        absent.write_text("", encoding="utf-8")
+        expect(fingerprint.k1(deps, spec) != base,
+               f"K1 missed a file appearing where the resolver had looked: {absent}")
+        absent.unlink()
     expect(fingerprint.k1(deps, ["other"]) != base, "K1 ignores the run specification")
 
     # ----- K2: the same sources and the same key flags, two different IRs.

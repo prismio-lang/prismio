@@ -1034,6 +1034,9 @@ fn main() -> Int {
     // is what *this* executable emits against, and a forwarded answer would
     // describe the project host being asked about rather than the compiler
     // asked. It is also what stops the launcher's own probe from recursing.
+    if (process.args.count >= 2 and process.args[1].equals("--internal-stdlib-index")) {
+        return stdlibIndexCommand()
+    }
     if (process.args.count >= 2 and process.args[1].equals("--internal-file-hash")) {
         return cliFileHash()
     }

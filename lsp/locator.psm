@@ -76,6 +76,13 @@ impl Locator {
         return pathToUri(self.pathOf(file))
     }
 
+    public fn toolchainFile(self, id: Int) -> Bool {
+        for file in self.files {
+            if (file.id == id) { return file.user == false and file.module.startsWith("std.") }
+        }
+        return false
+    }
+
     // The file a module path names (`std.io`, `ir.expr`): a library module by its name, a program's own by its place.
     public fn fileOfModule(self, module: String) -> Int {
         let tail = "/".concat(module.replaceAll(".", "/"), ".psm")

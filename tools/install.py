@@ -189,6 +189,11 @@ def main() -> int:
         destination = stdlib_dir / module.relative_to(dist / "stdlib")
         destination.parent.mkdir(parents=True, exist_ok=True)
         install_file(module, destination)
+    index = dist / "stdlib" / "stdlib.index"
+    if index.is_file():
+        install_file(index, stdlib_dir / index.name)
+    else:
+        (stdlib_dir / "stdlib.index").unlink(missing_ok=True)
     print(f"  stdlib/        {len(modules):>10} modules")
 
     # Verified from a directory with no repository nearby, so nothing resolves by
