@@ -9,6 +9,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Lazy iterator `take`.** `std.iter` limits an iterator to its first `n` items, stopping early
+  when the source is exhausted; zero or negative counts yield no items.
+
 - **Manifest-defined standard-library exports.** The toolchain ships a public module index
   resolved from `std/build.ums`, alongside separate `.plib` modules for lazy loading. Public
   folders use wildcard exports, and implementation modules under `std/internal/` stay private.
