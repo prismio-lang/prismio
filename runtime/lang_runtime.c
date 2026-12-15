@@ -2728,6 +2728,67 @@ typedef struct {
     int fused;
 } RtList;
 
+#ifndef PRISMIO_FREESTANDING
+// A Ref uses an individually owned list-shaped lease so it follows the same
+// drop convention in locals, closure captures and struct fields. Only these
+// entry points can create a lease. Its data points to the shared scalar, never
+// to a list buffer.
+enum { RT_LIST_REF_LEASE = 2 };
+
+typedef struct {
+    uint64_t count;
+    uint64_t bits;
+} RtRefBits;
+
+static RtList* ref_lease(RtRefBits* state) {
+    RtList* lease = (RtList*)rt_base_alloc(sizeof(RtList));
+    if (!lease) abort();
+    memset(lease, 0, sizeof(*lease));
+    lease->fused = RT_LIST_REF_LEASE;
+    lease->data = (void**)state;
+    return lease;
+}
+
+static RtRefBits* ref_state(void* handle) {
+    RtList* lease = (RtList*)handle;
+    if (!lease || lease->fused != RT_LIST_REF_LEASE) abort();
+    return (RtRefBits*)lease->data;
+}
+
+void* prismio_ref_new(uint64_t bits) {
+    RtRefBits* state = (RtRefBits*)rt_base_alloc(sizeof(RtRefBits));
+    if (!state) abort();
+    state->count = 1;
+    state->bits = bits;
+    return ref_lease(state);
+}
+
+void* prismio_ref_share(void* handle) {
+    RtRefBits* state = ref_state(handle);
+    PRISMIO_ATOMIC_INC(&state->count);
+    return ref_lease(state);
+}
+
+uint64_t prismio_ref_get(void* handle) {
+    RtRefBits* state = ref_state(handle);
+#ifdef _MSC_VER
+    return (uint64_t)_InterlockedCompareExchange64((volatile __int64*)&state->bits, 0, 0);
+#else
+    return __atomic_load_n(&state->bits, __ATOMIC_SEQ_CST);
+#endif
+}
+
+uint64_t prismio_ref_exchange(void* handle, uint64_t bits) {
+    RtRefBits* state = ref_state(handle);
+#ifdef _MSC_VER
+    return (uint64_t)_InterlockedExchange64((volatile __int64*)&state->bits, (__int64)bits);
+#else
+    return __atomic_exchange_n(&state->bits, bits, __ATOMIC_SEQ_CST);
+#endif
+}
+
+#endif  // PRISMIO_FREESTANDING
+
 // The room a fused list's elements start at: the header rounded up so any element
 // type is aligned, and so the pool's 16-byte grain sees one block, not two.
 #define RT_LIST_FUSED_HDR ((sizeof(RtList) + 15) & ~(size_t)15)
@@ -3847,6 +3908,14 @@ void list_push(void* lp, void* value) {
 void list_release(void* lp) {
     if (!lp) return;
     RtList* l = (RtList*)lp;
+#ifndef PRISMIO_FREESTANDING
+    if (l->fused == RT_LIST_REF_LEASE) {
+        RtRefBits* state = ref_state(l);
+        if (PRISMIO_ATOMIC_DEC(&state->count) == 0) rt_free(state);
+        rt_free(l);
+        return;
+    }
+#endif
     // SPEC 5.2.1.1. An arena reclaims in bulk when its region exits, so there is
     // nothing here to do and every free below would be a pointer into the middle
     // of a chunk. Codegen should not emit this call at all for such a list --

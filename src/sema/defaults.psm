@@ -165,7 +165,8 @@ private fn semaDefaultStruct(module: ASTNode, target: ASTNode, t: TypeInfo, dept
     let shown = diagQuote(typeDisplay(t))
     // A closure and a trait object are structs the compiler wrote: fields that
     // default would build a value with nothing to call.
-    if (t.name.startsWith("Closure".concat(monoSeparator())) or t.name.startsWith("dyn$")) {
+    if (t.name.startsWith("Closure".concat(monoSeparator())) or t.name.startsWith("dyn$")
+            or semaIsSharedRef(t)) {
         return shown.concat(" has no default value")
     }
     let decl = semaDefaultStructDecl(t.name)

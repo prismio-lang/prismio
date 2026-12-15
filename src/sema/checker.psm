@@ -10,6 +10,7 @@ import ast.nodes
 import lexer.token
 import ast.types
 import ast.fn_attrs
+import ast.lang_marks
 import ast.module_header
 import ir.bridge
 import common.diagnostics
@@ -1869,6 +1870,10 @@ private fn semaBinaryExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
 }
 
 private fn semaClosureExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
+    if (nodeExists(tagGuardClosureHook(expr))) {
+        semaErrorAt(expr, "a guarded block needs a receiver function type returning no value")
+        return typeInvalid()
+    }
     return semaLowerClosure(module, expr, true)
 }
 
@@ -2019,6 +2024,25 @@ private fn semaTypeNameCall(module: ASTNode, expr: ASTNode) -> TypeInfo {
 }
 
 private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
+    // Empty braces can also spell a struct literal. Preserve that spelling when the name
+    // denotes a struct. Parentheses before the block always spell a call.
+    if (nodeExists(expr.child2)) {
+        let block = ptr_to_node(expr.child2)
+        let callee = ptr_to_node(expr.child1)
+        if (block.kind == NodeKind.CLOSURE_EXPR and block.i3 == 2 and nodeIsNull(block.next)
+                and nodeIsNull(ptr_to_node(block.child2).child1) and semaHasStruct(module, callee.s1)) {
+            expr.kind = NodeKind.STRUCT_LITERAL_EXPR
+            expr.s1 = callee.s1.clone()
+            expr.child1 = ptr_null()
+            expr.child2 = ptr_null()
+            return semaExpr(module, expr)
+        }
+    }
+    if (nodeExists(expr.child3) and ptr_to_node(expr.child3).s1.startsWith(traitBoxPrefix())) {
+        let boxed = traitBoxConstruct(module, expr, ptr_to_node(expr.child3))
+        nodeSetType(expr, boxed)
+        return boxed
+    }
     if (semaBindCallArguments(module, expr) == false) {
         nodeSetType(expr, typeInvalid())
         return typeInvalid()
@@ -3855,8 +3879,30 @@ private fn semaCheckArrayCopy(value: ASTNode, targetT: TypeInfo, valueT: TypeInf
     }
 }
 
+private fn semaRefAssignment(module: ASTNode, stmt: ASTNode, target: ASTNode) -> Bool {
+    if (target.kind != NodeKind.MEMBER_ACCESS_EXPR or langNameIs(target.s1, LangItem.SHARED_REF_VALUE) == false) {
+        return false
+    }
+    let receiver = ptr_to_node(target.child1)
+    if (semaIsSharedRef(semaExpr(module, receiver)) == false) { return false }
+    let method = createNode(NodeKind.MEMBER_ACCESS_EXPR)
+    nodeSpanFrom(method, target)
+    method.s1 = langName(LangItem.SHARED_REF_SET)
+    method.child1 = node_to_ptr(receiver)
+    let call = createNode(NodeKind.CALL_EXPR)
+    nodeSpanFrom(call, target)
+    call.child1 = node_to_ptr(method)
+    call.child2 = stmt.child2
+    stmt.kind = NodeKind.EXPRESSION_STATEMENT
+    stmt.child1 = node_to_ptr(call)
+    stmt.child2 = ptr_null()
+    semaExpr(module, call)
+    return true
+}
+
 private fn semaAssignment(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInfo) {
     let target = ptr_to_node(stmt.child1)
+    if (semaRefAssignment(module, stmt, target)) { return }
     // Assigned, so no longer known to hold a value (the right side is read first, still narrowed).
     if (target.kind == NodeKind.IDENTIFIER_EXPR) { semaNarrowForget(target.s1) }
     if (target.kind == NodeKind.UNARY_EXPR and target.s1.equals("*")) {
@@ -4612,10 +4658,10 @@ private fn semaCheckParameterDefaults(fnNode: ASTNode) {
         let param = ptr_to_node(p)
         if (nodeExists(param.child2)) {
             let value = ptr_to_node(param.child2)
-            if (semaDefaultIsConstant(value) == false) {
-                semaErrorAt(value, "a parameter default is a constant: a literal, `none`, a `const` or a variant")
-            } else if (param.s2.equals("inout") or param.s2.equals("sink")) {
+            if (param.s2.equals("inout") or param.s2.equals("sink")) {
                 semaErrorAt(param, "an `".concat(param.s2, "` parameter cannot have a default"))
+            } else if (nodeExists(fnNode.genericInfo) and semaDefaultIsConstant(value) == false) {
+                semaErrorAt(value, "a default on a generic function must be a constant")
             }
         }
         p = param.next
@@ -4663,7 +4709,7 @@ private fn semaCheckCalleeTier(at: ASTNode, decl: ASTNode) {
     semaFreestandingRuntimeDependency(at, "calling ".concat(diagQuote(semaTemplateName(decl.s1))))
 }
 
-private fn semaFunction(module: ASTNode, fnNode: ASTNode) {
+internal fn semaFunction(module: ASTNode, fnNode: ASTNode) {
     let previousModeFunction = semaModeFunction
     semaModeFunction = node_to_ptr(fnNode)
     semaCheckPropertyDecl(module, fnNode)
@@ -5110,7 +5156,7 @@ private fn semaDynField(name: String) -> ASTNode {
 //
 // Reported at the `dyn` that asked, not at the trait: the trait is a correct
 // declaration, and what failed is the attempt to make an object of it.
-private fn semaTraitIsObjectSafe(module: ASTNode, traitDecl: ASTNode, at: ASTNode) -> Bool {
+internal fn semaTraitIsObjectSafe(module: ASTNode, traitDecl: ASTNode, at: ASTNode) -> Bool {
     let mut memberPtr = traitDecl.child3
     while (nodeExists(memberPtr)) {
         let member = ptr_to_node(memberPtr)
@@ -6766,6 +6812,29 @@ private fn semaClosureBodyType(module: ASTNode, expr: ASTNode) -> TypeInfo {
     return bodyT
 }
 
+// A Ref supplies an independently owned handle. Closures keep that handle
+// instead of a borrow or the caller's handle itself.
+internal fn semaIsSharedRef(t: TypeInfo) -> Bool {
+    if (t.kind != TypeKind.STRUCT or langDeclared(LangItem.SHARED_REF) == false) { return false }
+    let id = langItemId(LangItem.SHARED_REF)
+    for i in 0..<ir_decl_count(t.name) {
+        let decl = ptr_to_node(ir_decl_at(t.name, i))
+        if (decl.kind == NodeKind.STRUCT_DECL and nodeLangMark(decl).equals(id)) { return true }
+    }
+    return false
+}
+
+private fn semaShareCapture(value: ASTNode) -> ASTNode {
+    let method = createNode(NodeKind.MEMBER_ACCESS_EXPR)
+    nodeSpanFrom(method, value)
+    method.s1 = langName(LangItem.SHARED_REF_SHARE)
+    method.child1 = node_to_ptr(value)
+    let call = createNode(NodeKind.CALL_EXPR)
+    nodeSpanFrom(call, value)
+    call.child1 = node_to_ptr(method)
+    return call
+}
+
 // `check` false leaves the struct literal it became untyped, for a caller that wraps it first: typing
 // it moves what it captured, which may happen once.
 private fn semaLowerClosure(module: ASTNode, expr: ASTNode, check: Bool) -> TypeInfo {
@@ -6792,6 +6861,16 @@ private fn semaLowerClosure(module: ASTNode, expr: ASTNode, check: Bool) -> Type
         return typeInvalid()
     }
 
+    // The body probe inserts implicit receiver arguments. Capture an outer
+    // receiver when the rewritten body reads it, just as an explicit read would.
+    if (tagGuardsActive() and semaClosureHasCapture(declared, "this") == false
+            and semaClosureIsCapture("this", expr.child1, captures)
+            and astAny(expr.child2, |n: ASTNode| n.kind == NodeKind.IDENTIFIER_EXPR and n.s1.equals("this"))) {
+        let receiver = createNode(NodeKind.STRUCT_FIELD)
+        nodeSpanFrom(receiver, expr)
+        receiver.s1 = "this"
+        nodeListPush(captures, receiver)
+    }
     let name = semaClosureName(expr)
     semaNoteAssignedCaptures(ptr_to_node(expr.child2), captures, ptr_to_node(expr.child2))
     let mut borrowedPtr = captures.head
@@ -6800,7 +6879,8 @@ private fn semaLowerClosure(module: ASTNode, expr: ASTNode, check: Bool) -> Type
         let captureT = typeFromSemKey(ir_get_var_type(capture.s1))
         let copied = captureT.kind == TypeKind.INT or captureT.kind == TypeKind.FLOAT or captureT.kind == TypeKind.BOOL
             or captureT.kind == TypeKind.CHAR or captureT.kind == TypeKind.ENUM
-        if (copied == false and (ir_is_borrowed(capture.s1) == 1 or captureT.kind == TypeKind.SLICE)) {
+        if (copied == false and semaIsSharedRef(captureT) == false
+                and (ir_is_borrowed(capture.s1) == 1 or captureT.kind == TypeKind.SLICE)) {
             borrowingClosures.push(name.concat("|", capture.s1))
         }
         borrowedPtr = capture.next
@@ -6915,7 +6995,12 @@ private fn semaLowerClosure(module: ASTNode, expr: ASTNode, check: Bool) -> Type
         let value = createNode(NodeKind.IDENTIFIER_EXPR)
         value.s1 = capture.s1.clone()
         nodeSpanFrom(value, capture)
-        initialiser.child1 = node_to_ptr(value)
+        let heldT = typeFromSemKey(ir_get_var_type(value.s1))
+        if (semaIsSharedRef(heldT)) {
+            initialiser.child1 = node_to_ptr(semaShareCapture(value))
+        } else {
+            initialiser.child1 = node_to_ptr(value)
+        }
         nodeListPush(initialisers, initialiser)
         initPtr = capture.next
     }
@@ -6945,6 +7030,7 @@ let mut fnLiterals: Vec<Ptr>
 // the module's declarations have already been predeclared, so the new ones are registered here.
 internal fn semaEnsureFnType(module: ASTNode, annotation: ASTNode, late: Bool) -> String {
     let mut name = fnTypePrefix()
+    if (annotation.s2.equals("using")) { name = fnTypeReceiverPrefix() }
     let mut p = annotation.child1
     while (nodeExists(p)) {
         let param = ptr_to_node(p)
@@ -7080,6 +7166,7 @@ internal fn semaFnAccepts(module: ASTNode, node: ASTNode, expected: TypeInfo) ->
     if (node.kind == NodeKind.CLOSURE_EXPR) {
         let mut given = node.child1
         let mut wanted = fnTypeParams(index)
+        if (fnTypeHasReceiver(index)) { wanted = ptr_to_node(wanted).next }
         while (nodeExists(given) and nodeExists(wanted)) {
             let param = ptr_to_node(given)
             if (nodeExists(param.child1)) {
@@ -7153,9 +7240,29 @@ internal fn semaFnCoerce(module: ASTNode, node: ASTNode, given: TypeInfo) -> Boo
     let mut expected = given
     if (typeIsValid(given) and given.kind == TypeKind.OPTIONAL and nodeExists(given.child)) { expected = typeOptionalInner(given) }
     if (index < 0) { return true }
-    if (semaNamesFunction(node)) { semaFunctionAsClosure(node, index) }
+    let wasNamed = semaNamesFunction(node)
+    if (wasNamed) { semaFunctionAsClosure(node, index) }
     let mut closure = ""
     if (node.kind == NodeKind.CLOSURE_EXPR) {
+        if (nodeExists(tagGuardClosureHook(node)) and (fnTypeHasReceiver(index) == false or nodeExists(fnTypeResult(index)))) {
+            semaErrorAt(node, "a guarded block needs a receiver function type returning no value")
+            nodeSetType(node, typeInvalid())
+            return false
+        }
+        if (wasNamed == false and fnTypeHasReceiver(index)) {
+            if (semaClosureNamesParam(node.child1, "this")) {
+                semaErrorAt(node, "a receiver closure already has a parameter named `this`")
+                nodeSetType(node, typeInvalid())
+                return false
+            }
+            let receiver = createNode(NodeKind.FUNCTION_PARAMETER)
+            nodeSpanFrom(receiver, node)
+            receiver.s1 = "this"
+            receiver.child1 = node_to_ptr(monoCopyOne(fnTypeParams(index)))
+            receiver.next = node.child1
+            node.child1 = node_to_ptr(receiver)
+        }
+        tagGuardWrapClosure(node)
         semaFillClosureParams(node, index)
         if (typeIsValid(semaLowerClosure(module, node, false)) == false) { return false }
         closure = node.s1.clone()
@@ -7247,7 +7354,7 @@ private fn semaFinishFnTypes(module: ASTNode) {
 }
 
 // The parsed body's positions become the type's, and its placeholder names the type.
-private fn semaPlaceFnBody(node: ASTNode, at: ASTNode, name: String) {
+internal fn semaPlaceFnBody(node: ASTNode, at: ASTNode, name: String) {
     nodeSpanFrom(node, at)
     if (node.s1.equals("FnValue")) { node.s1 = name.clone() }
     let mut child = node.child1
@@ -7272,6 +7379,7 @@ public fn analyzeModule(module: ASTNode) {
     semaResolveNestedStructs(module)
     // Before any pass rewrites what a tag is written on.
     tagsCheckModule(module)
+    namedExpandDefaults(module)
     semaExpandDerives(module)
     semaInferReset()
     semaTryReset()
@@ -7296,6 +7404,7 @@ public fn analyzeModule(module: ASTNode) {
 
     semaRegisterNamedTypes(module)
     fnTypesReset()
+    traitBoxesReset()
     borrowingClosures = []
     namedDefaultsReset()
     callLabelsReset()
@@ -7402,7 +7511,7 @@ public fn analyzeModule(module: ASTNode) {
     while (nodeExists(stmtPtr)) {
         let stmt3 = ptr_to_node(stmtPtr)
         // A function type's `call` has no body yet (semaFinishFnTypes).
-        if (stmt3.kind == NodeKind.FUNCTION and fnTypeIsCall(stmtPtr) == false) {
+        if (stmt3.kind == NodeKind.FUNCTION and fnTypeIsCall(stmtPtr) == false and traitBoxIsMethod(stmtPtr) == false) {
             semaInGlobalsInit = stmt3.s1.equals(globalsInitName())
             semaFunction(module, stmt3)
             semaInGlobalsInit = false
@@ -7412,6 +7521,7 @@ public fn analyzeModule(module: ASTNode) {
         }
         stmtPtr = stmt3.next
     }
+    traitBoxesFinish(module)
     semaFinishFnTypes(module)
 }
 

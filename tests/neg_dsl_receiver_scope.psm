@@ -1,0 +1,15 @@
+struct RowScope { marker: Int }
+struct ColumnScope { marker: Int }
+
+impl RowScope {
+    fn weight(self) -> Int { return self.marker }
+}
+
+fn column(scope: ColumnScope, body: fn(using ColumnScope)) { body(scope) }
+
+@expect("P4001", message: "no overload of `weight`")
+fn cannotUseWeightInColumn() {
+    column(ColumnScope { marker: 1 }) { assert(this.weight() == 1) }
+}
+
+fn main() -> Int { return 0 }

@@ -1,0 +1,7 @@
+trait Readable { fn read(self) -> Int }
+struct Counter { n: Int }
+
+@expect("P4001", message: "does not implement `Readable`")
+fn missingImpl() -> Box<dyn Readable> {
+    return Box<dyn Readable>(Counter { n: 1 })
+}

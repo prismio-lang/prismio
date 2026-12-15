@@ -1,0 +1,229 @@
+// Library-declared function guards. All generated nodes go through the ordinary
+// call, type and ownership checks. The library decides when the body runs.
+
+import ast.nodes
+import ast.fn_attrs
+import ast.tags
+import common.source_files
+import lexer.token
+import symbols.declarations
+import symbols.library
+import std.string
+
+struct TagGuard {
+    name: String,
+    decl: Ptr
+}
+
+struct GuardedClosure {
+    position: String,
+    hook: Ptr
+}
+
+private let mut tagGuards: Vec<TagGuard>
+private let mut guardedClosures: Vec<GuardedClosure>
+private let mut guardedFunctions = false
+
+internal fn tagGuardsReset() {
+    tagGuards = []
+    guardedClosures = []
+    guardedFunctions = false
+}
+
+internal fn tagGuardsActive() -> Bool { return guardedFunctions }
+
+private fn tagGuardVisible(decl: ASTNode, file: Int) -> Bool {
+    if (decl.file == file) { return true }
+    if (decl.i2 != 0 or libraryDeclarationVisible(decl.file, file) == false) { return false }
+    let path = semaFileQualifier(decl.file)
+    return ir_file_imports_module(file, path) == 1
+}
+
+internal fn tagGuardDeclare(tag: ASTNode, site: Int) {
+    if (tagsSiteTarget(site) != TagTarget.FUNCTION) {
+        tagError(tag, "`@tag` declares a guard on a top-level function")
+        return
+    }
+    let hook = ptr_to_node(tagsSiteNode(site))
+    let arg = ptr_to_node(tag.child1)
+    if (nodeIsNull(tag.child1) or arg.i1 != TokenType.STRING_LITERAL as Int or arg.s1.equals("") == false
+            or arg.s2.equals("") or nodeExists(arg.next)) {
+        tagError(tag, "`@tag` takes one tag name as a string")
+        return
+    }
+    if (tagKnown(arg.s2)) {
+        tagError(tag, "`@".concat(arg.s2, "` names a built-in tag"))
+        return
+    }
+    if (nodeIsNull(hook.child1) or nodeIsNull(ptr_to_node(hook.child1).next) or nodeIsNull(hook.child3)
+            or ptr_to_node(hook.child3).s1.equals("Bool") == false
+            or nodeIsNull(hook.child2) or nodeIsAsync(hook)) {
+        tagError(tag, "a tag guard takes a context and a String site key and returns Bool")
+        return
+    }
+    let first = ptr_to_node(hook.child1)
+    let key = ptr_to_node(first.next)
+    if (first.s2.equals("") == false or key.s2.equals("") == false or first.i1 != 0 or key.i1 != 0
+            or ptr_to_node(key.child1).s1.equals("String") == false or ptr_to_node(key.child1).i3 != 0) {
+        tagError(tag, "a tag guard takes borrowed context and String parameters before its optional tracked parameters")
+        return
+    }
+    for guard in tagGuards {
+        if (guard.name.equals(arg.s2) and ptr_to_node(guard.decl).file == hook.file) {
+            tagError(tag, "tag `@".concat(arg.s2, "` is already declared here"))
+            return
+        }
+    }
+    tagGuards.push(TagGuard { name: arg.s2.clone(), decl: node_to_ptr(hook) })
+}
+
+private fn tagGuardIdentifier(name: String, at: ASTNode) -> ASTNode {
+    let identifier = createNode(NodeKind.IDENTIFIER_EXPR)
+    nodeSpanFrom(identifier, at)
+    identifier.s1 = name.clone()
+    return identifier
+}
+
+internal fn tagGuardParamCount(decl: ASTNode) -> Int {
+    if (nodeIsNull(decl.child1)) { return 0 }
+    let param = ptr_to_node(decl.child1)
+    if (param.s1.equals("this") and param.i3 == 2) { return 2 }
+    return 0
+}
+
+private fn tagGuardSiteKey(at: ASTNode) -> ASTNode {
+    let site = createNode(NodeKind.LITERAL_EXPR)
+    nodeSpanFrom(site, at)
+    site.i1 = TokenType.STRING_LITERAL as Int
+    let module = diag_file_module(at.file)
+    let mut path = diag_file_path(at.file)
+    if (module.equals("") == false) { path = module.clone() }
+    site.s1 = path.concat(":", at.line.toString(), ":", at.col.toString())
+    return site
+}
+
+internal fn tagGuardArguments(at: ASTNode, args: NodeList) {
+    nodeListPush(args, tagGuardIdentifier("this", at))
+    nodeListPush(args, tagGuardSiteKey(at))
+}
+
+private fn tagGuardBlock(before: ASTNode, original: Ptr, at: ASTNode) -> ASTNode {
+    let conditional = createNode(NodeKind.IF_STATEMENT)
+    nodeSpanFrom(conditional, at)
+    conditional.child1 = node_to_ptr(before)
+    conditional.child2 = original
+    let body = createNode(NodeKind.BLOCK)
+    nodeSpanFrom(body, at)
+    body.child1 = node_to_ptr(conditional)
+    return body
+}
+
+private fn tagGuardWrap(decl: ASTNode, hook: ASTNode, at: ASTNode) {
+    let before = createNode(NodeKind.CALL_EXPR)
+    nodeSpanFrom(before, hook)
+    before.child1 = node_to_ptr(tagGuardIdentifier(hook.s1, hook))
+    let args = nodeList()
+    nodeListPush(args, tagGuardIdentifier("this", at))
+    nodeListPush(args, tagGuardIdentifier("callSite", at))
+    if (nodeExists(chainAt(hook.child1, 2))) {
+        let mut p = decl.child1
+        while (nodeExists(p)) {
+            let param = ptr_to_node(p)
+            nodeListPush(args, tagGuardIdentifier(param.s1, param))
+            p = param.next
+        }
+    }
+    before.child2 = args.head
+
+    let receiver = createNode(NodeKind.FUNCTION_PARAMETER)
+    nodeSpanFrom(receiver, at)
+    receiver.s1 = "this"
+    receiver.i3 = 2
+    receiver.child1 = node_to_ptr(monoCopyOne(ptr_to_node(hook.child1).child1))
+    let key = createNode(NodeKind.FUNCTION_PARAMETER)
+    nodeSpanFrom(key, at)
+    key.s1 = "callSite"
+    key.child1 = node_to_ptr(monoCopyOne(ptr_to_node(ptr_to_node(hook.child1).next).child1))
+    receiver.next = node_to_ptr(key)
+    key.next = decl.child1
+    decl.child1 = node_to_ptr(receiver)
+
+    decl.child2 = node_to_ptr(tagGuardBlock(before, decl.child2, at))
+    guardedFunctions = true
+}
+
+internal fn tagGuardClosureHook(closure: ASTNode) -> Ptr {
+    if (guardedClosures.length == 0) { return ptr_null() }
+    let key = tagKeyAt("closure", closure)
+    for entry in guardedClosures {
+        if (entry.position.equals(key)) { return entry.hook }
+    }
+    return ptr_null()
+}
+
+internal fn tagGuardWrapClosure(closure: ASTNode) {
+    let found = tagGuardClosureHook(closure)
+    if (nodeIsNull(found)) { return }
+    let hook = ptr_to_node(found)
+    let before = createNode(NodeKind.CALL_EXPR)
+    nodeSpanFrom(before, hook)
+    before.child1 = node_to_ptr(tagGuardIdentifier(hook.s1, hook))
+    let args = nodeList()
+    tagGuardArguments(closure, args)
+    before.child2 = args.head
+    closure.child2 = node_to_ptr(tagGuardBlock(before, closure.child2, closure))
+}
+
+// False means nothing with this spelling was visible. An invalid use of a visible
+// tag reports its own diagnostic and still counts as a known spelling.
+internal fn tagGuardApply(tag: ASTNode, site: Int) -> Bool {
+    let mut found = ptr_null()
+    for guard in tagGuards {
+        if (guard.name.equals(tag.s1) == false) { continue }
+        let hook = ptr_to_node(guard.decl)
+        if (tagGuardVisible(hook, tag.file) == false) { continue }
+        if (nodeExists(found)) {
+            tagError(tag, "more than one declaration of `@".concat(tag.s1, "` is visible"))
+            return true
+        }
+        found = guard.decl
+    }
+    if (nodeIsNull(found)) { return false }
+    let decl = ptr_to_node(tagsSiteNode(site))
+    let hook = ptr_to_node(found)
+    if (decl.kind == NodeKind.CLOSURE_EXPR and tagsSiteTarget(site) == TagTarget.EXPRESSION) {
+        if (nodeExists(tag.child1) or nodeExists(tagGuardClosureHook(decl))
+                or chainLength(hook.child1) != 2 or ptr_to_node(decl.child2).kind != NodeKind.BLOCK) {
+            tagError(tag, "a closure takes one library tag with no arguments and a context-and-site guard")
+        } else {
+            guardedClosures.push(GuardedClosure { position: tagKeyAt("closure", decl), hook: found })
+        }
+        return true
+    }
+    if (tagsSiteTarget(site) != TagTarget.FUNCTION or nodeIsNull(decl.child2) or nodeExists(decl.child3)
+            or nodeIsExported(decl) or nodeIsConstFn(decl) or nodeIsAsync(decl)
+            or nodeIsNoreturn(decl) or decl.s1.equals("main")) {
+        tagError(tag, "a library tag applies to a top-level synchronous Prismio function returning no value")
+        return true
+    }
+    if (nodeExists(tag.child1) or tagGuardParamCount(decl) != 0 or nodeExists(tagNamed(tagsSiteTags(site), "tag"))) {
+        tagError(tag, "a function takes one library tag with no arguments")
+        return true
+    }
+    let tracked = chainLength(hook.child1) - 2
+    if (tracked != 0 and tracked != chainLength(decl.child1)) {
+        tagError(tag, "a tag guard must take either only the context and site or also each tagged function parameter")
+        return true
+    }
+    let mut p = decl.child1
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        if (param.s1.equals("this") or param.s1.equals("callSite") or param.i1 == 1) {
+            tagError(tag, "tagged functions reserve `this` and `callSite` and cannot declare a pack")
+            return true
+        }
+        p = param.next
+    }
+    tagGuardWrap(decl, hook, tag)
+    return true
+}

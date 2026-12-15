@@ -349,7 +349,7 @@ def run_token_tables_test():
         # learns one: a word here that the plugin does highlight is itself reported. (`codeset`,
         # `typelist`, `workload`, `setup` and `measure` were here until the plugin learned them.)
         plugin_plain = {"C", "Fn", "always", "never"}
-        plugin_gaps = set()
+        plugin_gaps = {"using"}
         for name, expected in (
             ("KEYWORDS", keywords),
             ("CONTEXTUAL_KEYWORDS", contextual - plugin_plain - plugin_gaps),
@@ -875,7 +875,7 @@ def run_index_test():
             "fn main() -> Int {\n"                                                       # 2
             "    let a: Int? = 5\n"                                                      # 3
             "    if (a != none) {\n"                                                     # 4
-            "        return area(height: 3, width: a)\n"                                 # 5
+            "        return area(height = 3, width = a)\n"                                 # 5
             "    }\n"
             "    return 0\n"
             "}\n")

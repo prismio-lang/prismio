@@ -82,10 +82,11 @@ private fn tagLines() -> Vec<String> {
     lines.push("expect\texpect(\"{P4001}\")\tRequires the declaration or statement to be refused with this code.")
     lines.push("derive\tderive({Eq})\tWrites the implementations of these traits for the type.")
     lines.push("lang\tlang(\"{id}\")\tIdentifies a language item in toolchain library source.")
+    lines.push("tag\ttag(\"{name}\")\tDeclares a library function guard and its attribute.")
     return lines
 }
 
-private fn tagKnown(name: String) -> Bool {
+internal fn tagKnown(name: String) -> Bool {
     let start = name.concat("\t")
     for line in tagLines() {
         if (line.startsWith(start)) { return true }
@@ -253,7 +254,7 @@ private fn tagPlace(name: String) -> String {
     return "it goes in front of a loop"
 }
 
-private fn tagError(at: ASTNode, message: String) {
+internal fn tagError(at: ASTNode, message: String) {
     diag_error_at_code(DIAG_SEMA_TAG, at.file, at.line, at.col, at.len, message)
 }
 
@@ -542,9 +543,9 @@ private fn checkSite(site: Int) {
             seen = seen.concat("lang|")
             continue
         }
+        if (tag.s1.equals("tag")) { continue }
         if (tagKnown(tag.s1) == false) {
-            tagError(tag, "unknown tag `@".concat(tag.s1, "`"))
-            diag_note("every tag is built into the compiler; there are no user-defined tags")
+            if (tagGuardApply(tag, site) == false) { tagError(tag, "unknown tag `@".concat(tag.s1, "`")) }
             continue
         }
         if (targetAllowed(tag.s1, target) == false) {
@@ -1055,7 +1056,12 @@ public fn tagsCheckModule(module: ASTNode) {
     reported = ""
     discarded = ptr_null()
     diag_reset_lints()
+    tagGuardsReset()
     let sites = tagsSiteCount()
+    for i in 0..<sites {
+        let declaration = tagNamed(tagsSiteTags(i), "tag")
+        if (nodeExists(declaration)) { tagGuardDeclare(ptr_to_node(declaration), i) }
+    }
     let spellings = tagsOldSpellingCount()
     if (sites == 0 and spellings == 0) { return }
     for i in 0..<sites { registerLints(i) }

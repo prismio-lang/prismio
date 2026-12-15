@@ -1,0 +1,46 @@
+import std.cell
+
+fn callback(count: Ref<Int>) -> fn() {
+    return || { count.value += 1 }
+}
+
+@test
+fn sharedMutation() {
+    let count = Ref<Int>(0)
+    let click = callback(count)
+    click()
+    let second: fn() = || { count.value += 2 }
+    second()
+    assert(count.get() == 3)
+    let another = count.share()
+    assert(another.exchange(-1) == 3)
+    drop(another)
+    assert(count.value == -1)
+    count.value = 20
+    assert(count.get() == 20)
+}
+
+fn ownedCallbacks() -> fn() -> Int {
+    let count = Ref<Int>(40)
+    return || {
+        count.value += 1
+        count.value
+    }
+}
+
+@test
+fn closureKeepsTheLastHandle() {
+    let click = ownedCallbacks()
+    assert(click() == 41)
+    assert(click() == 42)
+}
+
+fn setOnWorker(sink flag: Ref<Bool>) { flag.value = true }
+
+@test
+fn sharedHandlesCrossAJoinedTask() {
+    let flag = Ref<Bool>(false)
+    let worker = spawn setOnWorker(flag.share())
+    join worker
+    assert(flag.value)
+}

@@ -1,0 +1,4 @@
+trait Readable { fn read(inout self) -> Int }
+
+@expect("P4001", message: "requires borrowed receiver methods")
+fn requiresBorrow(value: Box<dyn Readable>) {}

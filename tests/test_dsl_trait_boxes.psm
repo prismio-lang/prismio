@@ -1,0 +1,30 @@
+import std.string
+
+trait Label {
+    fn label(self, suffix: String) -> String
+}
+
+struct Text { name: String }
+struct Count { count: Int }
+struct Holder { items: Vec<Box<dyn Label>> }
+
+impl Label for Text {
+    fn label(self, suffix: String) -> String { return self.name.concat(suffix) }
+}
+
+impl Label for Count {
+    fn label(self, suffix: String) -> String { return self.count.toString().concat(suffix) }
+}
+
+fn make(text: String) -> Box<dyn Label> {
+    return Box<dyn Label>(Text { name: text })
+}
+
+@test
+fn dispatch() {
+    let mut held = Holder { items: [] }
+    held.items.push(make("long text from another call"))
+    held.items.push(Box<dyn Label>(Count { count: 23 }))
+    assert(held.items[0].label("!") == "long text from another call!")
+    assert(held.items[1].label(".") == "23.")
+}

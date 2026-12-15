@@ -22,6 +22,7 @@ import common.package_imports
 import ir.bridge
 import symbols.library
 import sema.fn_types
+import sema.trait_boxes
 
 public fn emitPlib(source: String, module: String, targets: Vec<String>,
                    freestandingTargets: Vec<String>, output: String) -> Int {
@@ -124,7 +125,7 @@ private fn writePackageCode(entry: String, name: String, root: String, normal: S
     ir_renew_context()
     irResetNameCounters()
     if (compileSource(entry, normal, options) != 0) { return none }
-    let callbackSource = fnTypeCount() > 0
+    let callbackSource = (fnTypeCount() > 0 or traitBoxCount() > 0)
     options.verify = true
     ir_renew_context()
     irResetNameCounters()
@@ -134,7 +135,7 @@ private fn writePackageCode(entry: String, name: String, root: String, normal: S
     if (target.explicit) { triple = target.triple.clone() }
     if (compiler_plib_add_section(triple, normal, verify) != 0
             or compiler_plib_write(root, name, "", entry) != 0) { return none }
-    return callbackSource or fnTypeCount() > 0
+    return callbackSource or (fnTypeCount() > 0 or traitBoxCount() > 0)
 }
 
 private fn archivePackageComponent(output: String, root: String, name: String, metadata: String,

@@ -1,0 +1,7 @@
+let mut callbacks: Vec<fn()>
+
+@expect("P4001", message: "cannot copy an erased value out of a view")
+fn unsafeCall() {
+    let callback = callbacks[0]
+    callback()
+}

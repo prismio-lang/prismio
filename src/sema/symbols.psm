@@ -691,6 +691,14 @@ private fn semaDeclVisibleFrom(decl: ASTNode, atFile: Int) -> Bool {
     return declPackage.equals(atPackage)
 }
 
+internal fn tagGuardCallableFrom(decl: ASTNode, file: Int) -> Bool {
+    if (semaDeclVisibleFrom(decl, file) == false) { return false }
+    if (decl.file == file) { return true }
+    let path = semaFileQualifier(decl.file)
+    if (ir_select_any(file, path) == 1) { return ir_select_has(file, path, decl.s1) == 1 }
+    return ir_file_imports_module(file, path) == 1
+}
+
 // Whether this declaration is reached through a receiver rather than through its
 // module's namespace -- a method.
 //
@@ -987,6 +995,9 @@ internal fn semaFindFunctionOverload(module: ASTNode, call: ASTNode, name: Strin
         let mut isCandidate = stmt.kind == NodeKind.FUNCTION
         if (stmt.kind == NodeKind.EXTERN_FUNCTION and definitionExists == false) {
             isCandidate = true
+        }
+        if (isCandidate and ((call.i2 == -1) != (tagGuardParamCount(stmt) != 0))) {
+            isCandidate = false
         }
         if (isCandidate and qualifier.equals("") == false) {
             if (traitQualified) {

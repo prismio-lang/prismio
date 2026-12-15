@@ -136,6 +136,9 @@ private fn semaAnnotationInner(module: ASTNode, tn: ASTNode) -> TypeInfo {
         if (nodeHasType(tn)) { return nodeGetType(tn) }
         return typeInvalid()
     }
+    if (tn.s1.startsWith(traitBoxPrefix())) {
+        if (traitBoxEnsure(module, tn.s1, tn) < 0) { return typeInvalid() }
+    }
     // `fn(A) -> R`: the annotation becomes the name of the type's enum (sema/fn_types.psm).
     if (tn.s1.equals("fn$type")) {
         let named = semaEnsureFnType(module, tn, semaFunctionsRegistered)

@@ -1,0 +1,55 @@
+import std.core.key
+import std.io
+import std.string
+
+public struct RowScope { public spacing: Int }
+
+impl RowScope {
+    public fn weight(self, n: Int) -> Int { return n * self.spacing }
+}
+
+fn defaultSpacing() -> Int { return 3 }
+
+@tag("Composable")
+public fn compose(scope: RowScope, site: String) -> Bool {
+    assert(site.length > 0)
+    return scope.spacing > 0
+}
+
+let mut lastSite = 0
+let mut lastText = 0
+let mut initialized = false
+
+@tag("Memoized")
+fn changed(scope: RowScope, site: String, text: String) -> Bool {
+    let siteHash = hashOf(site)
+    let textHash = hashOf(text)
+    if (initialized and siteHash == lastSite and textHash == lastText) { return false }
+    lastSite = siteHash
+    lastText = textHash
+    initialized = true
+    return true
+}
+
+@Memoized
+public fn Text(text: String) { println(text) }
+
+@Composable
+public fn Row(content: fn(using RowScope)) { content(this) }
+
+public fn Button(sink onClick: fn(), content: fn(using RowScope)) -> fn() {
+    content(RowScope { spacing: defaultSpacing() })
+    return onClick
+}
+
+public fn renderButtonFrame(content: fn(using RowScope) -> fn()) -> fn() {
+    return content(RowScope { spacing: defaultSpacing() })
+}
+
+public fn resetMemo() {
+    initialized = false
+}
+
+public fn render(spacing: Int = defaultSpacing(), content: fn(using RowScope)) {
+    content(RowScope { spacing: spacing })
+}

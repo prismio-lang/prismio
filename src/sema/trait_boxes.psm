@@ -1,0 +1,211 @@
+// Owned trait objects. Like function values, a closed compilation represents
+// each erased type with a compiler-generated payload enum. The source-level
+// trait remains open to implementations in any dependency or consumer.
+
+import ast.nodes
+import ast.types
+import common.diagnostics
+import driver.imports
+import sema.decl_index
+import sema.enums
+import std.string
+import symbols.declarations
+import symbols.type_registry
+
+struct TraitBox {
+    name: String,
+    traitName: String,
+    shadow: Ptr,
+    payload: Ptr,
+    cases: Vec<String>,
+    methods: Vec<Ptr>
+}
+
+private let mut traitBoxes: Vec<TraitBox>
+private let mut boxLiterals: Vec<Ptr>
+
+internal fn traitBoxesReset() {
+    traitBoxes = []
+    boxLiterals = []
+}
+
+public fn traitBoxCount() -> Int { return traitBoxes.length }
+
+internal fn traitBoxPrefix() -> String { return "boxdyn$" }
+
+private fn traitBoxIndex(name: String) -> Int {
+    for i in 0..<traitBoxes.length {
+        if (traitBoxes[i].name.equals(name)) { return i }
+    }
+    return -1
+}
+
+internal fn traitBoxIsMethod(p: Ptr) -> Bool {
+    for box in traitBoxes {
+        for method in box.methods {
+            if (method == p) { return true }
+        }
+    }
+    return false
+}
+
+private fn traitBoxMethod(module: ASTNode, name: String, signature: ASTNode) -> Ptr {
+    let decl = monoCopyOne(node_to_ptr(signature))
+    decl.kind = NodeKind.FUNCTION
+    decl.i2 = 0
+    let receiver = ptr_to_node(decl.child1)
+    receiver.s1 = "self"
+    let annotation = ptr_to_node(receiver.child1)
+    annotation.s1 = name.clone()
+    let body = createNode(NodeKind.BLOCK)
+    nodeSpanFrom(body, signature)
+    decl.child2 = node_to_ptr(body)
+    let mut p = receiver.next
+    let mut index = 0
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        param.s1 = "arg".concat(index.toString())
+        p = param.next
+        index = index + 1
+    }
+    monoAppendDeclaration(module, decl)
+    indexTopLevel(decl)
+    if (semaFunctionsRegistered) {
+        decl.s2 = semaFunctionSymbol(module, decl)
+        semaPredeclareFunction(module, decl)
+    }
+    return node_to_ptr(decl)
+}
+
+internal fn traitBoxEnsure(module: ASTNode, name: String, at: ASTNode) -> Int {
+    let existing = traitBoxIndex(name)
+    if (existing >= 0) { return existing }
+    let traitName = name.substring(traitBoxPrefix().length, name.length - traitBoxPrefix().length)
+    let traitDecl = declFindTrait(module, traitName)
+    if (nodeIsNull(node_to_ptr(traitDecl))) {
+        semaErrorAt(at, "the owned trait object names no trait `".concat(traitName, "`"))
+        return -1
+    }
+    if (semaTraitIsObjectSafe(module, traitDecl, at) == false) { return -1 }
+    let mut member = traitDecl.child1
+    while (nodeExists(member)) {
+        let signature = ptr_to_node(member)
+        if (nodeIsNull(signature.child1) or ptr_to_node(signature.child1).s1.equals("self") == false
+                or ptr_to_node(signature.child1).s2.equals("") == false
+                or nodeExists(traitDecl.genericInfo)) {
+            semaErrorAt(at, "an owned trait object requires borrowed receiver methods on a non-generic trait")
+            return -1
+        }
+        member = signature.next
+    }
+
+    let shadow = createNode(NodeKind.ENUM_DECL)
+    shadow.s1 = name.clone()
+    nodeSpanFrom(shadow, traitDecl)
+    let payload = enumDesugarToStruct(shadow)
+    enumShadowPush(module, shadow)
+    ir_declare_named_type(payload.s1, 1)
+    monoAppendDeclaration(module, payload)
+    indexTopLevel(payload)
+
+    let index = traitBoxes.length
+    traitBoxes.push(TraitBox { name: name.clone(), traitName: traitName, shadow: node_to_ptr(shadow),
+                               payload: node_to_ptr(payload), cases: [], methods: [] })
+    member = traitDecl.child1
+    while (nodeExists(member)) {
+        let signature = ptr_to_node(member)
+        traitBoxes[index].methods.push(traitBoxMethod(module, name, signature))
+        member = signature.next
+    }
+    return index
+}
+
+private fn traitBoxCase(index: Int, actual: TypeInfo, at: ASTNode) -> String {
+    let key = typeSemKey(actual)
+    for i in 0..<traitBoxes[index].cases.length {
+        if (traitBoxes[index].cases[i].equals(key)) { return "Case".concat(i.toString()) }
+    }
+    let name = "Case".concat(traitBoxes[index].cases.length.toString())
+    traitBoxes[index].cases.push(key.clone())
+
+    let variant = createNode(NodeKind.ENUM_VARIANT)
+    nodeSpanFrom(variant, at)
+    variant.s1 = name.clone()
+    variant.child1 = node_to_ptr(monoAnnotationFromType(actual))
+    fnAppendChild(ptr_to_node(traitBoxes[index].shadow), node_to_ptr(variant))
+
+    let field = createNode(NodeKind.STRUCT_FIELD)
+    nodeSpanFrom(field, at)
+    field.s1 = enumPayloadField(name, 0)
+    field.child1 = node_to_ptr(monoAnnotationFromType(actual))
+    fnAppendChild(ptr_to_node(traitBoxes[index].payload), node_to_ptr(field))
+    return name
+}
+
+internal fn traitBoxConstruct(module: ASTNode, expr: ASTNode, annotation: ASTNode) -> TypeInfo {
+    if (chainLength(expr.child2) != 1) {
+        semaErrorAt(expr, "`Box<dyn Trait>` takes one owned value")
+        return typeInvalid()
+    }
+    let name = annotation.s1
+    let box = traitBoxEnsure(module, name, annotation)
+    if (box < 0) { return typeInvalid() }
+    let value = ptr_to_node(expr.child2)
+    let actual = semaExpr(module, value)
+    if (typeIsValid(actual) == false) { return typeInvalid() }
+    let traitName = traitBoxes[box].traitName
+    if (semaTypeImplementsNamedTrait(module, typeKeyName(actual), traitName) == false) {
+        semaErrorAt(value, typeDisplay(actual).concat(" does not implement `", traitName, "`"))
+        return typeInvalid()
+    }
+    if (semaSliceCarries(module, actual) or actual.name.startsWith("dyn$")) {
+        semaErrorAt(value, "a borrowed value cannot be stored in an owned trait object")
+        return typeInvalid()
+    }
+    semaBorrowRefuseKeep(module, value)
+    let variant = traitBoxCase(box, actual, value)
+    if (enumResolveConstruction(module, expr, name, variant, expr.child2, ptr_null()) == false) {
+        return typeInvalid()
+    }
+    let result = semaExpr(module, expr)
+    if (typeIsValid(result)) { boxLiterals.push(node_to_ptr(expr)) }
+    return result
+}
+
+private fn traitBoxBody(box: TraitBox, method: ASTNode) -> String {
+    if (box.cases.length == 0) { return "fn body() { unreachable() }\n" }
+    let mut text = "fn body() {\n    match (self) {\n".clone()
+    let mut args = "".clone()
+    let mut p = ptr_to_node(method.child1).next
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        args = args.concat(", ", param.s1)
+        p = param.next
+    }
+    let mut returned = ""
+    if (nodeExists(method.child3)) { returned = "return " }
+    for i in 0..<box.cases.length {
+        text = text.concat("        FnValue.Case", i.toString(), "(held) => { ", returned,
+                           box.traitName, ".", method.s1, "(held", args, ") }\n")
+    }
+    return text.concat("    }\n}\n")
+}
+
+internal fn traitBoxesFinish(module: ASTNode) {
+    for p in boxLiterals {
+        let literal = ptr_to_node(p)
+        literal.i1 = 0
+        semaFillOmittedFields(module, literal, literal.s1)
+    }
+    for box in traitBoxes {
+        for p in box.methods {
+            let method = ptr_to_node(p)
+            if (method.s2.equals("")) { method.s2 = semaFunctionSymbol(module, method) }
+            let parsed = parseSource(traitBoxBody(box, method), method.file)
+            let body = ptr_to_node(ptr_to_node(parsed.child1).child2)
+            semaPlaceFnBody(body, method, box.name)
+            method.child2 = node_to_ptr(body)
+            semaFunction(module, method)
+        }
+    }
+}

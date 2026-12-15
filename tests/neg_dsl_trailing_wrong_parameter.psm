@@ -1,0 +1,4 @@
+fn apply(action: fn() -> Int, after: Int = 5) -> Int { return action() + after }
+
+@expect("P4001", message: "needs an argument for `action`")
+fn main() -> Int { return apply { 2 } }

@@ -1,0 +1,6 @@
+import std.cell
+
+@expect("P4001", message: "has no default value")
+fn main() {
+    let invalid: Ref<Int> = default
+}

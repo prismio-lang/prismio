@@ -43,7 +43,7 @@ fn sides(s: Shape) -> Int {
 @test
 fn concreteParameter() {
     assert(count(["a", "b"]) == 2, "two")
-    assert(count(a: ["named"]) == 1, "named argument")
+    assert(count(a = ["named"]) == 1, "named argument")
     assert(count([]) == 0, "empty")
     assert(total([1, 2, 4000000000]) == 4000000003 as I64, "literals take the element type")
     assert(corner([[1], [2, 3]]) == 4, "nested")
