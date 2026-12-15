@@ -51,6 +51,28 @@ public fn map<I: Iterator<Item = A>, A, B, F: Fn(A) -> B>(sink it: I, f: F) -> M
     return MapIter<I, A, B, F> { inner: it, f: f }
 }
 
+public struct TakeIter<I, A> {
+    inner: I
+    remaining: Int
+}
+
+impl<I: Iterator, A> Iterator for TakeIter<I, A> {
+    type Item = A
+    fn hasNext(self) -> Bool {
+        return self.remaining > 0 and self.inner.hasNext()
+    }
+    fn next(inout self) -> A {
+        self.remaining = self.remaining - 1
+        return self.inner.next()
+    }
+}
+
+// Yield at most the first `n` items. A nonpositive limit or exhausted input yields no items.
+// Constructing the adapter does not pull from the source.
+public fn take<I: Iterator<Item = A>, A>(sink it: I, n: Int) -> TakeIter<I, A> {
+    return TakeIter<I, A> { inner: it, remaining: n }
+}
+
 // The items `keep` accepts. **One item is read ahead**, because `hasNext` cannot advance the iterator it
 // asks: `filter` pulls the first accepted item when it is made, and each `next` pulls the following one.
 public struct FilterIter<I, A: Copy, F> {
