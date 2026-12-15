@@ -13,6 +13,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   resolved from `std/build.ums`, alongside separate `.plib` modules for lazy loading. Public
   folders use wildcard exports, and implementation modules under `std/internal/` stay private.
   The internal UMS target is named `stdlib`, and existing `std.*` imports are preserved.
+  From the checkout root, `prismio stdlib` refreshes the release toolchain and
+  `prismio stdlib-check` validates and shows the exports.
 - **Standard-library intrinsic access follows verified source.** A module name supplied with
   `--module` cannot grant access to the compiler's internal builtins.
 
@@ -32,6 +34,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   constants, and portable floating-point helpers. Operations that may require libm are hosted-only.
 
 ### Fixed
+
+- **Checking standard-library source avoids duplicate definitions.** A verified source copy and its
+  installed module are recognized as the same entry when resolving transitive imports.
 
 - **Standard-library and language-marker diagnostics have distinct codes.** Each import, manifest,
   index, and reserved marker error now has its own diagnostic code.

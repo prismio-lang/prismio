@@ -212,7 +212,7 @@ def run_ums_build_cache_test():
             path.write_text(text, encoding="utf-8")
 
         put("src/main.psm",
-            "import std.io\nimport std.string\nimport util.*\n"
+            "import std.io\nimport std.string\nimport util\n"
             "extern fn native_answer() -> Int\n\n"
             "fn main() -> Int {\n    println((native_answer() + offset()).toString())\n    return 0\n}\n")
         put("src/util/offset.psm", "public fn offset() -> Int { return 1 }\n")
@@ -258,6 +258,7 @@ def run_ums_build_cache_test():
                 print(f"{RED}[FAIL] ums_build_cache: {problem}{RESET}")
             return False
 
+        # An ordinary package import probes util.psm before its directory.
         # A path import resolution looked for and did not find: creating it changes which
         # file an `import` names, so it has to build again.
         sought = [Path(line.split("\t")[2]) for line in record.read_text(encoding="utf-8").split("\n")

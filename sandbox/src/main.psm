@@ -1,31 +1,32 @@
 import std.io
+import std.math
 
-struct Count {
-    word: String
-    n: Int
+// ReLU activation
+fn ReLU(x: F64) -> F64 {
+    return max(0.0, x)
 }
 
-fn countWords(text: String) -> Vec<Count> {
-    let mut seen = HashMap<String, Int>()
 
-    for word in text.split(' ') {
-        seen.set(word, seen.getOr(word, 0) + 1)
-    }
-
-    let mut counts: Vec<Count> = []
-
-    for word in seen.keys() {
-        counts.push(Count { word: word, n: seen.getOr(word, 0) })
-    }
-
-    counts.sortBy(|a: Count, b: Count| b.n - a.n)
-    return counts
-}
 
 fn main() {
-    let text = "the cat saw the dog and the cat ran"
-    let counts = countWords(text)
-    for i in 0..<2 {
-        println("${counts[i].word}: ${counts[i].n}")
+    // Training data: y = x^2
+    let mut inputs = Vec<Float>()
+    let mut targets = Vec<Float>()
+
+    for i in -10..10 {
+        let x = i as Float / 5.0
+        inputs.push(x)
+        targets.push(x*x)
     }
+
+    
+
+
+
+    let input = 2
+    let bias = 1
+    let weight = 5
+
+    let sol = weight * input + bias
+
 }

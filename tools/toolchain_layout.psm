@@ -4,6 +4,7 @@
 //
 //     toolchain_layout --compiler <prismio> [--out <dir>] [--target <triple>]...
 //                      [--sysroot <triple>=<path>]... [--freestanding-target <triple>]...
+//                      [--check-stdlib]
 //
 // Run from the checkout root: this checkout's build runs it (build.ums, the compiler targets' `after`
 // step) and tools/package.py runs it for a release. `std/` is walked as a tree and each module is
@@ -45,6 +46,7 @@ struct Layout {
     stamp: String,
     bypass: Bool,
     trace: Bool
+    checkStdlib: Bool
 }
 
 fn fail(message: String) -> Int {
@@ -483,11 +485,18 @@ fn parseArguments() -> Layout? {
         targets: [], sysroots: [], freestandingTargets: [],
         recorded: "".clone(), stamp: STAMP_HEADER.concat("\n"),
         bypass: (process.env("PRISMIO_TOOLCHAIN_CACHE") ?? "").equals("0"),
-        trace: (process.env("PRISMIO_TOOLCHAIN_CACHE_TRACE") ?? "0").equals("0") == false
+        trace: (process.env("PRISMIO_TOOLCHAIN_CACHE_TRACE") ?? "0").equals("0") == false,
+        checkStdlib: false
     }
     let mut at = 1
-    while (at + 1 < process.args.count) {
+    while (at < process.args.count) {
         let option = process.args[at]
+        if (option.equals("--check-stdlib")) {
+            layout.checkStdlib = true
+            at = at + 1
+            continue
+        }
+        if (at + 1 >= process.args.count) { return none }
         let value = process.args[at + 1]
         if (option.equals("--compiler")) { layout.compiler = value.clone() }
         else if (option.equals("--out")) { layout.out = value.clone() }
@@ -497,14 +506,14 @@ fn parseArguments() -> Layout? {
         else { return none }
         at = at + 2
     }
-    if (at != process.args.count or layout.compiler.equals("")) { return none }
+    if (layout.compiler.equals("")) { return none }
     return layout
 }
 
 fn main() -> Int {
     let layout = parseArguments() else {
         return fail("usage: toolchain_layout --compiler <prismio> [--out <dir>] [--target <triple>]... "
-            .concat("[--sysroot <triple>=<path>]... [--freestanding-target <triple>]..."))
+            .concat("[--sysroot <triple>=<path>]... [--freestanding-target <triple>]... [--check-stdlib]"))
     }
     layout.root = realPath(currentDirectory()) ?? currentDirectory()
     if (directoryExists(joinPath(layout.root, "std")) == false
@@ -519,6 +528,30 @@ fn main() -> Int {
     // The compiler named is the one that answers, not whatever host its project pins: a binary
     // called `prismio` otherwise forwards the command.
     process.setEnv("PRISMIO_INTERNAL_HOSTED", "1")
+
+    if (layout.checkStdlib) {
+        let index = outputOf(layout.compiler, ["--internal-stdlib-index", joinPath(layout.root, "std")]) ?? ""
+        if (index.equals("")) { return fail("could not resolve the standard-library exports") }
+        let lines = index.split("\n")
+        let mut width = 13
+        let mut count = 0
+        for i in 1..<lines.length {
+            let fields = lines[i].split(" ")
+            if (fields.length != 2) { continue }
+            if (fields[0].length > width) { width = fields[0].length }
+            count = count + 1
+        }
+        println("Standard library exports (".concat(count.toString(), " modules)"))
+        println("")
+        println("Source module".padEnd(width, ' ').concat("  Public import"))
+        println("-".repeat(width).concat("  -------------"))
+        for i in 1..<lines.length {
+            let fields = lines[i].split(" ")
+            if (fields.length != 2) { continue }
+            println(fields[0].padEnd(width, ' ').concat("  ", fields[1]))
+        }
+        return 0
+    }
 
     if (makeDirectory(joinPath(layout.out, "lib")) == false) { return fail("cannot create ".concat(layout.out)) }
     let stampFile = joinPath(layout.out, "lib/toolchain.stamp")

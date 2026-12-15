@@ -1594,7 +1594,18 @@ public fn resolveImports(module: ASTNode, baseDir: String, entryPath: String) ->
     selectionsReset()
     packageSites = []
     packageNames = []
+    let mut entryKeys = importMemoKey(entryPath)
     importTierRecord(importMemoKey(entryPath), module.file)
+    // A verified source copy and its installed PLIB are the same module. Mark both
+    // paths visited so a transitive import cannot merge the entry a second time.
+    if (fileFromLibraryRoot(module.file) and entryModule().startsWith("std.")) {
+        let installed = libraryModulePath(entryModule())
+        if (installed.equals("") == false) {
+            let key = importMemoKey(installed)
+            entryKeys = entryKeys.concat(key)
+            importTierRecord(key, module.file)
+        }
+    }
     // Read for lang items the syntax needs, and for names that turn out to be unknown
     // (sema/symbols.psm). A `--freestanding` program is offered no imports: most of the library is
     // refused to it at the import.
@@ -1602,7 +1613,7 @@ public fn resolveImports(module: ASTNode, baseDir: String, entryPath: String) ->
     // `std.io` is an ordinary import, so a program that names no I/O carries none -- which is what
     // lets a target with no stdout link at all. The lazy prelude covers what the language itself
     // reaches for, and only the modules a name asks for.
-    let mut imported = mergeModuleImports(merged, module, baseDir, importMemoKey(entryPath))
+    let mut imported = mergeModuleImports(merged, module, baseDir, entryKeys)
     let sourcePackage = packageSource()
     if (sourcePackage.equals("") == false) {
         imported = mergePackageExports(merged, module, sourcePackage, baseDir, imported)

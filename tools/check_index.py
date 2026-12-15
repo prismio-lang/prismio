@@ -137,6 +137,9 @@ def default_jobs(include_compiler):
         jobs += [(p, ()) for p in sorted(ROOT.glob(pattern))]
     jobs.append((ROOT / "lsp" / "main.psm", ()))
     for module in sorted((ROOT / "std").rglob("*.psm")):
+        # The manifest entry contains no declarations or references to index.
+        if module == ROOT / "std" / "package.psm":
+            continue
         name = ".".join(module.relative_to(ROOT / "std").with_suffix("").parts)
         jobs.append((module, ("--module", "std." + name)))
     if include_compiler:
