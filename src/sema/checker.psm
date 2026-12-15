@@ -14,6 +14,7 @@ import ast.module_header
 import ir.bridge
 import common.diagnostics
 import common.native
+import common.target
 import std.string
 import std.core.option
 import sema.decl_index
@@ -4348,7 +4349,14 @@ internal fn semaBlock(module: ASTNode, block: ASTNode, expectedReturn: TypeInfo)
     ir_scope_pop()
 }
 
+private fn semaCheckSectionName(decl: ASTNode, section: String) {
+    if (section.equals("") or targetSectionNameValid(section)) { return }
+    diag_error_at_code(DIAG_SEMA_MACHO_SECTION_NAME, decl.file, decl.line, decl.col, decl.len,
+                       "invalid Mach-O section; expected a valid segment,section specifier")
+}
+
 internal fn semaPredeclareFunction(module: ASTNode, fnNode: ASTNode) {
+    if (fnNode.kind == NodeKind.FUNCTION) { semaCheckSectionName(fnNode, nodeFnSection(fnNode)) }
     namedNoteDeclaration(fnNode)
     // Builtins have compiler-owned identity and signatures. Allowing source to
     // declare one would bring back the exact ambiguity the reserved spelling is
@@ -4470,6 +4478,7 @@ private fn semaCheckGlobalStruct(varNode: ASTNode, init: ASTNode) {
 }
 
 private fn semaPredeclareGlobal(module: ASTNode, varNode: ASTNode) {
+    semaCheckSectionName(varNode, nodeDataSection(varNode))
     let mut varT = typeInvalid()
     if (nodeExists(varNode.child1)) {
         varT = semaAnnotationType(module, ptr_to_node(varNode.child1))

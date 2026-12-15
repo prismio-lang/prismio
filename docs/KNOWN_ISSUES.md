@@ -1186,11 +1186,6 @@ the module you probably meant; it does not.
 with P5002 (correct), but the location is `stdlib/string/methods.plib:76:35`, not the user's line, so the page
 `refuted-pin` cannot show a user-side example without an `extern fn`.
 
-**`export naked section(".text.boot") fn` aborts inside LLVM on macOS.** Mach-O needs `segment,section`; the
-compiler passes the name through and LLVM stops with `LLVM ERROR: ... mach-o section specifier requires a
-segment and section` (exit 134) and no Prismio diagnostic. A section name should be checked against the target
-object format before it reaches LLVM.
-
 **A `linux.syscall` call built for macOS runs instead of answering `-ENOSYS`.** `std/sys/syscall.psm` says that on
 a target that is not Linux the call "answers `-ENOSYS` (-38) without running anything". The by-name wrappers pick a
 number with `linuxNumber` and issue `__builtin_syscall` whatever the OS is: `let a: I64 = linux.syscall.getpid()`

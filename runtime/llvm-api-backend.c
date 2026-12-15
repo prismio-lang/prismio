@@ -1011,6 +1011,36 @@ const char *ir_target_data_layout(void) { ensure_target(); return g_target_layou
 int ir_target_pointer_bits(void) { ensure_target(); return g_target_ptr_bits; }
 int ir_target_is_explicit(void) { ensure_target(); return g_target_explicit; }
 
+#ifndef PRISMIO_LLVM_BRIDGE
+static int macho_section_component_valid(const char *start, const char *end) {
+    while (start < end && (*start == ' ' || *start == '\t')) start++;
+    while (start < end && (end[-1] == ' ' || end[-1] == '\t')) end--;
+    return start < end && end - start <= 16;
+}
+#endif
+
+int ir_target_section_name_valid(const char *name) {
+    if (!name || !*name) return 1;
+    const char *triple = ir_target_triple();
+#ifdef PRISMIO_LLVM_BRIDGE
+    return prismio_llvm_section_name_valid(triple, name);
+#else
+    // LLVM-C.dll has no section parser. Check the required two name fields
+    // on Mach-O targets and leave optional attributes to LLVM.
+    const char *suffix = strrchr(triple, '-');
+    if (!suffix) return 1;
+    if (!strcmp(suffix, "-elf") || !strcmp(suffix, "-coff") ||
+        !strcmp(suffix, "-xcoff") || !strcmp(suffix, "-wasm")) return 1;
+    if (strcmp(suffix, "-macho") && !strstr(triple, "-apple-") &&
+        !strstr(triple, "-macos") && !strstr(triple, "-darwin")) return 1;
+    const char *separator = strchr(name, ',');
+    if (!separator || !macho_section_component_valid(name, separator)) return 0;
+    const char *section = separator + 1;
+    const char *end = strchr(section, ',');
+    return macho_section_component_valid(section, end ? end : section + strlen(section));
+#endif
+}
+
 // Stamps a named target onto the module being built, which is what makes -g and
 // clang agree about it: pin_data_layout() below leaves an existing layout alone,
 // so a cross build's member offsets come from the target rather than the host.

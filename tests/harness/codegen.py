@@ -924,6 +924,52 @@ def run_data_placement_test():
     return True
 
 
+@harness_test(suite="codegen", reads=[])
+def run_target_section_names_test():
+    """Section validation uses the selected object format for declarations."""
+    source = scratch() / "section_names.psm"
+    output = scratch() / "section_names.ll"
+    cases = (
+        ("aarch64-apple-macos", "__TEXT,__entry", "__DATA,__counter"),
+        ("aarch64-unknown-linux-gnu", ".text.entry", ".data.counter"),
+        ("x86_64-pc-windows-msvc", ".text$entry", ".data$counter"),
+    )
+    for target, function_section, data_section in cases:
+        source.write_text(
+            f'export section("{function_section}") fn entry() -> Int {{ return 7 }}\n'
+            f'export section("{data_section}") let counter: Int = 1\n',
+            encoding="utf-8",
+        )
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "--freestanding",
+                             "--target", target, "-o", str(output)])
+        if built.returncode != 0:
+            print(f"{target}: {built.stdout}{built.stderr}")
+            return False
+        ir = output.read_text(encoding="utf-8")
+        for section in (function_section, data_section):
+            if f'section "{section}"' not in ir:
+                print(f"{target}: missing section {section} in IR")
+                return False
+
+    source.write_text(
+        'export section("segment_only") fn entry() -> Int { return 7 }\n'
+        'export section("missing_section,") let counter: Int = 1\n',
+        encoding="utf-8",
+    )
+    output.unlink()
+    refused = run_command([str(PRISMIO_EXE), "build", str(source), "--freestanding",
+                           "--target", "aarch64-apple-macos", "-o", str(output)])
+    diagnostics = refused.stdout + refused.stderr
+    if (refused.returncode != 1 or output.exists()
+            or diagnostics.count("error[P4144]") != 2
+            or "segment,section" not in diagnostics
+            or not re.search(r"section_names.psm:1:\d+", diagnostics)
+            or not re.search(r"section_names.psm:2:\d+", diagnostics)):
+        print(diagnostics)
+        return False
+    return True
+
+
 @harness_test(suite="codegen",
               reads=["tests/module_asm_probe.psm"])
 def run_module_asm_test():
