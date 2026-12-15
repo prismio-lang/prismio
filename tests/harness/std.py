@@ -129,6 +129,87 @@ def library_toolchain(root, files):
     return compiler
 
 
+@harness_test("stdlib_exports_and_intrinsics", suite="std")
+def run_stdlib_exports_and_intrinsics():
+    """Manifest exports, compiler queries and verified intrinsic origin agree."""
+    files = {
+        "std/build.ums": (
+            'project { name = "stdlib" version = "0.4.0" prismio = "0.4.0" }\n'
+            'targets { library("stdlib") { entry = "package.psm" exports = ["numbers.entry"] } }\n'
+        ),
+        "std/package.psm": "// The test package entry.\n",
+        "std/numbers/entry.psm": (
+            "module part freestanding\n"
+            "import std.internal.helpers\n"
+            "public fn maximum(a: Int, b: Int) -> Int { return __builtin_max(a, b) + extra() }\n"
+        ),
+        "std/numbers/hidden.psm": (
+            "module part freestanding\npublic fn hidden() -> Int { return 0 }\n"
+        ),
+        "std/internal/helpers.psm": (
+            "module freestanding\npublic fn extra() -> Int { return 0 }\n"
+            "impl Int { public fn hiddenMark(self) -> Int { return self } }\n"
+        ),
+        "app/ok.psm": "import std.numbers.maximum\nfn probe() -> Int { return maximum(1, 2) }\n",
+        "app/hidden.psm": "import std.numbers.hidden\n",
+        "app/private_module.psm": "import std.internal.helpers\n",
+        "app/private_wildcard.psm": "import std.internal.*\n",
+        "app/part.psm": "import std.numbers.entry\n",
+        "app/unlisted_method.psm": (
+            "import std.numbers.maximum\nfn probe(n: Int) -> Int { return n.hiddenMark() }\n"
+        ),
+        "app/application.psm": "fn size() -> Int { return __builtin_max(1, 2) }\n",
+        "app/overlay.psm": "module part freestanding\npublic fn maximum(a: Int, b: Int) -> Int { return __builtin_max(a, b) }\n",
+    }
+    problems = []
+    with tempfile.TemporaryDirectory(prefix="prismio-stdlib-exports-") as directory:
+        root = Path(directory)
+        compiler = library_toolchain(root, files)
+
+        def run(*args):
+            return run_command([str(compiler), *map(str, args)])
+
+        cases = [
+            ("ok", [], None),
+            ("hidden", [], "P1160"),
+            ("private_module", [], "P1160"),
+            ("private_wildcard", [], "P1160"),
+            ("part", [], "P1138"),
+            ("unlisted_method", [], "hiddenMark"),
+            ("application", ["--module", "std.application"], "is internal to the standard library"),
+        ]
+        for name, flags, expected in cases:
+            result = run("check", root / "app" / (name + ".psm"), *flags)
+            if expected is None:
+                if result.returncode != 0:
+                    problems.append(f"{name}: {result.stderr}")
+            elif result.returncode == 0 or expected not in result.stderr:
+                problems.append(f"{name}: expected {expected}, got {result.stderr}")
+
+        source = root / "toolchain" / "stdlib" / "numbers" / "entry.psm"
+        trusted = run("check", source, "--module", "std.numbers.entry")
+        if trusted.returncode != 0:
+            problems.append(f"toolchain source: {trusted.stderr}")
+        overlay = run("check", source, "--module", "std.numbers.entry",
+                      "--overlay", source, root / "app" / "overlay.psm")
+        if overlay.returncode == 0 or "is internal to the standard library" not in overlay.stderr:
+            problems.append(f"overlay inherited intrinsic access: {overlay.stderr}")
+
+        public = run("library-modules")
+        group = run("library-modules", "std.numbers")
+        hidden = run("library-modules", "std.internal.helpers")
+        if public.returncode or public.stdout.splitlines() != ["std.numbers"]:
+            problems.append(f"public modules: {public.stdout!r} {public.stderr}")
+        if group.returncode or len(group.stdout.splitlines()) != 1 or "std.numbers.entry " not in group.stdout:
+            problems.append(f"group members: {group.stdout!r} {group.stderr}")
+        if hidden.returncode or hidden.stdout:
+            problems.append(f"private module navigation: {hidden.stdout!r} {hidden.stderr}")
+
+    for problem in problems:
+        print(problem)
+    return not problems
+
+
 @harness_test(suite="std")
 def run_std_layout_test():
     """The tree a library is written as: nested modules, packages, sealing, and the two markers.

@@ -13,18 +13,16 @@ project {
     ]
 }
 
-// `prismio build` builds `release`: that output is the project host, the compiler
-// every command in this checkout runs, and the one `suite`, `verify` and `gate`
-// test. `debug` is for stepping through the compiler: -O1 (what `optimization = none`
-// means, docs/UMS_PLAN.md §1.2) with debug info and overflow checks, written to
-// `.prismio/build/debug/`.
 build {
     defaultProfile = release
 }
 
 profiles {
     debug {
+        // `optimization = none` is equivalent to `-O1`.
+        // prismio does not support `-O0`.
         optimization = none
+
         debugInfo = true
         overflowChecks = true
     }
@@ -95,9 +93,9 @@ targets {
         link {
             responseFile("third_party/llvm-link.rsp")
         }
-        // The rest of the toolchain beside the compiler just built, built by it: `std.*` resolves
-        // from the `stdlib/` in the profile's own directory, so a std/ or runtime/ edit reaches the
-        // next program this checkout builds, and one profile never rewrites another's.
+        // output is the candidate compiler when the project host rebuilds itself.
+        // Package std/build.ums, std module bitcode and the runtime beside that
+        // compiler before the launcher promotes it.
         after {
             run("toolchain-layout", "--compiler", output)
         }
@@ -105,6 +103,16 @@ targets {
 }
 
 commands {
+    command("stdlib") {
+        description = "Refresh the standard library and runtime beside the release compiler"
+        run("toolchain-layout", "--compiler", ".prismio/build/release/prismio", args)
+    }
+
+    command("stdlib-check") {
+        description = "Validate std/build.ums and show the standard-library exports"
+        run("toolchain-layout", "--compiler", ".prismio/build/release/prismio", "--check-stdlib")
+    }
+
     // A compiler release for this machine only: `dist/release/prismio-<version>-<os>-<arch>`
     // as `.tar.gz` (`.zip` on Windows) plus its `.sha256`. Other platforms each run
     // it on their own host -- RELEASE.md §3.

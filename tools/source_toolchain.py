@@ -22,7 +22,7 @@ def copy_library_source(repo: Path, library: Path) -> None:
                          "build the generation elsewhere")
     shutil.rmtree(library, ignore_errors=True)
     shutil.copytree(repo / "std", library, ignore=lambda root, names: [
-        n for n in names if not n.endswith(".psm") and not (Path(root) / n).is_dir()])
+        n for n in names if n != "build.ums" and not n.endswith(".psm") and not (Path(root) / n).is_dir()])
 
 
 def source_toolchain(compiler: Path, repo: Path, work: Path) -> Path:

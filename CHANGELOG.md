@@ -9,6 +9,15 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Manifest-defined standard-library exports.** The toolchain ships a public module index
+  resolved from `std/build.ums`, alongside separate `.plib` modules for lazy loading. Public
+  folders use wildcard exports, and implementation modules under `std/internal/` stay private.
+  The internal UMS target is named `stdlib`, and existing `std.*` imports are preserved.
+  From the checkout root, `prismio stdlib` refreshes the release toolchain and
+  `prismio stdlib-check` validates and shows the exports.
+- **Standard-library intrinsic access follows verified source.** A module name supplied with
+  `--module` cannot grant access to the compiler's internal builtins.
+
 - **Local package dependencies.** `library(...)` targets produce portable `.plib` files. A
   `path(...)` dependency can name a local project or a prebuilt package, and shared transitive
   dependencies are deduplicated under `lib/shared/`. Project builds record the resolved graph
@@ -26,6 +35,15 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Checking standard-library source avoids duplicate definitions.** A verified source copy and its
+  installed module are recognized as the same entry when resolving transitive imports.
+
+- **Standard-library and language-marker diagnostics have distinct codes.** Each import, manifest,
+  index, and reserved marker error now has its own diagnostic code.
+
+- **Target and build-mode errors have distinct diagnostic codes.** `prismio check` reports `P1161` for a
+  missing target and `P1162` for an invalid target; a function unavailable in the selected build mode reports
+  `P4143`. This restores the diagnostic registry's one-code-per-reporting-site lint check.
 - **Trait implementation diagnostics use the public `Vec` spelling.** Orphan, conformance, method signature,
   and duplicate or overlapping implementation messages no longer expose the internal `List` name for vectors.
 - **Nested calls no longer drop a temporary twice after passing it to a `sink` parameter.**
@@ -37,6 +55,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   layouts and dispatch tables.
 - **Prebuilt libraries no longer trigger `P1142` in consumers.** PIR still uses their function bodies
   for ownership analysis and checks move emission only for bodies compiled in the current build.
+- **Duplicate struct and enum names are now diagnosed.** `P1150` points to the later declaration and notes the first,
+  including when declarations come from different imported files. Function overloads remain supported.
+- **Formatter migration was missing from the help.** `prismio --help-all` now lists `fmt --fix` for manifests and
+  explains that `--write` saves the migrated output.
 - **`prismio --version` said `stdlib (none found)` with the library installed.** It probed for `string.psm` at the
   top of the library, and `std.string` became a folder in 0.3. It prints `libraryRoot()` now, the directory `std` is
   resolved from.

@@ -382,12 +382,12 @@ private fn cliCheck() -> Int {
             compiler_set_freestanding(1)
             parser.advance()
         } else if (parser.matchesOption("--target")) {
-            let value = parser.consumeOptionValue("--target", DIAG_CLI_CHECK_UNKNOWN_ARGUMENT,
+            let value = parser.consumeOptionValue("--target", DIAG_CLI_CHECK_TARGET_NEEDS_TRIPLE,
                                                   "`--target` needs a target triple")
             if (value == none) { return 1 }
             let triple = expect(value)
             if (targetSelect(triple) == false) {
-                diag_error_code(DIAG_CLI_CHECK_UNKNOWN_ARGUMENT, "unknown target triple ".concat(diagQuote(triple)))
+                diag_error_code(DIAG_CLI_CHECK_UNKNOWN_TARGET, "unknown target triple ".concat(diagQuote(triple)))
                 return 1
             }
         } else if (option.equals("--expect-headers")) {
@@ -1034,6 +1034,9 @@ fn main() -> Int {
     // is what *this* executable emits against, and a forwarded answer would
     // describe the project host being asked about rather than the compiler
     // asked. It is also what stops the launcher's own probe from recursing.
+    if (process.args.count >= 2 and process.args[1].equals("--internal-stdlib-index")) {
+        return stdlibIndexCommand()
+    }
     if (process.args.count >= 2 and process.args[1].equals("--internal-file-hash")) {
         return cliFileHash()
     }

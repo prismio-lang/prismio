@@ -9,7 +9,7 @@
 //   ucd/DerivedCoreProperties.txt        sha256 09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9
 //   security/IdentifierStatus.txt        sha256 5863c7d99ca18f213c41c7318aa5528bebfb6d32ec0f1d5944e37192c119aebd
 //   security/confusables.txt             sha256 6ed3ee967c9dfdf6677d563c9985182fbc50a2efb7d6059cd57b2e2ce18f5b92
-// Generator:       tools/generate_unicode_tables.py sha256 64811ce63e72af80034853e39a89d333536ad52e3d2a391248608257a084068b
+// Generator:       tools/generate_unicode_tables.py sha256 f5dd1a3167f55069f44814ad4c19105e7dbf69f8ccb8e474b074f1330a11ef48
 //
 // XID_Start and XID_Continue: the closure-under-NFKC forms of ID_Start and
 // ID_Continue that UAX #31 recommends for identifiers. Prismio's profile of

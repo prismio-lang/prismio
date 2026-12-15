@@ -1,5 +1,5 @@
 // A kernel that prints and reads Floats with no C library under it: `toString`,
-// `toString(places)` and `parseFloat` are Prismio (std/_fmt/float.psm), so the
+// `toString(places)` and `parseFloat` are Prismio (std/internal/format/float.psm), so the
 // only things this needs are the allocator below and an FPU the boot stub has
 // switched on (-DENABLE_FP). Before that module existed a Float could not be
 // formatted here at all -- the formatter was `snprintf`.

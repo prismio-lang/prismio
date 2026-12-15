@@ -202,7 +202,7 @@ private fn analyzedModule(path: String, prune: Bool) -> ASTNode {
     fnAttrsReset()
     let rootFile = diag_add_file(path, content)
     if (honourHeaders) { expectHeaders(rootFile, content) }
-    if (entryModule().equals("") == false) { markEntryModule(rootFile, entryModule()) }
+    registerEntryModule(rootFile, entryModule())
     diag_progress("parsing")
     let lex = Lexer.create(content, rootFile)
     let headToken = lex.allTokens()
@@ -255,11 +255,6 @@ private fn checkPackageEntry(module: ASTNode) {
         }
         declaration = found.next
     }
-}
-
-private fn markEntryModule(file: Int, module: String) {
-    diag_set_file_module(file, module)
-    if (module.startsWith("std.")) { markFileFromLibraryRoot(file) }
 }
 
 // Emits the post-sema AST as JSON. Sema has to have run: the dump carries each
@@ -466,7 +461,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     fnAttrsReset()
     compiler_plib_reset()
     let rootFile = diag_add_file(path, content)
-    if (libraryEmissionModule().equals("") == false) { markEntryModule(rootFile, libraryEmissionModule()) }
+    registerEntryModule(rootFile, libraryEmissionModule())
     diag_progress("parsing")
 
     let lexer = Lexer.create(content, rootFile)

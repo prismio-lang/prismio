@@ -77,11 +77,18 @@ Editing `src/` and running the tests proves nothing until you have built a compi
 | Command | What it does |
 |---|---|
 | `prismio build` | Builds the project host. `--profile debug` builds an -O1 compiler with debug info and overflow checks into `.prismio/build/debug/` |
+| `prismio stdlib` | Refresh the release toolchain's standard library and runtime after editing `std/` or `runtime/` |
+| `prismio stdlib-check` | Validate `std/build.ums` and show its exports without repackaging |
 | `prismio suite` | The test suite, for the fast loop |
 | `prismio verify` | Every test on a package, source lists, externs, and the AIF and PIR differentials |
 | `prismio gate` | Lint, then the full release gate on a packaged candidate |
 | `prismio bench` | The cross-language benchmark suite |
 | `prismio bootstrap` | Builds generations `build/gen0` to `build/gen2` from a compiler on the machine, else from the pinned seed |
+
+Run the standard-library commands from the checkout root. The compiler's `after` step packages
+`std/build.ums` beside the selected compiler as `stdlib/stdlib.index` and per-module `.plib` files.
+Application builds resolve `std` from that toolchain and link the modules they use. Project
+dependencies declared with `path(...)` are still built into the consuming project's `lib/`.
 
 Do not run `prismio build` or edit `src/`, `std/` or `runtime/` while the suite is running. Fixtures and harness tests compile the working tree, and the cache keys hash it while the run is going.
 

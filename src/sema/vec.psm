@@ -439,7 +439,7 @@ private fn semaRuntimeCallsInDecls(head: Ptr) {
     let mut p = head
     while (nodeExists(p)) {
         let decl = ptr_to_node(p)
-        if (fileFromLibraryRoot(decl.file) == false) {
+        if (fileHasIntrinsics(decl.file) == false) {
             if (decl.kind == NodeKind.FUNCTION or decl.kind == NodeKind.VARIABLE_DECL) {
                 semaRuntimeCallsIn(decl.child2)
             } else if (decl.kind == NodeKind.TRAIT_DECL) {

@@ -212,7 +212,7 @@ def run_ums_build_cache_test():
             path.write_text(text, encoding="utf-8")
 
         put("src/main.psm",
-            "import std.io\nimport std.string\nimport util.*\n"
+            "import std.io\nimport std.string\nimport util\n"
             "extern fn native_answer() -> Int\n\n"
             "fn main() -> Int {\n    println((native_answer() + offset()).toString())\n    return 0\n}\n")
         put("src/util/offset.psm", "public fn offset() -> Int { return 1 }\n")
@@ -258,6 +258,7 @@ def run_ums_build_cache_test():
                 print(f"{RED}[FAIL] ums_build_cache: {problem}{RESET}")
             return False
 
+        # An ordinary package import probes util.psm before its directory.
         # A path import resolution looked for and did not find: creating it changes which
         # file an `import` names, so it has to build again.
         sought = [Path(line.split("\t")[2]) for line in record.read_text(encoding="utf-8").split("\n")
@@ -1068,7 +1069,8 @@ def run_ums_host_bootstrap_test():
                         "program_support.bc", "program_support.verify.bc"}
     present = {p.name for p in local_runtime.glob("*.bc")}
     std_sources = {p.relative_to(root / "std").with_suffix("").as_posix()
-                   for p in (root / "std").rglob("*.psm")}
+                   for p in (root / "std").rglob("*.psm")
+                   if p != root / "std" / "package.psm"}
     local_plibs = {p.relative_to(local_stdlib).with_suffix("").as_posix()
                    for p in local_stdlib.rglob("*.plib")}
     if (not expected_runtime <= present
@@ -1109,7 +1111,8 @@ def run_ums_host_toolchain_test():
     local_runtime = build_root / "lib" / "runtime"
     local_stdlib = build_root / "stdlib"
     std_sources = {p.relative_to(root / "std").with_suffix("").as_posix()
-                   for p in (root / "std").rglob("*.psm")}
+                   for p in (root / "std").rglob("*.psm")
+                   if p != root / "std" / "package.psm"}
 
     # **The second build must not build any of that again.** Emission
     # is four clang invocations and, per standard library module, two
@@ -1209,7 +1212,8 @@ def run_ums_host_repair_test():
     local_runtime = build_root / "lib" / "runtime"
     local_stdlib = build_root / "stdlib"
     std_sources = {p.relative_to(root / "std").with_suffix("").as_posix()
-                   for p in (root / "std").rglob("*.psm")}
+                   for p in (root / "std").rglob("*.psm")
+                   if p != root / "std" / "package.psm"}
 
     cache_env = dict(launcher_env, PRISMIO_TOOLCHAIN_CACHE_TRACE="1")
 
@@ -2077,11 +2081,12 @@ def run_module_artifact_test():
             problems.append("a monolithic runtime archive/bitcode artifact was shipped")
 
         expected_std = {path.relative_to(PROJECT_ROOT / "std").with_suffix(".plib").as_posix()
-                        for path in (PROJECT_ROOT / "std").rglob("*.psm")}
+                        for path in (PROJECT_ROOT / "std").rglob("*.psm")
+                        if path != PROJECT_ROOT / "std" / "package.psm"}
         actual_std = {path.relative_to(dist / "stdlib").as_posix()
                       for path in (dist / "stdlib").rglob("*.plib")}
         if actual_std != expected_std:
-            problems.append("stdlib PLIB set does not match std/**/*.psm")
+            problems.append("stdlib PLIB set does not match standard-library modules")
         if list((dist / "stdlib").rglob("*.psm")):
             problems.append("standard-library source files were shipped")
         option = next((dist / "stdlib").rglob("option.plib"), None)

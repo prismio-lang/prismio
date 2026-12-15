@@ -683,6 +683,7 @@ private fn semaPackageOf(file: Int) -> String {
 // import paths: "the same package" is the qualifier minus its last segment, and
 // the leaf qualifier it replaced carried no package to compare.
 private fn semaDeclVisibleFrom(decl: ASTNode, atFile: Int) -> Bool {
+    if (libraryDeclarationVisible(decl.file, atFile) == false) { return false }
     if (decl.i2 == 0) { return true }
     if (decl.i2 == 1) { return decl.file == atFile }
     let declPackage = semaPackageOf(decl.file)
@@ -883,7 +884,7 @@ private fn semaReportLibraryFunction(call: ASTNode, written: String) -> Bool {
 public fn diagFunctionModeUnavailable(at: ASTNode, decl: ASTNode, name: String) {
     let mut mode = "freestanding"
     if (nodeFunctionMode(decl) == fnAttrBitHosted()) { mode = "hosted" }
-    diag_error_at_code(DIAG_SEMA_FUNCTION_MODE, at.file, at.line, at.col, at.len,
+    diag_error_at_code(DIAG_SEMA_FUNCTION_MODE_UNAVAILABLE, at.file, at.line, at.col, at.len,
         diagQuote(name).concat(" is available only in ", mode, " builds"))
     diag_note_at(decl.file, decl.line, decl.col, decl.len, "the function is declared here")
     if (mode.equals("hosted")) { semaSuggestHostedCaller() }
@@ -1071,6 +1072,9 @@ internal fn semaFindFunctionOverload(module: ASTNode, call: ASTNode, name: Strin
         // rather than silently skipped, so the diagnostic can say *private*
         // instead of *unknown* -- an unknown-function error for a function the
         // reader can see is the worst of both.
+        if (isCandidate and libraryDeclarationVisible(stmt.file, call.file) == false) {
+            isCandidate = false
+        }
         if (isCandidate and stmt.kind == NodeKind.FUNCTION and semaDeclVisibleFrom(stmt, call.file) == false) {
             isCandidate = false
             hiddenLevel = stmt.i2

@@ -3158,6 +3158,51 @@ static char* hex_string(unsigned long long value) {
     return seam_string(text);
 }
 
+// Compare resolved paths, including Windows reparse points. _fullpath alone
+// only canonicalizes the spelling and cannot establish source provenance.
+static char* compiler_resolved_path(const char* path) {
+#ifdef _WIN32
+    HANDLE handle = CreateFileA(path, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return NULL;
+    DWORD size = GetFinalPathNameByHandleA(handle, NULL, 0, FILE_NAME_NORMALIZED);
+    char* result = size ? (char*)malloc(size) : NULL;
+    DWORD used = result ? GetFinalPathNameByHandleA(handle, result, size, FILE_NAME_NORMALIZED) : 0;
+    CloseHandle(handle);
+    if (used == 0 || used >= size) {
+        tmp_free(result);
+        return NULL;
+    }
+    return result;
+#else
+    return realpath(path, NULL);
+#endif
+}
+
+int compiler_path_within(const char* root, const char* path) {
+    if (!root || !root[0] || !path || !path[0]) return 0;
+    char* directory = compiler_resolved_path(root);
+    char* file = compiler_resolved_path(path);
+    int contained = 0;
+    if (directory && file) {
+        size_t length = strlen(directory);
+        size_t path_length = strlen(file);
+        if (length > 0 && path_length > length) {
+#ifdef _WIN32
+            contained = _strnicmp(directory, file, length) == 0
+                && (directory[length - 1] == '\\' || file[length] == '\\');
+#else
+            contained = strncmp(directory, file, length) == 0
+                && (directory[length - 1] == '/' || file[length] == '/');
+#endif
+        }
+    }
+    tmp_free(directory);
+    tmp_free(file);
+    return contained;
+}
+
 // The last answer is kept with the identity it was read at: a project build asks about
 // the compiler itself, tens of megabytes, once or twice for every target.
 char* compiler_content_hash(const char* path) {

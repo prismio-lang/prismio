@@ -10,6 +10,7 @@
 // a fresh block, compiler_temp_ir_path goes through compiler_temp_path which
 // does the same. The caller owns them.
 public extern fn compiler_default_exe_path(sourcePath: String) -> String produce(rt_free)
+public extern fn compiler_path_within(root: String borrow, path: String borrow) -> Int
 /**
    Every path through both mallocs, including the failure paths, which allocate a
    one-byte empty string rather than returning a literal. That is the same

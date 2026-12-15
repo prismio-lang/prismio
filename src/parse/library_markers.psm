@@ -144,12 +144,24 @@ impl Parser {
                 "`lang` marks a function, a struct, an enum or a trait")
             return declaration
         }
+        if (fileHasIntrinsics(marker.file) == false) {
+            diag_error_at_code(DIAG_PARSE_LANG_MARKER_RESERVED, marker.file, marker.line, marker.col, marker.len,
+                "`lang` markers are reserved for toolchain library source")
+            return declaration
+        }
         nodeSetLangMark(declaration, id)
         return declaration
     }
 
     // The id of a `lang("id")` marker on a member of a trait or an `impl`, with the current token on `lang`.
     internal fn parseMemberMarker(self) -> String {
-        return self.parseLangMarkerId()
+        let marker = self.current()
+        let id = self.parseLangMarkerId()
+        if (fileHasIntrinsics(marker.file) == false) {
+            diag_error_at_code(DIAG_PARSE_MEMBER_LANG_MARKER_RESERVED, marker.file, marker.line, marker.col, marker.len,
+                "`lang` markers are reserved for toolchain library source")
+            return ""
+        }
+        return id
     }
 }

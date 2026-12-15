@@ -32,6 +32,21 @@ current build has a separate availability diagnostic.
 - Built in only: an unknown tag is an error. Arguments are positional, then named.
 - One tag per line, above what it tags (the formatter enforces it).
 
+## Standard-library ownership
+
+The selected toolchain supplies the implicit `std` package. Its
+`std/build.ums` lists exported source modules. Toolchain packaging resolves
+that list using UMS and ships `stdlib.index` alongside the module PLIBs.
+An exported source with `module part` contributes to the parent module. The
+index records that public owner separately from the source path. Prelude and
+freestanding tiers still come from module headers.
+
+The compiler grants raw intrinsic access to verified files from its library
+or the source snapshot staged by its packaging tool. It also accepts an
+exact copy of a selected toolchain's source for standalone inspection.
+Overlays keep their module identity and are checked as edited, unprivileged
+source. User packages and logical module labels do not grant this access.
+
 ## Open now
 
 - [x] **Seed** that reads tags: `d6fe183`. It bootstraps the tagged `std/`, but it still has
