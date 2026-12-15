@@ -13,7 +13,7 @@ public fn stdlibIndexFromManifest(root: String) -> String {
     let path = joinPath(root, "build.ums")
     let workspace = umsLoadText(readFile(path), path, root, "")
     if (workspace.valid == false) {
-        diag_error_code(DIAG_DRIVER_STDLIB_INDEX, "invalid standard-library manifest ".concat(diagQuote(path)))
+        diag_error_code(DIAG_DRIVER_STDLIB_MANIFEST_INVALID, "invalid standard-library manifest ".concat(diagQuote(path)))
         for problem in workspace.diagnostics {
             diag_note(problem.path.concat(":", problem.line.toString(), ": ", problem.message))
         }
@@ -38,7 +38,7 @@ public fn stdlibIndexFromManifest(root: String) -> String {
         }
         return index
     }
-    diag_error_code(DIAG_DRIVER_STDLIB_INDEX, "standard-library manifest declares no library target")
+    diag_error_code(DIAG_DRIVER_STDLIB_TARGET_MISSING, "standard-library manifest declares no library target")
     return ""
 }
 

@@ -33,6 +33,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Standard-library and language-marker diagnostics have distinct codes.** Each import, manifest,
+  index, and reserved marker error now has its own diagnostic code.
+
 - **Target and build-mode errors have distinct diagnostic codes.** `prismio check` reports `P1161` for a
   missing target and `P1162` for an invalid target; a function unavailable in the selected build mode reports
   `P4143`. This restores the diagnostic registry's one-code-per-reporting-site lint check.

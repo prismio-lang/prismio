@@ -485,7 +485,7 @@ private fn mergeNamedModule(merged: ASTNode, site: ASTNode, moduleName: String,
         if (cut > 0) {
             let parent = moduleName.substring(0, cut)
             let selected = moduleName.substring(cut + 1, moduleName.length - cut - 1)
-            diag_error_at_code(DIAG_DRIVER_IMPORT_NAME_MISSING, site.file, site.line, site.col, site.len,
+            diag_error_at_code(DIAG_DRIVER_INDEXED_IMPORT_NAME_MISSING, site.file, site.line, site.col, site.len,
                 "there is no module ".concat(diagQuote(moduleName), ", and ", diagQuote(parent),
                     " declares no ", diagQuote(selected)))
             diag_note_dropped_everything()
@@ -494,7 +494,7 @@ private fn mergeNamedModule(merged: ASTNode, site: ASTNode, moduleName: String,
     }
     let fromLibrary = resolvedFromLibrary(moduleName, importPath)
     if (root.equals("std") and libraryHasExportIndex() and probeFile(importPath) and fromLibrary == false) {
-        diag_error_at_code(DIAG_DRIVER_STDLIB_INDEX, site.file, site.line, site.col, site.len,
+        diag_error_at_code(DIAG_DRIVER_STDLIB_OUTSIDE_TOOLCHAIN, site.file, site.line, site.col, site.len,
             "standard-library module ".concat(diagQuote(moduleName), " resolves outside the selected toolchain"))
         return visited
     }

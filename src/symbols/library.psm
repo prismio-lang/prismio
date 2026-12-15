@@ -111,7 +111,7 @@ public fn libraryUseDirectory(directory: String, offerImports: Bool) {
         let parts = lines[i].split(" ")
         if (parts.length != 2 or parts[0].startsWith("std.") == false
                 or (parts[1].equals(parts[0]) == false and parts[0].startsWith(parts[1].concat(".")) == false)) {
-            diag_error_code(DIAG_DRIVER_STDLIB_INDEX, "invalid standard-library export ".concat(diagQuote(lines[i])))
+            diag_error_code(DIAG_DRIVER_STDLIB_EXPORT_INVALID, "invalid standard-library export ".concat(diagQuote(lines[i])))
             return
         }
         libraryExports.push(parts[0].clone())
