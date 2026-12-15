@@ -1,0 +1,55 @@
+import std.iter
+
+struct SingleItem {
+    reads: Int
+}
+
+impl Iterator for SingleItem {
+    type Item = Int
+
+    fn hasNext(self) -> Bool { return true }
+
+    fn next(inout self) -> Int {
+        assert(self.reads == 0, "take must not read an extra item")
+        self.reads = self.reads + 1
+        return 42
+    }
+}
+
+@test
+fn take_nonpositive_is_empty() {
+    let unusedForZero = SingleItem { reads: 1 }
+    assert(unusedForZero.take(0).count() == 0, "zero is empty")
+    let unusedForNegative = SingleItem { reads: 1 }
+    assert(unusedForNegative.take(-1).count() == 0, "negative is empty")
+}
+
+@test
+fn take_pulls_only_when_advanced() {
+    let source = SingleItem { reads: 0 }
+    let mut limited = source.take(1)
+    assert(limited.hasNext(), "the item is available")
+    assert(limited.hasNext(), "asking twice does not consume it")
+    assert(limited.next() == 42, "the source supplies the first item")
+    assert(limited.hasNext() == false, "the limit stops the source")
+}
+
+@test
+fn take_keeps_order_and_stops_at_source_end() {
+    let items: Vec<Int> = [1, 2, 3]
+    let firstTwo = items.iter().take(2).collect()
+    assert(firstTwo.length == 2, "stop at the limit")
+    assert(firstTwo[0] == 1 and firstTwo[1] == 2, "preserve order")
+    assert(items.iter().take(9).count() == 3, "stop at the end of the source")
+
+    let empty: Vec<Int> = []
+    assert(empty.iter().take(2).count() == 0, "an exhausted source stays empty")
+}
+
+@test
+fn take_composes_with_filter_and_map() {
+    let items: Vec<Int> = [1, 2, 3, 4, 5, 6]
+    let firstEvens = items.iter().filter(|x| x % 2 == 0).take(2).map(|x| x * 10).collect()
+    assert(firstEvens.length == 2, "limit the filtered sequence")
+    assert(firstEvens[0] == 20 and firstEvens[1] == 40, "transform the selected items")
+}
