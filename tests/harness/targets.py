@@ -80,10 +80,10 @@ def run_function_build_modes():
         ("excluded_call", [
             "import std.math",
             "fn trig(value: Float) -> Float { return value.sin() }",
-        ], target, "P4141", 2, None, None, ""),
+        ], target, "P4143", 2, None, None, ""),
         ("excluded_import", [
             "import std.math.sin",
-        ], target, "P4141", 1, None, None, ""),
+        ], target, "P4143", 1, None, None, ""),
     ]
     for name, lines, flags, code, line, note_line, help_line, help_text in cases:
         path = fixture(name, lines)

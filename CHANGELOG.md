@@ -26,6 +26,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Target and build-mode errors have distinct diagnostic codes.** `prismio check` reports `P1161` for a
+  missing target and `P1162` for an invalid target; a function unavailable in the selected build mode reports
+  `P4143`. This restores the diagnostic registry's one-code-per-reporting-site lint check.
 - **Trait implementation diagnostics use the public `Vec` spelling.** Orphan, conformance, method signature,
   and duplicate or overlapping implementation messages no longer expose the internal `List` name for vectors.
 - **Nested calls no longer drop a temporary twice after passing it to a `sink` parameter.**

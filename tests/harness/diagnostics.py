@@ -270,6 +270,25 @@ def run_duplicate_nominal_declarations_test():
     return True
 
 
+@harness_test("cli_check_option_codes", suite="diagnostics")
+def run_check_option_codes_test():
+    """Distinct check command errors retain their own diagnostic codes."""
+    source = TEST_DIR / "test_01_variables.psm"
+    cases = [
+        (["--unknown-prismio-option"], "P1026", "unknown argument"),
+        (["--target"], "P1161", "needs a target triple"),
+        (["--target", "not-a-real-triple"], "P1162", "unknown target triple"),
+    ]
+    for arguments, code, message in cases:
+        result = run_command([str(PRISMIO_EXE), "check", str(source), *arguments])
+        output = result.stdout + result.stderr
+        if result.returncode == 0 or code not in output or message not in output:
+            print(f"{RED}[FAIL] check {arguments}: expected {code} and {message!r}, got {output!r}{RESET}")
+            return False
+    print(f"{GREEN}[PASS] check command option errors have distinct codes{RESET}")
+    return True
+
+
 @harness_test("cli_check_protocol", suite="diagnostics")
 def run_check_command_test():
     """The analysis-only IDE boundary and its versioned JSON Lines output."""
