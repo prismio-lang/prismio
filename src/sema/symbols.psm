@@ -884,7 +884,7 @@ private fn semaReportLibraryFunction(call: ASTNode, written: String) -> Bool {
 public fn diagFunctionModeUnavailable(at: ASTNode, decl: ASTNode, name: String) {
     let mut mode = "freestanding"
     if (nodeFunctionMode(decl) == fnAttrBitHosted()) { mode = "hosted" }
-    diag_error_at_code(DIAG_SEMA_FUNCTION_MODE, at.file, at.line, at.col, at.len,
+    diag_error_at_code(DIAG_SEMA_FUNCTION_MODE_UNAVAILABLE, at.file, at.line, at.col, at.len,
         diagQuote(name).concat(" is available only in ", mode, " builds"))
     diag_note_at(decl.file, decl.line, decl.col, decl.len, "the function is declared here")
     if (mode.equals("hosted")) { semaSuggestHostedCaller() }

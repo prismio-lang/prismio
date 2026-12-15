@@ -382,12 +382,12 @@ private fn cliCheck() -> Int {
             compiler_set_freestanding(1)
             parser.advance()
         } else if (parser.matchesOption("--target")) {
-            let value = parser.consumeOptionValue("--target", DIAG_CLI_CHECK_UNKNOWN_ARGUMENT,
+            let value = parser.consumeOptionValue("--target", DIAG_CLI_CHECK_TARGET_NEEDS_TRIPLE,
                                                   "`--target` needs a target triple")
             if (value == none) { return 1 }
             let triple = expect(value)
             if (targetSelect(triple) == false) {
-                diag_error_code(DIAG_CLI_CHECK_UNKNOWN_ARGUMENT, "unknown target triple ".concat(diagQuote(triple)))
+                diag_error_code(DIAG_CLI_CHECK_UNKNOWN_TARGET, "unknown target triple ".concat(diagQuote(triple)))
                 return 1
             }
         } else if (option.equals("--expect-headers")) {
