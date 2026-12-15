@@ -970,6 +970,25 @@ def run_target_section_names_test():
     return True
 
 
+@harness_test(suite="codegen", reads=["runtime/macho_section.h", "tests/macho_section_fallback.c"])
+def run_macho_section_fallback_test():
+    """Exercise the same parser the Windows LLVM-C build uses, on any host."""
+    clang = pinned_llvm_tool("clang") or which("clang")
+    if not clang:
+        print(f"{YELLOW}[SKIP] Mach-O LLVM-C fallback: clang not found{RESET}")
+        return True
+    executable = scratch() / ("macho_section_fallback.exe" if os.name == "nt" else "macho_section_fallback")
+    built = run_command([str(clang), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                         "-I", str(PROJECT_ROOT / "runtime"), str(TEST_DIR / "macho_section_fallback.c"),
+                         "-o", str(executable)])
+    if built.returncode != 0:
+        print(built.stderr)
+        return False
+    tested = run_command([str(executable)])
+    print(tested.stdout + tested.stderr, end="")
+    return tested.returncode == 0
+
+
 @harness_test(suite="codegen",
               reads=["tests/module_asm_probe.psm"])
 def run_module_asm_test():
