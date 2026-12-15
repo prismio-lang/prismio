@@ -19,9 +19,12 @@
 module prelude freestanding(runtime)
 import std.string
 
-lang("key") trait Key {
-    lang("key.hash") fn hash(self) -> Int
-    lang("key.eq") fn eq(self, other: Self) -> Bool
+@lang("key")
+trait Key {
+    @lang("key.hash")
+    fn hash(self) -> Int
+    @lang("key.eq")
+    fn eq(self, other: Self) -> Bool
 }
 
 // One fold of the high half into the low half, which is `java.util.HashMap`'s

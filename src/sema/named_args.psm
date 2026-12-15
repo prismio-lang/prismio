@@ -1,7 +1,7 @@
 // Named arguments and parameter defaults (docs/LANGUAGE_GAPS_PLAN.md, C3).
 //
 //     fn text(value: String, size: Int = 14, bold: Bool = false)
-//     text("a", bold: true)                    becomes   text("a", 14, true)
+//     text("a", bold = true)                    becomes   text("a", 14, true)
 //
 // A call that names an argument, or leaves one out for a parameter that has a default, is put in the
 // parameter order of the function it means, with the defaults copied in, **before** overload resolution
@@ -13,12 +13,14 @@
 // idempotent: once the arguments are complete, a second pass finds nothing to do.
 //
 // Refused: a pack, an `extern fn`, a call through a closure or a function value, a builtin, and a
-// parameter default that is not a constant (a literal, `none`, a negated literal, a name or a variant).
+// non-constant defaults in generic declarations.
 
 import ast.call_labels
 import ast.nodes
 import ast.types
+import ast.fn_attrs
 import common.diagnostics
+import common.source_files
 import std.string
 import symbols.declarations
 import symbols.bindings
@@ -38,7 +40,7 @@ internal fn namedNoteDeclaration(fnNode: ASTNode) {
     if (namedDefaultsDeclared == false and namedHasDefault(fnNode)) { namedDefaultsDeclared = true }
 }
 
-// `name: value` as the parser leaves it.
+// `name = value` as the parser leaves it.
 private fn namedIsArgument(arg: ASTNode) -> Bool {
     return arg.kind == NodeKind.STRUCT_FIELD and arg.i3 == 7
 }
@@ -50,6 +52,16 @@ private fn namedAnyArgument(argPtr: Ptr) -> Bool {
         p = ptr_to_node(p).next
     }
     return false
+}
+
+private fn namedTrailing(argPtr: Ptr) -> Ptr {
+    let mut p = argPtr
+    while (nodeExists(p)) {
+        let arg = ptr_to_node(p)
+        if (arg.kind == NodeKind.CLOSURE_EXPR and arg.i3 > 0) { return p }
+        p = arg.next
+    }
+    return ptr_null()
 }
 
 private fn namedHasDefault(decl: ASTNode) -> Bool {
@@ -72,6 +84,56 @@ internal fn semaDefaultIsConstant(node: ASTNode) -> Bool {
         return ptr_to_node(node.child1).kind == NodeKind.LITERAL_EXPR
     }
     return false
+}
+
+// A non-generic default runs in its declaration's scope. A synthetic zero-argument
+// function gives it the declared result type and prevents a caller's local names from
+// shadowing the names in the expression. Its body is checked even with no omitted calls.
+internal fn namedExpandDefaults(module: ASTNode) {
+    let factories = nodeList()
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let decl = ptr_to_node(p)
+        p = decl.next
+        if (decl.kind != NodeKind.FUNCTION or nodeExists(decl.genericInfo)) { continue }
+        let mut q = decl.child1
+        while (nodeExists(q)) {
+            let param = ptr_to_node(q)
+            q = param.next
+            if (nodeIsNull(param.child2) or semaDefaultIsConstant(ptr_to_node(param.child2))
+                    or param.s2.equals("sink") or param.s2.equals("inout")) { continue }
+            let value = ptr_to_node(param.child2)
+            let factory = createNode(NodeKind.FUNCTION)
+            nodeSpanFrom(factory, value)
+            factory.s1 = "$default$".concat(decl.s1, "$", param.line.toString(), "$", param.col.toString())
+            factory.i2 = 1
+            factory.child3 = node_to_ptr(monoCopyOne(param.child1))
+            let body = createNode(NodeKind.BLOCK)
+            nodeSpanFrom(body, value)
+            let returned = createNode(NodeKind.RETURN_STATEMENT)
+            nodeSpanFrom(returned, value)
+            returned.child1 = node_to_ptr(value)
+            body.child1 = node_to_ptr(returned)
+            factory.child2 = node_to_ptr(body)
+            if (nodeIsConstFn(decl)) { nodeMergeFnAttrs(factory, fnAttrBitConst()) }
+            nodeListPush(factories, factory)
+
+            let call = createNode(NodeKind.CALL_EXPR)
+            nodeSpanFrom(call, value)
+            let callee = createNode(NodeKind.IDENTIFIER_EXPR)
+            nodeSpanFrom(callee, value)
+            callee.s1 = factory.s1.clone()
+            call.child1 = node_to_ptr(callee)
+            param.child2 = node_to_ptr(call)
+        }
+    }
+    let mut factory = factories.head
+    while (nodeExists(factory)) {
+        let decl = ptr_to_node(factory)
+        factory = decl.next
+        decl.next = ptr_null()
+        monoAppendDeclaration(module, decl)
+    }
 }
 
 // The declarations a call to `name` might mean, in order: plain functions, then generic ones.
@@ -107,19 +169,25 @@ private fn namedHasPack(decl: ASTNode) -> Bool {
 // The call's arguments in `decl`'s parameter order, defaults copied in; the receiver, when there is one, is
 // the first parameter and is not part of the answer. Null when `decl` cannot take what is written.
 // `reason` says why when the names are what failed.
-private fn namedBind(decl: ASTNode, receiver: Bool, argPtr: Ptr, inout labels: Vec<CallLabel>) -> NamedBinding {
+private fn namedBind(decl: ASTNode, receiver: Bool, call: ASTNode, trailing: Ptr, inout labels: Vec<CallLabel>) -> NamedBinding {
     if (namedHasPack(decl)) { return NamedBinding { args: ptr_null(), reason: "" } }
     let total = namedParamCount(decl)
     let mut slots: Vec<Ptr> = []
     for i in 0..<total { slots.push(ptr_null()) }
-    let mut at = 0
-    if (receiver) { at = 1 }
-    let mut p = argPtr
+    let mut first = tagGuardParamCount(decl)
+    if (receiver) { first = 1 }
+    let mut at = first
+    let mut p = call.child2
     let mut sawNamed = false
     while (nodeExists(p)) {
         let arg = ptr_to_node(p)
         let following = arg.next
-        if (namedIsArgument(arg)) {
+        if (node_to_ptr(arg) == trailing) {
+            if (total <= at or nodeExists(slots[total - 1])) {
+                return NamedBinding { args: ptr_null(), reason: "the last parameter already has an argument" }
+            }
+            slots[total - 1] = p
+        } else if (namedIsArgument(arg)) {
             sawNamed = true
             // Which parameter it is for.
             let mut index = -1
@@ -127,7 +195,7 @@ private fn namedBind(decl: ASTNode, receiver: Bool, argPtr: Ptr, inout labels: V
             let mut q = decl.child1
             let mut k = 0
             while (nodeExists(q)) {
-                if (ptr_to_node(q).s1.equals(arg.s1) and (receiver == false or k > 0)) {
+                if (ptr_to_node(q).s1.equals(arg.s1) and k >= first) {
                     index = k
                     named = q
                 }
@@ -157,18 +225,19 @@ private fn namedBind(decl: ASTNode, receiver: Bool, argPtr: Ptr, inout labels: V
     let mut j = 0
     while (nodeExists(check)) {
         let param = ptr_to_node(check)
-        if ((receiver == false or j > 0) and nodeIsNull(slots[j]) and nodeIsNull(param.child2)) {
+        if (j >= first and nodeIsNull(slots[j]) and nodeIsNull(param.child2)) {
             return NamedBinding { args: ptr_null(), reason: "`".concat(decl.s1, "` needs an argument for `", param.s1, "`") }
         }
         check = param.next
         j = j + 1
     }
     let result = nodeList()
+    if (first == 2) { tagGuardArguments(call, result) }
     let mut q = decl.child1
     let mut k = 0
     while (nodeExists(q)) {
         let param = ptr_to_node(q)
-        if (receiver == false or k > 0) {
+        if k >= first {
             if (nodeExists(slots[k])) {
                 let value = ptr_to_node(slots[k])
                 value.next = ptr_null()
@@ -188,20 +257,25 @@ private fn namedBind(decl: ASTNode, receiver: Bool, argPtr: Ptr, inout labels: V
 // Puts the arguments of `call` in parameter order, if it names one or leaves one out for a default. False after
 // reporting.
 internal fn semaBindCallArguments(module: ASTNode, call: ASTNode) -> Bool {
+    if (call.i2 == -1) { return true }
     let callee = ptr_to_node(call.child1)
     let named = namedAnyArgument(call.child2)
-    if (named == false and namedDefaultsDeclared == false) { return true }
+    if (named == false and namedDefaultsDeclared == false and tagGuardsActive() == false) { return true }
+    let trailing = namedTrailing(call.child2)
     let mut name = ""
     let mut receiver = false
     if (callee.kind == NodeKind.IDENTIFIER_EXPR) {
+        if (call.s1.equals("") and ir_has_var_type(callee.s1) == 1) {
+            if (named) { semaErrorAt(call, "a call through a function value has no named arguments") }
+            return named == false
+        }
         name = callee.s1.clone()
     } else if (callee.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(callee.child1)) {
         let base = ptr_to_node(callee.child1)
         let isTypeName = base.kind == NodeKind.IDENTIFIER_EXPR and ir_has_var_type(base.s1) == 0
-        if (isTypeName == false) {
-            name = callee.s1.clone()
-            receiver = true
-        }
+        if (isTypeName) { return true }
+        name = callee.s1.clone()
+        receiver = true
     }
     if (name.equals("")) {
         if (named) {
@@ -215,33 +289,59 @@ internal fn semaBindCallArguments(module: ASTNode, call: ASTNode) -> Bool {
     if (receiver) { have = supplied + 1 }
 
     // A call that already fits a declaration as written stays as it is.
-    let candidates = namedCandidates(module, name)
+    let found = namedCandidates(module, name)
+    let mut candidates: Vec<Ptr> = []
+    for p in found {
+        let decl = ptr_to_node(p)
+        if (call.s1.equals("") == false and semaQualifierCovers(call.s1, semaFileQualifier(decl.file)) == false) {
+            continue
+        }
+        if (tagGuardParamCount(decl) != 0) {
+            if (receiver or tagGuardCallableFrom(decl, call.file) == false) { continue }
+        }
+        candidates.push(p)
+    }
     if (named == false) {
         let mut wantsDefaults = false
         let mut fits = false
         for each in candidates {
             let decl = ptr_to_node(each)
-            if (namedParamCount(decl) == have) { fits = true }
+            if (tagGuardParamCount(decl) != 0) {
+                wantsDefaults = true
+            } else if (namedParamCount(decl) == have) {
+                fits = true
+            }
             if (namedHasDefault(decl)) { wantsDefaults = true }
         }
         if (fits or wantsDefaults == false) { return true }
     }
 
     let mut reason = ""
+    let mut guarded = false
     for each in candidates {
         let decl = ptr_to_node(each)
         if (namedHasPack(decl)) { continue }
         let mut labels: Vec<CallLabel> = []
-        let bound = namedBind(decl, receiver, call.child2, labels)
+        let hidden = tagGuardParamCount(decl)
+        if (hidden != 0) { guarded = true }
+        let bound = namedBind(decl, receiver, call, trailing, labels)
         if (nodeExists(bound.args)) {
+            if (hidden != 0) {
+                if (ir_has_var_type("this") == 0) {
+                    semaErrorAt(call, "this call needs a receiver context")
+                    return false
+                }
+                call.i2 = -1
+            }
             for label in labels { callLabelsAdd(label) }
             call.child2 = bound.args
+            if (nodeExists(trailing)) { ptr_to_node(trailing).i3 = 0 }
             return true
         }
         if (bound.reason.equals("") == false) { reason = bound.reason.clone() }
         // The arguments are only taken apart when a candidate binds; one that failed has not moved any.
     }
-    if (named) {
+    if (named or guarded or nodeExists(trailing)) {
         if (reason.equals("")) {
             reason = "no function `".concat(name, "` takes these arguments")
         }

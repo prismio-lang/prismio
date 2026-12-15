@@ -2,7 +2,7 @@ import ast.nodes
 import std.string
 import std.core.option
 
-// The `lang("id")` marker: which library declarations are what the language itself asks the
+// The `@lang("id")` marker: which library declarations are what the language itself asks the
 // library for (`==` needs the equality trait, `for` needs the iterator trait, ...). A declaration says
 // what it is, so the compiler never spells a library module or a declaration's name.
 //

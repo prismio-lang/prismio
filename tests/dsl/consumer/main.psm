@@ -1,0 +1,62 @@
+import dsl_widgets
+import dsl_objects
+import std.cell
+import std.io
+
+// Both branches have identical inputs. Each static call site must run once
+// when the branch changes, and skip exactly when the same site repeats.
+fn frame(first: Bool) {
+    render {
+        if (first) {
+            Row { Text("hi") }
+        } else {
+            Row(content = @Composable { Text("hi") })
+        }
+        assert(this.weight(2) == 6)
+    }
+}
+
+fn renderButton(count: Ref<Int>) -> fn() {
+    return renderButtonFrame {
+        Button(onClick = { count.value += 1 }) {
+            Text("button")
+        }
+    }
+}
+
+struct CustomWidget { text: String }
+
+impl WidgetInfo for CustomWidget {
+    fn caption(self) -> String { return self.text }
+}
+
+fn heterogeneousWidgets() {
+    let mut nodes: Vec<Box<dyn WidgetInfo>> = []
+    nodes.push(initialWidget())
+    nodes.push(Box<dyn WidgetInfo>(CustomWidget { text: "widget added by the consumer".clone() }))
+    assert(nodes[0].caption() == "widget shipped by the library")
+    assert(nodes[1].caption() == "widget added by the consumer")
+}
+
+fn exercise() {
+    heterogeneousWidgets()
+    frame(true)
+    frame(true)
+    frame(false)
+    frame(false)
+    let count = Ref<Int>(0)
+    let click = renderButton(count)
+    click()
+    click()
+    assert(count.get() == 2)
+    resetMemo()
+    render(spacing = 0) { Row { panic("guard should skip body") } }
+}
+
+fn main() {
+    exercise()
+    println("DSL smoke test passed")
+}
+
+@test
+fn externalLibrary() { exercise() }

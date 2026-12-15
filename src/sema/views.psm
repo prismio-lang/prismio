@@ -402,6 +402,15 @@ private fn semaViewsIsCopy(name: String) -> Bool {
 // Turns `value` into `viewCopy$T(value)` in place, declaring the function the first time.
 private fn semaViewsCopy(module: ASTNode, value: ASTNode) {
     let t = nodeGetType(value)
+    // Erased values own a payload chosen at runtime. A field-by-field snapshot
+    // would either omit cases discovered later or duplicate an affine owner.
+    if (fnTypeIsName(t.name) or t.name.startsWith(traitBoxPrefix())) {
+        semaErrorAt(value, "cannot copy an erased value out of a view")
+        diag_note_at(value.file, value.line, value.col, value.len,
+                     "keep the owner stable for this call, or remove the element and use the owned value")
+        nodeSetType(value, typeInvalid())
+        return
+    }
     let name = "viewCopy$".concat(t.name)
     if (ir_decl_count(name) == 0) { semaViewsDeclareCopy(module, name, t.name) }
 

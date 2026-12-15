@@ -26,8 +26,10 @@
 module prelude freestanding(runtime)
 import std.string
 
-lang("ord") trait Ord {
-    lang("ord.cmp") fn cmp(self, other: Self) -> Int
+@lang("ord")
+trait Ord {
+    @lang("ord.cmp")
+    fn cmp(self, other: Self) -> Int
 }
 
 impl Ord for Int {

@@ -31,7 +31,8 @@ import std.internal.format.float
 
 // `value` is an integer of `bits` bits, signed or not. `bits` and `signed` are what
 // sema knows of `T` and the generic cannot ask.
-lang("int_text") public fn intText<T>(value: T, bits: Int, signed: Bool) -> String {
+@lang("int_text")
+public fn intText<T>(value: T, bits: Int, signed: Bool) -> String {
     let count = (bits + 31) / 32
     let mut digits: Vec<U32> = []
     for i in 0..<count {
@@ -157,7 +158,8 @@ public fn bf16Text(value: BF16) -> String {
 // `toString()` is the digits that read back; `toString(decimals)` is a fixed-point
 // column, formatted as the `Float` it widens to.
 impl F32 {
-    lang("to_string") public fn toString(self) -> String { return f32Text(self) }
+    @lang("to_string")
+    public fn toString(self) -> String { return f32Text(self) }
     public fn toString(self, decimals: Int) -> String { return strFromFloatFixed(self as Float, decimals) }
 }
 impl F16 {

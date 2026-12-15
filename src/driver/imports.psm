@@ -1139,7 +1139,7 @@ private fn resolveLangImport(stmt: ASTNode) -> Bool {
     let module = libraryLangModule(id)
     if (module.equals("")) {
         diag_error_at_code(DIAG_DRIVER_LANG_IMPORT_MISSING, stmt.file, stmt.line, stmt.col, stmt.len,
-            "the standard library declares no `lang(\"".concat(id, "\")` item, which this needs"))
+            "the standard library declares no `@lang(\"".concat(id, "\")` item, which this needs"))
         diag_note_dropped_everything()
         return false
     }

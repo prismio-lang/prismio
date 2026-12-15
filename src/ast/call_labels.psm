@@ -1,4 +1,4 @@
-// The `name:` labels of named arguments (`area(height: 3, width: 4)`), kept for the editor.
+// The `name =` labels of named arguments (`area(height = 3, width = 4)`), kept for the editor.
 //
 // Sema puts a call that names its arguments in parameter order and drops the labels from the tree
 // (`sema/named_args.psm`), so the index, which walks sema's output, would never see them. Each label

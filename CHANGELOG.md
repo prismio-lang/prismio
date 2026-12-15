@@ -9,6 +9,21 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Library-defined DSL guards and receiver closures.** A library can declare a tag with
+  `@tag("Name")`. Tagged calls receive an implicit typed receiver and a static source key, and
+  the library decides whether the body runs. Receiver closures use `fn(using Scope)` and `this`.
+- **Trailing blocks and expression defaults.** Pass a final block after a call or omit the
+  parentheses when its other arguments have defaults. Named arguments also accept closure blocks.
+  Concrete functions can use factory calls and other expressions as defaults.
+- **Shared scalar references.** `std.cell.Ref<T>` gives callbacks an independently owned handle
+  when they capture state. It provides atomic access to values encoded through `RefValue`.
+- **Owned trait objects.** `Box<dyn Trait>(value)` can be stored in fields and vectors or returned
+  from a function. Packages share the consumer's dispatch layout. See the
+  [library DSL RFC](docs/LIBRARY_DSL_RFC.md).
+
+- **Lazy iterator `take`.** `std.iter` limits an iterator to its first `n` items, stopping early
+  when the source is exhausted; zero or negative counts yield no items.
+
 - **Manifest-defined standard-library exports.** The toolchain ships a public module index
   resolved from `std/build.ums`, alongside separate `.plib` modules for lazy loading. Public
   folders use wildcard exports, and implementation modules under `std/internal/` stay private.
@@ -33,7 +48,18 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - **Freestanding math.** Freestanding builds can import `std.math` for integer operations,
   constants, and portable floating-point helpers. Operations that may require libm are hosted-only.
 
+### Changed
+
+- **Named arguments use `=`.** Write `size = 14` at the call site. Parameter type annotations
+  and struct fields retain `:`.
+
+- **Compiler-reserved language items use `@lang("id")`.** The standard library uses the
+  built-in tag syntax for declarations that implement features such as `==` and `??`.
+
 ### Fixed
+
+- **Named arguments no longer get redundant parameter hints.** The language server omits a
+  parameter name when the argument already writes it, while retaining hints for positional arguments.
 
 - **Checking standard-library source avoids duplicate definitions.** A verified source copy and its
   installed module are recognized as the same entry when resolving transitive imports.

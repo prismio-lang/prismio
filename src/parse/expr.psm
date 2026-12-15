@@ -506,19 +506,52 @@ impl Parser {
 
 
 impl Parser {
+    // A named argument can have a map or a closure block. A top-level colon
+    // in the first entry marks a map, except after a block's statement keyword.
+    private fn atNamedClosureBlock(self) -> Bool {
+        if (self.checkVal(TokenType.SEPARATOR, "{") == false) { return false }
+        let first = self.peek()
+        if (first.type == TokenType.KEYWORD and (first.value.equals("let") or first.value.equals("return")
+                or first.value.equals("const") or first.value.equals("for") or first.value.equals("while"))) {
+            return true
+        }
+        let mut depth = 0
+        let mut p = ptr_to_token(self.current).tokNext
+        while (nodeExists(p)) {
+            let token = ptr_to_token(p)
+            if (token.type == TokenType.EOF or (depth == 0 and token.line != first.line)) { break }
+            if (token.type == TokenType.SEPARATOR) {
+                if (depth == 0 and token.value.equals(":")) { return false }
+                if (depth == 0 and (token.value.equals("}") or token.value.equals(","))) { break }
+                if (token.value.equals("(") or token.value.equals("[") or token.value.equals("{")) {
+                    depth = depth + 1
+                } else if (token.value.equals(")") or token.value.equals("]") or token.value.equals("}")) {
+                    if (depth == 0) { break }
+                    depth = depth - 1
+                }
+            }
+            p = token.tokNext
+        }
+        return true
+    }
+
     // One argument of a call. `...args` passes a pack on as separate arguments, so the
     // marker is only meaningful here and in a parameter list.
     private fn parseArgument(self) -> ASTNode {
-        // `size: 14`: an argument named for its parameter. It is a STRUCT_FIELD marked `i3 = 7`, and sema
+        // `size = 14`: an argument named for its parameter. It is a STRUCT_FIELD marked `i3 = 7`, and sema
         // puts it in its place (sema/named_args.psm); it never reaches the checker as written.
         let after = self.peek()
-        if (self.check(TokenType.IDENTIFIER) and after.type == TokenType.SEPARATOR and after.value.equals(":")) {
+        if (self.check(TokenType.IDENTIFIER) and after.type == TokenType.ASSIGNMENT_OPERATOR and after.value.equals("=")) {
             let named = self.node(NodeKind.STRUCT_FIELD)
             named.s1 = self.current().value
             named.i3 = 7
             self.advance()
             self.advance()
-            named.child1 = node_to_ptr(self.parseBracketed())
+            if (self.atNamedClosureBlock()) {
+                named.child1 = node_to_ptr(self.parseClosureBlock())
+            } else {
+                named.child1 = node_to_ptr(self.parseBracketed())
+            }
             return named
         }
         if (self.check(TokenType.ELLIPSIS) == false) { return self.parseBracketed() }
@@ -531,14 +564,18 @@ impl Parser {
 
 
 impl Parser {
-    private fn parseCall(self, callee: ASTNode) -> ASTNode {
+    private fn newCall(self, callee: ASTNode) -> ASTNode {
         let call = self.node(NodeKind.CALL_EXPR)
         // Point the call at its callee rather than at the first argument, so
         // "expects 1 argument, found 2" underlines the name of the thing being
         // called.
         nodeSpanFrom(call, callee)
         call.child1 = node_to_ptr(callee)
+        return call
+    }
 
+    private fn parseCall(self, callee: ASTNode) -> ASTNode {
+        let call = self.newCall(callee)
         let arguments = nodeList()
         if (self.checkVal(TokenType.SEPARATOR, ")") == false) {
             loop {
@@ -593,6 +630,27 @@ impl Parser {
             let adjoins = self.current().line == self.lastLine
             if (adjoins and self.matchVal(TokenType.SEPARATOR, "(")) {
                 expr = self.parseCall(expr)
+            } else if (adjoins and self.allowStructLit == 1 and self.checkVal(TokenType.SEPARATOR, "{")
+                    and (expr.kind == NodeKind.CALL_EXPR or expr.kind == NodeKind.IDENTIFIER_EXPR
+                         or expr.kind == NodeKind.MEMBER_ACCESS_EXPR)) {
+                let block = self.parseClosureBlock()
+                block.i3 = 1
+                if (expr.kind != NodeKind.CALL_EXPR) {
+                    if (expr.kind == NodeKind.IDENTIFIER_EXPR) { block.i3 = 2 }
+                    expr = self.newCall(expr)
+                    self.stmtCalls = self.stmtCalls + 1
+                }
+                let mut tail = expr.child2
+                if (nodeIsNull(tail)) {
+                    expr.child2 = node_to_ptr(block)
+                } else {
+                    while (nodeExists(ptr_to_node(tail).next)) { tail = ptr_to_node(tail).next }
+                    if (ptr_to_node(tail).kind == NodeKind.CLOSURE_EXPR and ptr_to_node(tail).i3 > 0) {
+                        self.fatal("write at most one trailing closure per call")
+                        return expr
+                    }
+                    ptr_to_node(tail).next = node_to_ptr(block)
+                }
             } else if (adjoins and self.matchVal(TokenType.SEPARATOR, "[")) {
                 // The RANGE token is not a binary operator, so parsing the first
                 // bound stops immediately before `..`. That makes one production
@@ -682,6 +740,12 @@ impl Parser {
     // consumed by parseExpression's operator loop, so nothing else can begin here
     // with one. `||` arrives as a single token from the scanner, which is why the
     // empty list is a spelling rather than a special case.
+    private fn parseClosureBlock(self) -> ASTNode {
+        let closure = self.node(NodeKind.CLOSURE_EXPR)
+        closure.child2 = node_to_ptr(self.parseBlock())
+        return closure
+    }
+
     private fn parseClosureExpr(self) -> ASTNode {
         let node = self.node(NodeKind.CLOSURE_EXPR)
         let opener = self.current()
@@ -759,7 +823,20 @@ impl Parser {
     }
 
     private fn parsePrimaryAt(self) -> ASTNode {
-        self.refuseTags(TagTarget.EXPRESSION)
+        if (self.atTag()) {
+            let tags = self.parseTagList()
+            if (self.checkVal(TokenType.SEPARATOR, "{") or self.atClosure()) {
+                let mut closure = self.node(NodeKind.CLOSURE_EXPR)
+                if (self.atClosure()) {
+                    closure = self.parseClosureExpr()
+                } else {
+                    closure = self.parseClosureBlock()
+                }
+                self.recordTags(tags, TagTarget.EXPRESSION, closure, "closure")
+                return closure
+            }
+            self.recordTags(tags, TagTarget.EXPRESSION, ptr_to_node(tags.first), tagKeyNone())
+        }
         let current = self.current()
 
         if (self.atClosure()) { return self.parseClosureExpr() }
@@ -877,8 +954,14 @@ impl Parser {
 
             let opensStruct = next.type == TokenType.SEPARATOR and next.value.equals("{")
             if (opensStruct and self.allowStructLit == 1) {
-                self.advance()
-                return self.parseStructLiteral(current)
+                let first = ptr_to_token(next.tokNext)
+                let second = ptr_to_token(first.tokNext)
+                let field = first.type == TokenType.IDENTIFIER and second.type == TokenType.SEPARATOR
+                    and second.value.equals(":")
+                if (field or (first.type == TokenType.RANGE and first.value.equals(".."))) {
+                    self.advance()
+                    return self.parseStructLiteral(current)
+                }
             }
 
             // `Box<Int> { value: 7 }`. The type arguments are parsed into a
@@ -927,6 +1010,7 @@ impl Parser {
                 named.s1 = current.value
                 self.matchVal(TokenType.RELATIONAL_OPERATOR, "<")
                 self.parseTypeArgList(named)
+                parseOwnedTraitType(named)
 
                 let identifier = self.node(NodeKind.IDENTIFIER_EXPR)
                 identifier.s1 = current.value

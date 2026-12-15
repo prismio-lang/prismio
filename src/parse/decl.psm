@@ -9,13 +9,24 @@ import ast.fn_attrs
 import ast.module_header
 import common.source_files
 import ast.tags
-import ast.lang_marks
 import ast.int_width
 import common.diagnostics
 import std.string
 import std.core.option
 import common.diag_codes
 import common.native
+
+// The ordinary generic parser reads the owned form before it is distinguished
+// from a user-declared Box<T>. Only the single dyn argument selects this type.
+internal fn parseOwnedTraitType(annotation: ASTNode) {
+    if (annotation.s1.equals("Box") == false or chainLength(annotation.child1) != 1) { return }
+    let object = ptr_to_node(annotation.child1)
+    if (object.s1.startsWith("dyn$") == false or object.i3 != 0) { return }
+    annotation.s1 = "boxdyn$".concat(object.s1.substring(4, object.s1.length - 4))
+    annotation.i2 = 0
+    annotation.child1 = ptr_null()
+}
+
 
 impl Parser {
     internal fn parseDeclaration(self) -> ASTNode {
@@ -34,7 +45,6 @@ impl Parser {
         // `public` markers through `src/`, `std/` and `ums/` -- and buys a surface
         // that is the part someone wrote down.
         if (self.atTag()) { return self.parseTaggedDeclaration() }
-        if (self.atLangMarker()) { return self.parseLangMarked() }
         if (self.atModuleHeader()) { return self.parseMisplacedModuleHeader() }
 
         let visibility = self.visibilityLevel()
@@ -100,7 +110,7 @@ impl Parser {
     // the grammar's own predicates, so a new declaration form is recognised here
     // the moment `parseDeclaration` learns it.
     private fn atDeclarationStart(self) -> Bool {
-        if (self.visibilityLevel() >= 0 or self.atLangMarker() or self.atTag()) { return true }
+        if (self.visibilityLevel() >= 0 or self.atTag()) { return true }
         if (self.checkVal(TokenType.KEYWORD, "import") or self.atFromImport()) { return true }
         if (self.checkVal(TokenType.KEYWORD, "let") or self.atConstDecl()) { return true }
         if (self.checkVal(TokenType.KEYWORD, "extern")) { return true }
@@ -245,7 +255,7 @@ impl Parser {
 
     // Whether the token the parser is on begins a member of an `impl` or `trait` body.
     private fn atMemberStart(self) -> Bool {
-        if (self.visibilityLevel() >= 0 or self.atLangMarker() or self.atTag()) { return true }
+        if (self.visibilityLevel() >= 0 or self.atTag()) { return true }
         if (self.checkVal(TokenType.KEYWORD, "fn") or self.checkVal(TokenType.KEYWORD, "let")) { return true }
         if (self.atPropDecl() or self.atFnModifiers()) { return true }
         return self.parseAtAssocType()
@@ -1024,6 +1034,17 @@ impl Parser {
             self.advance()
             typeNode.s1 = "fn$type"
             let params = nodeList()
+            if (self.checkVal(TokenType.IDENTIFIER, "using") and self.peek().type == TokenType.IDENTIFIER) {
+                self.advance()
+                typeNode.s2 = "using"
+                nodeListPush(params, self.parseTypeAnnotation())
+                if (self.matchVal(TokenType.SEPARATOR, ",") == false) {
+                    self.expectVal(TokenType.SEPARATOR, ")", "a receiver function type's parameter list")
+                    typeNode.child1 = params.head
+                    if (self.matchVal(TokenType.ARROW, "->")) { typeNode.child2 = node_to_ptr(self.parseTypeAnnotation()) }
+                    return typeNode
+                }
+            }
             if (self.checkVal(TokenType.SEPARATOR, ")") == false) {
                 loop {
                     nodeListPush(params, self.parseTypeAnnotation())
@@ -1159,6 +1180,7 @@ impl Parser {
             if (typeNode.s1.equals("Array")) {
                 self.parseArrayTypeArgs(typeNode, name)
             }
+            parseOwnedTraitType(typeNode)
         }
 
         // `T.Item` -- a projection through a trait's associated type. Its own node
@@ -1899,8 +1921,6 @@ impl Parser {
                                 tagKeyAssocType())
                 nodeListPush(constants, constant)
             } else {
-            let mut methodLang = "".clone()
-            if (self.atLangMarker()) { methodLang = self.parseMemberMarker() }
             let methodVisibility = self.visibilityLevel()
             if (methodVisibility >= 0) { self.advance() }
 
@@ -1926,7 +1946,6 @@ impl Parser {
             } else {
                 self.recordTags(tags, TagTarget.TRAIT_IMPL_METHOD, method, tagKeyFunction())
             }
-            if (methodLang.equals("") == false) { nodeSetLangMark(method, methodLang) }
             if (nodeFunctionExcluded(method, compiler_is_freestanding() == 1)) {
                 if (nodeExists(memberHoist)) {
                     ptr_to_node(memberHoist).next = ptr_null()
@@ -2229,15 +2248,12 @@ impl Parser {
                 self.recordTags(tags, TagTarget.ASSOC_TYPE, constant, tagKeyAssocType())
                 nodeListPush(constants, constant)
             } else {
-                let mut langId = "".clone()
-                if (self.atLangMarker()) { langId = self.parseMemberMarker() }
                 if (self.checkVal(TokenType.KEYWORD, "fn") == false) {
                     self.fatal("a `trait` holds `fn` signatures, `let` constants and `type` members, found ".concat(parserDescribe(self.current())))
                     self.recoverMember(memberStart, memberHoist)
                     continue
                 }
                 let signature = self.parseTraitSignature()
-                if (langId.equals("") == false) { nodeSetLangMark(signature, langId) }
                 if (self.dead == 0) { self.parseImplCheckReceiver(signature) }
                 if (self.dead == 1) {
                     self.recoverMember(memberStart, memberHoist)

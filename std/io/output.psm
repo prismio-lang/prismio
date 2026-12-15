@@ -432,7 +432,8 @@ public fn eprintln() {
 // the arguments is unrolled, and `args.length` is a constant, so `println(n)` is the one formatter
 // and the one `write` it was when this was an overload per type. The last value carries the newline
 // in its own allocation, as it did.
-lang("print") public fn print<Ts: ConsoleText>(...args: Ts) {
+@lang("print")
+public fn print<Ts: ConsoleText>(...args: Ts) {
     let mut first = true
     for arg in args {
         if (first == false) { prismioStdIoOut(" ") }
@@ -442,7 +443,8 @@ lang("print") public fn print<Ts: ConsoleText>(...args: Ts) {
 }
 
 // Prints each argument, separated by spaces, then a line break.
-lang("println") public fn println<Ts: ConsoleText>(...args: Ts) {
+@lang("println")
+public fn println<Ts: ConsoleText>(...args: Ts) {
     let mut remaining = args.length
     for arg in args {
         remaining = remaining - 1
@@ -461,7 +463,8 @@ lang("println") public fn println<Ts: ConsoleText>(...args: Ts) {
 // format -- a manifest, JSON diagnostics, a pipe into another tool -- can still say something to the
 // person watching without corrupting it. The set matches stdout's, type for type, because it is the
 // same list.
-lang("eprint") public fn eprint<Ts: ConsoleText>(...args: Ts) {
+@lang("eprint")
+public fn eprint<Ts: ConsoleText>(...args: Ts) {
     let mut first = true
     for arg in args {
         if (first == false) { prismioStdIoErr(" ") }
@@ -471,7 +474,8 @@ lang("eprint") public fn eprint<Ts: ConsoleText>(...args: Ts) {
 }
 
 // Prints each argument to standard error, separated by spaces, then a line break.
-lang("eprintln") public fn eprintln<Ts: ConsoleText>(...args: Ts) {
+@lang("eprintln")
+public fn eprintln<Ts: ConsoleText>(...args: Ts) {
     let mut remaining = args.length
     for arg in args {
         remaining = remaining - 1

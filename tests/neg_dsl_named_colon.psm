@@ -1,0 +1,4 @@
+// expect-error: expected `)` in function call, found `:`
+fn number(value: Int) -> Int { return value }
+
+fn main() -> Int { return number(value: 2) }

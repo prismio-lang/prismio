@@ -1,0 +1,4 @@
+fn take(value: Int) -> Int { return value }
+
+@expect("P4001", message: "the argument for `value` is given twice")
+fn main() -> Int { return take(1, value = 2) }

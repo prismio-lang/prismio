@@ -1,31 +1,15 @@
-// The two markers a library file uses to say what it is to the toolchain: the `module` header
-// at the top of a file, and `lang("id")` before a declaration the language itself depends on.
-//
-//   module prelude freestanding
-//
-//   lang("eq") trait Eq { ... }
-//
-// **Contextual**, like `prop` and the visibility markers: `module` is a header only as the first item
-// of a file followed by a flag on its own line, and `lang` a marker only when `(` follows, so a
-// variable with either name keeps compiling. What each one means is not decided here. The parser
-// records the header's bits in the file registry (common/source_files.psm) and a marker in the
-// lang table (ast/lang_marks.psm); the driver reads the first and the toolchain the second.
+// The module header at the top of a toolchain library file, and the @lang tag
+// that identifies a declaration the compiler uses to implement language syntax.
 
 import lexer.scanner
 import lexer.token
 import ast.nodes
-import ast.lang_marks
 import ast.module_header
 import common.diagnostics
 import common.source_files
 import common.diag_codes
 import std.string
 import std.core.option
-
-private fn langMarkable(kind: NodeKind) -> Bool {
-    return kind == NodeKind.FUNCTION or kind == NodeKind.STRUCT_DECL or kind == NodeKind.ENUM_DECL
-        or kind == NodeKind.TRAIT_DECL
-}
 
 impl Parser {
     // `module` and a flag word on the same line. A name `module` followed by anything else is an
@@ -108,60 +92,4 @@ impl Parser {
         return bad
     }
 
-    // `lang` and a parenthesis: nothing else a declaration can begin with.
-    internal fn atLangMarker(self) -> Bool {
-        if (self.checkVal(TokenType.IDENTIFIER, "lang") == false) { return false }
-        let next = self.peek()
-        return next.type == TokenType.SEPARATOR and next.value.equals("(")
-    }
-
-    // `lang("id")`, with the current token on `lang`. Answers the id, or "" after reporting a marker
-    // that does not name one.
-    private fn parseLangMarkerId(self) -> String {
-        self.advance()
-        self.expectVal(TokenType.SEPARATOR, "(", "lang marker")
-        let id = self.current()
-        let mut written = "".clone()
-        if (id.type != TokenType.STRING_LITERAL or id.value.equals("")) {
-            diag_error_at_code(DIAG_PARSE_LANG_MARKER_ID, id.file, id.line, id.col, id.len,
-                "`lang` takes the item's id as a string literal, such as `lang(\"eq\")`")
-        } else {
-            written = id.value.clone()
-        }
-        self.advance()
-        self.expectVal(TokenType.SEPARATOR, ")", "lang marker")
-        return written
-    }
-
-    // `lang("id")` before a top-level declaration, or before a `fn` in a trait.
-    internal fn parseLangMarked(self) -> ASTNode {
-        let marker = self.current()
-        let id = self.parseLangMarkerId()
-        let declaration = self.parseDeclaration()
-        if (self.dead == 1 or id.equals("")) { return declaration }
-        if (langMarkable(declaration.kind) == false) {
-            diag_error_at_code(DIAG_PARSE_LANG_MARKER_TARGET, marker.file, marker.line, marker.col, marker.len,
-                "`lang` marks a function, a struct, an enum or a trait")
-            return declaration
-        }
-        if (fileHasIntrinsics(marker.file) == false) {
-            diag_error_at_code(DIAG_PARSE_LANG_MARKER_RESERVED, marker.file, marker.line, marker.col, marker.len,
-                "`lang` markers are reserved for toolchain library source")
-            return declaration
-        }
-        nodeSetLangMark(declaration, id)
-        return declaration
-    }
-
-    // The id of a `lang("id")` marker on a member of a trait or an `impl`, with the current token on `lang`.
-    internal fn parseMemberMarker(self) -> String {
-        let marker = self.current()
-        let id = self.parseLangMarkerId()
-        if (fileHasIntrinsics(marker.file) == false) {
-            diag_error_at_code(DIAG_PARSE_MEMBER_LANG_MARKER_RESERVED, marker.file, marker.line, marker.col, marker.len,
-                "`lang` markers are reserved for toolchain library source")
-            return ""
-        }
-        return id
-    }
 }

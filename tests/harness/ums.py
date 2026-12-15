@@ -2329,3 +2329,40 @@ def run_module_artifact_test():
           f"strict reinstall diagnostics, `sort`, std.platform and a std.process "
           f"struct from the installed stdlib; per-triple sections: {cross}{RESET}")
     return True
+
+
+@harness_test("ums_dsl_library", suite="ums", reads=("tests/dsl/**",), timeout=120)
+def run_ums_dsl_library_test():
+    """Package the DSL, discard its source tree, then use the archive from a consumer."""
+    with tempfile.TemporaryDirectory(prefix="prismio-dsl-") as scratch:
+        root = Path(scratch)
+        consumer = root / "consumer"
+        fixtures = PROJECT_ROOT / "tests" / "dsl"
+        shutil.copytree(fixtures / "consumer", consumer)
+
+        def run(directory, *args, required=(), lines=()):
+            result = subprocess.run([str(PRISMIO_EXE), *args], cwd=directory, text=True,
+                                    encoding="utf-8", errors="replace", capture_output=True)
+            output = result.stdout + result.stderr
+            if (result.returncode != 0 or any(item not in output for item in required)
+                    or any(result.stdout.splitlines().count(line) != count for line, count in lines)):
+                print(f"{RED}[FAIL] DSL {directory.name} {args}{RESET}")
+                show_run(result)
+                return False
+            return True
+
+        for fixture, name, entry in (("library", "dsl_widgets", "widgets.psm"),
+                                     ("objects", "dsl_objects", "objects.psm")):
+            library = root / fixture
+            shutil.copytree(fixtures / fixture, library)
+            if not run(library, "check", entry) or not run(library, "build", name):
+                return False
+            shutil.move(library / f".prismio/build/debug/{name}.plib", root / f"{name}.plib")
+            shutil.rmtree(library)
+
+        return (run(consumer, "check", "main.psm")
+                and run(consumer, "build", "dsl_example")
+                and run(consumer, "test", "external", required=("1 passed, 0 failed",))
+                and run(consumer, "run", "--verify", "dsl_example",
+                        required=("0 leaked, 0 violation(s)",),
+                        lines=(("hi", 2), ("button", 1), ("DSL smoke test passed", 1))))

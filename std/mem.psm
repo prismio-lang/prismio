@@ -83,7 +83,8 @@ public fn free(address: Usize) { mem_free(address) }
 // only as good as the block, and the compiler refuses one that is used after the
 // block is gone where it can see both. A `T` that owns memory is refused by the
 // pointer type. The memory starts zeroed.
-lang("block") public struct Block<T> {
+@lang("block")
+public struct Block<T> {
     bytes: Vec<U8>,
     items: Int
 }
@@ -120,7 +121,8 @@ public fn reallocOf<T>(sink block: Block<T>, count: Int) -> Block<T> {
 
 // Releases the block now. The compiler lowers this to `drop(block)` where it is
 // written, so the block is gone for the caller; the body is never called.
-lang("block_free") public fn free<T>(sink block: Block<T>) { }
+@lang("block_free")
+public fn free<T>(sink block: Block<T>) { }
 
 @cold
 private fn blockOutOfRange(index: Int, count: Int) {

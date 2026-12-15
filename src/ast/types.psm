@@ -770,6 +770,9 @@ private fn typeSpelling(t: TypeInfo, vecName: String) -> String {
             // occur in a source identifier -- so printing the internal name shows the
             // reader a type they did not write and cannot spell.
             if (fnTypeIsName(t.name)) { return fnTypeWritten(t.name) }
+            if (t.name.startsWith("boxdyn$")) {
+                return "Box<dyn ".concat(t.name.substring(7, t.name.length - 7), ">")
+            }
             if (t.name.startsWith("dyn$")) {
                 return "dyn ".concat(t.name.substring(4, t.name.length - 4))
             }

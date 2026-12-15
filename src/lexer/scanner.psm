@@ -55,6 +55,7 @@ enum Interpolation {
 
 impl Lexer {
     // The scanner for `input`, positioned at its first character.
+    // File -1 scans library metadata without reporting diagnostics.
     public fn create(input: String, file: Int) -> Lexer {
         // Skip a UTF-8 byte order mark. Most Windows editors write one by default
         // (PowerShell's -Encoding utf8 among them), and without this the first token
@@ -107,6 +108,7 @@ impl Lexer {
     // lets the parser still run and report its own errors in the rest of the file
     // instead of this one ending the compile.
     private fn fatal(self, line: Int, col: Int, message: String) {
+        if (self.file < 0) { return }
         diag_error_at_code(DIAG_LEX_FATAL, self.file, line, col, 1, message)
     }
 
@@ -150,6 +152,7 @@ impl Lexer {
     // `\u{202E}`, which says so. Every one of them encodes with lead byte 0xE2 (226),
     // which is the only byte the loops test before calling this.
     private fn refuseBidiControl(self, place: String) {
+        if (self.file < 0) { return }
         let scalar = self.currentScalar()
         let override = scalar >= 8234 and scalar <= 8238
         let isolate = scalar >= 8294 and scalar <= 8297
@@ -473,7 +476,7 @@ impl Lexer {
         let mut value = self.input.substring(start, self.pos - start)
         if (ascii == false) {
             value = value.normalizeNfc()
-            lexerSawNonAscii = true
+            if (self.file >= 0) { lexerSawNonAscii = true }
         }
 
         if (isKeyword(value)) {

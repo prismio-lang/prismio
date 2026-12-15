@@ -1,0 +1,9 @@
+project { name = "dsl_example" version = "1.0.0" prismio = "0.4.0" }
+targets {
+    executable("dsl_example") { entry = "main.psm" }
+    test("external") { entry = "main.psm" }
+}
+dependencies {
+    dsl_widgets = path("../dsl_widgets.plib")
+    dsl_objects = path("../dsl_objects.plib")
+}

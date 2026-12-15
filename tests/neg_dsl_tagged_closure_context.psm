@@ -1,0 +1,9 @@
+struct Context {}
+
+@tag("Guarded")
+fn guard(ctx: Context, key: String) -> Bool { return true }
+
+@expect("P4001", message: "a guarded block needs a receiver function type")
+fn main() {
+    let callback: fn() = @Guarded {}
+}

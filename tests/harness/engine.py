@@ -176,7 +176,9 @@ def run_engine_keys_test():
     return True
 
 
-@harness_test("engine_cache_rules", suite="engine", resources={"cpu": 2})
+# Each nested suite cleans up new .prismio-* files in tests/. Other tests can
+# have live compiler intermediates there while they build a fixture.
+@harness_test("engine_cache_rules", suite="engine", resources={"cpu": "all"})
 def run_engine_cache_rules_test():
     """The rules, through the engine itself, with a results store of its own: a second `dev`
     run is cached and says so, `full` never uses a pass, `--no-cache` records none, a failure

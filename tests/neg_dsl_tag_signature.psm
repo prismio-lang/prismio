@@ -1,0 +1,7 @@
+// expect-error: a tag guard takes a context and a String site key and returns Bool
+struct Context {}
+
+@tag("Guarded")
+fn missingKey(context: Context) -> Bool { return true }
+
+fn main() {}

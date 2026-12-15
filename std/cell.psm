@@ -1,0 +1,66 @@
+// Independently owned handles to one mutable scalar. Each access is atomic, and
+// the last handle releases the storage. A load followed by a store is two accesses.
+
+import std.core.copy
+
+trait RefValue {
+    fn refBits(self) -> U64
+    fn fromRefBits(bits: U64) -> Self
+}
+
+impl RefValue for Int {
+    fn refBits(self) -> U64 { return self as U64 }
+    fn fromRefBits(bits: U64) -> Int { return bits as Int }
+}
+
+impl RefValue for Bool {
+    fn refBits(self) -> U64 {
+        if (self) { return 1 }
+        return 0
+    }
+    fn fromRefBits(bits: U64) -> Bool { return bits != 0 }
+}
+
+impl RefValue for U64 {
+    fn refBits(self) -> U64 { return self }
+    fn fromRefBits(bits: U64) -> U64 { return bits }
+}
+
+// The runtime lease uses the existing Vec release convention. Neither the lease
+// nor the encoded storage is exposed as a Vec.
+private extern fn prismio_ref_new(bits: U64) -> Vec<U64> produce(rt_free)
+private extern fn prismio_ref_share(lease: Vec<U64> borrow) -> Vec<U64> produce(rt_free)
+private extern fn prismio_ref_get(lease: Vec<U64> borrow) -> U64
+private extern fn prismio_ref_exchange(lease: Vec<U64> borrow, bits: U64) -> U64
+
+@lang("ref")
+public struct Ref<T: RefValue> {
+    private lease: Vec<U64>
+}
+
+impl<T: RefValue> Ref<T> {
+    public fn new(value: T) -> Ref<T> {
+        return Ref<T> { lease: prismio_ref_new(value.refBits()) }
+    }
+
+    @lang("ref.share")
+    public fn share(self) -> Ref<T> {
+        return Ref<T> { lease: prismio_ref_share(self.lease) }
+    }
+
+    public fn get(self) -> T { return T.fromRefBits(prismio_ref_get(self.lease)) }
+
+    @lang("ref.value")
+    public prop value(self) -> T { return T.fromRefBits(prismio_ref_get(self.lease)) }
+
+    @lang("ref.set")
+    public fn set(self, value: T) { prismio_ref_exchange(self.lease, value.refBits()) }
+
+    public fn exchange(self, value: T) -> T {
+        return T.fromRefBits(prismio_ref_exchange(self.lease, value.refBits()))
+    }
+}
+
+impl<T: RefValue> Copy for Ref<T> {
+    fn copyOf(self) -> Self { return self.share() }
+}

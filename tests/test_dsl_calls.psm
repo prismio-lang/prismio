@@ -1,0 +1,71 @@
+import std.string
+import std.map
+
+struct Layout { factor: Int }
+struct Empty {}
+
+impl Layout {
+    fn weight(self, n: Int) -> Int { return self.factor * n }
+}
+
+fn action(n: Int = 2, body: fn() -> Int) -> Int { return n + body() }
+fn both(click: fn() -> Int, body: fn() -> Int) -> Int { return click() + body() }
+fn layout(scope: Layout, body: fn(using Layout)) { body(scope) }
+fn result(scope: Layout, body: fn(using Layout, Int) -> Int) -> Int { return body(scope, 2) }
+fn empty() -> Empty { return Empty {} }
+fn mapEntry(items: HashMap<String, Int>) -> Int { return items["key"] }
+
+let mut creations = 0
+
+fn factory() -> Layout {
+    creations += 1
+    return Layout { factor: 7 }
+}
+
+fn withFactory(scope: Layout = factory(), body: fn(using Layout)) { body(scope) }
+
+@test
+fn callsAndReceivers() {
+    assert(action { 3 } == 5)
+    assert(action(4) { 5 } == 9)
+    assert(action(n = 4) { 6 } == 10)
+    assert(both(click = { 7 }) { 8 } == 15)
+    assert(result(Layout { factor: 3 }, |n| this.weight(n)) == 6)
+    let unused = empty()
+    assert(mapEntry(items = { "key": 8 }) == 8)
+    layout(Layout { factor: 2 }) {
+        assert(this.weight(4) == 8)
+        layout(Layout { factor: 3 }) {
+            assert(this.weight(4) == 12)
+        }
+        assert(this.weight(4) == 8)
+    }
+}
+
+@test
+fn defaultsUseTheDeclaringScope() {
+    let factory = 999
+    creations = 0
+    withFactory { assert(this.weight(3) == 21) }
+    withFactory(Layout { factor: 2 }) { assert(this.weight(3) == 6) }
+    withFactory { assert(this.weight(1) == 7) }
+    assert(creations == 2 and factory == 999)
+}
+
+struct Caption { text: String }
+fn borrowedCaption(text: String) -> Caption { return Caption { text: text } }
+struct Slots { count: Int }
+fn bump(inout target: Slots) { target.count += 1 }
+fn forward(inout target: Slots) { bump(target) }
+
+@test
+fn borrowAndForward() {
+    let message = "borrow a heap string from the caller".clone()
+    let caption = borrowedCaption(message)
+    assert(caption.text.equals(message))
+    let mut slots = Slots { count: 0 }
+    forward(slots)
+    forward(slots)
+    assert(slots.count == 2)
+    assert(caption.text.equals(message))
+}

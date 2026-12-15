@@ -217,7 +217,7 @@ def run_std_layout_test():
     The library under test is a toolchain's `stdlib/` made of source, beside a copy of the compiler:
     `std.a.b` is `a/b.psm`, a directory with no file of its name is the modules inside it, a path
     segment that begins with `_` seals a module to the library, the library index never offers a
-    sealed module, and a library file may carry the `module` header and `lang("id")`. A module checked
+    sealed module, and a library file may carry the `module` header and `@lang("id")`. A module checked
     on its own (`--module`) finds its siblings in its own tree.
     """
     print(f"\n{BLUE}--- Running std_layout ---{RESET}")
@@ -226,12 +226,12 @@ def run_std_layout_test():
     files = {
         "std/string.psm": "public fn strMark() -> Int { return 1 }\n",
         "std/core/answer.psm": ("module prelude freestanding\n\n"
-                                "lang(\"answer\") public fn answer() -> Int { return 42 }\n"),
+                                "@lang(\"answer\") public fn answer() -> Int { return 42 }\n"),
         "std/core/shape.psm": ("module freestanding(runtime)\n\n"
-                               "lang(\"shape\") public struct Shape { public sides: Int }\n"
-                               "lang(\"shape_kind\") public enum Kind { Flat, Round }\n"
-                               "lang(\"measure\") trait Measure {\n"
-                               "    lang(\"measure_area\") fn area(self) -> Int\n"
+                               "@lang(\"shape\") public struct Shape { public sides: Int }\n"
+                               "@lang(\"shape_kind\") public enum Kind { Flat, Round }\n"
+                               "@lang(\"measure\") trait Measure {\n"
+                               "    @lang(\"measure_area\") fn area(self) -> Int\n"
                                "}\n"),
         "std/net/output.psm": "public fn say(x: Int) -> Int { return x }\n",
         "std/net/input.psm": "public fn hear() -> Int { return 7 }\n",
@@ -321,11 +321,14 @@ def run_std_layout_test():
     # equality trait `Same` and the pair type `Pair` is the library, and `==` and `(a, b)` still work.
     renamed = {
         "std/string.psm": "public fn strMark() -> Int { return 1 }\n",
-        "std/core/cmp.psm": ("lang(\"eq\") trait Same {\n"
-                             "    lang(\"eq.eq\") fn same(self, other: Self) -> Bool\n"
+        "std/core/cmp.psm": ("@lang(\"eq\")\n"
+                             "trait Same {\n"
+                             "    @lang(\"eq.eq\")\n"
+                             "    fn same(self, other: Self) -> Bool\n"
                              "}\n"),
-        "std/core/pair.psm": ("lang(\"tuple2\") public struct Pair<A, B> { public _0: A, public _1: B }\n"
-                              "lang(\"tuple2_new\") public fn pair<A, B>(sink a: A, sink b: B) -> Pair<A, B> {\n"
+        "std/core/pair.psm": ("@lang(\"tuple2\") public struct Pair<A, B> { public _0: A, public _1: B }\n"
+                              "@lang(\n    \"tuple2_new\",\n)\n"
+                              "@inline public fn pair<A, B>(sink a: A, sink b: B) -> Pair<A, B> {\n"
                               "    return Pair<A, B> { _0: a, _1: b }\n"
                               "}\n"),
         "app/renamed.psm": ("import std.core.cmp\n\n"

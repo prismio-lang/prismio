@@ -10,7 +10,8 @@ module part
 import std.io.output
 import std.core.display
 
-lang("print_display") public fn print<Ts: Printable>(...args: Ts) {
+@lang("print_display")
+public fn print<Ts: Printable>(...args: Ts) {
     let mut first = true
     for arg in args {
         if (first == false) { print(" ") }

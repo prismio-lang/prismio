@@ -1,0 +1,13 @@
+trait WidgetInfo {
+    fn caption(self) -> String
+}
+
+struct BuiltInInfo { text: String }
+
+impl WidgetInfo for BuiltInInfo {
+    fn caption(self) -> String { return self.text }
+}
+
+public fn initialWidget() -> Box<dyn WidgetInfo> {
+    return Box<dyn WidgetInfo>(BuiltInInfo { text: "widget shipped by the library".clone() })
+}

@@ -66,7 +66,7 @@ used after the block it came from is freed, moved or out of scope, where it can 
 function is its author's promise.
 
 **Built.** `Block<T>` is a struct over a `Vec<U8>` (`std/mem.psm`), so the ordinary release walk frees it.
-`free(block)` is lowered to `drop(block)` at the call site (`lang("block_free")`), because a `sink` parameter
+`free(block)` is lowered to `drop(block)` at the call site (`@lang("block_free")`), because a `sink` parameter
 is not by itself released by the callee. Pointers taken from a block are followed by `src/sema/slices.psm`
 (neg_528, test_527). The memory starts zeroed.
 

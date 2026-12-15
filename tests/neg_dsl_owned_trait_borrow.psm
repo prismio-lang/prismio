@@ -1,0 +1,8 @@
+trait Readable { fn read(self) -> Int }
+struct Counter { name: String }
+impl Readable for Counter { fn read(self) -> Int { return self.name.length } }
+
+@expect("P4134", message: "cannot store a value borrowed through")
+fn captureBorrow(value: Counter) -> Box<dyn Readable> {
+    return Box<dyn Readable>(value)
+}

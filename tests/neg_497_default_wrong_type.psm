@@ -1,0 +1,5 @@
+@expect("P4001", message: "expected Int, found Bool")
+fn text(value: Int, size: Int = make()) -> Int { return value + size }
+
+fn make() -> Bool { return true }
+fn main() -> Int { return 0 }
