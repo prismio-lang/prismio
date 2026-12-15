@@ -2,7 +2,7 @@
 //
 // `==` needs the equality trait, `for` needs the iterator trait, `??` needs a function, a map literal
 // needs another. The compiler never spells a library module or the name of a library declaration: the
-// declaration says what it is (`lang("eq") trait Eq { ... }`, ast/lang_marks.psm) and the compiler asks
+// declaration says what it is (`@lang("eq") trait Eq { ... }`, ast/lang_marks.psm) and the compiler asks
 // for the declaration that carries the id. Moving `Eq` to another module, or renaming it, changes
 // nothing here.
 //
@@ -76,7 +76,7 @@ public enum LangItem {
     BLOCK_FREE
 }
 
-// The text a library declaration writes in `lang("...")`.
+// The text a library declaration writes in `@lang("...")`.
 public fn langItemId(item: LangItem) -> String {
     match item {
         LangItem.RESULT => { return "result" }

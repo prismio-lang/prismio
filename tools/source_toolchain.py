@@ -8,7 +8,9 @@ definition it runs, compiled against this tree's `std`. So the compiler is run f
 a toolchain of its own whose `stdlib/` is the tree's source.
 """
 import os
+import re
 import shutil
+import subprocess
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
@@ -39,4 +41,18 @@ def source_toolchain(compiler: Path, repo: Path, work: Path) -> Path:
         if dll.is_file():
             shutil.copy2(dll, bin_dir / dll.name)
     copy_library_source(repo, work / "stdlib")
+    # A pinned seed or an installed release may predate @lang. Only its private
+    # source copy needs the spelling that the older frontend understands.
+    tags = subprocess.run(
+        [str(copy), "dump-tags"], cwd=work, capture_output=True, timeout=30,
+        env=dict(os.environ, PRISMIO_INTERNAL_HOSTED="1"),
+    )
+    if not any(line.startswith(b"lang\t") for line in tags.stdout.splitlines()):
+        # The older metadata reader expects the marker and declaration on one line.
+        marker = rb'(?m)^([ \t]*)@lang(\("[^"\r\n]+"\))(?:[ \t]*\r?\n[ \t]*|[ \t]+)'
+        for path in (work / "stdlib").rglob("*.psm"):
+            source = path.read_bytes()
+            legacy = re.sub(marker, rb'\1lang\2 ', source)
+            if source != legacy:
+                path.write_bytes(legacy)
     return copy

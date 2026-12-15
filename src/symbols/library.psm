@@ -14,6 +14,8 @@
 // so no import makes a bare call to one legal.
 
 import std.fs
+import lexer.scanner
+import lexer.token
 import std.string
 import common.native
 import common.lang_items
@@ -274,7 +276,7 @@ public fn libraryLangNameImportedBy(module: String, id: String) -> String {
         if (line.startsWith("import ") == false) { continue }
         let imported = line.slice(7, line.length).trim()
         let mut facts = libraryFactsOf(imported)
-        if (facts.contains("lang(\"")) { facts = libraryLangMeta(facts) }
+        if (facts.contains("@") and facts.contains("lang")) { facts = libraryLangMeta(facts) }
         let mark = "lang ".concat(id, " ")
         let at = facts.indexOf(mark)
         if (at < 0) { continue }
@@ -331,7 +333,7 @@ public fn libraryDeclaredNames(module: String) -> Vec<String> {
 // Whether some declaration of `module` carries the lang item `id`.
 public fn libraryModuleHasLang(module: String, id: String) -> Bool {
     let mut facts = libraryFactsOf(module)
-    if (facts.contains("lang(\"")) { facts = libraryLangMeta(facts) }
+    if (facts.contains("@") and facts.contains("lang")) { facts = libraryLangMeta(facts) }
     return facts.contains("lang ".concat(id, " "))
 }
 
@@ -520,25 +522,113 @@ private fn libraryReadItems() {
     }
 }
 
-// The `lang <id> <name>` lines of a module's source, which a compiled module records in its metadata
-// (driver/plib.psm): one per line that begins with a marker, a trait's or an `impl`'s member included.
-// Found by searching for the marker rather than line by line, since a source library is read whole.
+// The PLIB metadata records one `lang <id> <name>` line per `@lang` declaration.
 public fn libraryLangMeta(text: String) -> String {
+    if (text.contains("@") == false or text.contains("lang") == false) { return "".clone() }
+    // Files read for discovery report lexer errors only if they are later imported.
+    let lexer = Lexer.create(text, -1)
+    let tokens = lexer.allTokens()
+    let mut p = token_to_ptr(tokens)
     let mut meta = "".clone()
-    let mut at = text.indexOf("lang(\"")
-    while (at >= 0) {
-        let mut start = at
-        while (start > 0 and text.byteAt(start - 1) == 32) { start = start - 1 }
-        let mut stop = text.indexOf("\n", at)
-        if (stop < 0) { stop = text.length }
-        if (start == 0 or text.byteAt(start - 1) == 10) {
-            let line = text.slice(at, stop).clone()
-            let id = libraryLangMarkId(line)
-            if (id.equals("") == false) { meta = meta.concat("lang ", id, " ", libraryLangDeclaredName(line), "\n") }
+    let mut id = "".clone()
+    while (ptr_to_token(p).type != TokenType.EOF) {
+        let token = ptr_to_token(p)
+        if (libraryTokenIs(token, TokenType.SEPARATOR, "@")) {
+            let name = ptr_to_token(token.tokNext)
+            if (name.type == TokenType.IDENTIFIER or name.type == TokenType.KEYWORD) {
+                let end = libraryTagEnd(name)
+                if (name.value.equals("lang")) { id = libraryLangTagId(name, end) }
+                p = end
+                continue
+            }
         }
-        at = text.indexOf("lang(\"", stop)
+        if (id.equals("") == false) {
+            if (token.type == TokenType.IDENTIFIER and libraryLangModifier(token.value)) {
+                p = token.tokNext
+                continue
+            }
+            if (token.type == TokenType.IDENTIFIER and (token.value.equals("align")
+                    or token.value.equals("repr") or token.value.equals("section")
+                    or token.value.equals("inline"))) {
+                p = libraryTagEnd(token)
+                continue
+            }
+            if (libraryLangDeclaration(token)) {
+                let name = ptr_to_token(token.tokNext)
+                if (name.type == TokenType.IDENTIFIER) {
+                    meta = meta.concat("lang ", id, " ", name.value, "\n")
+                }
+            }
+            id = "".clone()
+        }
+        p = token.tokNext
     }
     return meta
+}
+
+private fn libraryTokenIs(token: Token, kind: TokenType, value: String) -> Bool {
+    return token.type == kind and token.value.equals(value)
+}
+
+// The token after `@name` and any argument list, which opens on the name's line.
+private fn libraryTagEnd(name: Token) -> Ptr {
+    let open = ptr_to_token(name.tokNext)
+    if (libraryTokenIs(open, TokenType.SEPARATOR, "(") == false or open.line != name.line) {
+        return name.tokNext
+    }
+    let mut p = open.tokNext
+    while (ptr_to_token(p).type != TokenType.EOF) {
+        let arg = ptr_to_token(p)
+        if (libraryTokenIs(arg, TokenType.SEPARATOR, ")")) { return arg.tokNext }
+        if (libraryTokenIs(arg, TokenType.SEPARATOR, "@")) { break }
+        p = arg.tokNext
+    }
+    return p
+}
+
+private fn libraryLangTagId(name: Token, end: Ptr) -> String {
+    let open = ptr_to_token(name.tokNext)
+    if (libraryTokenIs(open, TokenType.SEPARATOR, "(") == false or open.line != name.line) {
+        return "".clone()
+    }
+    let id = ptr_to_token(open.tokNext)
+    if (id.type != TokenType.STRING_LITERAL) { return "".clone() }
+    let mut close = ptr_to_token(id.tokNext)
+    if (libraryTokenIs(close, TokenType.SEPARATOR, ",")) { close = ptr_to_token(close.tokNext) }
+    if (libraryTokenIs(close, TokenType.SEPARATOR, ")") == false or close.tokNext != end) {
+        return "".clone()
+    }
+    return id.value.clone()
+}
+
+private fn libraryLangModifier(word: String) -> Bool {
+    return word.equals("public") or word.equals("private") or word.equals("internal")
+        or word.equals("export") or word.equals("async") or word.equals("cold") or word.equals("hot")
+        or word.equals("noreturn") or word.equals("noinline") or word.equals("naked")
+        or word.equals("const") or word.equals("packed")
+}
+
+private fn libraryLangDeclaration(token: Token) -> Bool {
+    return libraryTokenIs(token, TokenType.KEYWORD, "fn") or libraryTokenIs(token, TokenType.KEYWORD, "struct")
+        or libraryTokenIs(token, TokenType.KEYWORD, "enum") or libraryTokenIs(token, TokenType.KEYWORD, "trait")
+        or libraryTokenIs(token, TokenType.IDENTIFIER, "prop")
+}
+
+// Declaration discovery is line based. A tag on its own line already leaves the
+// declaration visible, so only skip tags sharing a line with the declaration.
+private fn libraryUntaggedLine(line: String, start: Int) -> Int {
+    if (start >= line.length or line.byteAt(start) != 64) { return start }
+    let lexer = Lexer.create(line, -1)
+    let first = lexer.allTokens()
+    let mut p = token_to_ptr(first)
+    while (libraryTokenIs(ptr_to_token(p), TokenType.SEPARATOR, "@")) {
+        let name = ptr_to_token(ptr_to_token(p).tokNext)
+        if (name.type == TokenType.EOF) { return line.length }
+        p = libraryTagEnd(name)
+    }
+    let declaration = ptr_to_token(p)
+    if (declaration.type == TokenType.EOF) { return line.length }
+    return declaration.col - 1
 }
 
 private fn libraryReadFunctions() {
@@ -585,11 +675,7 @@ private fn libraryDeclarationNames(text: String) -> Vec<String> {
         let mut at = 0
         while (at < line.length and line.byteAt(at) == 32) { at = at + 1 }
         let column = at
-        if (line.slice(at, line.length).startsWith("lang(\"")) {
-            let close = line.indexOf("\")", at)
-            if (close < 0) { continue }
-            at = close + 2
-        }
+        at = libraryUntaggedLine(line, at)
         loop {
             while (at < line.length and line.byteAt(at) == 32) { at = at + 1 }
             let mut stop = at
@@ -636,13 +722,15 @@ private fn libraryScanModule(owner: Int, text: String, offerFunctions: Bool) {
             imports = imports.concat(line.slice(7, stop), ";")
             continue
         }
-        let typeName = libraryTopLevelTypeName(line)
+        if (line.length == 0 or line.byteAt(0) == 32 or line.byteAt(0) == 9) { continue }
+        let declaration = line.slice(libraryUntaggedLine(line, 0), line.length)
+        let typeName = libraryTopLevelTypeName(declaration)
         if (typeName.equals("") == false) {
             libraryTypes.push(typeName.clone())
             libraryTypeOwners.push(owner)
         }
-        if (offerFunctions == false or line.startsWith("public fn ") == false) { continue }
-        let name = libraryFreeFunctionName(line)
+        if (offerFunctions == false or declaration.startsWith("public fn ") == false) { continue }
+        let name = libraryFreeFunctionName(declaration)
         if (name.equals("") == false) {
             libraryNames.push(name.clone())
             libraryOwners.push(owner)
@@ -651,15 +739,9 @@ private fn libraryScanModule(owner: Int, text: String, offerFunctions: Bool) {
     libraryImports.push(imports.clone())
 }
 
-// The name a column-0 `struct`, `enum` or `trait` line declares, past a `lang("id")` marker and
-// `public`; "" for any other line.
+// The name a column-0 `struct`, `enum` or `trait` declares, past `public`.
 private fn libraryTopLevelTypeName(line: String) -> String {
     let mut rest = line.slice(0, line.length)
-    if (rest.startsWith("lang(\"")) {
-        let close = rest.indexOf("\")", 6)
-        if (close < 0) { return "".clone() }
-        rest = rest.slice(close + 3, rest.length)
-    }
     if (rest.startsWith("public ")) { rest = rest.slice(7, rest.length) }
     let mut start = 0
     if (rest.startsWith("struct ") or rest.startsWith("trait ")) { start = rest.indexOf(" ", 0) + 1 }
@@ -668,29 +750,6 @@ private fn libraryTopLevelTypeName(line: String) -> String {
     let mut stop = start
     while (stop < rest.length and libraryIsNameByte(rest.byteAt(stop))) { stop = stop + 1 }
     return rest.slice(start, stop).clone()
-}
-
-// The id of a `lang("id")` marker at the start of a line, or "".
-private fn libraryLangMarkId(line: String) -> String {
-    if (line.startsWith("lang(\"") == false) { return "".clone() }
-    let end = line.indexOf("\")", 6)
-    if (end < 0) { return "".clone() }
-    return line.slice(6, end).clone()
-}
-
-// The name a marked declaration's line declares: `lang("id") public fn name<T>(...)` is `name`.
-private fn libraryLangDeclaredName(line: String) -> String {
-    let close = line.indexOf("\")", 6)
-    if (close < 0) { return "".clone() }
-    for word in line.slice(close + 2, line.length).split(" ") {
-        if (word.equals("") or word.equals("public") or word.equals("private") or word.equals("internal")
-            or word.equals("fn") or word.equals("struct") or word.equals("enum") or word.equals("trait")
-            or word.equals("prop")) { continue }
-        let mut stop = 0
-        while (stop < word.length and libraryIsNameByte(word.byteAt(stop))) { stop = stop + 1 }
-        return word.slice(0, stop).clone()
-    }
-    return "".clone()
 }
 
 // The declared name of a lang item as the library text says, or "" when the library has none.

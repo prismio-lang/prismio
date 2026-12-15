@@ -119,7 +119,8 @@ import std.core.option
 // redundant cost key_value_update 13% and mixed_map_removal 10%: they grew mapProbe
 // past what LLVM would inline. Every column is private, so nothing outside this file
 // can break either one; a false promise would be undefined behaviour.
-lang("hash_map") public struct HashMap<K: Key + Copy, V: Copy> {
+@lang("hash_map")
+public struct HashMap<K: Key + Copy, V: Copy> {
     entryKeys: Vec<K>,
     entryValues: Vec<V>,
     slots: Vec<Int>,
@@ -153,7 +154,8 @@ private fn mapEmpty() -> Int { return -1 }
 private fn mapTombstone() -> Int { return -2 }
 
 // An empty map.
-lang("map_new") public fn mapNew<K: Key + Copy, V: Copy>() -> HashMap<K, V> {
+@lang("map_new")
+public fn mapNew<K: Key + Copy, V: Copy>() -> HashMap<K, V> {
     let mut k: Vec<K> = list_new()
     let mut v: Vec<V> = list_new()
     let mut s: Vec<Int> = list_new_with_capacity(mapInitialCapacity())
@@ -209,7 +211,8 @@ public fn mapWithCapacity<K: Key + Copy, V: Copy>(count: Int) -> HashMap<K, V> {
 // literal is built this way whenever it can be. The frame arrays hold nothing
 // they would have to release, and a `[K]` parameter does not carry its length,
 // so sema passes the count it wrote.
-lang("map_from_entries") public fn mapFromEntries<K: Key + Copy, V: Copy>(n: Int, keys: [K], values: [V]) -> HashMap<K, V> {
+@lang("map_from_entries")
+public fn mapFromEntries<K: Key + Copy, V: Copy>(n: Int, keys: [K], values: [V]) -> HashMap<K, V> {
     let m: HashMap<K, V> = mapWithCapacity(n)
     for i in 0..<n { m.set(keys[i], values[i]) }
     return m
@@ -381,7 +384,8 @@ public fn mapEntries12<K: Key + Copy, V: Copy>(k0: K, v0: V, k1: K, v1: V, k2: K
 // would. Copies go through `keyAt` and `valueAt`, so no view of a column element is live
 // while the new map is stored into (a view across a store is what keeps a column from
 // releasing at once, src/ir/columns.psm).
-lang("map_merge") public fn mapMerge<K: Key + Copy, V: Copy>(first: HashMap<K, V>, second: HashMap<K, V>) -> HashMap<K, V> {
+@lang("map_merge")
+public fn mapMerge<K: Key + Copy, V: Copy>(first: HashMap<K, V>, second: HashMap<K, V>) -> HashMap<K, V> {
     let m: HashMap<K, V> = mapWithCapacity(list_len(first.entryKeys) + list_len(second.entryKeys))
     for i in 0..<list_len(first.entryKeys) { mapStore(m, first.keyAt(i), first.valueAt(i)) }
     for i in 0..<list_len(second.entryKeys) { mapStore(m, second.keyAt(i), second.valueAt(i)) }
@@ -641,7 +645,8 @@ impl <K: Key + Copy, V: Copy> HashMap<K, V> {
     public fn withCapacity(count: Int) -> HashMap<K, V> { return mapWithCapacity<K, V>(count) }
 
     // The number of entries.
-    lang("map_count") public prop count(self) -> Int { return list_len(self.entryKeys) }
+    @lang("map_count")
+    public prop count(self) -> Int { return list_len(self.entryKeys) }
     // Whether there are no entries.
     public prop isEmpty(self) -> Bool { return list_len(self.entryKeys) == 0 }
     // How many entries the map holds before the table next grows: what `withCapacity`
@@ -871,7 +876,9 @@ impl <K: Key + Copy, V: Copy> HashMap<K, V> {
 
     // The key and value at a position in `[0, count)`, for iterating. Positions are
     // insertion order, and stay valid until the next insert or removal.
-    lang("map_key_at") public fn keyAt(self, index: Int) -> K { return copyOf(list_get(self.entryKeys, index)) }
+    @lang("map_key_at")
+    public fn keyAt(self, index: Int) -> K { return copyOf(list_get(self.entryKeys, index)) }
     // The value of the entry at position `index` in insertion order.
-    lang("map_value_at") public fn valueAt(self, index: Int) -> V { return copyOf(list_get(self.entryValues, index)) }
+    @lang("map_value_at")
+    public fn valueAt(self, index: Int) -> V { return copyOf(list_get(self.entryValues, index)) }
 }

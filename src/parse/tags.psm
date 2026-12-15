@@ -3,9 +3,9 @@
 // The parser reads a tag list wherever one could be written, including the places that
 // take none -- a parameter, an expression -- so that sema refuses it by name instead of
 // the parser failing on an `@`. It records each list in ast/tags.psm with what it was
-// written in front of and decides nothing else, with one exception: a hint tag on a
-// function (`@inline(never)`, `@hot`) is the same request as the modifier before `fn`,
-// and sets the same bit (ast/fn_attrs.psm), so no later pass knows which was written.
+// written in front of. Function hint tags such as `@inline(never)` set the same bits
+// as the modifiers before `fn` (ast/fn_attrs.psm). The parser also resolves `@lang`
+// early so library merging can find the declarations it marks.
 //
 // A tag is `@` followed by a name, at the start of a declaration, a member or a
 // statement. A loop label is a name followed by `@` (`outer@ for`, `break@outer`), so
@@ -17,9 +17,11 @@ import common.text
 import ast.nodes
 import ast.fn_attrs
 import ast.tags
+import ast.lang_marks
 import common.diagnostics
 import common.diag_codes
 import common.native
+import common.source_files
 import std.string
 import std.core.option
 
@@ -102,6 +104,7 @@ impl Parser {
     // `namespace` is the key later passes ask for, `tagKeyNone()` when none will.
     internal fn recordTags(self, tags: TagList, target: TagTarget, node: ASTNode, namespace: String) {
         if (nodeIsNull(tags.head) or self.dead == 1) { return }
+        recordLangTag(tags.head, target, node)
         let end = self.current()
         let mut key = "".clone()
         if (namespace.equals(tagKeyNone()) == false) { key = tagKeyAt(namespace, node) }
@@ -165,6 +168,42 @@ impl Parser {
         }
         return declaration
     }
+}
+
+// The library merge needs lang items before semantic analysis checks the other tags.
+private fn recordLangTag(tags: Ptr, target: TagTarget, node: ASTNode) {
+    let mark = tagNamed(tags, "lang")
+    if (nodeIsNull(mark)) { return }
+    let tag = ptr_to_node(mark)
+    let argument = tag.child1
+    if (nodeIsNull(argument) or langTagHasId(ptr_to_node(argument)) == false) {
+        diag_error_at_code(DIAG_PARSE_LANG_MARKER_ID, tag.file, tag.line, tag.col, tag.len,
+            "`@lang` takes the item's id as a string literal, such as `@lang(\"eq\")`")
+        return
+    }
+    let member = target == TagTarget.METHOD or target == TagTarget.TRAIT_IMPL_METHOD
+        or target == TagTarget.TRAIT_METHOD
+    if (member == false and target != TagTarget.FUNCTION and target != TagTarget.STRUCT
+            and target != TagTarget.ENUM and target != TagTarget.TRAIT) {
+        diag_error_at_code(DIAG_PARSE_LANG_MARKER_TARGET, tag.file, tag.line, tag.col, tag.len,
+            "`@lang` marks a function, a struct, an enum or a trait")
+        return
+    }
+    if (fileHasIntrinsics(tag.file) == false) {
+        let message = "`@lang` tags are reserved for toolchain library source"
+        if (member) {
+            diag_error_at_code(DIAG_PARSE_MEMBER_LANG_MARKER_RESERVED, tag.file, tag.line, tag.col, tag.len, message)
+        } else {
+            diag_error_at_code(DIAG_PARSE_LANG_MARKER_RESERVED, tag.file, tag.line, tag.col, tag.len, message)
+        }
+        return
+    }
+    nodeSetLangMark(node, ptr_to_node(argument).s2)
+}
+
+private fn langTagHasId(argument: ASTNode) -> Bool {
+    return argument.i1 == TokenType.STRING_LITERAL as Int and argument.s1.equals("")
+        and argument.s2.equals("") == false and nodeIsNull(argument.next)
 }
 
 internal fn parseModeExcluded(tags: Ptr) -> Bool {

@@ -36,6 +36,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - **Freestanding math.** Freestanding builds can import `std.math` for integer operations,
   constants, and portable floating-point helpers. Operations that may require libm are hosted-only.
 
+### Changed
+
+- **Compiler-reserved language items use `@lang("id")`.** The standard library uses the
+  built-in tag syntax for declarations that implement features such as `==` and `??`.
+
 ### Fixed
 
 - **Checking standard-library source avoids duplicate definitions.** A verified source copy and its

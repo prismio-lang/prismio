@@ -5,7 +5,8 @@ module part
 import std.io.output
 import std.core.number
 
-lang("print_narrow") public fn print(value: F32) { print(f32Text(value)) }
+@lang("print_narrow")
+public fn print(value: F32) { print(f32Text(value)) }
 public fn print(value: F16) { print(f16Text(value)) }
 public fn print(value: BF16) { print(bf16Text(value)) }
 public fn print(value: F128) { print(value.toString()) }

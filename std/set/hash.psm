@@ -31,7 +31,8 @@ private fn setInitialCapacity() -> Int { return 8 }
 private fn setEmpty() -> Int { return -1 }
 private fn setTombstone() -> Int { return -2 }
 
-lang("hash_set") public struct HashSet<K: Key + Copy> {
+@lang("hash_set")
+public struct HashSet<K: Key + Copy> {
     entryKeys: Vec<K>,
     slots: Vec<Int>,
     mask: Int,
@@ -44,7 +45,8 @@ lang("hash_set") public struct HashSet<K: Key + Copy> {
 // The one place a set is built, as `mapNew` is for a map, so that each column has one
 // producer. `HashSet<K>()`, `withCapacity` and `let s: HashSet<K>`
 // (src/sema/defaults.psm) all come here.
-lang("hash_set_new") public fn hashSetNew<K: Key + Copy>() -> HashSet<K> {
+@lang("hash_set_new")
+public fn hashSetNew<K: Key + Copy>() -> HashSet<K> {
     let mut k: Vec<K> = list_new()
     let mut s: Vec<Int> = list_new_with_capacity(setInitialCapacity())
     let mut i = 0
@@ -441,6 +443,7 @@ private fn hashSetKeepFlagged<K: Key + Copy>(set: HashSet<K>, keep: Vec<Bool>) {
 
 // Not API: the target of `for key in set` (src/sema/checker.psm, semaForEachSet).
 // A set has no positional contract, so there is no method for it.
-lang("hash_set_key_at") public fn hashSetKeyAt<K: Key + Copy>(set: HashSet<K>, index: Int) -> K {
+@lang("hash_set_key_at")
+public fn hashSetKeyAt<K: Key + Copy>(set: HashSet<K>, index: Int) -> K {
     return copyOf(list_get(set.entryKeys, index))
 }

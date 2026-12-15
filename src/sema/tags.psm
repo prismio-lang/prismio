@@ -1,10 +1,10 @@
 // What each built-in tag means: where it may be written, what it takes, which others it
 // contradicts, and the diagnostics the ones that mark an API produce where it is used.
 //
-// The parser (parse/tags.psm) accepts any `@name` anywhere and records it. Everything that
-// can be wrong about one is decided here, from one table, so a tag has a single place that
-// says what it is. Build-mode tags are also read during declaration merging,
-// before the active declarations reach semantic analysis.
+// The parser (parse/tags.psm) records each `@name`. The table here lists the built-in
+// tags and their allowed targets. Declaration merging reads build-mode tags before
+// semantic analysis. The parser validates and records `@lang` before the driver
+// resolves references to library items.
 //
 // Hint tags on functions (`@inline`, `@hot`, `@cold`, `@noreturn`) are already attribute
 // bits by now, and are only checked. Loop and branch hints are read by code generation
@@ -81,6 +81,7 @@ private fn tagLines() -> Vec<String> {
     lines.push("test\ttest\tA test, run by `prismio test`.")
     lines.push("expect\texpect(\"{P4001}\")\tRequires the declaration or statement to be refused with this code.")
     lines.push("derive\tderive({Eq})\tWrites the implementations of these traits for the type.")
+    lines.push("lang\tlang(\"{id}\")\tIdentifies a language item in toolchain library source.")
     return lines
 }
 
@@ -174,6 +175,10 @@ private fn targetIsStatement(t: TagTarget) -> Bool {
 }
 
 private fn targetAllowed(name: String, t: TagTarget) -> Bool {
+    if (name.equals("lang")) {
+        return t == TagTarget.FUNCTION or t == TagTarget.METHOD or t == TagTarget.TRAIT_IMPL_METHOD
+            or t == TagTarget.TRAIT_METHOD or t == TagTarget.STRUCT or t == TagTarget.ENUM or t == TagTarget.TRAIT
+    }
     if (tagMarksApi(name)) { return targetIsApi(t) }
     if (tagIsLint(name)) { return targetIsDeclaration(t) }
     if (name.equals("hosted") or name.equals("freestanding")) {
@@ -532,6 +537,11 @@ private fn checkSite(site: Int) {
     while (nodeExists(p)) {
         let tag = ptr_to_node(p)
         p = tag.next
+        if (tag.s1.equals("lang")) {
+            if (seen.contains("|lang|")) { tagError(tag, "`@lang` is given twice") }
+            seen = seen.concat("lang|")
+            continue
+        }
         if (tagKnown(tag.s1) == false) {
             tagError(tag, "unknown tag `@".concat(tag.s1, "`"))
             diag_note("every tag is built into the compiler; there are no user-defined tags")

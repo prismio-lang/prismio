@@ -34,7 +34,8 @@ public fn addressOf(pointer: Ptr) -> Usize { return __builtin_ptr_addr(pointer) 
 //
 // This declaration only gives the call something to resolve against; the compiler replaces
 // the call.
-lang("c_string") public fn cString(text: String) -> Ptr { return pointerAt(0) }
+@lang("c_string")
+public fn cString(text: String) -> Ptr { return pointerAt(0) }
 
 // The address of the function called `name`, which is one string literal naming a function in
 // this program: `functionAddress("on_open")`. For the places a C interface wants a function
@@ -45,7 +46,8 @@ lang("c_string") public fn cString(text: String) -> Ptr { return pointerAt(0) }
 //
 // This declaration only gives the call something to resolve against; the compiler replaces
 // the call.
-lang("function_address") public fn functionAddress(name: String) -> Usize { return 0 }
+@lang("function_address")
+public fn functionAddress(name: String) -> Usize { return 0 }
 
 // How many bytes one `T` takes in an array or a field: its size rounded up to its
 // alignment, as `sizeof` is in C. It is read off the pointer type -- how far a pointer
@@ -66,7 +68,8 @@ public fn sizeOf<T>() -> Usize {
 //
 // This declaration only gives the call something to resolve against: the compiler replaces
 // the call with the number, from the layout it built for the target.
-lang("offset_of") public fn offsetOf<T>(field: String) -> Usize { return 0 }
+@lang("offset_of")
+public fn offsetOf<T>(field: String) -> Usize { return 0 }
 public fn pointerAt(address: Usize) -> Ptr { return __builtin_addr_ptr(address) }
 
 // How an atomic access on a typed pointer is ordered against the others around it, written
@@ -81,7 +84,8 @@ public fn pointerAt(address: Usize) -> Ptr { return __builtin_addr_ptr(address) 
 //               address functions below, and the only one that needs no thought
 //
 // A load cannot be Release or AcqRel and a store cannot be Acquire or AcqRel; the compiler says so.
-lang("atomic_order") public enum AtomicOrder { Relaxed, Acquire, Release, AcqRel, SeqCst }
+@lang("atomic_order")
+public enum AtomicOrder { Relaxed, Acquire, Release, AcqRel, SeqCst }
 
 // Volatile access, for memory-mapped hardware: each call is one load or store of
 // that width, in program order, and is never merged, reordered with another
