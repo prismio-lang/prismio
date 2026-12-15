@@ -889,6 +889,9 @@ def run_index_test():
         row = labelled_source.split("\n")[4]
         points_at(5, row.index("height") + 1, "height", "param")
         points_at(5, row.index("width") + 1, "width", "param")
+        hints = [r for r in records if r["k"] == "arg" and r["l"] == 5]
+        if hints:
+            problems.append(f"named arguments should not have parameter hints: {hints}")
         read = [r for r in refs if r["l"] == 5 and r["c"] == row.rindex("a") + 1]
         if not read or read[0].get("ty") != "Int":
             problems.append(f"a narrowed read of `a: Int?` should be an Int: {read}")

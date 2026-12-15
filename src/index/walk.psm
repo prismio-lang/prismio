@@ -626,7 +626,14 @@ fn ixNoteArguments(inout ix: Ix, inout src: IxSources, inout w: IxWalk, call: AS
                 and argument.line > 0) {
             let mut best = IxPos { line: argument.line, col: argument.col }
             ixLeftmost(argument, best)
-            ix.out.push(ixArgLine(call.file, best.line, best.col, name, index))
+            // Sema strips the written argument label, so recover it from the tokens before the value.
+            let token = ixTokenAt(src, slot, best.line, best.col)
+            let mut before = token - 1
+            while (ixKindAt(src, slot, before) == FmtKind.LINE_COMMENT or ixKindAt(src, slot, before) == FmtKind.BLOCK_COMMENT) { before = before - 1 }
+            let mut label = before - 1
+            while (ixKindAt(src, slot, label) == FmtKind.LINE_COMMENT or ixKindAt(src, slot, label) == FmtKind.BLOCK_COMMENT) { label = label - 1 }
+            let writtenName = token >= 0 and ixTokenText(src, slot, before).equals("=") and ixTokenText(src, slot, label).equals(name)
+            if (writtenName == false) { ix.out.push(ixArgLine(call.file, best.line, best.col, name, index)) }
         }
         index = index + 1
     }

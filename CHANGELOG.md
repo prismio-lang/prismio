@@ -58,6 +58,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Named arguments no longer get redundant parameter hints.** The language server omits a
+  parameter name when the argument already writes it, while retaining hints for positional arguments.
+
 - **Checking standard-library source avoids duplicate definitions.** A verified source copy and its
   installed module are recognized as the same entry when resolving transitive imports.
 
