@@ -108,6 +108,7 @@ extern "C" {
 // Materialises one function of a lazily loaded module. 0 on success; otherwise
 // `*error`, when given, is a malloc'd message.
 int prismio_llvm_materialize(LLVMValueRef function, char** error);
+int prismio_llvm_section_name_valid(const char* triple, const char* name);
 // Turns a function of a lazily loaded module into a declaration, unread.
 void prismio_llvm_drop_body(LLVMValueRef function);
 // Replace an alias with a declaration of the same name, for a codegen partition

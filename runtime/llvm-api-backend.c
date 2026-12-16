@@ -40,6 +40,10 @@
 
 #include "prismio_llvm.h"
 
+#ifndef PRISMIO_LLVM_BRIDGE
+#include "macho_section.h"
+#endif
+
 #ifdef _WIN32
 // Lean, for the reason prismio_platform.h gives. Only the thread calls below.
 #ifndef WIN32_LEAN_AND_MEAN
@@ -1010,6 +1014,23 @@ const char *ir_target_triple(void) { ensure_target(); return g_target_triple; }
 const char *ir_target_data_layout(void) { ensure_target(); return g_target_layout; }
 int ir_target_pointer_bits(void) { ensure_target(); return g_target_ptr_bits; }
 int ir_target_is_explicit(void) { ensure_target(); return g_target_explicit; }
+
+int ir_target_section_name_valid(const char *name) {
+    if (!name || !*name) return 1;
+    const char *triple = ir_target_triple();
+#ifdef PRISMIO_LLVM_BRIDGE
+    return prismio_llvm_section_name_valid(triple, name);
+#else
+    // LLVM-C.dll has no section parser, so validate Mach-O specs before emission.
+    const char *suffix = strrchr(triple, '-');
+    if (!suffix) return 1;
+    if (!strcmp(suffix, "-elf") || !strcmp(suffix, "-coff") ||
+        !strcmp(suffix, "-xcoff") || !strcmp(suffix, "-wasm")) return 1;
+    if (strcmp(suffix, "-macho") && !strstr(triple, "-apple-") &&
+        !strstr(triple, "-macos") && !strstr(triple, "-darwin")) return 1;
+    return macho_section_specifier_valid(name);
+#endif
+}
 
 // Stamps a named target onto the module being built, which is what makes -g and
 // clang agree about it: pin_data_layout() below leaves an existing layout alone,

@@ -239,6 +239,7 @@ public const DIAG_SEMA_MOVE_OUT_OF_ELEMENT = "P4140"
 public const DIAG_SEMA_FUNCTION_MODE = "P4141"
 public const DIAG_SEMA_FREESTANDING_DEPENDENCY = "P4142"
 public const DIAG_SEMA_FUNCTION_MODE_UNAVAILABLE = "P4143"
+public const DIAG_SEMA_MACHO_SECTION_NAME = "P4144"
 // --- P5xxx: the memory analysis (AIF) --------------------------------------
 
 public const DIAG_AIF_PROFILE_MATCHED_NOTHING = "P5001"
