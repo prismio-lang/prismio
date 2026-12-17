@@ -58,6 +58,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Invalid Mach-O section specifiers produce a diagnostic.** Function and global declarations are
+  checked against the selected target before LLVM emission, avoiding an LLVM abort.
+
 - **Named arguments no longer get redundant parameter hints.** The language server omits a
   parameter name when the argument already writes it, while retaining hints for positional arguments.
 

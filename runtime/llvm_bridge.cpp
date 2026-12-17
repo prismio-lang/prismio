@@ -31,6 +31,8 @@
 #include <llvm/IR/IntrinsicInst.h>
 #include <llvm/IR/Module.h>
 #include <llvm/Linker/Linker.h>
+#include <llvm/MC/MCSectionMachO.h>
+#include <llvm/TargetParser/Triple.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Passes/StandardInstrumentations.h>
 #include <llvm/Support/Error.h>
@@ -59,6 +61,20 @@ static char* bridge_message(const std::string& text) {
     char* copy = static_cast<char*>(std::malloc(text.size() + 1));
     if (copy) std::memcpy(copy, text.c_str(), text.size() + 1);
     return copy;
+}
+
+extern "C" int prismio_llvm_section_name_valid(const char* triple, const char* name) {
+    if (!llvm::Triple(llvm::Triple::normalize(triple)).isOSBinFormatMachO()) return 1;
+
+    llvm::StringRef segment, section;
+    unsigned type_attrs = 0, stub_size = 0;
+    bool parsed_attrs = false;
+    if (llvm::Error error = llvm::MCSectionMachO::ParseSectionSpecifier(
+            name, segment, section, type_attrs, parsed_attrs, stub_size)) {
+        llvm::consumeError(std::move(error));
+        return 0;
+    }
+    return !segment.empty() && !section.empty();
 }
 
 extern "C" int prismio_llvm_materialize(LLVMValueRef function, char** error) {

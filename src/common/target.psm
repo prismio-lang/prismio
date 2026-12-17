@@ -26,6 +26,11 @@ public extern fn ir_target_triple() -> String alias
 public extern fn ir_target_data_layout() -> String alias
 public extern fn ir_target_pointer_bits() -> Int
 public extern fn ir_target_is_explicit() -> Int
+private extern fn ir_target_section_name_valid(name: String borrow) -> Int
+
+public fn targetSectionNameValid(name: String) -> Bool {
+    return ir_target_section_name_valid(name) == 1
+}
 
 
 struct Target {
