@@ -457,6 +457,56 @@ private fn pirCountConsumers(f: PirFunc, report: PirReport, positions: Vec<Int>)
     }
 }
 
+private fn pirVerifySettle(f: PirFunc, report: PirReport, node: Int) {
+    if (f.opCount[node] < 3) {
+        pirFinding(f, report, node, "a settle needs a result and at least two candidate arguments")
+        return
+    }
+    if (f.operandUse[f.opStart[node]] != PirUse.BORROW) {
+        pirFinding(f, report, node, "a settle must borrow its call result")
+    }
+    for i in 1..<f.opCount[node] {
+        if (f.operandUse[f.opStart[node] + i] != PirUse.CONSUME) {
+            pirFinding(f, report, node, "a settle must consume each candidate argument")
+        }
+        let candidate = pirOperandAt(f, node, i)
+        for j in 1..<i {
+            if (pirOperandAt(f, node, j) == candidate) {
+                pirFinding(f, report, node, "a settle consumes the same candidate twice")
+            }
+        }
+    }
+    if (f.resCount[node] != 1) {
+        pirFinding(f, report, node, "a settle must produce one result")
+        return
+    }
+    let settled = pirResultAt(f, node, 0)
+    let source = pirOperandAt(f, node, 0)
+    if (f.valMode[settled] != PirMode.OWN or f.valWitness[settled]) {
+        pirFinding(f, report, node, "a settle result must be `own`")
+    }
+    if (f.valType[settled] != f.valType[source]) {
+        pirFinding(f, report, node, "a settle result type differs from its source")
+    }
+}
+
+private fn pirVerifyDelegate(f: PirFunc, report: PirReport, node: Int) {
+    if (f.opCount[node] != 2) {
+        pirFinding(f, report, node, "a delegate needs a holder and a field value")
+        return
+    }
+    if (f.operandUse[f.opStart[node]] != PirUse.BORROW
+            or f.operandUse[f.opStart[node] + 1] != PirUse.BORROW) {
+        pirFinding(f, report, node, "a delegate borrows its holder and value")
+    }
+    if (f.resCount[node] != 0) {
+        pirFinding(f, report, node, "a delegate produces no result")
+    }
+    if (f.nodeName[node].equals("")) {
+        pirFinding(f, report, node, "a delegate must name its field")
+    }
+}
+
 private fn pirVerifyFunc(program: PirProgram, f: PirFunc, report: PirReport) {
     let types = program.types
     let before = report.findings.length
@@ -469,6 +519,8 @@ private fn pirVerifyFunc(program: PirProgram, f: PirFunc, report: PirReport) {
         if (f.op[node] == PirOp.EXIT) { pirVerifyExit(types, f, report, node) }
         if (f.op[node] == PirOp.BRANCH) { pirVerifyBranch(types, f, report, node) }
         if (f.op[node] == PirOp.LOOP) { pirVerifyLoop(types, f, report, node) }
+        if (f.op[node] == PirOp.SETTLE) { pirVerifySettle(f, report, node) }
+        if (f.op[node] == PirOp.DELEGATE) { pirVerifyDelegate(f, report, node) }
     }
     pirVerifyProvenance(program, f, report)
     pirVerifyState(f, report)

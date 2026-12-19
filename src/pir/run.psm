@@ -23,6 +23,9 @@ import pir.take
 import pir.drops
 import pir.plan
 import pir.signatures
+import pir.settle
+import pir.parts
+import pir.delegate
 
 // `emit` is "" for no dump, "-" for standard output, and otherwise the file to write.
 // False when the dump could not be written or the verifier found something, with the
@@ -58,6 +61,8 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, repla
         pirPlanCover(program.sources[i])
         for node in 0..<program.funcs[i].op.length {
             if (program.funcs[i].op[node] == PirOp.DROP) { pirPlanDropNode(program.funcs[i], node) }
+            if (program.funcs[i].op[node] == PirOp.SETTLE) { pirPlanSettleNode(program.funcs[i], node) }
+            if (program.funcs[i].op[node] == PirOp.DELEGATE) { pirPlanDelegateField(program.funcs[i].nodeName[node]) }
             if (program.funcs[i].op[node] != PirOp.TAKE) { continue }
             let read = program.funcs[i].nodeAst[node]
             pirPlanTake(read, emitBody)
@@ -73,6 +78,8 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, repla
         // Over the rewritten function the pass finds nothing new to take, only what it declines.
         if (report) { pirTakeAtLastUse(program, program.funcs[i], declined) }
     }
+    let sigs = pirSignaturesOf(program)
+    pirRecordParts(program, sigs)
     if (report) {
         println("pir plan: ".concat(pirPlanTakes().toString(), " read(s) take"))
         println("pir plan: ".concat(pirPlanArmDrops().toString(), " value(s) end in an `and`/`or` arm, ",
@@ -81,6 +88,12 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, repla
             " reassigned local(s) end what each store replaces, ", pirPlanKeptStores().toString(),
             " store(s) keep it for a view, ", pirPlanDelayedStores().toString(),
             " until their block ends"))
+        if (pirPlanSettledCalls() > 0) {
+            println("pir plan: ".concat(pirPlanSettledCalls().toString(), " call(s) settle ownership"))
+        }
+        if (pirPlanDelegatedFieldCount() > 0) {
+            println("pir plan: ".concat(pirPlanDelegatedFieldCount().toString(), " field(s) delegated to holder"))
+        }
         for i in 0..<declined.declined.length {
             println("    declined ".concat(declined.declined[i], "\t", declined.counts[i].toString()))
         }
@@ -97,6 +110,21 @@ private fn pirPlanDropNode(f: PirFunc, node: Int) {
     } else if (f.nodeName[node].equals("path")) {
         pirPlanPathBinding(made)
         for exit in pirPathKeeps(f, node) { pirPlanKeep(f.nodeAst[exit], made) }
+    }
+}
+
+// A settle pir.settle added, written into the plan codegen reads.
+private fn pirPlanSettleNode(f: PirFunc, settle: Int) {
+    let call = pirSettleCallOf(f, settle)
+    if (call < 0) { return }
+    let callAst = f.nodeAst[call]
+    for i in 1..<f.opCount[settle] {
+        let candidate = pirOperandAt(f, settle, i)
+        let argIndex = pirSettleArgIndex(f, call, candidate)
+        let def = f.valDef[candidate]
+        if (argIndex >= 0 and def >= 0) {
+            pirPlanSettle(callAst, argIndex, f.nodeAst[def])
+        }
     }
 }
 

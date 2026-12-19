@@ -86,6 +86,8 @@ private fn pirOpText(op: PirOp) -> String {
         PirOp.EXIT => { return "exit" }
         PirOp.TAKE => { return "take" }
         PirOp.DROP => { return "drop" }
+        PirOp.SETTLE => { return "settle" }
+        PirOp.DELEGATE => { return "delegate" }
     }
 }
 

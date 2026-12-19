@@ -8,6 +8,7 @@ import ast.int_width
 import ast.float_width
 import common.text
 import common.diagnostics
+import pir.plan
 import std.string
 import aifcore.dispositions
 import aifcore.ownership
@@ -611,7 +612,7 @@ internal fn dropKindOf(expr: ASTNode) -> Int {
     // owns, so a type the model generated a release for is reclaimed by that.
     let ty = getExprType(expr)
     if (isStructTypeKey(ty)) {
-        if (aif_type_releases(structTypeName(ty)) == 1) { return IR_DROP_TYPED }
+        if (aif_type_releases(structTypeName(ty)) == 1 or pirPlanTypeHasDelegatedField(structTypeName(ty))) { return IR_DROP_TYPED }
     }
     return IR_DROP_OBJECT
 }

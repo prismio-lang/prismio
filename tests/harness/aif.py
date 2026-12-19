@@ -2909,11 +2909,12 @@ def run_aif_verify_test():
         # (ret_key == -1 accepted); the fixture is the discriminating case.
         "test_268_struct_pass_through": 0,
         # The same where the result outlives the scope that made the arguments --
-        # returned, pushed, carried round a loop, assigned outward. Which argument
-        # comes back is a run-time fact, so the other has no owner the analysis can
-        # name: 9 leaked of 13, 0 violations. Releasing the loser needs a release
-        # guarded by pointer equality with the result (KNOWN_ISSUES, Ownership).
-        "test_269_struct_pass_through_escapes": 9,
+        # returned, pushed, carried round a loop, assigned outward. PIR `settle`
+        # (PIR_PLAN §10.1a) releases the loser of `returned` and `outer` with a
+        # pointer-equality guard: 7 leaked of 13, 0 violations (`--pir=off`: 9).
+        # The winners stay leaked until the outer binding owns its result, and
+        # `pickPushed` is counted (and enters the trailing `if` branch).
+        "test_269_struct_pass_through_escapes": 7,
         # AIF T4b. Zero, and it is the first number in this table that a *tracing*
         # step produced: both cycles are unreachable at exit with every count
         # sitting at one, so nothing but trial deletion can tell that the

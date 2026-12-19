@@ -48,7 +48,12 @@ public enum PirOp {
     TAKE,
     // A value ended here: a take's remainder, or an owned value at the end of the arm or
     // path that left it behind (pir.drops, whose nodes are named `arm` or `path`).
-    DROP
+    DROP,
+    // §7.5, §10.1a: a call returning one of its parameters transfers ownership to the
+    // result and releases every other candidate argument (eq witness).
+    SETTLE,
+    // §7.6: a field value whose lifetime is delegated to its holder object.
+    DELEGATE
 }
 
 public enum PirMode { COPY, OWN, VIEW }

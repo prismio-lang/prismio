@@ -133,7 +133,7 @@ internal fn pirWithin(f: PirFunc, reg: Int, ancestor: Int) -> Bool {
 // Every spine node control can reach after `from`, before it comes round to `from` again.
 // A value `from` reads that is used by one of these is alive after it. A loop's `next` is
 // not followed: a value from outside the loop is carried by the exit that names it.
-private fn pirNodesAfter(f: PirFunc, from: Int) -> Vec<Bool> {
+internal fn pirNodesAfter(f: PirFunc, from: Int) -> Vec<Bool> {
     let mut after: Vec<Bool> = Vec<Bool>.filled(f.op.length, false)
     let home = f.nodeRegion[from]
     let mut starts: Vec<Int> = [f.nodeNext[from]]
@@ -175,7 +175,7 @@ private fn pirNodesAfter(f: PirFunc, from: Int) -> Vec<Bool> {
 // Every spine node that may have run before `read` on a path that reaches it: those
 // earlier on its region's spine and its ancestors', with all they hold. A sibling arm is
 // on no such path.
-private fn pirNodesBefore(f: PirFunc, read: Int) -> Vec<Bool> {
+internal fn pirNodesBefore(f: PirFunc, read: Int) -> Vec<Bool> {
     let mut before: Vec<Bool> = Vec<Bool>.filled(f.op.length, false)
     let mut reg = f.nodeRegion[read]
     let mut until = read

@@ -332,7 +332,8 @@ private fn pirElement(heap: PirHeap, m: PirMachine, handle: I64, index: I64, ino
 // stops there, since the compiled program would read released or nulled memory.
 private fn pirEnded(program: PirProgram, heap: PirHeap, m: PirMachine, f: PirFunc, node: Int, object: Int, field: Int) -> Bool {
     let mut what = "a dropped value is used"
-    if (heap.objects[object].state == PirObjectState.LIVE) {
+    if (heap.objects[object].state == PirObjectState.LIVE
+            or heap.objects[object].state == PirObjectState.DELEGATED) {
         if (field < 0 or heap.objects[object].taken != field) { return false }
         what = "a field that was moved out is read"
     }
@@ -554,10 +555,35 @@ internal fn pirRunNode(program: PirProgram, shapes: PirShapes, heap: PirHeap, ta
             // `none` has nothing to end, and what the interpreter made itself is a
             // literal, whose release the compiled program ignores.
             if (object == 0 or heap.objects[object].site < 0) { return }
+            if (heap.objects[object].state == PirObjectState.DELEGATED) {
+                pirFail(m, 126, "pir violation: a delegated value is dropped directly")
+                return
+            }
             if (pirEnded(program, heap, m, f, node, object, -1)) { return }
             heap.objects[object].state = PirObjectState.DROPPED
             heap.objects[object].endedAt = site
             heap.ends = heap.ends + 1
+        }
+        PirOp.DELEGATE => {
+            let value = pirOperandWord(m, f, base, node, 1) as Int
+            if (value != 0 and heap.objects[value].site >= 0
+                    and heap.objects[value].state == PirObjectState.LIVE) {
+                heap.objects[value].state = PirObjectState.DELEGATED
+                heap.objects[value].endedAt = site
+            }
+        }
+        PirOp.SETTLE => {
+            let result = pirOperandWord(m, f, base, node, 0) as Int
+            let pin = m.pins[base + pirOperandAt(f, node, 0)]
+            for i in 1..<f.opCount[node] {
+                let candidate = pirOperandWord(m, f, base, node, i) as Int
+                if (candidate == 0 or candidate == result or heap.objects[candidate].site < 0) { continue }
+                if (pirEnded(program, heap, m, f, node, candidate, -1)) { return }
+                heap.objects[candidate].state = PirObjectState.DROPPED
+                heap.objects[candidate].endedAt = site
+                heap.ends = heap.ends + 1
+            }
+            pirSet(m, f, base, node, result as I64, pin)
         }
         PirOp.LENGTH => {
             pirCheckOperand(heap, m, f, base, node, 0, site)

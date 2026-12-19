@@ -13,6 +13,7 @@ import common.terminal
 import std.string
 import std.core.option
 import aif.model
+import aif.pir_emit
 import aifcore.arenas
 import aifcore.brackets
 import aifcore.call_graph
@@ -1065,7 +1066,11 @@ public fn aifRunProfiled(module: ASTNode, ownedCollections: Bool, thetaFields: B
     }
 
     aifDeclare(module)
-    aifBuild(module)
+    if (pirAifEnabled()) {
+        pirAifBuild(module)
+    } else {
+        aifBuild(module)
+    }
 
     // LAYOUT 7.2, and it has to sit exactly here. The access profile is built by
     // the walk above, and the sizes below are summed in the order this chooses --

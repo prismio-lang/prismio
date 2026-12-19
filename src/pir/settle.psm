@@ -1,0 +1,235 @@
+// Ownership settlement at pass-through calls (docs/PIR_PLAN.md §7.5, §10.1a): when a
+// call invokes an `exact`, nothing-`keeps` function with distinct local struct arguments
+// built in this function and dead after the call, a `SETTLE` node transfers ownership of
+// whichever argument came back to the result and consumes every candidate argument.
+//
+// At run time the losing arguments (those not pointer-equal to the result) are released.
+// Whether each release actually happens is decided in codegen from AIF's disposition:
+// counted, frame, and arena sites are declined there.
+
+import std.string
+import std.sys
+import ast.nodes
+import pir.types
+import pir.graph
+import pir.builder
+import pir.take
+import pir.signatures
+
+// Whether `value` is a fresh local struct built in `call`'s region, with a single
+// `STRUCT` origin and no reassignment recorded in `f.stores`.
+private fn pirSettleLocalOrigin(program: PirProgram, f: PirFunc, same: Vec<Vec<Int>>,
+                                call: Int, value: Int) -> Int {
+    if (f.valMode[value] != PirMode.OWN or f.valWitness[value]) { return -1 }
+    if (program.types.kind[f.valType[value]] != PirTypeKind.STRUCT) { return -1 }
+    if (f.valRegion[value] != f.nodeRegion[call]) { return -1 }
+    if (f.valBinding[value].equals("")) { return -1 }
+    let def = f.valDef[value]
+    if (def < 0 or f.op[def] != PirOp.STRUCT) { return -1 }
+    // Any join or alias with another value could hide a second definition or a store.
+    if (same[value].length > 0) { return -1 }
+    return def
+}
+
+// Whether `f.stores` touches `value` or its binding name (P4/P5 may own the release).
+private fn pirSettleStoreTouches(f: PirFunc, value: Int) -> Bool {
+    let binding = f.valBinding[value]
+    for i in 0..<f.stores.old.length {
+        if (f.stores.old[i] == value or f.stores.new[i] == value) { return true }
+        if (f.stores.name[i].equals(binding)) { return true }
+    }
+    for name in f.stores.ending {
+        if (name.equals(binding)) { return true }
+    }
+    return false
+}
+
+// Whether `candidate` and every view derived from it are dead after `call`, unconsumed
+// anywhere else, and never handed to another call (same reachability as pirBaseDecline).
+private fn pirSettleArgDead(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>,
+                            call: Int, candidate: Int) -> Bool {
+    let mut alias: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
+    let mut derived: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
+    let mut work: Vec<Int> = [candidate]
+    alias[candidate] = true
+    let mut at = 0
+    while (at < work.length) {
+        let value = work[at]
+        at = at + 1
+        if (derived[value]) {
+            for i in 0..<same[value].length {
+                let other = same[value][i]
+                if (alias[other] or derived[other]) { continue }
+                derived[other] = true
+                work.push(other)
+            }
+        }
+        let mut use = users.first[value]
+        while (use >= 0) {
+            let node = users.node[use]
+            use = users.next[use]
+            if (node == call) { continue }
+            for i in 0..<f.resCount[node] {
+                let result = pirResultAt(f, node, i)
+                if (alias[result] or derived[result]) { continue }
+                if (f.valMode[result] == PirMode.VIEW or f.valWitness[result]) {
+                    derived[result] = true
+                    work.push(result)
+                }
+            }
+        }
+    }
+
+    let after = pirNodesAfter(f, call)
+    let before = pirNodesBefore(f, call)
+    for value in 0..<f.valDef.length {
+        if (alias[value] == false and derived[value] == false) { continue }
+        let mut use = users.first[value]
+        while (use >= 0) {
+            let node = users.node[use]
+            let index = use - f.opStart[node]
+            use = users.next[use]
+            if (node == call) { continue }
+            if (after[node]) { return false }
+            if (derived[value] and before[node] and pirStores(f, node, index)) { return false }
+            if (f.op[node] == PirOp.CALL) { return false }
+            if (alias[value] and f.operandUse[f.opStart[node] + index] != PirUse.BORROW) { return false }
+        }
+    }
+    return true
+}
+
+// Whether every use of `result` after `call` can safely take the `own` result of
+// `SETTLE` without breaking region port modes or A1's single-consumer rule.
+private fn pirSettleResultUses(f: PirFunc, users: PirUsers, call: Int, result: Int) -> Bool {
+    let mut consumes = 0
+    let mut use = users.first[result]
+    while (use >= 0) {
+        let node = users.node[use]
+        let index = use - f.opStart[node]
+        use = users.next[use]
+        if (node == call) { continue }
+        let op = f.op[node]
+        if (op == PirOp.BRANCH or op == PirOp.LOOP) { return false }
+        if (op == PirOp.EXIT) {
+            let port = f.nodePort[node]
+            let target = f.nodeTarget[node]
+            if (port == PirPort.MERGE as Int or port == PirPort.BREAK as Int) {
+                let owner = f.regNode[target]
+                if (index < f.resCount[owner]) {
+                    let dst = pirResultAt(f, owner, index)
+                    if (f.valWitness[dst] == false and f.valMode[dst] != PirMode.OWN) { return false }
+                }
+            } else if (port == PirPort.NEXT as Int) {
+                if (index < f.regPortCount[target]) {
+                    let dst = pirPortAt(f, target, index)
+                    if (f.valWitness[dst] == false and f.valMode[dst] != PirMode.OWN) { return false }
+                }
+            } else if (port == PirPort.RETURN as Int and f.hasResult and index == 0) {
+                if (f.returnMode != PirMode.OWN) { return false }
+            }
+            consumes = consumes + 1
+            continue
+        }
+        if (pirStores(f, node, index)) {
+            consumes = consumes + 1
+            continue
+        }
+        if (f.operandUse[f.opStart[node] + index] != PirUse.BORROW) { return false }
+    }
+    return consumes <= 1
+}
+
+// Rewrites eligible calls in `f`, returning true when it added at least one `SETTLE`.
+private fn pirTrySettle(program: PirProgram, f: PirFunc, sigs: PirSignatures, call: Int) -> Bool {
+    if (f.nodeRegion[call] < 0 or f.resCount[call] != 1) { return false }
+    let result = pirResultAt(f, call, 0)
+    if (f.valFrom[result] >= 0) { return false }
+    if (f.valMode[result] != PirMode.VIEW and f.valWitness[result] == false) { return false }
+    if (program.types.kind[f.valType[result]] != PirTypeKind.STRUCT) { return false }
+
+    let callee = sigs.index.getOr(f.nodeName[call].clone(), -1)
+    if (callee < 0 or program.funcs[callee].refusal.equals("") == false) { return false }
+    if (sigs.exact[callee] == false or sigs.keeps[callee] != 0 or sigs.answers[callee] == 0) { return false }
+
+    let same = pirSameObject(f)
+    let users = pirUsersOf(f)
+    let mut candidates: Vec<Int> = []
+    for i in 0..<f.opCount[call] {
+        if (pirParamIn(sigs.answers[callee], i) == false) { continue }
+        let arg = pirOperandAt(f, call, i)
+        if (pirSettleLocalOrigin(program, f, same, call, arg) < 0) { return false }
+        if (pirSettleStoreTouches(f, arg)) { return false }
+        // `pick(a, a)`: the same value cannot be consumed twice.
+        for prev in candidates {
+            if (prev == arg) { return false }
+        }
+        if (pirSettleArgDead(f, users, same, call, arg) == false) { return false }
+        candidates.push(arg)
+    }
+    if (candidates.length < 2) { return false }
+    if (pirSettleResultUses(f, users, call, result) == false) { return false }
+
+    let settle = pirNodeNew(f, PirOp.SETTLE, "eq", ptr_to_node(f.nodeAst[call]))
+    pirOperand(f, settle, result, PirUse.BORROW)
+    for arg in candidates { pirOperand(f, settle, arg, PirUse.CONSUME) }
+    pirInsertAfter(f, call, settle)
+    let settled = pirResult(f, settle, f.valType[result], PirMode.OWN, "")
+
+    // Rewrite every later use of `result` to `settled`, consuming it at stores and exits.
+    let mut use = users.first[result]
+    while (use >= 0) {
+        let node = users.node[use]
+        let nextUse = users.next[use]
+        if (node != settle) {
+            let index = use - f.opStart[node]
+            f.operands[use] = settled
+            if (pirStores(f, node, index) or f.op[node] == PirOp.EXIT) {
+                f.operandUse[use] = PirUse.CONSUME
+            }
+        }
+        use = nextUse
+    }
+    return true
+}
+
+// Rewrites eligible pass-through calls in every program function of `program`.
+public fn pirSettleCalls(program: PirProgram, sigs: PirSignatures) {
+    // Only bother inspecting functions that actually call an exact, non-keeping callee.
+    let mut anyExact = false
+    for i in 0..<program.funcs.length {
+        if (program.funcs[i].refusal.equals("") and sigs.exact[i] and sigs.keeps[i] == 0
+                and sigs.answers[i] != 0) {
+            anyExact = true
+            break
+        }
+    }
+    if (anyExact == false) { return }
+
+    for i in 0..<program.funcs.length {
+        let f = program.funcs[i]
+        if (f.refusal.equals("") == false or f.library) { continue }
+        let mut calls: Vec<Int> = []
+        for node in 0..<f.op.length {
+            if (f.op[node] == PirOp.CALL) { calls.push(node) }
+        }
+        for call in calls { pirTrySettle(program, f, sigs, call) }
+    }
+}
+
+// The call node `settle` belongs to, matched by its AST pointer.
+public fn pirSettleCallOf(f: PirFunc, settle: Int) -> Int {
+    let ast = addressOf(f.nodeAst[settle]) as U64
+    for node in 0..<f.op.length {
+        if (f.op[node] == PirOp.CALL and (addressOf(f.nodeAst[node]) as U64) == ast) { return node }
+    }
+    return -1
+}
+
+// The argument index on `call` corresponding to candidate operand `value`, or -1.
+public fn pirSettleArgIndex(f: PirFunc, call: Int, value: Int) -> Int {
+    for i in 0..<f.opCount[call] {
+        if (pirOperandAt(f, call, i) == value) { return i }
+    }
+    return -1
+}

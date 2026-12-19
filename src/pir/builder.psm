@@ -94,6 +94,10 @@ internal struct PirScope {
     internal retry: Bool
 }
 
+public fn pirProgramSource(program: PirProgram, index: Int) -> Ptr {
+    return program.sources[index]
+}
+
 public fn pirProgramNew(module: ASTNode, overflowChecks: Bool) -> PirProgram {
     let program = PirProgram {
         types: pirTypesNew(),

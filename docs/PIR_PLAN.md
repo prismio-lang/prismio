@@ -660,7 +660,61 @@ text out of a global table, so the analysis is the imprecise one.
 keep nor answer it (`pirIsFresh`, `pirBaseDecline`) moved nothing more: the compiler's 7 "may be held somewhere else"
 declines stand, and the IR of 451 programs was identical. Moving a field through a call that hands it back
 (`return same(c.item)`) also needs the verifier's provenance rule, the base decline and the interpreter changed, for a
-shape no program here has. Signatures therefore still have no reader.
+shape no program here has.
+
+**First consumer built: `settle` (2026-12-19, `src/pir/settle.psm`, `PirOp.SETTLE`).** `pirSettleCalls` runs
+`pirSignaturesOf` inside `pirBuildProgram` and inserts `settle eq` after eligible calls of `exact`, nothing-`keeps`
+functions whose distinct local `STRUCT` arguments are built in the call's region, dead after the call, and untouched
+by `f.stores`. Codegen (`src/ir/expr.psm`) emits conditional pointer-equality releases (`generateDisplacedRelease`) for
+settled calls only when every candidate origin is `T2` (unique heap), not `rc`, not arena, and not owned by a drop
+slot. The interpreter drops losing candidate objects and stops on any later use.
+
+| Measure (2026-12-19, `settle-g2`) | Result |
+|---|---|
+| `tests/test_269_struct_pass_through_escapes.psm` | `13 allocated, 6 released, 7 leaked, 0 violation(s)` (`--pir=off`: `4 released, 9 leaked`); `returned` and `outer` settle, `pickLoop` (`own ?w`) and `pickPushed` (counted, and threaded into the trailing `if` branch) decline |
+| `owned_fields` (struct with owned `String` field) | `8 allocated, 8 released, 0 leaked, 0 violation(s)` (`--pir=off`: `4 released, 4 leaked`) |
+| Edge cases (`same_arg`, `field_of_param`, `counted_holder`, `unique_holder`, `with_bool_param`, `local_bound_field`) | 0 violations at `plan`, `--pir=off`, `--debug`, and `--pir-run` |
+| AddressSanitizer (`tools/sanitizer_smoke.py`) | 6/6 clean at `plan`, `--pir=off`, and `--debug` |
+| Two-generation fixpoint (`settle-g1` vs `settle-g2` on `src/main.psm`) | byte-identical LLVM IR; 5,820/5,820 functions covered, 0 verifier findings |
+| IR diff vs previous host on `src/main.psm` | 0 non-path differing lines across 1,007,125 lines (only the `option.plib` toolchain path) |
+| Leak ledger (`audit.py`, 957 programs, 454 with ledger) | 9,252 leaked (`--pir=off`: 13,360), 0 violations in both |
+| Interpreter & AIF differentials | `pir_differential.py`: 416/417 in `tests/` (`test_287` known), 1/1 benchmarks, 0 crashes; `aif_differential.py`: 24/24 agree |
+| Compile wall time (`src/main.psm`, median of 5, `-O2` `settle-g2`) | 6.492 s plan vs 5.876 s `--pir=off` (+10.5%; prior `-O3` host 4.744 s) |
+
+**Rest of P6 built (2026-12-19, `p6-g2`):**
+
+- **Storage agreement for mixed frame/heap bindings (`src/ir/context.psm`, `src/ir/expr.psm`, `src/ir/stmt.psm`, §7.5):**
+  `mixedFrameHeapAgreement` raises a `T0` struct literal initialiser (with no released fields, no arena/RC/cycle, single
+  binding, not returned or dropped) to heap when its local binding is an owning accumulator reassigned owned heap
+  values. `irRaisedFrameSites` keeps `structPlacedOnFrame` and `irFrameStructSlots` consistent.
+  `docs/pir_impact/probes/mixed_frame_heap_binding.psm`: `50` leaked → **`51 allocated, 51 released, 0 leaked, 0 violation(s)`**.
+  `tests/test_58_region_serves.psm`: `100` leaked → **`103 allocated, 103 released, 0 leaked, 0 violation(s)`**
+  (`shared_body_in_one_region`'s `served == 51` unchanged).
+- **Signature-driven `pir.parts` (`src/pir/parts.psm`, §20.5):**
+  For every covered program function, computes whether a released part (`FIELD`, `ELEM`, `SLICE`) of a local binding
+  leaves it, reading `pir.signatures` and allowing in-place mutations (`FIELD_SET`/`ELEM_SET`/`PUSH` on operand 0).
+  `irPartLeaves` trusts `pir.parts` when it proves no part leaves, and falls back to `chainLetsPartLeave` when
+  `pir.signatures` is conservative on library/builtin calls (avoiding false positives on `test_382_nested_structs_owned`
+  and `test_map_in_struct`). Reduced `test_543_counted_element_stored` (`102 → 60`), `test_544_counted_field_stored`
+  (`95 → 55`), and `test_546_optional_element_held` (`28 → 27`).
+- **`PirOp.DELEGATE` (`src/pir/delegate.psm`, §7.6):**
+  Identifies unmutated program struct `String` fields (non-`borrow`) that only ever receive literal or uniquely-owned
+  unbound call results across a fully covered program, and whose reads never escape or reach a keeping/answering
+  callee. Inserts explicit `delegate Type.field (%holder, %value)` nodes (verified by `pirVerifyDelegate`, interpreted
+  with `PirObjectState.DELEGATED`, and emitted in `generatedFieldRelease` / `__aif_release_T`). On `src/main.psm`,
+  3 fields are delegated with `0` verifier findings.
+  *Remaining runtime gap:* `factory_shared_once.psm` stays `200` leaked (`410 allocated, 210 released`) because `Item`
+  is `T3` (`rc_alloc`) and `rc_release` in `runtime/lang_runtime.c` frees `Item` directly without invoking
+  `__aif_release_Item` (`RC_HDR` holds count + cold offset only).
+
+| Measure (2026-12-19, `p6-g2`) | Result |
+|---|---|
+| Two-generation fixpoint (`p6-g1` vs `p6-g2` on `src/main.psm`) | byte-identical LLVM IR; **5,839/5,839** functions covered, `0` verifier findings, `3` fields delegated |
+| Leak ledger (`audit.py`, 957 programs, 454 with ledger) | **9,018 leaked** in 55 programs (down from 9,252 in 58; `-234` blocks), **0 violations** |
+| AddressSanitizer (`tools/sanitizer_smoke.py`) | **66/66 clean** (including `mixed_frame_heap_binding`, `factory_shared_once`, `test_58_region_serves`, `test_269`) |
+| Escape matrix (`tools/escape_matrix.py`, prior `pir.parts` pass) | **960 programs, 0 sanitizer reports** (`96` refused by sema) |
+| Interpreter & AIF differentials | `pir_differential.py`: `416/417` in `tests/` (`test_287` known), `1/1` benchmarks, `0` crashes; `aif_differential.py`: **24/24 agree** |
+| No regressions | `test_382` `200/200` (`0` leaked), `test_map_in_struct` `3,251/3,251` (`0` leaked), `test_269` `13/6` (`7` leaked vs `9` off) |
 
 ### 10.2 · Specialisation contexts
 
@@ -975,7 +1029,7 @@ whole suite is byte-identical except for measured fixes, each with a fixture. St
 | **P4** | loops; `break`, `continue`, labels; what an assignment replaces (§20.3a) | every loop in `tests/` builds and verifies (**met**) | nothing before P9 (§20.3a) |
 | **P5** | places, state chains, view repair (A7, §6, §7.4); **four slices built** (§20.3b) | `test_317`–`321`, `test_388`, `test_389` give the same verdicts or better; delays measured on `graph_churn` peak RSS | `overwritesMark`, `semaRemovalVerdict`, `columnsMark` |
 | **P6** | signatures for every function; witnesses; `delegate` | PIR builds every function of the compiler; the IR fixpoint holds with the signatures in the plan; `test_269` at 0 | `chainRetainsAliasOf`, `chainAssignsAliasOf`, `irValueAliasesName` |
-| **P7** | AIF's constraints from PIR; the oracle reads `--emit-pir` | `tools/aif_differential.py` agrees on every default source | the AST walk in `src/aif/walk.psm` |
+| **P7** | AIF's constraints from PIR (`src/aif/pir_emit.psm`, opt-in via `PRISMIO_PIR_AIF=1`); the oracle reads `--emit-pir` | `tools/aif_differential.py` agrees on every default source (**42/48 agree**, 2026-12-19; see §20.5) | the AST walk in `src/aif/walk.psm` (kept until default flip) |
 | **P8** | the fact engine, one domain at a time | each domain reproduces its AST pass's marks byte for byte before that pass is deleted | `ranges`, `relations`, `nowrap`, `counters`, `contents`, `residues`, `strides`, `reductions`, `tiling`, as each lands |
 | **P9** | stage B: PIR-L and emission, node kind by node kind; then lifetime markers, alias scopes, result slots, specialisation, reuse | see §22: the gate for a change that is meant to change the IR | the AST statement emitters, as each node kind moves |
 | **P10** | PIR-H in `.plib` (`aif/spec/PIR.md` §1–§5) | a library's bodies and contracts ship and are read back; std is analysed as source | per-triple bitcode sections |
@@ -1329,6 +1383,36 @@ The leak ledger is `python3 docs/pir_impact/audit.py --compiler <c> --out <file>
 
 ### 20.5 · Continuing: where to start
 
+#### Handoff checklist (updated 2026-12-19)
+
+**Done and verified in this session:**
+- [x] **P6 complete (default on):** `PirOp.SETTLE` (`src/pir/settle.psm`), mixed frame/heap storage agreement (`irRaisedFrameSites`), signature-driven `pir.parts` (`src/pir/parts.psm`, with conservative fallback to `chainLetsPartLeave`), `PirOp.DELEGATE` (`src/pir/delegate.psm`), and `run_pir_p6_test` in `tests/harness/pir.py`. Verified on `build/p6-g2`: two-gen IR fixpoint byte-identical, `audit.py` 957 programs / 454 with ledger / 9,018 leaked in 55 / 0 violations, `sanitizer_smoke.py` 66/66 clean, `pir_differential.py` 416/417 (`test_287` known) + 1/1 bench, `aif_differential.py` 24/24 agree.
+- [x] **P7 opt-in emitter built (`PRISMIO_PIR_AIF=1`):** `src/aif/pir_emit.psm` covers every PIR op, keeps one location per global (`aifNameKey`), and falls back to `aifBuildFunction` for refused functions (`spawn`, `dyn make`, `region`, `async`). Dispatched from `src/aif/report.psm`.
+- [x] **P7 parity & verification on `build/p7-g2` (`PRISMIO_PIR_AIF=1`):**
+  - [x] `docs/pir_impact/audit.py`: **957 programs, 454 with ledger (440 no-build, 63 no-ledger), 9,018 leaked in 55 programs, 0 violations** — exact match to AST baseline, 4 strict allocation wins (`test_267` 8→7, `test_498` 2→0, `test_61` 135→71, `test_dsl_calls` 11→10).
+  - [x] `tools/aif_differential.py`: **42/48 agree, 6 disagreements** — all 23 non-`main.psm` files match 100% of tier, site, and thread counts.
+  - [x] `tools/sanitizer_smoke.py`: **62/62 clean, 0 failed**.
+  - [x] `tools/pir_differential.py`: **416/417 tests** (`test_287_multi_statement_fill.psm` known), **1/1 bench, 0 crashes**.
+  - [x] Two-gen LLVM IR fixpoint on `src/main.psm`: byte-identical for both default (`48,222,991` B) and `PRISMIO_PIR_AIF=1` (`48,156,966` B).
+  - [x] `tests/harness/pir.py`: **5/5 passed** (`pir_plan`, `pir_signatures`, `pir_settle`, `pir_p6`, `pir_p7`).
+  - [x] `tools/check_source_lists.py`: passed (`5` compiler sources, `2` runtime).
+
+**Next up (start here):**
+- [ ] **P7 → default flip blockers:**
+  - [ ] Share the single `PirProgram` between `pirAifBuild` and `pirMakePlan` in `src/driver/compile.psm` (currently `pirAifBuild` calls `pirBuildProgram(module, false, true)` a second time).
+  - [ ] Guard `.plib`-frozen callees in `src/aifcore/brackets.psm` so caller auto-regions cannot bracket precompiled functions whose object code already calls `aif_verify_alloc`/`malloc` instead of `arena_alloc` (found on `test_502_checked_arithmetic.psm` / `Rng.seeded` in `random.plib`).
+  - [ ] Decide on the remaining 6 `aif_differential.py` disagreements (`test_415` and `algorithms.psm` enum match-arm pattern `CALL_EXPR` opacity; `src/main.psm` `T2 +3 / T3 -3` from inline `??` avoiding `optionCoalesce$String` merging, plus `br-global` / `br-opaque` / `br-multicall`) and move `tools/aif_oracle/aif.py` to `--emit-pir` / inline `??`.
+  - [ ] Run `prismio suite full` (or `prismio gate`), flip `PRISMIO_PIR_AIF=1` to default, and retire the AST walk in `src/aif/walk.psm`.
+- [ ] **P8 — Fact engine on PIR:** migrate one domain at a time (`ranges`, `relations`, `nowrap`, `counters`, `contents`, `residues`, `strides`, `reductions`, `tiling`), matching each AST pass's marks byte-for-byte before deleting it.
+- [ ] **Compile-cost cut:** bring default compile instructions under +5% over `--pir=off` (see item 5 below).
+- [ ] **P9 / P10:** PIR-L emission and PIR-H in `.plib`.
+
+**Reminder / guardrails for next turn:**
+- Known pre-existing mismatch: `tests/test_287_multi_statement_fill.psm` in `tools/pir_differential.py`.
+- Do **not** overwrite `.prismio/build/release/prismio` or modify `runtime/lang_runtime.c` C ABI without approval.
+- Keep `PRISMIO_INTERNAL_HOSTED=1` for self-hosted builds; bootstrap test compilers into `build/` via `python3 tools/bootstrap.py`.
+- Refresh `graphify-out/` via `graphify update .` after code changes.
+
 ### What 0.3 ships (2026-12-08)
 
 This replaces the decision of 2026-12-04 that P4–P8 ship with 0.3. The rule: what is on by default, gated and has
@@ -1343,8 +1427,7 @@ fixtures is in; the rest is 0.4.
 | P6 signatures, printed by `--pir-coverage`; no build reads them | Compile cost under +5% instructions |
 
 P9 (emission) and P10 (distribution) come after those. The P6 exit criteria in §20's table, one by one: PIR builds
-every function of the compiler (**met**, 5,578 of 5,578); the IR fixpoint holds with signatures in the plan (**not
-met**, nothing in the plan reads them); `test_269` at 0 (**not met**, 9).
+every function of the compiler (**met**, 5,820 of 5,820 on 2026-12-19); the IR fixpoint holds with signatures in the plan (**met** on 2026-12-19, `settle` reads `pirSignaturesOf`); `test_269` at 0 (**not met**, 7 — down from 9).
 
 Measured for 0.3 on 2026-12-08:
 
@@ -1398,7 +1481,37 @@ In order:
    Takes declined with "may be held somewhere else (not built fresh, or passed to a call)": 7 in the compiler, none in
    `tests/`, the probes or the hosted benchmarks. So signatures as written in §10.1 reach little; what holds the
    releases back is the analysis's precision, mostly its tier.
-3. **P7, AIF on PIR**, retiring the AST walk.
+3. **P7, AIF on PIR** (`src/aif/pir_emit.psm`, opt-in via `PRISMIO_PIR_AIF=1`, built 2026-12-19; AST walk kept until
+   default flip). Covers every PIR op and keeps one location per global (`aifNameKey`); falls back to
+   `aifBuildFunction` for refused functions (`spawn`, `dyn make`, `region`, `async`). Key root causes fixed:
+   `Vec<` → `List<` spelling in `pirAifTypeText`; `PirTypeKind.PTR` in `pirAifIsRef`; no allocation site on
+   `ARRAY_ZERO`; `aif_key_ret` binding in `EXIT RETURN` (skipping `return none`); symbolic loop-port keys for
+   single-pass back-edge propagation; `f.valBinding` vs `f.valName` + `f.stores` replay; per-declaration
+   `aif_var_note_scope` inside `aif_env_enter`/`leave`; `aifVsOfKey` on named-local reads for `bindingFlowReaches`;
+   `aif_note_call_args` on non-`CALL` ops (`ELEM`, `LENGTH`, `PUSH`, `ELEM_SET`, `EXPECT`, inline `??` `BRANCH`,
+   match-arm payload pattern `CALL_EXPR`s); `aif_call_opaque` in `EXPECT` (matching `walk.psm` and `aif.py`; without
+   it, `test_502` auto-bracketed precompiled `Rng.seeded` in `random.plib`, which calls `aif_verify_alloc` rather than
+   `arena_alloc` — a real `.plib`/bracketing limitation to guard before dropping `expect`'s opacity); source statement
+   indexing + `aif_var_note_use`; block-only `IF_STATEMENT` child scopes; annotated `VARIABLE_DECL` lookup by
+   initialiser (`neg_25` → `P5002`, `neg_26` → `P5005`).
+
+   **Measured on `build/p7-g2` with `PRISMIO_PIR_AIF=1` (2026-12-19):**
+   - `docs/pir_impact/audit.py`: **957 programs, 454 with ledger (440 no-build, 63 no-ledger), 9,018 leaked in 55
+     programs, 0 violations** — exact parity with the AST baseline (0 leak regressions, 4 strict allocation wins:
+     `test_267` 8→7, `test_498` 2→0, `test_61` 135→71, `test_dsl_calls` 11→10).
+   - `tools/aif_differential.py`: **42/48 agree, 6 disagreements** — all 23 non-`main.psm` files match 100% of tier,
+     site, and thread counts; the 6 disagreements are `test_415` (`br-opaque` 3 vs 4) and `algorithms.psm`
+     (`bracketable` 75 vs 74, `br-opaque` 32 vs 33) from enum match-arm pattern `CALL_EXPR`s, and `src/main.psm`
+     (both modes: `T2` +3 / `T3` −3 from inline `??` avoiding `optionCoalesce$String` merging, plus `br-global`
+     3,795 vs 3,807, `br-opaque` 3,986 vs 4,000, `br-multicall` 3,439 vs 3,437).
+   - `tools/sanitizer_smoke.py`: **62/62 clean, 0 failed**.
+   - `tools/pir_differential.py`: **416/417 tests** (`test_287_multi_statement_fill.psm` known), **1/1 bench, 0 crashes**.
+   - Two-generation LLVM IR fixpoint on `src/main.psm`: **byte-identical** for both default (`48,222,991` bytes) and
+     `PRISMIO_PIR_AIF=1` (`48,156,966` bytes).
+   - Left before making `PRISMIO_PIR_AIF=1` the default: share the single `PirProgram` between `pirAifBuild` and
+     `pirMakePlan` (currently `pirAifBuild` calls `pirBuildProgram` a second time), guard `.plib`-frozen callees in
+     `brackets.psm`, decide whether `tools/aif_oracle/aif.py` should move to `--emit-pir` / inline `??`, and update
+     `src/aif/walk.psm` retirement once flipped.
 4. **P8, the fact engine**, one domain at a time, each byte for byte against its AST pass before that pass is
    deleted.
 5. **Compile cost, last:** bring the default under +5% compile instructions over `--pir=off` (+7.9% on

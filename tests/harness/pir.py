@@ -1,4 +1,5 @@
 """The `pir` suite's harness tests (the design record, section 4; see tools/testkit/__init__.py)."""
+import os
 import platform
 import subprocess
 import tempfile
@@ -139,4 +140,218 @@ fn main() -> Int { return 0 }
             print(f"  {problem}")
         return False
     print(f"{GREEN}[PASS] pir signatures: each shape has its record{RESET}")
+    return True
+
+
+@harness_test(suite="pir")
+def run_pir_settle_test():
+    """Ownership settlement at pass-through calls (PIR_PLAN §7.5, §10.1a, pir.settle):
+    releases losing unique-heap struct arguments, declines duplicates, field-returning
+    callees, and counted holders."""
+    print(f"\n{BLUE}--- Running pir_settle ---{RESET}")
+    cases = (
+        (
+            "owned_fields",
+            """import std.string
+struct Item { label: String, x: Int }
+fn choose(a: Item, b: Item, first: Bool) -> Item {
+    if (first) { return a }
+    return b
+}
+fn get(first: Bool) -> Item {
+    let a = Item { label: "first-long-string-".concat(1.toString()), x: 11 }
+    let b = Item { label: "second-long-string-".concat(2.toString()), x: 22 }
+    return choose(a, b, first)
+}
+fn main() -> Int {
+    return (get(true).x - 11) + (get(false).x - 22)
+}
+""",
+            " 8 allocated, 8 released, 0 leaked, 0 violation(s)",
+            " 8 allocated, 4 released, 4 leaked, 0 violation(s)",
+        ),
+        (
+            "same_arg",
+            """struct Point { x: Int, y: Int }
+fn pick(a: Point, b: Point) -> Point {
+    if (a.x > b.x) { return a }
+    return b
+}
+fn test() -> Point {
+    let a = Point { x: 5, y: 6 }
+    return pick(a, a)
+}
+fn main() -> Int { return test().x - 5 }
+""",
+            " 0 violation(s)",
+            " 0 violation(s)",
+        ),
+        (
+            "field_of_param",
+            """import std.string
+struct Item { label: String, x: Int }
+struct Box { item: Item }
+fn pickField(a: Box, b: Box) -> Item {
+    if (a.item.x > b.item.x) { return a.item }
+    return b.item
+}
+fn test() -> Item {
+    let a = Box { item: Item { label: "alpha-long-label", x: 5 } }
+    let b = Box { item: Item { label: "beta-long-label!", x: 7 } }
+    return pickField(a, b)
+}
+fn main() -> Int { return test().x - 7 }
+""",
+            " 0 violation(s)",
+            " 0 violation(s)",
+        ),
+        (
+            "counted_holder",
+            """struct Point { x: Int, y: Int }
+fn pick(a: Point, b: Point) -> Point {
+    if (a.x > b.x) { return a }
+    return b
+}
+fn main() -> Int {
+    let a = Point { x: 5, y: 6 }
+    let b = Point { x: 7, y: 8 }
+    let mut out: Vec<Point> = []
+    out.push(pick(a, b))
+    return out[0].x - 7
+}
+""",
+            " 4 allocated, 3 released, 1 leaked, 0 violation(s)",
+            " 4 allocated, 3 released, 1 leaked, 0 violation(s)",
+        ),
+    )
+    problems = []
+    exe_suffix = ".exe" if platform.system() == "Windows" else ""
+    with tempfile.TemporaryDirectory(prefix="prismio-pir-settle-") as tmp:
+        tmp = Path(tmp)
+        exe = tmp / ("settle" + exe_suffix)
+        for name, program, want_plan, want_off in cases:
+            source = tmp / f"{name}.psm"
+            source.write_text(program, encoding="utf-8")
+            for label, flags, want in (("plan", [], want_plan), ("off", ["--pir=off"], want_off), ("debug", ["--debug"], " 0 violation(s)")):
+                built = run_command([str(PRISMIO_EXE), "build", str(source), "--verify", *flags, "-o", str(exe)])
+                if built.returncode != 0:
+                    problems.append(f"{name} {label} build failed: {elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                    continue
+                ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+                output = (ran.stdout or "") + (ran.stderr or "")
+                if ran.returncode != 0 or want not in output:
+                    problems.append(f"{name} {label} exited {ran.returncode}, wanted {want!r}: {elide_middle(output)}")
+            interpreted = run_command([str(PRISMIO_EXE), "build", str(source), "--pir-run", "-o", str(exe)])
+            if interpreted.returncode != 0 or "pir violation" in (interpreted.stderr or ""):
+                problems.append(f"{name} interpreted failed ({interpreted.returncode}): "
+                                f"{elide_middle((interpreted.stdout or '') + (interpreted.stderr or ''))}")
+        t269 = str(TEST_DIR / "test_269_struct_pass_through_escapes.psm")
+        for label, flags, want in (("plan", [], " 13 allocated, 6 released, 7 leaked, 0 violation(s)"),
+                                   ("off", ["--pir=off"], " 13 allocated, 4 released, 9 leaked, 0 violation(s)")):
+            built = run_command([str(PRISMIO_EXE), "build", t269, "--verify", *flags, "-o", str(exe)])
+            if built.returncode != 0:
+                problems.append(f"test_269 {label} build failed: {elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                continue
+            ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            output = (ran.stdout or "") + (ran.stderr or "")
+            if ran.returncode != 0 or "PASS" not in (ran.stdout or "") or want not in output:
+                problems.append(f"test_269 {label} exited {ran.returncode}, wanted {want!r}: {elide_middle(output)}")
+    if problems:
+        print(f"{RED}[FAIL] pir settle{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] pir settle: losing arguments released safely, declines hold{RESET}")
+    return True
+
+
+@harness_test(suite="pir")
+def run_pir_p6_test():
+    """P6 storage agreement (mixed frame/heap bindings), pir.parts, and PirOp.DELEGATE."""
+    print(f"\n{BLUE}--- Running pir_p6 ---{RESET}")
+    cases = (
+        (PROJECT_ROOT / "docs" / "pir_impact" / "probes" / "mixed_frame_heap_binding.psm",
+         " 51 allocated, 51 released, 0 leaked, 0 violation(s)"),
+        (TEST_DIR / "test_58_region_serves.psm",
+         " 103 allocated, 103 released, 0 leaked, 0 violation(s)"),
+        (TEST_DIR / "test_382_nested_structs_owned.psm",
+         " 200 allocated, 200 released, 0 leaked, 0 violation(s)"),
+        (TEST_DIR / "test_map_in_struct.psm",
+         " 3251 allocated, 3251 released, 0 leaked, 0 violation(s)"),
+    )
+    problems = []
+    exe_suffix = ".exe" if platform.system() == "Windows" else ""
+    with tempfile.TemporaryDirectory(prefix="prismio-pir-p6-") as tmp:
+        exe = Path(tmp) / ("p6" + exe_suffix)
+        for source, want in cases:
+            built = run_command([str(PRISMIO_EXE), "build", str(source), "--verify", "-o", str(exe)])
+            if built.returncode != 0:
+                problems.append(f"{source.name} build failed: {elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                continue
+            ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            output = (ran.stdout or "") + (ran.stderr or "")
+            if ran.returncode != 0 or want not in output:
+                problems.append(f"{source.name} exited {ran.returncode}, wanted {want!r}: {elide_middle(output)}")
+        rep = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / "test_382_nested_structs_owned.psm"),
+                           "--pir-coverage", "-o", str(Path(tmp) / "delegate.ll")])
+        if rep.returncode != 0 or "1 field(s) delegated to holder" not in (rep.stdout or ""):
+            problems.append(f"delegate did not trigger on test_382: {elide_middle((rep.stdout or '') + (rep.stderr or ''))}")
+    if problems:
+        print(f"{RED}[FAIL] pir p6{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] pir p6: storage agreement, parts, and delegate hold{RESET}")
+    return True
+
+
+@harness_test(suite="pir")
+def run_pir_p7_test():
+    """P7 opt-in PIR-to-AIF constraint emitter (`PRISMIO_PIR_AIF=1`): leak ledger parity
+    across binding keys, field stores, temporary hoists, inline `??`, `expect(...)`, and
+    refuted tier/placement pins."""
+    print(f"\n{BLUE}--- Running pir_p7 ---{RESET}")
+    cases = (
+        ("test_272_temporary_hoists.psm", " 551 allocated, 551 released, 0 leaked, 0 violation(s)"),
+        ("test_320_field_store_release.psm", " 14042 allocated, 14042 released, 0 leaked, 0 violation(s)"),
+        ("test_322_binding_keys.psm", " 8039 allocated, 8039 released, 0 leaked, 0 violation(s)"),
+        ("test_452_string_binding_held.psm", " 46 allocated, 45 released, 1 leaked, 0 violation(s)"),
+        ("coalesce_probe.psm", " 6 allocated, 6 released, 0 leaked, 0 violation(s)"),
+        ("test_502_checked_arithmetic.psm", " 2 allocated, 2 released, 0 leaked, 0 violation(s)"),
+    )
+    negatives = (
+        ("neg_25_pin_refuted.psm", "error[P5002]:"),
+        ("neg_26_placement_pin_refuted.psm", "error[P5005]:"),
+    )
+    pir_env = dict(os.environ, PRISMIO_PIR_AIF="1")
+    problems = []
+    exe_suffix = ".exe" if platform.system() == "Windows" else ""
+    with tempfile.TemporaryDirectory(prefix="prismio-pir-p7-") as tmp:
+        exe = Path(tmp) / ("p7" + exe_suffix)
+        for name, want in cases:
+            source = str(TEST_DIR / name)
+            built = subprocess.run(
+                [str(PRISMIO_EXE), "build", source, "--verify", "-o", str(exe)],
+                env=pir_env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if built.returncode != 0:
+                problems.append(f"{name} build failed: {elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                continue
+            ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            output = (ran.stdout or "") + (ran.stderr or "")
+            if ran.returncode != 0 or want not in output:
+                problems.append(f"{name} exited {ran.returncode}, wanted {want!r}: {elide_middle(output)}")
+        for name, want in negatives:
+            source = str(TEST_DIR / name)
+            built = subprocess.run(
+                [str(PRISMIO_EXE), "build", source, "-o", str(exe)],
+                env=pir_env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            output = (built.stdout or "") + (built.stderr or "")
+            if built.returncode == 0 or want not in output:
+                problems.append(f"{name} exited {built.returncode}, wanted {want!r}: {elide_middle(output)}")
+    if problems:
+        print(f"{RED}[FAIL] pir p7{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] pir p7: PIR-to-AIF emitter matches ledger and pin diagnostics{RESET}")
     return True

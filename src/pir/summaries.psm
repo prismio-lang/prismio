@@ -14,6 +14,9 @@ import pir.builder
 import pir.take
 import pir.drops
 import pir.rebind
+import pir.signatures
+import pir.settle
+import pir.delegate
 
 private fn pirReturnsView(types: PirTypes, f: PirFunc) -> Bool {
     if (f.refusal.equals("") == false) { return true }
@@ -99,6 +102,9 @@ public fn pirBuildProgram(module: ASTNode, overflowChecks: Bool, takes: Bool) ->
             pirPinReplaced(program.funcs[i])
             pirEndReplaced(program, program.funcs[i])
         }
+        let sigs = pirSignaturesOf(program)
+        pirSettleCalls(program, sigs)
+        pirDelegateFields(program, sigs)
     }
     return program
 }

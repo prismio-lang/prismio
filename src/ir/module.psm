@@ -21,6 +21,7 @@ import common.float_builtins
 import sema.enums
 import sema.enum_discriminants
 import aif.model
+import pir.plan
 import std.string
 import std.io
 import aifcore.dispositions
@@ -1597,6 +1598,10 @@ internal fn releaseFnName(typeName: String) -> String {
 private fn generatedFieldRelease(tname: String, field: ASTNode) -> Int {
     let fieldKey = ir_get_struct_field_type(tname, field.s1)
     let mut disp = aif_field_release(tname, field.s1)
+    if (disp == AIF_ELEM_NONE and isFatStringKey(fieldKey)
+            and pirPlanFieldDelegated(tname, field.s1)) {
+        disp = AIF_ELEM_OBJECT
+    }
     if (isStructTypeKey(fieldKey) and isFatStringKey(fieldKey) == false) {
         disp = AIF_ELEM_NONE
     }
@@ -2626,7 +2631,7 @@ public fn generateModule(module: ASTNode) {
     while (nodeExists(relDeclPtr)) {
         let relStmt = ptr_to_node(relDeclPtr)
         if (relStmt.kind == NodeKind.STRUCT_DECL) {
-            if (aif_type_releases(relStmt.s1) == 1) {
+            if (aif_type_releases(relStmt.s1) == 1 or pirPlanTypeHasDelegatedField(relStmt.s1)) {
                 ir_declare_function_begin(releaseFnName(relStmt.s1), "void")
                 ir_declare_function_param("ptr")
                 ir_declare_function_end()
@@ -2645,7 +2650,7 @@ public fn generateModule(module: ASTNode) {
             // so the importing program emits them once. Putting copies in each
             // PLIB would multiply-define helpers shared by two std modules.
             if (emittingLibrary() == false
-                and aif_type_releases(relStmt.s1) == 1) {
+                and (aif_type_releases(relStmt.s1) == 1 or pirPlanTypeHasDelegatedField(relStmt.s1))) {
                 generateReleaseFn(relStmt)
             }
         }

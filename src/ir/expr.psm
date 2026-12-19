@@ -296,7 +296,7 @@ internal fn irOwningAccumulator(name: String) -> Bool {
     if (chainAssignsAliasOf(irFunctionBody, name)) { return false }
     if (chainOutlivesAssignment(irFunctionBody, name)) { return false }
     if (chainReturnsAliasBeyondBare(irFunctionBody, name)) { return false }
-    if (chainLetsPartLeave(irFunctionBody, name)) { return false }
+    if (irPartLeaves(name)) { return false }
     if (chainGivesUnsitedValue(irFunctionBody, name) == false) { return true }
     // A workload body has no declaration to name it by.
     if (nodeIsNull(irFunctionDecl)) { return false }
@@ -629,6 +629,14 @@ internal fn chainAssignsAliasOf(head: Ptr, name: String) -> Bool {
 // name is then held to the same. Everywhere else -- returned, stored, put in a literal,
 // assigned, matched, or a place this list does not know -- it counts as leaving, which leaks
 // rather than frees. A field PIR moves out is no part.
+internal fn irPartLeaves(name: String) -> Bool {
+    if (nodeExists(irFunctionDecl) and pirPlanCovers(irFunctionDecl)
+            and pirPlanDoesPartLeave(irFunctionDecl, name) == false) {
+        return false
+    }
+    return chainLetsPartLeave(irFunctionBody, name)
+}
+
 internal fn chainLetsPartLeave(head: Ptr, name: String) -> Bool {
     irPartNames = ";".concat(name, ";")
     // The names bound to a part, and the names bound to those.
@@ -4030,8 +4038,10 @@ private fn generateLiteral(expr: ASTNode) -> String {
 
 // Where AIF put a struct-typed allocation site, as a frame slot or not. A
 // `region` arena wins over T0: the site is T1 inside a region it cannot outlive.
+// A frame literal raised by storage agreement (PIR_PLAN §7.5) goes on the heap.
 private fn structPlacedOnFrame(site: Ptr) -> Bool {
     if (aif_arena_at_node(site) == 1) { return false }
+    if (irFrameSetsOpen and irRaisedFrameSites.contains(addressOf(site) as U64)) { return false }
     return aif_tier_at_node(site) == AIF_TIER_T0
 }
 
@@ -6961,6 +6971,27 @@ private fn irReleaseHeldArguments(holds: ArgumentHolds, result: String) {
     }
 }
 
+private fn irSettleArgSafe(origins: Vec<Ptr>, argNode: ASTNode, argStore: String) -> Bool {
+    if (argNode.kind != NodeKind.IDENTIFIER_EXPR or argStore.equals("ptr") == false) { return false }
+    if (ir_var_is_global(argNode.s1) == 1) { return false }
+    if (ir_binding_is_droppable(argNode.s1) == 1 or ir_binding_owns_slot(argNode.s1) == 1) { return false }
+    for origin in origins {
+        if (aif_arena_at_node(origin) == 1) { return false }
+        if (aif_tier_at_node(origin) != AIF_TIER_T2 or aif_rc_at_node(origin) == 1) { return false }
+    }
+    return true
+}
+
+private fn generateSettledReleases(vals: Vec<String>, types: Vec<String>, result: String) {
+    for i in 0..<vals.length {
+        let declType = types[i]
+        let mut kind = IR_DROP_OBJECT
+        let sname = structTypeName(declType)
+        if (aif_type_releases(sname) == 1 or pirPlanTypeHasDelegatedField(sname)) { kind = IR_DROP_TYPED }
+        generateDisplacedRelease(vals[i], result, kind, declType)
+    }
+}
+
 private fn generateCall(expr: ASTNode) -> String {
     let callee = ptr_to_node(expr.child1)
     let funcName = callee.s1
@@ -7167,6 +7198,9 @@ private fn generateCall(expr: ASTNode) -> String {
     // choice below can tell a scalar from a struct without re-deriving it.
     let mut elemStoreKey = ""
     let holds = ArgumentHolds { elements: [], modes: [] }
+    let mut settleCall = isForeign == false and pirPlanHasSettle(node_to_ptr(expr))
+    let mut settleVals: Vec<String> = []
+    let mut settleTypes: Vec<String> = []
     let mut calledSymbol = funcName.clone()
     if (expr.s2.equals("") == false) { calledSymbol = expr.s2.clone() }
     // The Vec and index of each argument the callee takes in the view form, passed after
@@ -7244,6 +7278,19 @@ private fn generateCall(expr: ASTNode) -> String {
             viewIndexArgs.push("0".clone())
         }
         let mut argStore = storageType(getExprType(argNode))
+        if (settleCall) {
+            let origins = pirPlanSettleOrigins(node_to_ptr(expr), argIndex)
+            if (origins.length > 0) {
+                if (irSettleArgSafe(origins, argNode, argStore)) {
+                    settleVals.push(argVal.clone())
+                    settleTypes.push(getExprType(argNode))
+                } else {
+                    settleCall = false
+                    settleVals = []
+                    settleTypes = []
+                }
+            }
+        }
         if (isForeign == false and irIsSizedArray(argNode)
                 and isViewKey(calleeParamStorage(param))) {
             argVal = irViewMake(argVal.clone(), nodeGetType(argNode).length.toString())
@@ -7669,6 +7716,9 @@ private fn generateCall(expr: ASTNode) -> String {
     let result = ir_get_temp_name(tempId)
     if (retType.equals("ptr")) {
         irReleaseHeldArguments(holds, result)
+        if (settleCall and settleVals.length >= 2) {
+            generateSettledReleases(settleVals, settleTypes, result)
+        }
     } else {
         irReleaseHeldArguments(holds, "null")
     }

@@ -196,6 +196,7 @@ let mut irReuseValue = ""
 // imported so that ir.psm depends on the memory model's *answer* and not on its
 // implementation; aif.psm owns the encoding.
 const AIF_TIER_T0 = 0
+const AIF_TIER_T2 = 2
 
 // AIF Level 4. Which deallocator reclaims a droppable binding. Everything the
 // allocator seam handed out is IR_DROP_OBJECT; a List is two allocations and
@@ -266,6 +267,10 @@ let mut irOptionalDropTypes = ";"
 // fields got (ir/stmt.psm, generateAssignment).
 let mut irFrameStructSlots: HashSet<String>
 
+// Frame struct literals raised to heap by storage agreement (PIR_PLAN §7.5), so a
+// mixed frame/heap binding owns heap memory at every point.
+let mut irRaisedFrameSites: HashMap<U64, Int>
+
 let mut irFrameSetsOpen = false
 
 // Both sets empty, for the module about to be generated. They are built once and
@@ -274,6 +279,7 @@ internal fn irResetFrameSets() {
     if (irFrameSetsOpen) {
         irFrameReleaseTypes.clear()
         irFrameStructSlots.clear()
+        irRaisedFrameSites.clear()
         return
     }
     irFrameSetsOpen = true
@@ -281,6 +287,7 @@ internal fn irResetFrameSets() {
     irFrameReleaseTypes = releaseTypes
     let structSlots = HashSet<String>()
     irFrameStructSlots = structSlots
+    irRaisedFrameSites = HashMap<U64, Int>()
 }
 
 // AIF item 3. What a container does with its elements when it is released, and

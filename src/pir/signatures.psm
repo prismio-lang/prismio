@@ -21,7 +21,7 @@ public struct PirSignatures {
     public keeps: Vec<Int>,
     public answers: Vec<Int>,
     public exact: Vec<Bool>,
-    index: HashMap<String, Int>
+    internal index: HashMap<String, Int>
 }
 
 private const PIR_LAST_BIT = 30
@@ -148,7 +148,13 @@ private fn pirReadNode(program: PirProgram, f: PirFunc, sigs: PirSignatures, r: 
         pirReadExit(program, f, r, node, inouts)
         return
     }
-    if (op == PirOp.DROP or op == PirOp.GLOBAL) { return }
+    if (op == PirOp.DROP or op == PirOp.GLOBAL or op == PirOp.DELEGATE) { return }
+    if (op == PirOp.SETTLE) {
+        if (f.resCount[node] > 0 and f.opCount[node] > 0) {
+            pirFlow(program.types, f, r, pirResultAt(f, node, 0), r.from[pirOperandAt(f, node, 0)])
+        }
+        return
+    }
     if (op == PirOp.BRANCH) {
         // Every arm's input ports take what the branch passes after its condition.
         let reg = f.nodeTarget[node]

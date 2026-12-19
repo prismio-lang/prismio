@@ -1,0 +1,163 @@
+// Delegated field ownership (docs/PIR_PLAN.md §7.6): identifies program struct `String`
+// fields that are never mutated, never receive a borrowed or locally-bound value, and
+// whose reads never escape or reach a keeping/answering callee. Each matching `STRUCT`
+// gets an explicit `PirOp.DELEGATE` node so the verifier and interpreter record that the
+// holder owns the field's end.
+
+import std.string
+import ast.nodes
+import pir.types
+import pir.graph
+import pir.builder
+import pir.take
+import pir.signatures
+
+private fn pirStructNameOf(nodeName: String) -> String {
+    let open = nodeName.indexOf("{")
+    if (open < 0) { return nodeName.clone() }
+    return nodeName.substring(0, open)
+}
+
+private fn pirStructFieldAt(nodeName: String, index: Int) -> String {
+    let open = nodeName.indexOf("{")
+    if (open < 0) { return "".clone() }
+    let list = nodeName.substring(open + 1, nodeName.length - open - 2)
+    if (list.length == 0) { return "".clone() }
+    let parts = list.split(',')
+    if (index < 0 or index >= parts.length) { return "".clone() }
+    return parts[index].clone()
+}
+
+private fn pirDelegateReadSafe(program: PirProgram, f: PirFunc, sigs: PirSignatures,
+                               users: PirUsers, read: Int) -> Bool {
+    if (f.resCount[read] == 0) { return true }
+    let value = pirResultAt(f, read, 0)
+    let mut use = users.first[value]
+    while (use >= 0) {
+        let node = users.node[use]
+        let index = use - f.opStart[node]
+        let op = f.op[node]
+        use = users.next[use]
+        if (op == PirOp.LENGTH or op == PirOp.UNARY or op == PirOp.BINARY or op == PirOp.DELEGATE) {
+            continue
+        }
+        if (op == PirOp.CALL) {
+            let callee = sigs.index.getOr(f.nodeName[node].clone(), -1)
+            let known = callee >= 0 and program.funcs[callee].refusal.equals("")
+            if (known == false) { return false }
+            if (pirParamIn(sigs.keeps[callee], index) or pirParamIn(sigs.answers[callee], index)) {
+                return false
+            }
+            continue
+        }
+        return false
+    }
+    return true
+}
+
+private fn pirDelegateValueSafe(f: PirFunc, value: Int) -> Bool {
+    if (f.valMode[value] != PirMode.OWN or f.valWitness[value]) { return false }
+    if (f.valBinding[value].equals("") == false) { return false }
+    let def = f.valDef[value]
+    if (def < 0) { return false }
+    let op = f.op[def]
+    // String literals are skipped by `ir_free_object`'s tag check; fresh calls own their buffer.
+    return op == PirOp.CONST or op == PirOp.CALL
+}
+
+// Marks eligible `String` fields with `PirOp.DELEGATE` nodes and returns the list of
+// `"Struct.field"` keys delegated.
+public fn pirDelegateFields(program: PirProgram, sigs: PirSignatures) -> Vec<String> {
+    let mut delegated: Vec<String> = []
+    // Every function must be covered so no unseen body can mutate or leak a field.
+    for i in 0..<program.funcs.length {
+        if (program.funcs[i].refusal.equals("") == false) { return delegated }
+    }
+
+    let candidates = HashMap<String, Int>()
+    let disqualified = HashMap<String, Int>()
+    let mut keys: Vec<String> = []
+
+    for i in 0..<program.funcs.length {
+        let f = program.funcs[i]
+        let users = pirUsersOf(f)
+        for node in 0..<f.op.length {
+            let op = f.op[node]
+            if (op == PirOp.FIELD_SET and f.opCount[node] > 0) {
+                let objType = f.valType[pirOperandAt(f, node, 0)]
+                if (program.types.kind[objType] == PirTypeKind.STRUCT) {
+                    let key = pirTypeText(program.types, objType).concat(".", f.nodeName[node])
+                    disqualified.insert(key, 1)
+                }
+                continue
+            }
+            if (op == PirOp.FIELD and f.opCount[node] > 0) {
+                let objType = f.valType[pirOperandAt(f, node, 0)]
+                if (program.types.kind[objType] == PirTypeKind.STRUCT) {
+                    let key = pirTypeText(program.types, objType).concat(".", f.nodeName[node])
+                    if (pirDelegateReadSafe(program, f, sigs, users, node) == false) {
+                        disqualified.insert(key, 1)
+                    }
+                }
+                continue
+            }
+            if (op == PirOp.STRUCT and f.resCount[node] > 0) {
+                let structName = pirStructNameOf(f.nodeName[node])
+                for j in 0..<f.opCount[node] {
+                    let value = pirOperandAt(f, node, j)
+                    if (program.types.kind[f.valType[value]] != PirTypeKind.STRING) { continue }
+                    let field = pirStructFieldAt(f.nodeName[node], j)
+                    if (field.equals("")) { continue }
+                    let key = structName.concat(".", field)
+                    if (f.library or pirFieldBorrows(program, structName, field)
+                            or pirDelegateValueSafe(f, value) == false) {
+                        disqualified.insert(key, 1)
+                        continue
+                    }
+                    if (candidates.contains(key.clone()) == false) {
+                        candidates.insert(key.clone(), 1)
+                        keys.push(key)
+                    }
+                }
+            }
+        }
+    }
+
+    let chosen = HashMap<String, Int>()
+    for key in keys {
+        if (disqualified.contains(key.clone())) { continue }
+        chosen.insert(key.clone(), 1)
+        delegated.push(key.clone())
+    }
+    if (delegated.length == 0) { return delegated }
+
+    // Insert explicit `DELEGATE` nodes right after each matching `STRUCT` construction.
+    for i in 0..<program.funcs.length {
+        let f = program.funcs[i]
+        if (f.library) { continue }
+        let mut structs: Vec<Int> = []
+        for node in 0..<f.op.length {
+            if (f.op[node] == PirOp.STRUCT and f.nodeRegion[node] >= 0 and f.resCount[node] > 0) {
+                structs.push(node)
+            }
+        }
+        for snode in structs {
+            let holder = pirResultAt(f, snode, 0)
+            let structName = pirStructNameOf(f.nodeName[snode])
+            let mut after = snode
+            for j in 0..<f.opCount[snode] {
+                let value = pirOperandAt(f, snode, j)
+                if (program.types.kind[f.valType[value]] != PirTypeKind.STRING) { continue }
+                let field = pirStructFieldAt(f.nodeName[snode], j)
+                let key = structName.concat(".", field)
+                if (chosen.contains(key.clone()) == false) { continue }
+                let node = pirNodeNew(f, PirOp.DELEGATE, key, ptr_to_node(f.nodeAst[snode]))
+                pirOperand(f, node, holder, PirUse.BORROW)
+                pirOperand(f, node, value, PirUse.BORROW)
+                pirInsertAfter(f, after, node)
+                after = node
+            }
+        }
+    }
+    return delegated
+}

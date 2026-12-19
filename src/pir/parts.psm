@@ -1,0 +1,181 @@
+// Whether a part of a local binding (a field, element, or slice read out of it) may
+// outlive the binding (docs/PIR_PLAN.md §20.5). Replaces codegen's `chainLetsPartLeave`
+// AST walk for functions PIR covers, reading `pir.signatures` to tell whether a callee
+// keeps or hands back a part passed to it.
+
+import std.string
+import ast.nodes
+import pir.types
+import pir.graph
+import pir.builder
+import pir.take
+import pir.signatures
+import pir.plan
+
+// A read of this type is a separately allocated object owned by the base, which releasing
+// the base would destroy under a surviving view. Scalars are copied, and `String` fields
+// are copied by `irKeptString` where kept (matching `irFieldIsReleased`).
+private fn pirIsReleasedPart(types: PirTypes, valueType: Int) -> Bool {
+    let kind = types.kind[valueType]
+    return kind == PirTypeKind.STRUCT or kind == PirTypeKind.VEC or kind == PirTypeKind.OPTIONAL
+}
+
+private fn pirPartAllowedOp(op: PirOp) -> Bool {
+    match (op) {
+        PirOp.FIELD => { return true }
+        PirOp.ELEM => { return true }
+        PirOp.LENGTH => { return true }
+        PirOp.SLICE => { return true }
+        PirOp.UNARY => { return true }
+        PirOp.BINARY => { return true }
+        PirOp.IS_SOME => { return true }
+        PirOp.UNWRAP => { return true }
+        PirOp.EXPECT => { return true }
+        PirOp.CAST => { return true }
+        PirOp.WRAP => { return true }
+        PirOp.DROP => { return true }
+        PirOp.SETTLE => { return true }
+        PirOp.DELEGATE => { return true }
+        _ => { }
+    }
+    return false
+}
+
+// Whether any part read out of a value bound to `binding` in `f` leaves it.
+private fn pirBindingPartLeaves(program: PirProgram, f: PirFunc, sigs: PirSignatures,
+                                users: PirUsers, same: Vec<Vec<Int>>, binding: String) -> Bool {
+    let count = f.valDef.length
+    let mut roots: Vec<Bool> = Vec<Bool>.filled(count, false)
+    let mut parts: Vec<Bool> = Vec<Bool>.filled(count, false)
+    let mut work: Vec<Int> = []
+    let mut anyRoot = false
+
+    for v in 0..<count {
+        if (f.valBinding[v].equals(binding) and f.valMode[v] != PirMode.COPY) {
+            roots[v] = true
+            work.push(v)
+            anyRoot = true
+        }
+    }
+    if (anyRoot == false) { return false }
+
+    // Propagate through region ports and renames so aliases of `binding` count as roots.
+    let mut at = 0
+    while (at < work.length) {
+        let value = work[at]
+        at = at + 1
+        for i in 0..<same[value].length {
+            let other = same[value][i]
+            if (roots[other]) { continue }
+            roots[other] = true
+            work.push(other)
+        }
+    }
+
+    // Collect every part value read out of any root (or out of another part), including
+    // values handed back by callees whose signature may answer that argument.
+    let mut partWork: Vec<Int> = []
+    for v in 0..<count {
+        if (roots[v] == false) { continue }
+        let mut use = users.first[v]
+        while (use >= 0) {
+            let node = users.node[use]
+            let op = f.op[node]
+            if ((op == PirOp.FIELD or op == PirOp.ELEM) and f.resCount[node] > 0) {
+                let res = pirResultAt(f, node, 0)
+                if (pirIsReleasedPart(program.types, f.valType[res]) and parts[res] == false) {
+                    parts[res] = true
+                    partWork.push(res)
+                }
+            } else if (op == PirOp.SLICE and f.resCount[node] > 0) {
+                let res = pirResultAt(f, node, 0)
+                if (parts[res] == false) {
+                    parts[res] = true
+                    partWork.push(res)
+                }
+            }
+            use = users.next[use]
+        }
+    }
+
+    at = 0
+    while (at < partWork.length) {
+        let value = partWork[at]
+        at = at + 1
+        for i in 0..<same[value].length {
+            let other = same[value][i]
+            if (parts[other]) { continue }
+            parts[other] = true
+            partWork.push(other)
+        }
+        let mut use = users.first[value]
+        while (use >= 0) {
+            let node = users.node[use]
+            let index = use - f.opStart[node]
+            let op = f.op[node]
+            use = users.next[use]
+
+            if (pirStores(f, node, index)) { return true }
+            // Mutating a part's own field or elements does not let the part escape.
+            if ((op == PirOp.FIELD_SET or op == PirOp.ELEM_SET or op == PirOp.PUSH) and index == 0) {
+                continue
+            }
+            if (op == PirOp.BRANCH or op == PirOp.LOOP) { continue }
+            if (op == PirOp.EXIT) {
+                let port = f.nodePort[node]
+                if (port == PirPort.RETURN as Int) { return true }
+                continue
+            }
+            if (op == PirOp.CALL) {
+                let callee = sigs.index.getOr(f.nodeName[node].clone(), -1)
+                let known = callee >= 0 and program.funcs[callee].refusal.equals("")
+                if (known == false or pirParamIn(sigs.keeps[callee], index)) { return true }
+                if (pirParamIn(sigs.answers[callee], index) and f.resCount[node] > 0) {
+                    let res = pirResultAt(f, node, 0)
+                    if (parts[res] == false) {
+                        parts[res] = true
+                        partWork.push(res)
+                    }
+                }
+                continue
+            }
+            if (op == PirOp.FIELD or op == PirOp.ELEM or op == PirOp.SLICE
+                    or op == PirOp.CAST or op == PirOp.WRAP or op == PirOp.UNWRAP or op == PirOp.EXPECT) {
+                if (f.resCount[node] > 0) {
+                    let res = pirResultAt(f, node, 0)
+                    if ((op == PirOp.FIELD or op == PirOp.ELEM)
+                            and pirIsReleasedPart(program.types, f.valType[res]) == false) {
+                        continue
+                    }
+                    if (parts[res] == false) {
+                        parts[res] = true
+                        partWork.push(res)
+                    }
+                }
+                continue
+            }
+            if (pirPartAllowedOp(op) == false) { return true }
+        }
+    }
+    return false
+}
+
+// Records every binding whose part leaves it into `pir.plan` for every covered program function.
+public fn pirRecordParts(program: PirProgram, sigs: PirSignatures) {
+    for i in 0..<program.funcs.length {
+        let f = program.funcs[i]
+        if (f.refusal.equals("") == false or f.library) { continue }
+        let users = pirUsersOf(f)
+        let same = pirSameObject(f)
+        let seen = HashMap<String, Int>()
+        for v in 0..<f.valDef.length {
+            let binding = f.valBinding[v]
+            if (binding.equals("") or f.valMode[v] == PirMode.COPY) { continue }
+            if (seen.contains(binding.clone())) { continue }
+            seen.insert(binding.clone(), 1)
+            if (pirBindingPartLeaves(program, f, sigs, users, same, binding)) {
+                pirPlanPartLeaves(program.sources[i], binding)
+            }
+        }
+    }
+}

@@ -347,7 +347,7 @@ private fn aifSitesOfChain(head: Ptr, fnId: Int, scope: Int) -> Int {
 // Whether an argument is a value only this call holds: a struct built here, or the result of a call this compilation
 // can see, which says for itself what it may be a view of. Everything else may be named again -- a binding, a field, an
 // `??`, an extern that hands an argument back.
-private fn aifArgIsTemporary(a: ASTNode) -> Bool {
+internal fn aifArgIsTemporary(a: ASTNode) -> Bool {
     if (a.kind == NodeKind.STRUCT_LITERAL_EXPR) { return true }
     if (a.kind != NodeKind.CALL_EXPR) { return false }
     let mut callee = a.s2
@@ -728,7 +728,7 @@ private fn aifTierFromName(name: String) -> Int {
     return 0 - 1
 }
 
-private fn aifApplyAnnotations(decl: ASTNode, vs: Int) {
+internal fn aifApplyAnnotations(decl: ASTNode, vs: Int) {
     if (decl.s2.equals("")) { return }
 
     if (decl.s2.contains("unique ")) {
@@ -1014,7 +1014,7 @@ private fn aifWalk(nodePtr: Ptr, fnId: Int, scope: Int) {
 //
 // Not for a String or a raw pointer, whose stores into a global do not escape them
 // (aifStoredIntoGlobal): sharing would hand a reader a site it might release.
-private fn aifNameKey(fnId: Int, name: String, ty: String) -> Int {
+internal fn aifNameKey(fnId: Int, name: String, ty: String) -> Int {
     if (aif_var_scope(fnId, name) < 0 and aif_var_scope(0 - 1, name) >= 0) {
         let base = aifBaseType(ty)
         if (base.equals("String") == false and base.equals("Ptr") == false) {
@@ -1058,7 +1058,7 @@ private fn aifRootedInGlobal(ptr: Ptr, fnId: Int) -> Bool {
 // an address the program manages by hand, and `mergeTailPtr = node_to_ptr(stmt)` would
 // do the same to every AST node. A struct, or a container of them, is the case that was
 // wrong: stack-promoted, or released at the end of the function that stored it.
-private fn aifStoredIntoGlobal(val: Int, ty: String) {
+internal fn aifStoredIntoGlobal(val: Int, ty: String) {
     let base = aifBaseType(ty)
     if (base.equals("String") or base.equals("Ptr")) { return }
     aif_con_escape_global(val)
@@ -1091,7 +1091,7 @@ private fn aifIsString(ty: String) -> Bool {
     return ty.equals("String") or ty.equals("String?")
 }
 
-private fn aifTaken(field: Int, ty: String, fnId: Int, scope: Int) -> Int {
+internal fn aifTaken(field: Int, ty: String, fnId: Int, scope: Int) -> Int {
     let key = aif_key_take(fnId, scope, aifIsString(ty))
     aif_con_bind(key, field)
     return aifVsOfKey(key)
@@ -1462,6 +1462,48 @@ internal fn aifDeclare(module: ASTNode) {
     aifDispatchDeclare(module)
 }
 
+internal fn aifBuildFunction(d: ASTNode, fid: Int) {
+    let root = aif_scope_new(0 - 1, fid)
+    aif_con_fn(fid)
+    aif_env_reset()
+    aif_env_enter()
+
+    let mut paramPtr = d.child1
+    let mut index = 0
+    while (nodeExists(paramPtr)) {
+        let param = ptr_to_node(paramPtr)
+        if (param.kind == NodeKind.FUNCTION_PARAMETER) {
+            aif_var_note_scope(fid, param.s1, root)
+            if (param.s2.equals("sink")) {
+                aif_note_param_consuming(fid, index)
+            }
+            let mut pty = aifNodeType(param)
+            if (pty.equals("")) {
+                if (nodeExists(param.child1)) {
+                    let ann = ptr_to_node(param.child1)
+                    pty = ann.s1
+                }
+            }
+            if (aifIsRef(pty)) {
+                aif_con_bind(aif_key_var(fid, param.s1),
+                             aifVsOfKey(aif_key_param(fid, index)))
+                if (param.i2 == 1) {
+                    aif_con_unique(aifVsOfKey(aif_key_param(fid, index)))
+                }
+            }
+        }
+        index = index + 1
+        paramPtr = param.next
+    }
+
+    let savedFnCursor = aifStmtCursor
+    aifStmtCursor = 1
+    aifWalkChain(d.child2, fid, root)
+    aifStmtCursor = savedFnCursor
+    aif_env_leave()
+    aif_con_fn(0 - 1)
+}
+
 internal fn aifBuild(module: ASTNode) {
     // Structs must all exist before any edge is added, because an edge names
     // both ends and fields are declared in whatever order the source has.
@@ -1482,59 +1524,7 @@ internal fn aifBuild(module: ASTNode) {
             let mut sym = d.s2
             if (sym.equals("")) { sym = d.s1 }
             let fid = aif_fn_lookup(sym)
-
-            if (fid >= 0) {
-                let root = aif_scope_new(0 - 1, fid)
-                aif_con_fn(fid)
-                aif_env_reset()
-                aif_env_enter()
-
-                let mut paramPtr = d.child1
-                let mut index = 0
-                while (nodeExists(paramPtr)) {
-                    let param = ptr_to_node(paramPtr)
-                    if (param.kind == NodeKind.FUNCTION_PARAMETER) {
-                        // A parameter is declared at the function root, so a
-                        // value assigned to it anywhere in the body outlives
-                        // every block inside it.
-                        aif_var_note_scope(fid, param.s1, root)
-                        // Declared `sink`: the call moved it, so the caller has
-                        // no owner left for the guard to protect.
-                        if (param.s2.equals("sink")) {
-                            aif_note_param_consuming(fid, index)
-                        }
-                        let mut pty = aifNodeType(param)
-                        if (pty.equals("")) {
-                            if (nodeExists(param.child1)) {
-                                let ann = ptr_to_node(param.child1)
-                                pty = ann.s1
-                            }
-                        }
-                        if (aifIsRef(pty)) {
-                            aif_con_bind(aif_key_var(fid, param.s1),
-                                         aifVsOfKey(aif_key_param(fid, index)))
-                            // SPEC 5.1 on a parameter. The axiom belongs to what
-                            // the caller passed, which is the parameter key --
-                            // the binding key would only cover uses inside this
-                            // body and the cut is about what comes from outside.
-                            if (param.i2 == 1) {
-                                aif_con_unique(aifVsOfKey(aif_key_param(fid, index)))
-                            }
-                        }
-                    }
-                    index = index + 1
-                    paramPtr = param.next
-                }
-
-                // A function body is a statement list too, and the root scope is
-                // where a region on the whole body would sit.
-                let savedFnCursor = aifStmtCursor
-                aifStmtCursor = 1
-                aifWalkChain(d.child2, fid, root)
-                aifStmtCursor = savedFnCursor
-                aif_env_leave()
-                aif_con_fn(0 - 1)
-            }
+            if (fid >= 0) { aifBuildFunction(d, fid) }
         }
         q = d.next
     }

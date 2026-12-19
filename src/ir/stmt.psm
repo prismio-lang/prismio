@@ -18,6 +18,7 @@ import aifcore.dispositions
 import aifcore.extents
 import aifcore.ownership
 import pir.plan
+import std.sys
 
 // The value an arm's tag comparison tests, as sema left it on the arm.
 private fn matchArmTagText(arm: ASTNode) -> String {
@@ -445,6 +446,22 @@ private fn isFrameStructLiteral(init: Ptr) -> Bool {
     return aif_tier_at_node(init) == AIF_TIER_T0
 }
 
+// Storage agreement (docs/PIR_PLAN.md §7.5): a local struct literal placed on the frame
+// (T0) whose binding is an owning accumulator reassigned owned heap values is raised to
+// heap so the slot holds owned heap memory at every point and every value is released.
+private fn mixedFrameHeapAgreement(varName: String, init: Ptr) -> Bool {
+    if (nodeIsNull(init)) { return false }
+    let node = ptr_to_node(init)
+    if (node.kind != NodeKind.STRUCT_LITERAL_EXPR) { return false }
+    if (aif_arena_at_node(init) == 1) { return false }
+    if (aif_tier_at_node(init) != AIF_TIER_T0) { return false }
+    if (aif_rc_at_node(init) == 1 or aif_cycle_at_node(init) == 1) { return false }
+    if (chainReturnsName(irFunctionBody, varName) or chainDropsName(irFunctionBody, varName)) { return false }
+    if (chainBindingCount(irFunctionBody, varName) != 1) { return false }
+    if (aif_type_releases(node.s1) == 1) { return false }
+    return irOwningAccumulator(varName)
+}
+
 private fn frameStructKey(slot: String, floor: Int) -> String {
     return slot.concat("@", floor.toString())
 }
@@ -520,6 +537,11 @@ private fn generateVariableDecl(stmt: ASTNode) {
         and aif_frees_at_scope_node(stmt.child2) == 1
         and chainAssignsName(irFunctionBody, varName) == false
         and chainDropsName(irFunctionBody, varName) == false
+    let raisesFrame = hasInit and tracksView == false and reuses == false
+        and mixedFrameHeapAgreement(varName, stmt.child2)
+    if (raisesFrame) {
+        irRaisedFrameSites.insert(addressOf(stmt.child2) as U64, 1)
+    }
     if (reuses) {
         initVal = generateReusedList(ptr_to_node(stmt.child2), ir_get_var_slot(reuseName))
     } else if (hasInit and tracksView == false) {
@@ -581,8 +603,8 @@ private fn generateVariableDecl(stmt: ASTNode) {
         // put a borrowed .rodata pointer in a slot whose next assignment
         // releases it. Short literals use the value-owned inline form;
         // longer ones need one heap clone per binding, not per iteration.
-        let accumulates = irOwningAccumulator(varName)
-            and nodeProducesOwnedValue(stmt.child2)
+        let accumulates = (raisesFrame or nodeProducesOwnedValue(stmt.child2))
+            and irOwningAccumulator(varName)
         if (accumulates and nodeIsStringLiteralExpr(stmt.child2)) {
             initVal = generateOwnedStringLiteral(initVal, stmt.child2)
         }
@@ -701,7 +723,7 @@ private fn generateVariableDecl(stmt: ASTNode) {
                         or chainBindingCount(irFunctionBody, varName) == 1)))
                 and chainAssignsAliasOf(irFunctionBody, varName) == false
                 and chainRetainsAliasOf(irFunctionBody, varName) == false
-                and chainLetsPartLeave(irFunctionBody, varName) == false) {
+                and irPartLeaves(varName) == false) {
                 if (onPaths) { pirPlanBindSlot(stmt.child2, ir_get_var_slot(varName)) }
                 if (nodeGetType(ptr_to_node(stmt.child2)).kind == TypeKind.DATAVIEW) {
                     ir_mark_droppable(varName, IR_DROP_DATAVIEW)
@@ -722,7 +744,7 @@ private fn generateVariableDecl(stmt: ASTNode) {
     }
     // Not one the function reassigns: after `s = other`, `s.f` is a field of
     // another object, which may outlive this block.
-    if (hasInit and isFrameStructLiteral(stmt.child2)
+    if (hasInit and raisesFrame == false and isFrameStructLiteral(stmt.child2)
             and chainAssignsName(irFunctionBody, varName) == false) {
         irFrameStructSlots.insert(frameStructKey(ir_get_var_slot(varName), ir_scope_drop_floor()))
     }
@@ -2015,7 +2037,7 @@ private fn markOwnedBinding(varName: String, init: ASTNode) {
     if (kind == IR_DROP_TYPED) { noteOptionalDropType(varName, init) }
 }
 
-private fn generateDisplacedRelease(old: String, val: String, kind: Int, declType: String) {
+internal fn generateDisplacedRelease(old: String, val: String, kind: Int, declType: String) {
     let differs = ir_get_temp_name(ir_icmp_ne("ptr", old, val))
     let freeLabel = ir_get_label()
     let doneLabel = ir_get_label()

@@ -158,6 +158,91 @@ public fn pirPlanDelayedStores() -> Int { return pirDelayedCount }
 private let mut pirCovered: HashMap<U64, Int>
 private let mut pirCoveredCount = 0
 
+// Pass-through calls whose losing struct arguments may be released (pir.settle).
+private let mut pirSettledCalls: HashMap<U64, Int>
+private let mut pirSettledCount = 0
+private let mut pirSettleCall: Vec<U64>
+private let mut pirSettleArg: Vec<Int>
+private let mut pirSettleOrigin: Vec<Ptr>
+
+// Bindings whose part (field, element, slice) leaves them, keyed by `decl:name` (pir.parts).
+private let mut pirPartLeaving: HashMap<String, Int>
+private let mut pirPartLeavingCount = 0
+
+// Program struct `String` fields delegated to their holder (pir.delegate), keyed by `Struct.field`.
+private let mut pirDelegatedFields: HashMap<String, Int>
+private let mut pirDelegatedTypes: HashMap<String, Int>
+private let mut pirDelegatedCount = 0
+
+public fn pirPlanPartLeaves(decl: Ptr, name: String) {
+    if (pirPartLeavingCount == 0) { pirPartLeaving = HashMap<String, Int>() }
+    let key = pirReplacedKey(decl, name)
+    if (pirPartLeaving.contains(key.clone())) { return }
+    pirPartLeaving.insert(key, 1)
+    pirPartLeavingCount = pirPartLeavingCount + 1
+}
+
+public fn pirPlanDoesPartLeave(decl: Ptr, name: String) -> Bool {
+    if (pirPartLeavingCount == 0) { return false }
+    return pirPartLeaving.contains(pirReplacedKey(decl, name))
+}
+
+public fn pirPlanDelegateField(key: String) {
+    if (pirDelegatedCount == 0) {
+        pirDelegatedFields = HashMap<String, Int>()
+        pirDelegatedTypes = HashMap<String, Int>()
+    }
+    if (pirDelegatedFields.contains(key.clone())) { return }
+    pirDelegatedFields.insert(key.clone(), 1)
+    let dot = key.indexOf(".")
+    if (dot > 0) { pirDelegatedTypes.set(key.substring(0, dot), 1) }
+    pirDelegatedCount = pirDelegatedCount + 1
+}
+
+public fn pirPlanFieldDelegated(structName: String, field: String) -> Bool {
+    if (pirDelegatedCount == 0) { return false }
+    return pirDelegatedFields.contains(structName.concat(".", field))
+}
+
+public fn pirPlanTypeHasDelegatedField(structName: String) -> Bool {
+    if (pirDelegatedCount == 0) { return false }
+    return pirDelegatedTypes.contains(structName.clone())
+}
+
+public fn pirPlanDelegatedFieldCount() -> Int { return pirDelegatedCount }
+
+public fn pirPlanSettle(call: Ptr, argIndex: Int, origin: Ptr) {
+    if (pirSettledCount == 0) { pirSettledCalls = HashMap<U64, Int>() }
+    let key = addressOf(call) as U64
+    if (pirSettledCalls.contains(key) == false) {
+        pirSettledCalls.insert(key, 1)
+        pirSettledCount = pirSettledCount + 1
+    }
+    pirSettleCall.push(key)
+    pirSettleArg.push(argIndex)
+    pirSettleOrigin.push(origin)
+}
+
+public fn pirPlanHasSettle(call: Ptr) -> Bool {
+    if (pirSettledCount == 0) { return false }
+    return pirSettledCalls.contains(addressOf(call) as U64)
+}
+
+// The `STRUCT_LITERAL_EXPR` origins of settled argument `argIndex` on `call`.
+public fn pirPlanSettleOrigins(call: Ptr, argIndex: Int) -> Vec<Ptr> {
+    let mut found: Vec<Ptr> = []
+    if (pirSettledCount == 0) { return found }
+    let key = addressOf(call) as U64
+    for i in 0..<pirSettleCall.length {
+        if (pirSettleCall[i] == key and pirSettleArg[i] == argIndex) {
+            found.push(pirSettleOrigin[i])
+        }
+    }
+    return found
+}
+
+public fn pirPlanSettledCalls() -> Int { return pirSettledCount }
+
 public fn pirPlanCover(decl: Ptr) {
     if (pirCoveredCount == 0) { pirCovered = HashMap<U64, Int>() }
     pirCovered.set(addressOf(decl) as U64, 1)
@@ -195,6 +280,16 @@ public fn pirPlanReset() {
     pirSpillField = []
     pirSpillSlot = []
     pirSpillType = []
+    pirSettledCalls = HashMap<U64, Int>()
+    pirSettledCount = 0
+    pirSettleCall = []
+    pirSettleArg = []
+    pirSettleOrigin = []
+    pirPartLeaving = HashMap<String, Int>()
+    pirPartLeavingCount = 0
+    pirDelegatedFields = HashMap<String, Int>()
+    pirDelegatedTypes = HashMap<String, Int>()
+    pirDelegatedCount = 0
 }
 
 public fn pirPlanTake(node: Ptr, emitBody: Bool) {

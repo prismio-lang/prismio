@@ -9,6 +9,21 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **PIR P6 ownership passes (`settle`, storage agreement, `pir.parts`, `delegate`).** Pass-through
+  calls release losing unique-heap struct arguments behind a pointer-equality guard (`PirOp.SETTLE`,
+  taking `test_269_struct_pass_through_escapes` from 9 to 7 leaked blocks). Mixed frame/heap bindings
+  agree on heap storage (`irRaisedFrameSites`). Signature-driven `pir.parts` replaces the AST walk
+  with a conservative fallback to `chainLetsPartLeave`. Field ownership delegation (`PirOp.DELEGATE`,
+  `src/pir/delegate.psm`) releases delegated struct fields through generated typed release hooks.
+- **Opt-in PIR-to-AIF constraint emitter (P7, `PRISMIO_PIR_AIF=1`).** `src/aif/pir_emit.psm` emits
+  AIF constraints directly from PIR for every covered function (keeping one location per global and
+  falling back to `aifBuildFunction` for refused functions). Reaches exact leak-ledger parity with
+  the AST walk across 957 programs (`9,018` leaked in 55 programs, 0 violations, and 4 strict
+  allocation wins removing 68 allocations), 42/48 agreement on `tools/aif_differential.py` (all 23
+  non-`main.psm` files match 100% of tier, site, and thread counts), 62/62 clean under
+  `tools/sanitizer_smoke.py`, 416/417 on `tools/pir_differential.py` (`test_287` known), and
+  byte-identical two-generation LLVM IR fixpoints on `src/main.psm`. Adds `run_pir_p6_test` and
+  `run_pir_p7_test` in `tests/harness/pir.py`.
 - **Library-defined DSL guards and receiver closures.** A library can declare a tag with
   `@tag("Name")`. Tagged calls receive an implicit typed receiver and a static source key, and
   the library decides whether the body runs. Receiver closures use `fn(using Scope)` and `this`.
