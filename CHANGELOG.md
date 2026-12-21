@@ -91,6 +91,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Checking a submodule directly under `src/` resolves imports from the project's `src/` root.**
+  `resolveImportPath` in `src/driver/imports.psm` now falls back to walking up to the nearest
+  `build.ums` and checking `<manifestDir>/src/` when a direct import misses, so `prismio check
+  src/core/cli.psm` no longer reports a bogus `src/core/core/i18n.psm` error.
 - **Binding a `Void` expression (`let _ = eprint(...)`) no longer crashes with `SIGTRAP`.**
   `generateVariableDecl` in `src/ir/stmt.psm` now evaluates `Void` initializers for side effects
   without emitting `alloca void` or `store void`.

@@ -1314,6 +1314,25 @@ private fn resolvePackageDirectory(baseDir: String, packageName: String, file: I
 // Each branch rebuilds the path rather than binding it once. Strings are affine,
 // so a binding tested with file_exists and then returned is named twice; a fresh
 // temporary per use is a str_concat and avoids the question.
+// When a submodule inside a project's `src/` tree is checked directly (e.g.
+// `prismio check src/core/cli.psm`), `baseDir` is `src/core` rather than `src`,
+// so `import core.i18n` misses at `src/core/core/i18n.psm`. Walk up to the
+// nearest `build.ums` and check its `src/` root as a fallback.
+private fn projectSourceImportFallback(baseDir: String, moduleName: String) -> String {
+    let mut current = absolutePath(baseDir)
+    let relative = moduleRelativePath(moduleName).concat(".psm")
+    loop {
+        if (probeFile(joinPath(current, "build.ums"))) {
+            let candidate = joinPath(joinPath(current, "src"), relative)
+            if (probeFile(candidate)) { return candidate }
+            return "".clone()
+        }
+        let parent = directoryOf(current)
+        if (parent.equals(current) or parent.equals("")) { return "".clone() }
+        current = parent
+    }
+}
+
 private fn resolveImportPath(baseDir: String, moduleName: String, file: Int) -> String {
     let root = packageRoot(moduleName)
     if (packageImportPath(root, false).equals("") == false and packageAllows(file, root)) {
@@ -1329,7 +1348,12 @@ private fn resolveImportPath(baseDir: String, moduleName: String, file: Int) -> 
     }
     let own = entryTreePath(moduleName, false)
     if (own.equals("") == false) { return own }
-    return joinImportPath(baseDir, moduleName)
+    let direct = joinImportPath(baseDir, moduleName)
+    if (probeFile(direct) == false) {
+        let fallback = projectSourceImportFallback(baseDir, moduleName)
+        if (fallback.equals("") == false) { return fallback }
+    }
+    return direct
 }
 
 // The library's file for `std.<path>`, or "" when the name is not under `std` or the library has no such
