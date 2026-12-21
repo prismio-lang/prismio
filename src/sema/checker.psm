@@ -2462,10 +2462,7 @@ private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         // types as one yet returns the pointer it was given. (On list_truncate
         // and list_remove_at, i2 is semaRemovalVerdict's.)
         expr.i2 = 0
-        if (nodeExists(fnNode.child3) and semaIsSizedArrayAnnotation(ptr_to_node(fnNode.child3))
-                and typeArrayCopies(retT)) {
-            expr.i2 = 1
-        }
+        if (semaReturnsSizedArray(fnNode, retT)) { expr.i2 = 1 }
     } else {
         retT = semaDeclaredReturnType(module, fnNode.child2)
     }
@@ -5309,6 +5306,12 @@ private fn semaTraitMethodIndex(traitDecl: ASTNode, name: String) -> Int {
     return 0 - 1
 }
 
+private fn semaReturnsSizedArray(declaration: ASTNode, result: TypeInfo) -> Bool {
+    return nodeExists(declaration.child3)
+        and semaIsSizedArrayAnnotation(ptr_to_node(declaration.child3))
+        and typeArrayCopies(result)
+}
+
 private fn semaDynDispatch(module: ASTNode, expr: ASTNode, name: String) -> TypeInfo {
     let receiver = ptr_to_node(expr.child2)
     let receiverT = nodeGetType(receiver)
@@ -5363,6 +5366,9 @@ private fn semaDynDispatch(module: ASTNode, expr: ASTNode, name: String) -> Type
     expr.s2 = typeSemKey(retT)
     expr.i1 = index
     expr.i2 = views
+    // The LLVM call must use the trait declaration's array return convention.
+    expr.i3 = 0
+    if (semaReturnsSizedArray(signature, retT)) { expr.i3 = 1 }
     expr.child1 = node_to_ptr(receiver)
     expr.child2 = rest
     expr.child3 = ptr_null()

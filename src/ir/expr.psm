@@ -7887,7 +7887,9 @@ private fn generateDynCall(e: ASTNode) -> String {
     // resolves a type by its storage spelling; handing it `Int` fails with
     // "unknown type key", which is the same distinction `storageType` exists to
     // draw everywhere else in this file.
-    let retType = storageType(getExprType(e))
+    let mut retType = storageType(getExprType(e))
+    let arrayByValue = e.i3 == 1
+    if (arrayByValue) { retType = irArrayValueKey(nodeGetType(e)) }
     let temp = ir_call_end_indirect(retType, method)
     if (temp < 0) {
         irReleaseHeldArguments(holds, "null")
@@ -7898,6 +7900,9 @@ private fn generateDynCall(e: ASTNode) -> String {
         irReleaseHeldArguments(holds, result)
     } else {
         irReleaseHeldArguments(holds, "null")
+    }
+    if (arrayByValue) {
+        return ir_get_temp_name(ir_array_from_value(retType, result))
     }
     return result
 }
