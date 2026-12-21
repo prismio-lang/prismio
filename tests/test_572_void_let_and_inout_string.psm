@@ -1,0 +1,38 @@
+import std.io
+import std.string
+
+struct State {
+    errMsg: String,
+    code: Int,
+}
+
+fn doNothing() {}
+
+fn formatOne(a: String, b: String) -> String {
+    return a.concat(": ").concat(b)
+}
+
+fn setErr(inout st: State, msg: String) {
+    st.errMsg = msg
+    st.code = 2
+}
+
+fn run(inout st: State, name: String) {
+    let msg = formatOne("test", name)
+    setErr(st, msg)
+}
+
+fn main() -> Int {
+    let _ = doNothing()
+    let _ = eprint("")
+
+    let mut st = State { errMsg: "", code: 0 }
+    let expected = "test: missing argument after '-n' and more text to force heap alloc"
+    run(st, "missing argument after '-n' and more text to force heap alloc")
+    if (st.code != 2) { return 1 }
+    if (st.errMsg.equals(expected) == false) {
+        println("MISMATCH: ".concat(st.errMsg))
+        return 2
+    }
+    return 0
+}

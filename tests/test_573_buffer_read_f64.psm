@@ -1,0 +1,14 @@
+import std.mem
+
+fn main() -> Int {
+    let mut buf = Buffer.new(16)
+    let v1 = 1.75 as F64
+    let v2 = -0.125 as F64
+    buf.writeF64LE(0, v1)
+    buf.writeF64BE(8, v2)
+    if (buf.readF64LE(0) != v1) { return 1 }
+    if (buf.readF64BE(8) != v2) { return 2 }
+    if (buf.readFloatLE(0) != v1) { return 3 }
+    if (buf.readFloatBE(8) != v2) { return 4 }
+    return 0
+}

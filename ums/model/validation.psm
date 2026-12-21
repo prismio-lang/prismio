@@ -31,6 +31,18 @@ public fn umsValidName(value: String) -> Bool {
     return true
 }
 
+// Executable targets may use any single filename (e.g. `[`, `c++`, `my-tool`),
+// rejecting only empty names, `.`, `..`, path separators, and NUL bytes.
+public fn umsValidExecutableName(value: String) -> Bool {
+    if (value.length == 0) { return false }
+    if (value.equals(".") or value.equals("..")) { return false }
+    for i in 0..<value.length {
+        let c = value.charAt(i)
+        if (c == '/' or c == '\\' or c == '\0') { return false }
+    }
+    return true
+}
+
 public fn umsPackageName(name: String) -> Bool {
     if (name.length == 0 or name.length > 100) { return false }
     for i in 0..<name.length {
@@ -249,7 +261,11 @@ impl UmsProjectModel {
         let mut targetIndex = 0
         while (targetIndex < self.targets.length) {
             let target = self.targets[targetIndex]
-            if (umsValidName(target.name) == false) {
+            let mut validTargetName = umsValidName(target.name)
+            if (target.kind == UmsTargetKind.EXECUTABLE) {
+                validTargetName = umsValidExecutableName(target.name)
+            }
+            if (validTargetName == false) {
                 umsDiagnosticAdd(diagnostics, "UMS2308", self.manifestPath,
                     target.line, target.col, target.len,
                     "invalid target name '".concat(target.name, "'"))

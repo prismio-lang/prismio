@@ -524,6 +524,15 @@ private fn generateVariableDecl(stmt: ASTNode) {
         }
     }
 
+    // Binding the result of a `Void` expression (e.g. `let _ = eprint(msg)`) evaluates
+    // the initializer for its side effects only; LLVM has no `alloca void` or `store void`.
+    if (varType.equals("void") or (nodeHasType(stmt) and nodeGetType(stmt).kind == TypeKind.VOID)) {
+        if (nodeExists(stmt.child2) and viewsDeclNeeds(stmt) == false) {
+            irGenerateBoundValue(ptr_to_node(stmt.child2))
+        }
+        return
+    }
+
     // The initializer is generated before the binding is declared, so that
     // `let x = x + 1` reads the *outer* x rather than the one being defined.
     let mut initVal = ""
@@ -935,7 +944,9 @@ private fn generateAssignment(stmt: ASTNode) {
         if (isStructTypeKey(fieldType) and isValueStructKey(fieldType) == false) {
             stored = generateExpression(ptr_to_node(stmt.child2))
         } else {
-            stored = irKeptString(ptr_to_node(stmt.child2), irGenerateStoredValue(ptr_to_node(stmt.child2)))
+            // Detach borrowed `String` values (including parameters stored into `inout`
+            // struct fields) so the field stays valid after the caller releases its owner.
+            stored = irDetachedString(ptr_to_node(stmt.child2), irGenerateStoredValue(ptr_to_node(stmt.child2)))
         }
         let declaredVal = storeAsDeclared(stored, storageType(getExprType(ptr_to_node(stmt.child2))),
                                           fieldType.clone())

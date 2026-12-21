@@ -1,0 +1,164 @@
+import std.bigint
+import std.io
+import std.string
+
+fn fail(msg: String) -> Int {
+    print("FAIL: ")
+    println(msg)
+    return 1
+}
+
+fn mustParse(text: String, radix: Int = 10) -> BigInt {
+    return fromString(text, radix).expect("mustParse: ".concat(text))
+}
+
+fn main() -> Int {
+    // Canonical zero and -0.
+    let z = zero()
+    let negZ = mustParse("-0")
+    if (z.isZero() == false or negZ.isZero() == false) { return fail("zero / -0") }
+    if ((z == negZ) == false) { return fail("0 == -0") }
+    if (negZ.isNegative()) { return fail("-0 must not be negative") }
+    if (z.toString().equals("0") == false) { return fail("zero toString") }
+    if (z.neg().toString().equals("0") == false) { return fail("neg zero") }
+
+    // Constructors and conversions.
+    let i64MinVal: I64 = (-9223372036854775807 as I64) - 1
+    let i64Min = fromI64(i64MinVal)
+    if (i64Min.toString().equals("-9223372036854775808") == false) {
+        return fail("I64.MIN toString")
+    }
+    if (i64Min.toI64().expect("I64.MIN back") != i64MinVal) {
+        return fail("I64.MIN roundtrip")
+    }
+    let u64Max = fromU64(18446744073709551615)
+    if (u64Max.toString().equals("18446744073709551615") == false) {
+        return fail("U64.MAX toString")
+    }
+    if (u64Max.toU64().expect("U64.MAX back") != 18446744073709551615) {
+        return fail("U64.MAX roundtrip")
+    }
+    if (u64Max.toI64() != none) { return fail("U64.MAX does not fit I64") }
+
+    // Carry across limb boundaries.
+    let p64 = u64Max + one()
+    if (p64.toString().equals("18446744073709551616") == false) {
+        return fail("2^64 carry")
+    }
+    if (p64.toU64() != none) { return fail("2^64 does not fit U64") }
+    if ((p64 - one()) != u64Max) { return fail("2^64 - 1 borrow") }
+
+    // Invalid parses.
+    if (fromString("") != none) { return fail("empty parse") }
+    if (fromString("-") != none) { return fail("dash only parse") }
+    if (fromString("12g", 10) != none) { return fail("bad decimal digit") }
+    if (fromString("10", 1) != none) { return fail("bad radix 1") }
+    if (fromString("10", 37) != none) { return fail("bad radix 37") }
+
+    // Multi-limb add/sub/mul.
+    let a = mustParse("1234567890123456789012345678901234567890")
+    let b = mustParse("9876543210987654321098765432109876543210")
+    let sum = a + b
+    if (sum.toString().equals("11111111101111111110111111111011111111100") == false) {
+        return fail("large add: ".concat(sum.toString()))
+    }
+    let diff = a - b
+    if (diff.toString().equals("-8641975320864197532086419753208641975320") == false) {
+        return fail("large sub: ".concat(diff.toString()))
+    }
+    let prod = a * b
+    if (prod.toString().equals("12193263113702179522618503273386678859448712086533622923332237463801111263526900") == false) {
+        return fail("large mul: ".concat(prod.toString()))
+    }
+
+    // Division & remainder (single-limb and Knuth Algorithm D multi-limb).
+    let qr1 = prod.divMod(a)
+    if (qr1.quotient != b or qr1.remainder.isZero() == false) {
+        return fail("prod / a")
+    }
+    let qr2 = prod.divMod(b)
+    if (qr2.quotient != a or qr2.remainder.isZero() == false) {
+        return fail("prod / b")
+    }
+
+    // Division with non-zero remainder and negative signs (truncating toward zero).
+    let n1 = mustParse("-1000000000000000000000000000007")
+    let d1 = mustParse("333333333333333333333")
+    let qrNeg = n1.divMod(d1)
+    if ((qrNeg.quotient * d1 + qrNeg.remainder) != n1) {
+        return fail("division identity failed")
+    }
+    if (qrNeg.remainder.isNegative() == false) {
+        return fail("truncating remainder sign")
+    }
+
+    // Checked division by zero.
+    if (a.checkedDivMod(zero()) != none) {
+        return fail("checkedDivMod by zero")
+    }
+
+    // Knuth Algorithm D add-back stress case (all-0xFFFFFFFF divisor limbs).
+    let hugeDividend = mustParse("ffffffffffffffffffffffffffffffffffffffff", 16)
+    let hugeDivisor = mustParse("8000000000000000ffffffff", 16)
+    let hqr = hugeDividend.divMod(hugeDivisor)
+    if ((hqr.quotient * hugeDivisor + hqr.remainder) != hugeDividend) {
+        return fail("knuth stress identity")
+    }
+    if (hqr.remainder.cmp(hugeDivisor) >= 0) {
+        return fail("knuth stress remainder >= divisor")
+    }
+
+    // Radix round-trips.
+    let sample = mustParse("deadbeefcafebabe0123456789abcdef", 16)
+    if (sample.toString(16).equals("deadbeefcafebabe0123456789abcdef") == false) {
+        return fail("hex roundtrip")
+    }
+    let b2 = sample.toString(2)
+    if (mustParse(b2, 2) != sample) { return fail("binary roundtrip") }
+    let b36 = sample.toString(36)
+    if (mustParse(b36, 36) != sample) { return fail("base36 roundtrip") }
+
+    // Shifts, bitLength, bitwise ops.
+    let shifted = one().shl(200)
+    if (shifted.bitLength() != 201) { return fail("bitLength of 2^200") }
+    if (shifted.shr(200) != one()) { return fail("shr 200") }
+    if (mustParse("ff", 16).bitAnd(mustParse("0f", 16)) != mustParse("0f", 16)) {
+        return fail("bitAnd")
+    }
+    if (mustParse("f0", 16).bitOr(mustParse("0f", 16)) != mustParse("ff", 16)) {
+        return fail("bitOr")
+    }
+    if (mustParse("ff", 16).bitXor(mustParse("0f", 16)) != mustParse("f0", 16)) {
+        return fail("bitXor")
+    }
+
+    // Number theory: pow, modPow, gcd, lcm.
+    let p2_100 = fromInt(2).pow(100)
+    if (p2_100.toString().equals("1267650600228229401496703205376") == false) {
+        return fail("2^100")
+    }
+    let mp = fromInt(2).modPow(fromInt(1000), fromInt(1000000007))
+    if (mp.toString().equals("688423210") == false) {
+        return fail("modPow: ".concat(mp.toString()))
+    }
+    let g = mustParse("462").gcd(mustParse("1071"))
+    if (g != fromInt(21)) { return fail("gcd") }
+    let l = mustParse("12").lcm(mustParse("18"))
+    if (l != fromInt(36)) { return fail("lcm") }
+
+    // Ordering & Display.
+    if (fromInt(-5).cmp(fromInt(3)) >= 0) { return fail("ord -5 < 3") }
+    if (fromInt(3).cmp(fromInt(-5)) <= 0) { return fail("ord 3 > -5") }
+    if (a.show().equals(a.toString()) == false) { return fail("Display.show") }
+
+    // Large factorial-like check (100!).
+    let mut fact = one()
+    for i in 2..<51 {
+        fact = fact * fromInt(i)
+    }
+    if (fact.toString().equals("30414093201713378043612608166064768844377641568960512000000000000") == false) {
+        return fail("50!: ".concat(fact.toString()))
+    }
+
+    return 0
+}

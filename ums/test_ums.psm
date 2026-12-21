@@ -430,6 +430,12 @@ fn main() -> Int {
         umsValidName("app-1.2") == false) {
         return umsTestFail("names should start with a letter, a digit or `_`")
     }
+    if (umsValidExecutableName("[") == false or umsValidExecutableName("c++") == false or
+        umsValidExecutableName("app-1.2") == false or umsValidExecutableName("") or
+        umsValidExecutableName(".") or umsValidExecutableName("..") or
+        umsValidExecutableName("a/b") or umsValidExecutableName("a\\b")) {
+        return umsTestFail("executable names should allow any single filename")
+    }
 
     let legacyCompiler = umsLoadText(
         "project { name = \"prismio\" version = \"0.1.0\" prismio = \"0.1\" } targets { compiler { entry = \"src/main.psm\" } }",

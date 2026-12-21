@@ -1,0 +1,776 @@
+// Arbitrary-precision signed integers (`BigInt`).
+//
+// Representation: sign-magnitude with little-endian base-2^32 limbs (`Vec<U32>`).
+// Every limb product and division step fits inside `U64`, so this module needs no
+// GMP, no `Int<128>`, and no compiler-rt division helpers on any target.
+//
+// Canonical invariant:
+// - Zero is always `negative: false, limbs: []`.
+// - Non-zero values have no trailing zero limbs (`limbs[limbs.length - 1] != 0`).
+module freestanding(runtime)
+
+import std.core.vec
+import std.core.copy
+import std.core.default
+import std.core.display
+import std.core.eq
+import std.core.ops
+import std.core.option
+import std.core.ord
+import std.string
+
+public struct BigIntDivMod {
+    public quotient: BigInt,
+    public remainder: BigInt,
+}
+
+public struct BigInt {
+    negative: Bool,
+    limbs: Vec<U32>,
+}
+
+impl BigInt {
+    public fn isZero(self) -> Bool {
+        return self.limbs.length == 0
+    }
+
+    public fn isNegative(self) -> Bool {
+        return self.negative and self.limbs.length > 0
+    }
+
+    public fn isEven(self) -> Bool {
+        if (self.limbs.length == 0) { return true }
+        return (self.limbs[0] & 1) == 0
+    }
+
+    public fn isOdd(self) -> Bool {
+        if (self.limbs.length == 0) { return false }
+        return (self.limbs[0] & 1) == 1
+    }
+
+    public fn sign(self) -> Int {
+        if (self.limbs.length == 0) { return 0 }
+        if (self.negative) { return 0 - 1 }
+        return 1
+    }
+
+    public fn bitLength(self) -> Int {
+        if (self.limbs.length == 0) { return 0 }
+        let top = self.limbs.length - 1
+        return (top * 32) + (32 - leadingZeros32(self.limbs[top]))
+    }
+
+    public fn abs(self) -> BigInt {
+        return BigInt { negative: false, limbs: cloneLimbs(self.limbs) }
+    }
+
+    public fn toU64(self) -> U64? {
+        if (self.isNegative()) { return none }
+        if (self.limbs.length == 0) { return 0 as U64 }
+        if (self.limbs.length == 1) { return self.limbs[0] as U64 }
+        if (self.limbs.length == 2) {
+            return ((self.limbs[1] as U64) << 32) | (self.limbs[0] as U64)
+        }
+        return none
+    }
+
+    public fn toI64(self) -> I64? {
+        if (self.limbs.length == 0) { return 0 as I64 }
+        if (self.limbs.length > 2) { return none }
+        let mut mag = self.limbs[0] as U64
+        if (self.limbs.length == 2) {
+            mag = mag | ((self.limbs[1] as U64) << 32)
+        }
+        if (self.negative) {
+            let minMag = (1 as U64) << 63
+            if (mag > minMag) { return none }
+            return ((0 as U64) - mag) as I64
+        }
+        let maxMag = 0x7FFFFFFFFFFFFFFF as U64
+        if (mag > maxMag) { return none }
+        return mag as I64
+    }
+
+    public fn toString(self) -> String {
+        return self.toString(10)
+    }
+
+    public fn toString(self, radix: Int) -> String {
+        if (radix < 2 or radix > 36) {
+            panic("BigInt.toString: radix must be in 2..36, found ".concat(radix.toString()))
+        }
+        if (self.limbs.length == 0) { return "0" }
+        let mut work = cloneLimbs(self.limbs)
+        if (radix == 10) {
+            let mut groups: Vec<U32> = []
+            while (work.length > 0) {
+                groups.push(divSmallInPlace(work, 1000000000))
+            }
+            let mut out = ""
+            if (self.negative) { out = "-" }
+            let top = groups.length - 1
+            out = out.concat(strFromUnsigned(groups[top] as U64))
+            let mut g = top - 1
+            while (g >= 0) {
+                let text = strFromUnsigned(groups[g] as U64)
+                for pad in 0..<(9 - text.length) {
+                    out = out.concat("0")
+                }
+                out = out.concat(text)
+                g = g - 1
+            }
+            return out
+        }
+        let r = radix as U32
+        let mut digits: Vec<U32> = []
+        while (work.length > 0) {
+            digits.push(divSmallInPlace(work, r))
+        }
+        let mut out = ""
+        if (self.negative) { out = "-" }
+        let mut i = digits.length - 1
+        while (i >= 0) {
+            out = out.concat(digitChar(digits[i]))
+            i = i - 1
+        }
+        return out
+    }
+
+    // Truncating division and remainder (matches Prismio `I64` and GNU `expr`).
+    public fn checkedDivMod(self, divisor: BigInt) -> BigIntDivMod? {
+        if (divisor.limbs.length == 0) { return none }
+        let (qMag, rMag) = divModMag(self.limbs, divisor.limbs)
+        let qNeg = self.negative != divisor.negative
+        let rNeg = self.negative
+        return BigIntDivMod {
+            quotient: normalize(qNeg, cloneLimbs(qMag)),
+            remainder: normalize(rNeg, cloneLimbs(rMag)),
+        }
+    }
+
+    public fn divMod(self, divisor: BigInt) -> BigIntDivMod {
+        let maybe = self.checkedDivMod(divisor)
+        if (maybe == none) {
+            panic("BigInt: division by zero")
+        }
+        return maybe.expect("division by zero")
+    }
+
+    public fn rem(self, divisor: BigInt) -> BigInt {
+        return self.divMod(divisor).remainder
+    }
+
+    public fn shl(self, bits: Int) -> BigInt {
+        if (bits < 0) { return self.shr(0 - bits) }
+        if (self.limbs.length == 0 or bits == 0) { return self.copyOf() }
+        let wordShift = bits / 32
+        let bitShift = bits % 32
+        let shifted = shlLimbs(self.limbs, bitShift)
+        let mut out: Vec<U32> = []
+        for i in 0..<wordShift {
+            out.push(0)
+        }
+        for i in 0..<shifted.length {
+            out.push(shifted[i])
+        }
+        return normalize(self.negative, out)
+    }
+
+    // Arithmetic right shift toward zero on magnitude (preserves sign if non-zero).
+    public fn shr(self, bits: Int) -> BigInt {
+        if (bits < 0) { return self.shl(0 - bits) }
+        if (self.limbs.length == 0 or bits == 0) { return self.copyOf() }
+        let wordShift = bits / 32
+        if (wordShift >= self.limbs.length) { return zero() }
+        let bitShift = bits % 32
+        let mut sliced: Vec<U32> = []
+        for i in wordShift..<self.limbs.length {
+            sliced.push(self.limbs[i])
+        }
+        let mut out = shrLimbs(sliced, bitShift)
+        return normalize(self.negative, out)
+    }
+
+    // Magnitude bitwise operations.
+    public fn bitAnd(self, other: BigInt) -> BigInt {
+        let mut minLen = self.limbs.length
+        if (other.limbs.length < minLen) { minLen = other.limbs.length }
+        let mut out: Vec<U32> = []
+        for i in 0..<minLen {
+            out.push(self.limbs[i] & other.limbs[i])
+        }
+        return normalize(false, out)
+    }
+
+    public fn bitOr(self, other: BigInt) -> BigInt {
+        let mut maxLen = self.limbs.length
+        if (other.limbs.length > maxLen) { maxLen = other.limbs.length }
+        let mut out: Vec<U32> = []
+        for i in 0..<maxLen {
+            let mut v = 0 as U32
+            if (i < self.limbs.length) { v = v | self.limbs[i] }
+            if (i < other.limbs.length) { v = v | other.limbs[i] }
+            out.push(v)
+        }
+        return normalize(false, out)
+    }
+
+    public fn bitXor(self, other: BigInt) -> BigInt {
+        let mut maxLen = self.limbs.length
+        if (other.limbs.length > maxLen) { maxLen = other.limbs.length }
+        let mut out: Vec<U32> = []
+        for i in 0..<maxLen {
+            let mut v = 0 as U32
+            if (i < self.limbs.length) { v = v ^ self.limbs[i] }
+            if (i < other.limbs.length) { v = v ^ other.limbs[i] }
+            out.push(v)
+        }
+        return normalize(false, out)
+    }
+
+    public fn pow(self, exp: U64) -> BigInt {
+        let mut result = one()
+        let mut base = self.copyOf()
+        let mut e = exp
+        while (e > 0) {
+            if ((e & 1) == 1) {
+                result = result.mul(base)
+            }
+            e = e >> 1
+            if (e > 0) {
+                base = base.mul(base)
+            }
+        }
+        return result
+    }
+
+    public fn modPow(self, exp: BigInt, modulus: BigInt) -> BigInt {
+        if (modulus.isZero()) {
+            panic("BigInt.modPow: modulus must not be zero")
+        }
+        if (exp.isNegative()) {
+            panic("BigInt.modPow: negative exponent is not supported")
+        }
+        let m = modulus.abs()
+        if (m.limbs.length == 1 and m.limbs[0] == 1) { return zero() }
+        let mut result = one()
+        let mut base = self.rem(m)
+        if (base.isNegative()) { base = base.add(m) }
+        let mut e = exp.copyOf()
+        while (e.isZero() == false) {
+            if (e.isOdd()) {
+                result = result.mul(base).rem(m)
+            }
+            e = e.shr(1)
+            if (e.isZero() == false) {
+                base = base.mul(base).rem(m)
+            }
+        }
+        return result
+    }
+
+    public fn gcd(self, other: BigInt) -> BigInt {
+        let mut a = self.abs()
+        let mut b = other.abs()
+        while (b.isZero() == false) {
+            let r = a.rem(b)
+            a = b.copyOf()
+            b = r
+        }
+        return a
+    }
+
+    public fn lcm(self, other: BigInt) -> BigInt {
+        if (self.isZero() or other.isZero()) { return zero() }
+        let g = self.gcd(other)
+        return self.abs().div(g).mul(other.abs())
+    }
+}
+
+private fn normalize(negative: Bool, sink limbs: Vec<U32>) -> BigInt {
+    let mut out = limbs
+    while (out.length > 0 and out[out.length - 1] == 0) {
+        out.pop()
+    }
+    if (out.length == 0) {
+        return BigInt { negative: false, limbs: [] }
+    }
+    return BigInt { negative: negative, limbs: out }
+}
+
+private fn cloneLimbs(src: Vec<U32>) -> Vec<U32> {
+    let mut out: Vec<U32> = []
+    for i in 0..<src.length {
+        out.push(src[i])
+    }
+    return out
+}
+
+private fn cmpMag(a: Vec<U32>, b: Vec<U32>) -> Int {
+    if (a.length < b.length) { return 0 - 1 }
+    if (a.length > b.length) { return 1 }
+    let mut i = a.length - 1
+    while (i >= 0) {
+        if (a[i] < b[i]) { return 0 - 1 }
+        if (a[i] > b[i]) { return 1 }
+        i = i - 1
+    }
+    return 0
+}
+
+private fn addMag(a: Vec<U32>, b: Vec<U32>) -> Vec<U32> {
+    let mut maxLen = a.length
+    if (b.length > maxLen) { maxLen = b.length }
+    let mut out: Vec<U32> = []
+    let mut carry = 0 as U64
+    for i in 0..<maxLen {
+        let mut sum = carry
+        if (i < a.length) { sum = sum + (a[i] as U64) }
+        if (i < b.length) { sum = sum + (b[i] as U64) }
+        out.push(sum as U32)
+        carry = sum >> 32
+    }
+    if (carry != 0) {
+        out.push(carry as U32)
+    }
+    return out
+}
+
+// Requires `cmpMag(a, b) >= 0`.
+private fn subMag(a: Vec<U32>, b: Vec<U32>) -> Vec<U32> {
+    let mut out: Vec<U32> = []
+    let mut borrow = 0 as U64
+    for i in 0..<a.length {
+        let av = a[i] as U64
+        let mut bv = borrow
+        if (i < b.length) { bv = bv + (b[i] as U64) }
+        if (av >= bv) {
+            out.push((av - bv) as U32)
+            borrow = 0
+        } else {
+            let base = (1 as U64) << 32
+            out.push(((av + base) - bv) as U32)
+            borrow = 1
+        }
+    }
+    while (out.length > 0 and out[out.length - 1] == 0) {
+        out.pop()
+    }
+    return out
+}
+
+private fn mulMag(a: Vec<U32>, b: Vec<U32>) -> Vec<U32> {
+    if (a.length == 0 or b.length == 0) { return [] }
+    let mut out: Vec<U32> = []
+    let total = a.length + b.length
+    for k in 0..<total {
+        out.push(0)
+    }
+    for i in 0..<a.length {
+        let ai = a[i] as U64
+        if (ai == 0) { continue }
+        let mut carry = 0 as U64
+        for j in 0..<b.length {
+            let idx = i + j
+            let cur = (out[idx] as U64) + (ai * (b[j] as U64)) + carry
+            out[idx] = cur as U32
+            carry = cur >> 32
+        }
+        let mut pos = i + b.length
+        while (carry != 0) {
+            let cur = (out[pos] as U64) + carry
+            out[pos] = cur as U32
+            carry = cur >> 32
+            pos = pos + 1
+        }
+    }
+    while (out.length > 0 and out[out.length - 1] == 0) {
+        out.pop()
+    }
+    return out
+}
+
+private fn mulSmallInPlace(inout limbs: Vec<U32>, factor: U32, addend: U32) {
+    let f = factor as U64
+    let mut carry = addend as U64
+    for i in 0..<limbs.length {
+        let cur = ((limbs[i] as U64) * f) + carry
+        limbs[i] = cur as U32
+        carry = cur >> 32
+    }
+    if (carry != 0) {
+        limbs.push(carry as U32)
+    }
+}
+
+private fn divSmallInPlace(inout limbs: Vec<U32>, divisor: U32) -> U32 {
+    let d = divisor as U64
+    let mut rem = 0 as U64
+    let mut i = limbs.length - 1
+    while (i >= 0) {
+        let cur = (rem << 32) | (limbs[i] as U64)
+        limbs[i] = (cur / d) as U32
+        rem = cur % d
+        i = i - 1
+    }
+    while (limbs.length > 0 and limbs[limbs.length - 1] == 0) {
+        limbs.pop()
+    }
+    return rem as U32
+}
+
+private fn leadingZeros32(v: U32) -> Int {
+    if (v == 0) { return 32 }
+    let mut x = v
+    let mut n = 0
+    if ((x & 0xFFFF0000) == 0) {
+        n = n + 16
+        x = x << 16
+    }
+    if ((x & 0xFF000000) == 0) {
+        n = n + 8
+        x = x << 8
+    }
+    if ((x & 0xF0000000) == 0) {
+        n = n + 4
+        x = x << 4
+    }
+    if ((x & 0xC0000000) == 0) {
+        n = n + 2
+        x = x << 2
+    }
+    if ((x & 0x80000000) == 0) { n = n + 1 }
+    return n
+}
+
+private fn shlLimbs(src: Vec<U32>, shift: Int) -> Vec<U32> {
+    if (src.length == 0) { return [] }
+    if (shift == 0) { return cloneLimbs(src) }
+    let mut out: Vec<U32> = []
+    let mut carry = 0 as U32
+    let rshift = 32 - shift
+    for i in 0..<src.length {
+        let v = src[i]
+        out.push((v << shift) | carry)
+        carry = v >> rshift
+    }
+    if (carry != 0) {
+        out.push(carry)
+    }
+    return out
+}
+
+private fn shrLimbs(src: Vec<U32>, shift: Int) -> Vec<U32> {
+    if (src.length == 0) { return [] }
+    if (shift == 0) { return cloneLimbs(src) }
+    let mut out: Vec<U32> = []
+    let lshift = 32 - shift
+    for i in 0..<src.length {
+        let mut v = src[i] >> shift
+        if (i + 1 < src.length) {
+            v = v | (src[i + 1] << lshift)
+        }
+        out.push(v)
+    }
+    while (out.length > 0 and out[out.length - 1] == 0) {
+        out.pop()
+    }
+    return out
+}
+
+private fn divModMagSingle(u: Vec<U32>, v: U32) -> (Vec<U32>, Vec<U32>) {
+    let mut q = cloneLimbs(u)
+    let rem = divSmallInPlace(q, v)
+    let mut r: Vec<U32> = []
+    if (rem != 0) { r.push(rem) }
+    return (q, r)
+}
+
+// Knuth Algorithm D for base 2^32. Requires `v.length >= 2` and `cmpMag(u, v) >= 0`.
+private fn divModMagKnuth(uIn: Vec<U32>, vIn: Vec<U32>) -> (Vec<U32>, Vec<U32>) {
+    let n = vIn.length
+    let m = uIn.length - n
+    let shift = leadingZeros32(vIn[n - 1])
+    let v = shlLimbs(vIn, shift)
+    let mut u = shlLimbs(uIn, shift)
+    // Ensure u has length m + n + 1.
+    while (u.length <= m + n) {
+        u.push(0)
+    }
+
+    let base = (1 as U64) << 32
+    let mask = 0xFFFFFFFF as U64
+    let vTop = v[n - 1] as U64
+    let vNext = v[n - 2] as U64
+
+    let mut q: Vec<U32> = []
+    for k in 0..<(m + 1) {
+        q.push(0)
+    }
+
+    let mut j = m
+    while (j >= 0) {
+        let dividend = ((u[j + n] as U64) << 32) | (u[j + n - 1] as U64)
+        let mut qhat = dividend / vTop
+        let mut rhat = dividend % vTop
+
+        loop {
+            let mut shrink = false
+            if (qhat >= base) {
+                shrink = true
+            } else if ((qhat * vNext) > ((rhat << 32) | (u[j + n - 2] as U64))) {
+                shrink = true
+            }
+            if (shrink) {
+                qhat = qhat - 1
+                rhat = rhat + vTop
+                if (rhat >= base) { break }
+            } else {
+                break
+            }
+        }
+
+        // Multiply and subtract: u[j..j+n] -= qhat * v[0..n-1]
+        let mut borrow = 0 as U64
+        for i in 0..<n {
+            let p = (qhat * (v[i] as U64)) + borrow
+            let pLo = p & mask
+            borrow = p >> 32
+            let uVal = u[j + i] as U64
+            if (uVal >= pLo) {
+                u[j + i] = (uVal - pLo) as U32
+            } else {
+                u[j + i] = ((uVal + base) - pLo) as U32
+                borrow = borrow + 1
+            }
+        }
+        let uTop = u[j + n] as U64
+        let neg = uTop < borrow
+        if (neg) {
+            u[j + n] = ((uTop + base) - borrow) as U32
+        } else {
+            u[j + n] = (uTop - borrow) as U32
+        }
+
+        // D6: add back if trial quotient was 1 too large.
+        if (neg) {
+            qhat = qhat - 1
+            let mut carry = 0 as U64
+            for i in 0..<n {
+                let sum = (u[j + i] as U64) + (v[i] as U64) + carry
+                u[j + i] = sum as U32
+                carry = sum >> 32
+            }
+            u[j + n] = ((u[j + n] as U64) + carry) as U32
+        }
+
+        q[j] = qhat as U32
+        j = j - 1
+    }
+
+    while (q.length > 0 and q[q.length - 1] == 0) {
+        q.pop()
+    }
+    let mut rLimbs: Vec<U32> = []
+    for i in 0..<n {
+        rLimbs.push(u[i])
+    }
+    let r = shrLimbs(rLimbs, shift)
+    return (q, r)
+}
+
+private fn divModMag(u: Vec<U32>, v: Vec<U32>) -> (Vec<U32>, Vec<U32>) {
+    let cmp = cmpMag(u, v)
+    if (cmp < 0) {
+        let q: Vec<U32> = []
+        return (q, cloneLimbs(u))
+    }
+    if (cmp == 0) {
+        let q: Vec<U32> = [1]
+        let r: Vec<U32> = []
+        return (q, r)
+    }
+    if (v.length == 1) {
+        return divModMagSingle(u, v[0])
+    }
+    return divModMagKnuth(u, v)
+}
+
+private fn bigintDigitValue(ch: Char) -> Int {
+    if (ch >= '0' and ch <= '9') { return (ch as Int) - ('0' as Int) }
+    if (ch >= 'a' and ch <= 'z') { return 10 + ((ch as Int) - ('a' as Int)) }
+    if (ch >= 'A' and ch <= 'Z') { return 10 + ((ch as Int) - ('A' as Int)) }
+    return 0 - 1
+}
+
+private fn digitChar(d: U32) -> String {
+    let alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+    let i = d as Int
+    return alphabet.substring(i, 1)
+}
+
+// --- Constructors ---
+
+public fn zero() -> BigInt {
+    return BigInt { negative: false, limbs: [] }
+}
+
+public fn one() -> BigInt {
+    return BigInt { negative: false, limbs: [1] }
+}
+
+public fn fromU64(value: U64) -> BigInt {
+    if (value == 0) { return zero() }
+    let lo = value as U32
+    let hi = (value >> 32) as U32
+    let mut limbs: Vec<U32> = [lo]
+    if (hi != 0) { limbs.push(hi) }
+    return BigInt { negative: false, limbs: limbs }
+}
+
+public fn fromI64(value: I64) -> BigInt {
+    if (value == 0) { return zero() }
+    if (value > 0) { return fromU64(value as U64) }
+    // Handle I64.MIN (-2^63) without signed overflow.
+    let mag = (0 as U64) - (value as U64)
+    let lo = mag as U32
+    let hi = (mag >> 32) as U32
+    let mut limbs: Vec<U32> = [lo]
+    if (hi != 0) { limbs.push(hi) }
+    return BigInt { negative: true, limbs: limbs }
+}
+
+public fn fromInt(value: Int) -> BigInt {
+    return fromI64(value as I64)
+}
+
+public fn fromString(text: String, radix: Int = 10) -> BigInt? {
+    if (radix < 2 or radix > 36) { return none }
+    if (text.length == 0) { return none }
+    let mut start = 0
+    let mut negative = false
+    let first = text.charAt(0)
+    if (first == '-') {
+        negative = true
+        start = 1
+    } else if (first == '+') {
+        start = 1
+    }
+    if (start >= text.length) { return none }
+
+    let mut limbs: Vec<U32> = []
+    if (radix == 10) {
+        // Chunk 9 decimal digits at a time into base 10^9.
+        let mut i = start
+        while (i < text.length) {
+            let mut chunk = 0 as U32
+            let mut mult = 1 as U32
+            let mut count = 0
+            while (i < text.length and count < 9) {
+                let d = bigintDigitValue(text.charAt(i))
+                if (d < 0 or d >= 10) { return none }
+                chunk = (chunk * 10) + (d as U32)
+                mult = mult * 10
+                i = i + 1
+                count = count + 1
+            }
+            mulSmallInPlace(limbs, mult, chunk)
+        }
+    } else {
+        let r = radix as U32
+        for i in start..<text.length {
+            let d = bigintDigitValue(text.charAt(i))
+            if (d < 0 or d >= radix) { return none }
+            mulSmallInPlace(limbs, r, d as U32)
+        }
+    }
+    return normalize(negative, limbs)
+}
+
+// --- Standard and operator trait implementations ---
+
+impl Copy for BigInt {
+    fn copyOf(self) -> Self {
+        return BigInt { negative: self.negative, limbs: cloneLimbs(self.limbs) }
+    }
+}
+
+impl Default for BigInt {
+    fn default() -> Self {
+        return zero()
+    }
+}
+
+impl Display for BigInt {
+    fn show(self) -> String {
+        return self.toString(10)
+    }
+}
+
+impl Eq for BigInt {
+    fn eq(self, other: Self) -> Bool {
+        if (self.negative != other.negative) { return false }
+        if (self.limbs.length != other.limbs.length) { return false }
+        for i in 0..<self.limbs.length {
+            if (self.limbs[i] != other.limbs[i]) { return false }
+        }
+        return true
+    }
+}
+
+impl Ord for BigInt {
+    fn cmp(self, other: Self) -> Int {
+        if (self.limbs.length == 0 and other.limbs.length == 0) { return 0 }
+        if (self.negative != other.negative) {
+            if (self.negative) { return 0 - 1 }
+            return 1
+        }
+        let magCmp = cmpMag(self.limbs, other.limbs)
+        if (self.negative) { return 0 - magCmp }
+        return magCmp
+    }
+}
+
+impl Neg for BigInt {
+    fn neg(self) -> Self {
+        if (self.limbs.length == 0) { return zero() }
+        return BigInt { negative: self.negative == false, limbs: cloneLimbs(self.limbs) }
+    }
+}
+
+impl Add for BigInt {
+    fn add(self, other: Self) -> Self {
+        if (self.negative == other.negative) {
+            let mut sum = addMag(self.limbs, other.limbs)
+            return normalize(self.negative, sum)
+        }
+        let c = cmpMag(self.limbs, other.limbs)
+        if (c == 0) { return zero() }
+        if (c > 0) {
+            let mut diff = subMag(self.limbs, other.limbs)
+            return normalize(self.negative, diff)
+        }
+        let mut diff = subMag(other.limbs, self.limbs)
+        return normalize(other.negative, diff)
+    }
+}
+
+impl Sub for BigInt {
+    fn sub(self, other: Self) -> Self {
+        return self.add(other.neg())
+    }
+}
+
+impl Mul for BigInt {
+    fn mul(self, other: Self) -> Self {
+        if (self.limbs.length == 0 or other.limbs.length == 0) { return zero() }
+        let mut prod = mulMag(self.limbs, other.limbs)
+        return normalize(self.negative != other.negative, prod)
+    }
+}
+
+impl Div for BigInt {
+    fn div(self, other: Self) -> Self {
+        return self.divMod(other).quotient
+    }
+}

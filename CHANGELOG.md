@@ -9,6 +9,16 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Arbitrary-precision integers (`std.bigint`).** Adds `BigInt` (sign-magnitude base-$2^{32}$
+  `Vec<U32>` limbs, pure Prismio with no GMP or `Int<128>`/compiler-rt dependency) with
+  constructors (`zero`, `one`, `fromInt`, `fromI64`, `fromU64`, `fromString` for radix 2..36),
+  conversions (`toI64`, `toU64`, `toString`), truncating division (`divMod`, `checkedDivMod`,
+  `rem`) via single-limb fast path and Knuth Algorithm D, bitwise/shift helpers (`shl`, `shr`,
+  `bitAnd`, `bitOr`, `bitXor`, `bitLength`), number-theory helpers (`pow`, `modPow`, `gcd`,
+  `lcm`), and trait implementations (`Copy`, `Default`, `Display`, `Eq`, `Ord`, `Neg`, `Add`,
+  `Sub`, `Mul`, `Div`). Exported as `"bigint"` in `std/build.ums`.
+- **`Buffer.readF64LE`/`readF64BE`/`writeF64LE`/`writeF64BE` aliases.** Adds `F64`-named
+  methods in `std.mem` alongside `readFloatLE`/`readFloatBE`/`writeFloatLE`/`writeFloatBE`.
 - **PIR P6 ownership passes (`settle`, storage agreement, `pir.parts`, `delegate`).** Pass-through
   calls release losing unique-heap struct arguments behind a pointer-equality guard (`PirOp.SETTLE`,
   taking `test_269_struct_pass_through_escapes` from 9 to 7 leaked blocks). Mixed frame/heap bindings
@@ -73,6 +83,16 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Binding a `Void` expression (`let _ = eprint(...)`) no longer crashes with `SIGTRAP`.**
+  `generateVariableDecl` in `src/ir/stmt.psm` now evaluates `Void` initializers for side effects
+  without emitting `alloca void` or `store void`.
+- **Borrowed `String` parameters stored into struct fields stay valid after the caller returns.**
+  Field assignment in `src/ir/stmt.psm` now calls `irDetachedString` instead of `irKeptString`,
+  detaching borrowed strings (including parameters stored into `inout` struct fields) while
+  remaining a zero-cost no-op for owned values and literals.
+- **Executable targets in `build.ums` allow any valid single filename.** `umsValidExecutableName`
+  in `ums/model/validation.psm` allows names such as `[` and `c++`, rejecting only empty names,
+  `.`, `..`, path separators, and NUL bytes.
 - **Invalid Mach-O section specifiers produce a diagnostic.** Function and global declarations are
   checked against the selected target before LLVM emission, avoiding an LLVM abort.
 

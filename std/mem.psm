@@ -251,6 +251,8 @@ impl Buffer {
     public fn readI64BE(self, offset: Int) -> I64 { return self.readU64BE(offset) as I64 }
     public fn readFloatLE(self, offset: Int) -> Float { return __builtin_float_from_bits(self.readU64LE(offset)) }
     public fn readFloatBE(self, offset: Int) -> Float { return __builtin_float_from_bits(self.readU64BE(offset)) }
+    public fn readF64LE(self, offset: Int) -> F64 { return self.readFloatLE(offset) }
+    public fn readF64BE(self, offset: Int) -> F64 { return self.readFloatBE(offset) }
 
     public fn writeU8(inout self, offset: Int, value: U8) { __builtin_mem_ustore_u8(bufferAt(self, offset, 1), value) }
     public fn writeI8(inout self, offset: Int, value: I8) { self.writeU8(offset, value as U8) }
@@ -280,6 +282,8 @@ impl Buffer {
     public fn writeI64BE(inout self, offset: Int, value: I64) { self.writeU64BE(offset, value as U64) }
     public fn writeFloatLE(inout self, offset: Int, value: Float) { self.writeU64LE(offset, __builtin_float_bits(value)) }
     public fn writeFloatBE(inout self, offset: Int, value: Float) { self.writeU64BE(offset, __builtin_float_bits(value)) }
+    public fn writeF64LE(inout self, offset: Int, value: F64) { self.writeFloatLE(offset, value) }
+    public fn writeF64BE(inout self, offset: Int, value: F64) { self.writeFloatBE(offset, value) }
 
     // Every byte, or `count` of them from `offset`.
     public fn fill(inout self, value: U8) { mem_bytes_fill(self.bytes, value as Int, 0, self.bytes.length) }
