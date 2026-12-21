@@ -24,6 +24,7 @@ fn manifestIsWordByte(b: Int) -> Bool {
 // The kind of block a name opens, as the table below names it.
 fn manifestScope(name: String) -> String {
     if (name.equals("executable") or name.equals("library") or name.equals("test")) { return "target".clone() }
+    if (name.equals("linux") or name.equals("macos") or name.equals("windows")) { return "targets".clone() }
     if (name.equals("debug") or name.equals("release")) { return "profile".clone() }
     return name.clone()
 }
@@ -104,6 +105,9 @@ fn manifestEntries(scope: String) -> Vec<String> {
         found.push("executable\tcall\tA program\texecutable(\"$1\") {\n        entry = \"$0\"\n    }")
         found.push("library\tcall\tA library\tlibrary(\"$1\") {\n        entry = \"$0\"\n    }")
         found.push("test\tcall\tA program that exits 0 when it passes\ttest(\"$1\") {\n        entry = \"$0\"\n    }")
+        found.push("linux\tblock\tTargets built only on Linux\tlinux {\n        $0\n    }")
+        found.push("macos\tblock\tTargets built only on macOS\tmacos {\n        $0\n    }")
+        found.push("windows\tblock\tTargets built only on Windows\twindows {\n        $0\n    }")
     } else if (scope.equals("target")) {
         found.push("entry\tkey\tThe source file the target starts at\tentry = \"$0\"")
         found.push("runtime\tkey\tinstalled or none\truntime = $0")
@@ -113,6 +117,7 @@ fn manifestEntries(scope: String) -> Vec<String> {
         found.push("features\tkey\tTarget features\tfeatures = \"$0\"")
         found.push("codeModel\tkey\tsmall, kernel, medium or large\tcodeModel = $0")
         found.push("noRedZone\tkey\tDo not use the red zone\tnoRedZone = $0")
+        found.push("platforms\tkey\tPlatform enum values (linux, macos, windows)\tplatforms = [$0]")
         found.push("native\tblock\tC and C++ sources compiled with the target\tnative {\n        $0\n    }")
         found.push("link\tblock\tLibraries and linker arguments\tlink {\n        $0\n    }")
         found.push("after\tblock\tSteps run once the target is built\tafter {\n        $0\n    }")
@@ -170,6 +175,13 @@ fn manifestValues(key: String) -> Vec<String> {
         found.push("kernel")
         found.push("medium")
         found.push("large")
+    } else if (key.equals("platforms")) {
+        found.push("linux")
+        found.push("macos")
+        found.push("windows")
+        found.push("Platform.linux")
+        found.push("Platform.macos")
+        found.push("Platform.windows")
     } else if (key.equals("optimization")) {
         found.push("none")
         found.push("size")

@@ -47,9 +47,14 @@ public fn umsBuildPlanCreate(project: UmsProjectModel,
     let stateRoot = joinPath(project.root, project.build.stateDirectory)
     let artifactRoot = joinPath(stateRoot, project.build.buildDirectory)
     let profileRoot = joinPath(artifactRoot, project.build.profile)
+    let mut activeTargets: Vec<UmsTarget> = []
     let mut i = 0
     while (i < project.targets.length) {
         let target = project.targets[i]
+        if (umsTargetMatchesHost(target) == false) {
+            i = i + 1
+            continue
+        }
         let mut plannedLinks: Vec<UmsLinkInput> = []
         let mut linkIndex = 0
         while (linkIndex < target.links.length) {
@@ -67,6 +72,10 @@ public fn umsBuildPlanCreate(project: UmsProjectModel,
         let mut plannedAfter: Vec<UmsCommandStep> = []
         for step in target.after {
             plannedAfter.push(umsCommandStepCopy(step))
+        }
+        let mut plannedPlatforms: Vec<UmsPlatform> = []
+        for p in target.platforms {
+            plannedPlatforms.push(p)
         }
         let source = joinPath(project.root, target.entry)
         let exports = umsResolveLibraryExports(target.name, source, target.exports)
@@ -88,6 +97,7 @@ public fn umsBuildPlanCreate(project: UmsProjectModel,
             features: target.features.clone(),
             codeModel: target.codeModel.clone(),
             noRedZone: target.noRedZone,
+            platforms: plannedPlatforms,
             links: plannedLinks,
             natives: plannedNatives,
             after: plannedAfter,
@@ -95,8 +105,9 @@ public fn umsBuildPlanCreate(project: UmsProjectModel,
             col: target.col,
             len: target.len
         }
-        project.targets[i] = planned
+        activeTargets.push(planned)
         i = i + 1
     }
+    project.targets = activeTargets
     return UmsBuildPlan { stateRoot: stateRoot, artifactRoot: artifactRoot }
 }

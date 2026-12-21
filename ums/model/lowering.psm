@@ -385,6 +385,28 @@ impl UmsProjectModel {
                         target.features = property.value.text.clone()
                     }
                 }
+            } else if (property.kind == UmsAstStatementKind.ASSIGNMENT and property.name.equals("platforms")) {
+                if (declared.contains("|platforms|")) {
+                    self.lowerError(diagnostics, property, "UMS2102", "target platforms is declared more than once")
+                } else {
+                    declared = declared.concat("|platforms|")
+                    if (property.value.kind != UmsAstValueKind.ARRAY or property.arrayValues.length == 0) {
+                        self.lowerError(diagnostics, property, "UMS2118",
+                            "target platforms takes a non-empty array of Platform enum values (linux, macos, windows)")
+                    } else {
+                        for value in property.arrayValues {
+                            if (value.kind != UmsAstValueKind.IDENTIFIER) {
+                                self.lowerError(diagnostics, property, "UMS2118",
+                                    "target platforms entries must be Platform enum values (linux, macos, windows), not strings")
+                            } else if let platform = umsPlatformFromName(value.text) {
+                                target.platforms.push(platform)
+                            } else {
+                                self.lowerError(diagnostics, property, "UMS2118",
+                                    "unknown platform '".concat(value.text, "'; expected linux, macos or windows"))
+                            }
+                        }
+                    }
+                }
             } else if (property.kind == UmsAstStatementKind.ASSIGNMENT and property.name.equals("exports")) {
                 if (declared.contains("|exports|")) {
                     self.lowerError(diagnostics, property, "UMS2102", "target exports is declared more than once")
@@ -406,7 +428,7 @@ impl UmsProjectModel {
                        property.name.equals("entry") == false) {
                 self.lowerError(diagnostics, property, "UMS2101",
                     "unknown target property '".concat(property.name,
-                                                       "'; expected entry, exports, runtime, exportDynamic, freestanding, triple, features, codeModel, noRedZone, native, link or after"))
+                                                       "'; expected entry, exports, runtime, exportDynamic, freestanding, triple, features, codeModel, noRedZone, platforms, native, link or after"))
             } else if (self.lowerString(diagnostics, property, "target entry")) {
                 if (entry.length > 0) {
                     self.lowerError(diagnostics, property, "UMS2102",
@@ -447,6 +469,7 @@ impl UmsProjectModel {
 
     private fn lowerTarget(self, document: UmsAstDocument,
                       call: UmsAstStatement,
+                      enclosingPlatforms: Vec<UmsPlatform>,
                       inout diagnostics: Vec<UmsDiagnostic>) {
         let mut kind = UmsTargetKind.UNKNOWN
         if (call.name.equals("executable")) { kind = UmsTargetKind.EXECUTABLE }
@@ -482,20 +505,47 @@ impl UmsProjectModel {
         let target = umsTarget(kind, targetName, "",
                                call.line, call.col, call.len)
         target.entry = self.lowerBody(document, call, target, diagnostics)
+        if (target.platforms.length == 0 and enclosingPlatforms.length > 0) {
+            for p in enclosingPlatforms {
+                target.platforms.push(p)
+            }
+        }
         self.targets.push(target)
     }
 
     private fn lowerTargets(self, document: UmsAstDocument,
                        block: UmsAstStatement,
                        inout diagnostics: Vec<UmsDiagnostic>) {
+        let emptyPlatforms: Vec<UmsPlatform> = []
         let mut i = 0
         while (i < block.children.length) {
             let call = document.statements[block.children[i]]
             if (call.kind != UmsAstStatementKind.CALL) {
                 self.lowerError(diagnostics, call, "UMS2106",
-                              "targets contains executable(...), library(...) or test(...) declarations")
+                              "targets contains executable(...), library(...), test(...) or platform blocks (linux, macos, windows)")
+            } else if (call.hasBlock and (call.name.equals("linux") or call.name.equals("macos") or call.name.equals("windows"))) {
+                if (call.arguments.length != 0) {
+                    self.lowerError(diagnostics, call, "UMS2118",
+                        call.name.concat(" platform block takes no arguments"))
+                } else {
+                    let mut scoped: Vec<UmsPlatform> = []
+                    if let p = umsPlatformFromName(call.name) {
+                        scoped.push(p)
+                    }
+                    let mut j = 0
+                    while (j < call.children.length) {
+                        let inner = document.statements[call.children[j]]
+                        if (inner.kind != UmsAstStatementKind.CALL) {
+                            self.lowerError(diagnostics, inner, "UMS2106",
+                                          "platform blocks contain executable(...), library(...) or test(...) declarations")
+                        } else {
+                            self.lowerTarget(document, inner, scoped, diagnostics)
+                        }
+                        j = j + 1
+                    }
+                }
             } else {
-                self.lowerTarget(document, call, diagnostics)
+                self.lowerTarget(document, call, emptyPlatforms, diagnostics)
             }
             i = i + 1
         }

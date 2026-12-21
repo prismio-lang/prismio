@@ -11,6 +11,7 @@ public fn umsBuiltinEnumVariants(typeName: String) -> String {
     // Reserved now so a manifest written against 0.3.0 survives 0.4.0's `Budget(...)`.
     if (typeName.equals("SizeUnit")) { return "|B|KB|MB|GB|KiB|MiB|GiB|" }
     if (typeName.equals("BudgetMode")) { return "|strict|auto|" }
+    if (typeName.equals("Platform")) { return "|linux|macos|windows|" }
     return "".clone()
 }
 
@@ -22,12 +23,13 @@ public fn umsIsBuiltinEnum(name: String) -> Bool {
 public fn umsIsReservedName(name: String) -> Bool {
     if (umsIsBuiltinEnum(name)) { return true }
     let word = "|".concat(name, "|")
-    return "|OptimizationPolicy|RuntimeMode|CodeModel|SizeUnit|BudgetMode|".contains(word)
+    return "|OptimizationPolicy|RuntimeMode|CodeModel|SizeUnit|BudgetMode|Platform|".contains(word)
         or umsBuiltinEnumVariants("OptimizationPolicy").contains(word)
         or umsBuiltinEnumVariants("RuntimeMode").contains(word)
         or umsBuiltinEnumVariants("CodeModel").contains(word)
         or umsBuiltinEnumVariants("SizeUnit").contains(word)
         or umsBuiltinEnumVariants("BudgetMode").contains(word)
+        or umsBuiltinEnumVariants("Platform").contains(word)
 }
 
 // `none|size|minSize`, for a message.

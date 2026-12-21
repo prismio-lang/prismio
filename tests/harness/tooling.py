@@ -1159,7 +1159,8 @@ def run_lsp_manifest_test():
                 note(items, f"{name or 'top level'} offers something")
                 for item in items:
                     # A block's body is left empty; a call's or key's value gets a stand-in.
-                    text = item["insertText"].replace("$1", "x").replace("$0", "" if item["kind"] == 14 or item["label"] in ("command",) else "x")
+                    standin = "" if item["kind"] == 14 or item["label"] in ("command",) else ("linux" if item["label"] == "platforms" else "x")
+                    text = item["insertText"].replace("$1", "x").replace("$0", standin)
                     if name == "":
                         attempt = text
                     else:

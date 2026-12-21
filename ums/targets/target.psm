@@ -13,6 +13,41 @@ public enum UmsTargetKind {
     TEST
 }
 
+// Target operating systems for platform-scoped targets (`linux { ... }` inside `targets {}`
+// or `platforms = [linux, macos]` / `[Platform.linux]` on an individual target).
+// Appended, never inserted.
+public enum UmsPlatform {
+    LINUX,
+    MACOS,
+    WINDOWS
+}
+
+public fn umsPlatformFromName(name: String) -> UmsPlatform? {
+    let mut bare = name.clone()
+    if (bare.startsWith("Platform.")) {
+        bare = bare.substring(9, bare.length - 9)
+    }
+    if (bare.equals("linux")) { return UmsPlatform.LINUX }
+    if (bare.equals("macos")) { return UmsPlatform.MACOS }
+    if (bare.equals("windows")) { return UmsPlatform.WINDOWS }
+    return none
+}
+
+public fn umsHostPlatform() -> UmsPlatform {
+    macos { return UmsPlatform.MACOS }
+    windows { return UmsPlatform.WINDOWS }
+    return UmsPlatform.LINUX
+}
+
+public fn umsTargetMatchesHost(target: UmsTarget) -> Bool {
+    if (target.platforms.length == 0) { return true }
+    let host = umsHostPlatform()
+    for p in target.platforms {
+        if (p == host) { return true }
+    }
+    return false
+}
+
 // A target's artifact shape and the native things it links are separate axes:
 // an executable that links C of its own is still an executable. Every form maps
 // directly to an ordinary linker input; a response file is a file of them, which
@@ -86,6 +121,8 @@ public struct UmsTarget {
     public features: String,
     public codeModel: String,
     public noRedZone: Bool,
+    // Empty means all platforms; otherwise the target is only built on matching hosts.
+    public platforms: Vec<UmsPlatform>,
     public links: Vec<UmsLinkInput>,
     public natives: Vec<UmsNativeInput>,
     // `after { run(...) }`: steps run once the target has been built, in order.
@@ -111,6 +148,7 @@ public fn umsTarget(kind: UmsTargetKind, name: String, entry: String,
         features: "".clone(),
         codeModel: "".clone(),
         noRedZone: false,
+        platforms: [],
         links: [],
         natives: [],
         after: [],

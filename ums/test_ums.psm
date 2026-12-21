@@ -437,6 +437,20 @@ fn main() -> Int {
         return umsTestFail("executable names should allow any single filename")
     }
 
+    // Platform-scoped target blocks (`linux { ... }`) and `platforms = [...]` enum lists.
+    let platBlock = umsLoadText(
+        "project { name = \"p\" version = \"0.1.0\" prismio = \"0.4.0\" } targets { linux { executable(\"chcon\") { entry = \"src/main.psm\" } } macos { executable(\"mactool\") { entry = \"src/main.psm\" } } executable(\"shared\") { entry = \"src/main.psm\" platforms = [Platform.linux, macos] } }",
+        "memory:platform-blocks", "ums/tests/fixtures/valid", "debug")
+    if (platBlock.valid == false) {
+        return umsTestFail("platform blocks and Platform enum lists should validate")
+    }
+    let platString = umsLoadText(
+        "project { name = \"p\" version = \"0.1.0\" prismio = \"0.4.0\" } targets { executable(\"bad\") { entry = \"src/main.psm\" platforms = [\"linux\"] } }",
+        "memory:platform-string", "ums/tests/fixtures/valid", "debug")
+    if (platString.valid) {
+        return umsTestFail("platforms must reject string entries")
+    }
+
     let legacyCompiler = umsLoadText(
         "project { name = \"prismio\" version = \"0.1.0\" prismio = \"0.1\" } targets { compiler { entry = \"src/main.psm\" } }",
         "memory:legacy-compiler", ".", "debug")

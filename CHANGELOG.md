@@ -9,6 +9,14 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Platform-scoped UMS targets (`Platform` enum, platform blocks, and `platforms = [...]`).**
+  Added the built-in `Platform` enum (`linux`, `macos`, `windows`) in `ums/model/builtin_enums.psm`
+  and `UmsPlatform` in `ums/targets/target.psm`. Manifests can now scope targets either by
+  wrapping declarations in `linux { ... }`, `macos { ... }`, or `windows { ... }` blocks inside
+  `targets { ... }`, or by setting `platforms = [linux, macos]` (or `[Platform.linux]`) on an
+  individual target. String entries are rejected with `UMS2118`. `umsBuildPlanCreate` filters
+  targets to those matching the host platform, and `lsp/manifest.psm` provides completions and
+  value hints for both forms.
 - **Arbitrary-precision integers (`std.bigint`).** Adds `BigInt` (sign-magnitude base-$2^{32}$
   `Vec<U32>` limbs, pure Prismio with no GMP or `Int<128>`/compiler-rt dependency) with
   constructors (`zero`, `one`, `fromInt`, `fromI64`, `fromU64`, `fromString` for radix 2..36),
