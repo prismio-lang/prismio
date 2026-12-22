@@ -1,0 +1,6 @@
+@expect("P4001", message: "unknown identifier `q`")
+fn f(a: Int) -> q: Int
+    requires q > 0
+{ return a }
+
+fn main() -> Int { return 0 }

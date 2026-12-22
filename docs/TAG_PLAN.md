@@ -89,6 +89,5 @@ source. User packages and logical module labels do not grant this access.
 - `@derive(...)`, `@sealed`: once traits are stable
 - `@feature("avx2")`, `@target(...)`: needs function multiversioning
 - `@interrupt`, `@wasm(export: "name")`: freestanding and WebAssembly targets
-- `@requires` / `@ensures`: checked at run time in debug builds, never assumed
 - `@tracked`, `@specialize`, `@hidden`, `@alias("oldName")`
 - Deprecating a whole module (a module is a file, with no declaration to tag)

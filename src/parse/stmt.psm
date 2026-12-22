@@ -405,7 +405,9 @@ impl Parser {
 
         whileNode.child1 = node_to_ptr(self.parseCondition("while condition"))
 
+        let clauses = self.parseContractClauses(true, "")
         whileNode.child2 = node_to_ptr(self.parseBlock())
+        contractsPrepend(ptr_to_node(whileNode.child2), clauses)
         return whileNode
     }
 }
@@ -415,7 +417,9 @@ impl Parser {
     private fn parseLoopStatement(self) -> ASTNode {
         self.expectVal(TokenType.KEYWORD, "loop", "loop statement")
         let loopNode = self.node(NodeKind.LOOP_STATEMENT)
+        let clauses = self.parseContractClauses(true, "")
         loopNode.child1 = node_to_ptr(self.parseBlock())
+        contractsPrepend(ptr_to_node(loopNode.child1), clauses)
         return loopNode
     }
 }
@@ -582,7 +586,9 @@ impl Parser {
 
         if (wrapped) { self.expectVal(TokenType.SEPARATOR, ")", "for header") }
 
+        let clauses = self.parseContractClauses(true, "")
         forNode.child3 = node_to_ptr(self.parseBlock())
+        contractsPrepend(ptr_to_node(forNode.child3), clauses)
         return forNode
     }
 }

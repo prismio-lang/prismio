@@ -222,7 +222,13 @@ public enum NodeKind {
     // A built-in tag and one of its arguments (ast/tags.psm). Never attached to the tree.
     // Appended for the same reason.
     TAG,
-    TAG_ARG
+    TAG_ARG,
+
+    // `requires` / `ensures` / `invariant` / `decreases` (docs/VERIFICATION_PLAN.md). `s1` is
+    // the word, child1 the expression, `s2` an `ensures` clause's name for the result. The
+    // parser puts them first in the function's or loop's body block and sema/contracts.psm
+    // takes them out again, so no pass after sema sees one. Last, so no ordinal moves.
+    CONTRACT_CLAUSE
 }
 
 // Flat AST Node using String for pointers (type punning)

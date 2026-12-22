@@ -1,0 +1,698 @@
+// Contract clauses (docs/VERIFICATION_PLAN.md, Phase 0).
+//
+// The parser leaves a CONTRACT_CLAUSE at the head of the function's or loop's body. Every
+// build type-checks each one and takes it out. Only a build with contract checks on puts
+// something back, an `__builtin_assert` call:
+//
+//   requires   at the head of the body
+//   ensures    in front of every `return`, over the returned value
+//   old(e)     a `let` at the head of the body, read by the `ensures` that names it
+//   invariant  where it stands, so it runs at the start of each iteration
+//   decreases  nowhere: there is no prover yet to read it
+//
+// So a build without checks runs nothing a clause says. It emits what the unannotated
+// program would, except for the code of a closure written inside a clause, which is
+// generated and never called. No pass after sema knows a contract from an `assert` the program wrote.
+
+import symbols.bindings
+import symbols.declarations
+import ast.nodes
+import lexer.token
+import ast.types
+import ir.bridge
+import common.diagnostics
+import common.source_files
+import common.diag_codes
+import std.string
+
+private let mut contractsChecked = false
+// The prepared `ensures` clauses of the function being checked, and its `-> T` annotation.
+private let mut contractsEnsures: Ptr
+private let mut contractsReturnType: Ptr
+// Every clause as checked, for the purity pass that runs once every body has been.
+private let mut contractsToJudge: Vec<Ptr>
+private let mut contractsOldSeq = 0
+
+public fn semaSetContractChecks(on: Bool) {
+    contractsChecked = on
+}
+
+// A RETURN_STATEMENT this module wrote, so it is not rewritten again.
+private fn contractsDoneMark() -> String {
+    return "contract"
+}
+
+// --- trees --------------------------------------------------------------------
+
+// A copy of the unchecked expression at `source`, without what follows it.
+private fn contractsCopy(source: ASTNode) -> ASTNode {
+    let copy = createNode(source.kind)
+    nodeSpanFrom(copy, source)
+    copy.s1 = source.s1.clone()
+    copy.s2 = source.s2.clone()
+    copy.i1 = source.i1
+    copy.i2 = source.i2
+    copy.i3 = source.i3
+    copy.genericInfo = source.genericInfo
+    copy.child1 = contractsCopyChain(source.child1)
+    copy.child2 = contractsCopyChain(source.child2)
+    copy.child3 = contractsCopyChain(source.child3)
+    return copy
+}
+
+private fn contractsCopyChain(head: Ptr) -> Ptr {
+    let chain = nodeList()
+    let mut p = head
+    while (nodeExists(p)) {
+        let copy = contractsCopy(ptr_to_node(p))
+        nodeListPush(chain, copy)
+        p = ptr_to_node(p).next
+    }
+    return chain.head
+}
+
+// Makes `target` the node `source` is, leaving it where it stands in its chain.
+private fn contractsBecome(target: ASTNode, source: ASTNode) {
+    target.kind = source.kind
+    target.s1 = source.s1.clone()
+    target.s2 = source.s2.clone()
+    target.i1 = source.i1
+    target.i2 = source.i2
+    target.i3 = source.i3
+    target.child1 = source.child1
+    target.child2 = source.child2
+    target.child3 = source.child3
+    target.typeInfo = source.typeInfo
+    target.genericInfo = source.genericInfo
+    target.line = source.line
+    target.col = source.col
+    target.len = source.len
+    target.file = source.file
+}
+
+private fn contractsName(at: ASTNode, name: String) -> ASTNode {
+    let node = createNode(NodeKind.IDENTIFIER_EXPR)
+    nodeSpanFrom(node, at)
+    node.s1 = name.clone()
+    return node
+}
+
+private fn contractsLet(at: ASTNode, name: String, annotation: Ptr, value: ASTNode) -> ASTNode {
+    let binding = createNode(NodeKind.VARIABLE_DECL)
+    nodeSpanFrom(binding, at)
+    binding.s1 = name.clone()
+    if (nodeExists(annotation)) {
+        binding.child1 = node_to_ptr(contractsCopy(ptr_to_node(annotation)))
+    }
+    binding.child2 = node_to_ptr(value)
+    return binding
+}
+
+// `assert(<condition>, "<word> clause failed")`, reported at the clause.
+private fn contractsAssert(clause: ASTNode, condition: ASTNode) -> ASTNode {
+    let text = createNode(NodeKind.LITERAL_EXPR)
+    nodeSpanFrom(text, clause)
+    text.i1 = TokenType.STRING_LITERAL as Int
+    text.s1 = "`".concat(clause.s1, "` clause failed")
+    condition.next = node_to_ptr(text)
+    let call = createNode(NodeKind.CALL_EXPR)
+    nodeSpanFrom(call, clause)
+    semaBecomeCall(call, "__builtin_assert", node_to_ptr(condition))
+    let statement = createNode(NodeKind.EXPRESSION_STATEMENT)
+    nodeSpanFrom(statement, clause)
+    statement.s2 = contractsDoneMark()
+    statement.child1 = node_to_ptr(call)
+    return statement
+}
+
+// --- reading a clause ---------------------------------------------------------
+
+private fn contractsIsOld(node: ASTNode) -> Bool {
+    if (node.kind != NodeKind.CALL_EXPR or nodeIsNull(node.child1)) { return false }
+    let callee = ptr_to_node(node.child1)
+    return callee.kind == NodeKind.IDENTIFIER_EXPR and callee.s1.equals("old")
+}
+
+// Whether `name` is read anywhere in the chain at `head`.
+private fn contractsReads(head: Ptr, name: String) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.IDENTIFIER_EXPR and node.s1.equals(name)) { return true }
+        if (contractsReads(node.child1, name) or contractsReads(node.child2, name)
+                or contractsReads(node.child3, name)) {
+            return true
+        }
+        p = node.next
+    }
+    return false
+}
+
+private fn contractsNames(head: Ptr, inout names: Vec<String>) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.IDENTIFIER_EXPR) { names.push(node.s1.clone()) }
+        contractsNames(node.child1, names)
+        contractsNames(node.child2, names)
+        contractsNames(node.child3, names)
+        p = node.next
+    }
+}
+
+// Replaces every read of `name` in the chain at `head` with a copy of `value`.
+private fn contractsSubstitute(head: Ptr, name: String, value: ASTNode) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.IDENTIFIER_EXPR and node.s1.equals(name)) {
+            contractsBecome(node, contractsCopy(value))
+        } else {
+            contractsSubstitute(node.child1, name, value)
+            contractsSubstitute(node.child2, name, value)
+            contractsSubstitute(node.child3, name, value)
+        }
+        p = node.next
+    }
+}
+
+// `old(e)` is what `e` was on entry. Each one is replaced by a name bound at the head of
+// the body when checks are on, and by `e` itself when they are off.
+private fn contractsLowerOld(module: ASTNode, head: Ptr, snapshots: NodeList) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (contractsIsOld(node) == false) {
+            contractsLowerOld(module, node.child1, snapshots)
+            contractsLowerOld(module, node.child2, snapshots)
+            contractsLowerOld(module, node.child3, snapshots)
+            p = node.next
+            continue
+        }
+        if (nodeIsNull(node.child2) or nodeExists(ptr_to_node(node.child2).next)) {
+            semaErrorAt(node, "`old` takes one expression")
+            p = node.next
+            continue
+        }
+        let inner = ptr_to_node(node.child2)
+        let entry = contractsCopy(inner)
+        let held = semaExpr(module, contractsCopy(inner))
+        // A copy of the value is the whole snapshot. Anything that owns or aliases would
+        // need a deep copy here, which the program did not ask for.
+        if (typeIsValid(held) and (typeOwnsNothing(held) == false or held.kind == TypeKind.STRUCT
+                or held.kind == TypeKind.ARRAY or held.kind == TypeKind.SLICE)) {
+            semaErrorAt(node, "`old` keeps a copy of a plain value, and ".concat(
+                typeDisplay(held), " is not one"))
+            diag_note("take what you need out of it first, such as `old(items.length)`")
+        }
+        let next = node.next
+        if (contractsChecked) {
+            contractsOldSeq = contractsOldSeq + 1
+            let name = "__contract_old".concat(contractsOldSeq.toString())
+            nodeListPush(snapshots, contractsLet(node, name, ptr_null(), entry))
+            // For the check of the clause itself; the `let` declares it again in the body.
+            if (typeIsValid(held)) { ir_set_var_type(name, typeSemKey(held)) }
+            contractsBecome(node, contractsName(node, name))
+        } else {
+            contractsBecome(node, entry)
+        }
+        node.next = next
+        p = next
+    }
+}
+
+// Type-checks `condition` against `Bool`, and answers whether that went through.
+private fn contractsCheck(module: ASTNode, clause: ASTNode, condition: ASTNode) -> Bool {
+    let errorsBefore = diag_error_count()
+    let held = semaCheckValue(module, condition, typeBool(), "`".concat(clause.s1, "` clause"))
+    contractsToJudge.push(node_to_ptr(condition))
+    // By the type as well: an error an `@expect` answers is not counted.
+    return diag_error_count() == errorsBefore and typeIsValid(held) and held.kind == TypeKind.BOOL
+}
+
+// --- a function ---------------------------------------------------------------
+
+// A local that hides a name an `ensures` reads would be what the check at a `return`
+// reads instead. Refused, rather than silently checking the wrong value.
+private fn contractsShadows(head: Ptr, names: Vec<String>) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        let mut bound: Vec<String> = []
+        if (node.kind == NodeKind.VARIABLE_DECL) { bound.push(node.s1.clone()) }
+        if (node.kind == NodeKind.FOR_STATEMENT) { bound.push(node.s1.clone()) }
+        // A pattern's bindings are the arguments written in it.
+        if (node.kind == NodeKind.MATCH_ARM and nodeExists(node.child1)) {
+            let pattern = ptr_to_node(node.child1)
+            if (pattern.kind == NodeKind.CALL_EXPR) { contractsNames(pattern.child2, bound) }
+        }
+        for binding in 0..<bound.length {
+            for named in 0..<names.length {
+                if (bound[binding].equals(names[named])) {
+                    semaErrorAt(node, "`".concat(names[named],
+                        "` here hides the one an `ensures` clause reads"))
+                    diag_note("give the local another name, so the check at `return` reads what the clause says")
+                }
+            }
+        }
+        contractsShadows(node.child1, names)
+        contractsShadows(node.child2, names)
+        contractsShadows(node.child3, names)
+        p = node.next
+    }
+}
+
+// Called with the parameters in scope and the body unread. Takes the clauses off the body,
+// checks them, and writes what a checked build runs on entry. Answers the state to hand
+// back to `contractsLeave`, since a closure's body is checked inside its function's.
+internal fn contractsEnter(module: ASTNode, fnNode: ASTNode, expectedReturn: TypeInfo) -> Ptr {
+    let saved = createNode(NodeKind.CONTRACT_CLAUSE)
+    saved.child1 = contractsEnsures
+    saved.child2 = contractsReturnType
+    contractsEnsures = ptr_null()
+    contractsReturnType = fnNode.child3
+    if (nodeIsNull(fnNode.child2)) { return node_to_ptr(saved) }
+    let body = ptr_to_node(fnNode.child2)
+
+    let entry = nodeList()
+    let snapshots = nodeList()
+    let ensures = nodeList()
+    while (nodeExists(body.child1) and ptr_to_node(body.child1).kind == NodeKind.CONTRACT_CLAUSE) {
+        let clause = ptr_to_node(body.child1)
+        body.child1 = clause.next
+        clause.next = ptr_null()
+        let written = ptr_to_node(clause.child1)
+
+        if (clause.s1.equals("decreases")) {
+            let measure = contractsCopy(written)
+            semaCheckValue(module, measure, typeInt(), "`decreases` measure")
+            contractsToJudge.push(node_to_ptr(measure))
+        } else if (clause.s1.equals("requires")) {
+            if (contractsReads(clause.child1, "old")) {
+                semaErrorAt(written, "`old` is for `ensures`: on entry every value is already the old one")
+            } else if (contractsCheck(module, clause, contractsCopy(written)) and contractsChecked) {
+                nodeListPush(entry, contractsAssert(clause, contractsCopy(written)))
+            }
+        } else {
+            let prepared = contractsCopy(written)
+            contractsLowerOld(module, node_to_ptr(prepared), snapshots)
+
+            let mut p = fnNode.child1
+            while (nodeExists(p)) {
+                let param = ptr_to_node(p)
+                if (param.s1.equals(clause.s2)) {
+                    semaErrorAt(written, "`".concat(clause.s2, "` names both a parameter and the result"))
+                    diag_note("name the result something else: `-> total: Int`")
+                }
+                if (param.s2.equals("sink") and contractsReads(node_to_ptr(prepared), param.s1)) {
+                    semaErrorAt(written, "`ensures` cannot read `".concat(param.s1,
+                        "`: a `sink` parameter is the function's to give away"))
+                }
+                p = param.next
+            }
+
+            let typed = contractsCopy(prepared)
+            ir_scope_push()
+            if (expectedReturn.kind != TypeKind.VOID) {
+                ir_set_var_type(clause.s2, typeSemKey(expectedReturn))
+            }
+            let sound = contractsCheck(module, clause, typed)
+            ir_scope_pop()
+            if (sound) {
+                let kept = createNode(NodeKind.CONTRACT_CLAUSE)
+                nodeSpanFrom(kept, clause)
+                kept.s1 = clause.s1.clone()
+                kept.s2 = clause.s2.clone()
+                kept.child1 = node_to_ptr(prepared)
+                nodeListPush(ensures, kept)
+            }
+        }
+    }
+
+    if (nodeExists(ensures.head)) {
+        let mut names: Vec<String> = []
+        let mut p = ensures.head
+        while (nodeExists(p)) {
+            let clause = ptr_to_node(p)
+            let mut read: Vec<String> = []
+            contractsNames(clause.child1, read)
+            for i in 0..<read.length {
+                if (read[i].equals(clause.s2) == false and read[i].startsWith("__contract_") == false) {
+                    names.push(read[i].clone())
+                }
+            }
+            p = clause.next
+        }
+        contractsShadows(body.child1, names)
+        if (contractsChecked) {
+            contractsEnsures = ensures.head
+            // A function that returns nothing may end at its brace.
+            if (expectedReturn.kind == TypeKind.VOID and semaBlockDiverges(body) == false) {
+                let done = createNode(NodeKind.RETURN_STATEMENT)
+                nodeSpanFrom(done, fnNode)
+                if (nodeIsNull(body.child1)) {
+                    body.child1 = node_to_ptr(done)
+                } else {
+                    let mut last = ptr_to_node(body.child1)
+                    while (nodeExists(last.next)) { last = ptr_to_node(last.next) }
+                    last.next = node_to_ptr(done)
+                }
+            }
+        }
+    }
+
+    // Snapshots run after `requires`, which is what says they may be taken.
+    if (nodeExists(snapshots.head)) {
+        let mut p = snapshots.head
+        while (nodeExists(p)) {
+            let binding = ptr_to_node(p)
+            let next = binding.next
+            binding.next = ptr_null()
+            nodeListPush(entry, binding)
+            p = next
+        }
+    }
+    if (nodeExists(entry.head)) {
+        let mut last = ptr_to_node(entry.head)
+        while (nodeExists(last.next)) { last = ptr_to_node(last.next) }
+        last.next = body.child1
+        body.child1 = entry.head
+    }
+    return node_to_ptr(saved)
+}
+
+// Sets the function's `ensures` aside while something that is not its body is checked.
+internal fn contractsSuspend() -> Ptr {
+    let saved = createNode(NodeKind.CONTRACT_CLAUSE)
+    saved.child1 = contractsEnsures
+    saved.child2 = contractsReturnType
+    contractsEnsures = ptr_null()
+    return node_to_ptr(saved)
+}
+
+internal fn contractsLeave(state: Ptr) {
+    let saved = ptr_to_node(state)
+    contractsEnsures = saved.child1
+    contractsReturnType = saved.child2
+}
+
+// Called on each `return` before it is checked. `stmt` becomes the first of the checks,
+// and the `return` follows them in the same chain, which the block then walks.
+internal fn contractsReturn(stmt: ASTNode) {
+    if (nodeIsNull(contractsEnsures) or stmt.s2.equals(contractsDoneMark())) { return }
+
+    let after = stmt.next
+    let done = createNode(NodeKind.RETURN_STATEMENT)
+    nodeSpanFrom(done, stmt)
+    done.s2 = contractsDoneMark()
+    done.child1 = stmt.child1
+    done.next = after
+
+    let chain = nodeList()
+    // The value is bound at the declared type, so the clause reads it as `result` was
+    // checked: an `Int?` stays optional when what is returned is an `Int`.
+    let name = "__contract_result"
+    let returnsValue = nodeExists(stmt.child1)
+    if (returnsValue) {
+        nodeListPush(chain, contractsLet(stmt, name, contractsReturnType, ptr_to_node(stmt.child1)))
+        done.child1 = node_to_ptr(contractsName(stmt, name))
+    }
+
+    let mut p = contractsEnsures
+    while (nodeExists(p)) {
+        let clause = ptr_to_node(p)
+        let condition = contractsCopy(ptr_to_node(clause.child1))
+        if (returnsValue) {
+            contractsSubstitute(node_to_ptr(condition), clause.s2, contractsName(stmt, name))
+        }
+        nodeListPush(chain, contractsAssert(clause, condition))
+        p = clause.next
+    }
+    nodeListPush(chain, done)
+
+    let first = ptr_to_node(chain.head)
+    let rest = first.next
+    contractsBecome(stmt, first)
+    stmt.next = rest
+}
+
+// --- a loop -------------------------------------------------------------------
+
+// The clause at `stmt`, inside a loop's body. Answers whether it stays, rewritten into
+// the check that runs there.
+internal fn contractsLoopClause(module: ASTNode, stmt: ASTNode) -> Bool {
+    let written = ptr_to_node(stmt.child1)
+    if (contractsReads(stmt.child1, "old")) {
+        semaErrorAt(written, "`old` is for `ensures`")
+        return false
+    }
+    if (stmt.s1.equals("decreases")) {
+        let measure = contractsCopy(written)
+        semaCheckValue(module, measure, typeInt(), "`decreases` measure")
+        contractsToJudge.push(node_to_ptr(measure))
+        return false
+    }
+    if (contractsCheck(module, stmt, contractsCopy(written)) == false or contractsChecked == false) {
+        return false
+    }
+    let next = stmt.next
+    contractsBecome(stmt, contractsAssert(stmt, contractsCopy(written)))
+    stmt.next = next
+    return true
+}
+
+// --- purity -------------------------------------------------------------------
+//
+// A clause may run or not, depending on the build, so running it must change nothing.
+// Refused: a clause's own call that takes `inout` or `sink`; a call that reaches foreign
+// code the program declared, or a library module that talks to the outside; `spawn` and
+// `join`; and a callee that assigns or changes a global.
+
+// A standard module whose functions reach outside the program or change shared state.
+private fn contractsEffectModule(file: Int) -> Bool {
+    if (fileFromLibraryRoot(file) == false) { return false }
+    let path = diag_file_path(file)
+    for module in ["io", "fs", "process", "random", "time", "term", "task", "cell",
+                   "sys/syscall", "sys/port", "sys/asm"] {
+        for root in ["/stdlib/", "/std/"] {
+            let prefix = root.concat(module)
+            if (path.indexOf(prefix.concat("/")) >= 0 or path.indexOf(prefix.concat(".")) >= 0) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// The name as it was written, without what instantiating it appended.
+private fn contractsShown(name: String) -> String {
+    let at = name.indexOf("$")
+    if (at <= 0) { return name.clone() }
+    return name.substring(0, at)
+}
+
+private fn contractsRefuse(at: ASTNode, name: String, why: String) {
+    semaErrorAt(at, "a contract clause cannot call ".concat(diagQuote(contractsShown(name)),
+                                                           ", which ", why))
+}
+
+private fn contractsGlobal(module: ASTNode, name: String) -> Bool {
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if ((node.kind == NodeKind.VARIABLE_DECL or node.kind == NodeKind.EXTERN_VARIABLE)
+                and node.s1.equals(name)) {
+            return true
+        }
+        p = node.next
+    }
+    return false
+}
+
+// Why calling `callee` is not free of effects, or "".
+private fn contractsImpurity(module: ASTNode, callee: ASTNode, inout seen: Vec<String>) -> String {
+    // A library's own `extern fn` is judged by the library function that wraps it: the
+    // same runtime symbol is declared both by modules that print and ones that do not.
+    if (callee.kind == NodeKind.EXTERN_FUNCTION) {
+        if (fileFromLibraryRoot(callee.file)) { return "" }
+        return "is foreign code, whose effects the compiler cannot see"
+    }
+    if (contractsEffectModule(callee.file)) { return "has an effect outside the program" }
+    let key = callee.s1.concat(":", callee.file.toString(), ":", callee.line.toString())
+    for i in 0..<seen.length {
+        if (seen[i].equals(key)) { return "" }
+    }
+    seen.push(key.clone())
+    return contractsBodyImpurity(module, callee.child2, seen)
+}
+
+// Whether `decl`'s parameters are of the types the arguments at `args` were checked as.
+private fn contractsMatches(decl: ASTNode, args: Ptr) -> Bool {
+    let mut param = decl.child1
+    let mut arg = args
+    while (nodeExists(param) and nodeExists(arg)) {
+        let p = ptr_to_node(param)
+        let a = ptr_to_node(arg)
+        if (nodeHasType(p) and nodeHasType(a)
+                and typeSemKey(nodeGetType(p)).equals(typeSemKey(nodeGetType(a))) == false) {
+            return false
+        }
+        param = p.next
+        arg = a.next
+    }
+    return nodeIsNull(param) and nodeIsNull(arg)
+}
+
+// The built-in `Vec` and slice operations that change their first argument.
+private fn contractsMutator(name: String) -> Bool {
+    for mutator in ["list_push", "list_set", "list_set_exclusive", "list_swap", "list_reserve",
+                    "list_shrink_to_fit", "list_truncate", "list_remove_at", "list_insert",
+                    "slice_set"] {
+        if (name.equals(mutator)) { return true }
+    }
+    return false
+}
+
+// The variable an argument is part of, or "".
+private fn contractsRoot(at: ASTNode) -> String {
+    let mut node = at
+    while ((node.kind == NodeKind.MEMBER_ACCESS_EXPR or node.kind == NodeKind.INDEX_EXPR)
+            and nodeExists(node.child1)) {
+        node = ptr_to_node(node.child1)
+    }
+    if (node.kind == NodeKind.IDENTIFIER_EXPR) { return node.s1.clone() }
+    return ""
+}
+
+// What the clause's own call does to what it is handed, or "". A clause hands over its
+// function's values, so nothing may be changed or consumed.
+private fn contractsDirect(call: ASTNode) -> String {
+    let name = ptr_to_node(call.child1).s1
+    if (contractsMutator(name)) { return "changes its argument" }
+    let count = ir_decl_count(name)
+    for i in 0..<count {
+        let decl = ptr_to_node(ir_decl_at(name, i))
+        if (decl.kind != NodeKind.FUNCTION and decl.kind != NodeKind.EXTERN_FUNCTION) { continue }
+        if (contractsMatches(decl, call.child2) == false) { continue }
+        let mut p = decl.child1
+        while (nodeExists(p)) {
+            let param = ptr_to_node(p)
+            if (param.s2.equals("inout")) { return "takes `inout` and so may change its argument" }
+            if (param.s2.equals("sink")) { return "takes `sink` and so consumes its argument" }
+            p = param.next
+        }
+    }
+    return ""
+}
+
+// The global that a call inside a callee changes, or "". Changing the callee's own locals
+// is its own business.
+private fn contractsChangesGlobal(module: ASTNode, call: ASTNode) -> String {
+    let name = ptr_to_node(call.child1).s1
+    if (contractsMutator(name) and nodeExists(call.child2)) {
+        let root = contractsRoot(ptr_to_node(call.child2))
+        if (contractsGlobal(module, root)) { return root }
+    }
+    let count = ir_decl_count(name)
+    for i in 0..<count {
+        let decl = ptr_to_node(ir_decl_at(name, i))
+        if (decl.kind != NodeKind.FUNCTION and decl.kind != NodeKind.EXTERN_FUNCTION) { continue }
+        let mut param = decl.child1
+        let mut arg = call.child2
+        while (nodeExists(param) and nodeExists(arg)) {
+            if (ptr_to_node(param).s2.equals("inout")) {
+                let root = contractsRoot(ptr_to_node(arg))
+                if (contractsGlobal(module, root)) { return root }
+            }
+            param = ptr_to_node(param).next
+            arg = ptr_to_node(arg).next
+        }
+    }
+    return ""
+}
+
+// Why this call may have an effect, or "". Among overloads, the ones the argument types
+// match are judged; if none does exactly, each of them is.
+private fn contractsCallImpurity(module: ASTNode, call: ASTNode, inout seen: Vec<String>) -> String {
+    let name = ptr_to_node(call.child1).s1
+    let count = ir_decl_count(name)
+    let mut exact = false
+    for i in 0..<count {
+        let decl = ptr_to_node(ir_decl_at(name, i))
+        if ((decl.kind == NodeKind.FUNCTION or decl.kind == NodeKind.EXTERN_FUNCTION)
+                and contractsMatches(decl, call.child2)) {
+            exact = true
+        }
+    }
+    for i in 0..<count {
+        let decl = ptr_to_node(ir_decl_at(name, i))
+        if (decl.kind != NodeKind.FUNCTION and decl.kind != NodeKind.EXTERN_FUNCTION) { continue }
+        if (exact and contractsMatches(decl, call.child2) == false) { continue }
+        let why = contractsImpurity(module, decl, seen)
+        if (why.equals("") == false) { return why }
+    }
+    return ""
+}
+
+private fn contractsBodyImpurity(module: ASTNode, head: Ptr, inout seen: Vec<String>) -> String {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.SPAWN_EXPR or node.kind == NodeKind.JOIN_EXPR) {
+            return "starts or waits for a task"
+        }
+        if (node.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(node.child1)) {
+            let mut target = ptr_to_node(node.child1)
+            while ((target.kind == NodeKind.MEMBER_ACCESS_EXPR or target.kind == NodeKind.INDEX_EXPR)
+                    and nodeExists(target.child1)) {
+                target = ptr_to_node(target.child1)
+            }
+            if (target.kind == NodeKind.IDENTIFIER_EXPR and contractsGlobal(module, target.s1)) {
+                return "assigns a global"
+            }
+        }
+        if (node.kind == NodeKind.CALL_EXPR and nodeExists(node.child1)) {
+            let changed = contractsChangesGlobal(module, node)
+            if (changed.equals("") == false) { return "changes the global `".concat(changed, "`") }
+            let why = contractsCallImpurity(module, node, seen)
+            if (why.equals("") == false) {
+                return "calls `".concat(contractsShown(ptr_to_node(node.child1).s1), "`, which ", why)
+            }
+        }
+        let mut why = contractsBodyImpurity(module, node.child1, seen)
+        if (why.equals("")) { why = contractsBodyImpurity(module, node.child2, seen) }
+        if (why.equals("")) { why = contractsBodyImpurity(module, node.child3, seen) }
+        if (why.equals("") == false) { return why }
+        p = node.next
+    }
+    return ""
+}
+
+private fn contractsJudge(module: ASTNode, head: Ptr) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.SPAWN_EXPR or node.kind == NodeKind.JOIN_EXPR) {
+            semaErrorAt(node, "a contract clause cannot start or wait for a task")
+        }
+        if (node.kind == NodeKind.CALL_EXPR and nodeExists(node.child1)) {
+            let name = ptr_to_node(node.child1).s1
+            let mut seen: Vec<String> = []
+            let mut why = contractsDirect(node)
+            if (why.equals("")) { why = contractsCallImpurity(module, node, seen) }
+            if (why.equals("") == false) { contractsRefuse(node, name, why) }
+        }
+        contractsJudge(module, node.child1)
+        contractsJudge(module, node.child2)
+        contractsJudge(module, node.child3)
+        p = node.next
+    }
+}
+
+// After every body is checked, so each call in a clause and in what it reaches is resolved.
+internal fn contractsJudgeAll(module: ASTNode) {
+    for i in 0..<contractsToJudge.length {
+        contractsJudge(module, contractsToJudge[i])
+    }
+    contractsToJudge = []
+}

@@ -5,8 +5,9 @@ correctness contracts over pure Prismio values (Layer 1), translation validation
 lowered memory/layout plan (Layer 2), and unified resource budgets tied to `@noalloc` and
 `pin` (Layer 3).
 
-> **Status: Proposed design (2026-12-19).** Nothing in this document is implemented yet.
-> Today, Prismio provides runtime memory verification (`prismio run --verify`), static
+> **Status (2026-12-22):** the design below is from 2026-12-19. Part of Phase 0 is built (see
+> *Phase 0 as built* under section 6); nothing is proved statically yet.
+> Before this work, Prismio provided runtime memory verification (`prismio run --verify`), static
 > allocation refusal (`@noalloc`), tier pins (`let pin(T1)`), and loop/relation range
 > proving (`src/ir/ranges.psm`, `src/ir/relations.psm`). This plan extends those; it does
 > not replace them.
@@ -251,6 +252,37 @@ Per [CLAUDE.md](../CLAUDE.md), `src/` must stay buildable by the pinned seed in
 - Emit runtime checks in debug builds for executable clauses (fulfills the `TAG_PLAN.md` item).
 - **Exit gate:** new `tests/test_*.psm` and `tests/neg_*.psm` fixtures cover parsing, scoping
   errors (`q` in `requires`), purity errors, and debug runtime traps; `prismio verify` passes.
+
+#### Phase 0 as built (2026-12-22)
+
+Done: `requires`, `ensures`, `-> name: Type`, `old(expr)`, loop `invariant` and `decreases` on
+`for`, `while` and `loop`; the type, scope and purity rules; runtime checks; formatter indentation.
+The work is in `src/parse/contracts.psm` and `src/sema/contracts.psm`, which rewrites checks into
+`assert` calls, so no pass after sema changed.
+
+Choices made where this document left them open or assumed otherwise:
+
+- **Which builds check.** `--debug` is the zero-analysis level and may not change what a program
+  does, so it does not turn checks on. `--contract-checks`, a profile with overflow checks, and
+  `prismio test` do.
+- **`invariant`** runs at the start of each iteration, not after the last one.
+- **`old(expr)`** must be a plain value (`Int`, `Bool`, `Char`, a float, a payload-free enum).
+- **Purity** is refused by rule: a clause's own call with `inout` or `sink`; then, followed
+  through callees, foreign `extern fn`, a standard module with outside effects, `spawn`/`join`,
+  and assigning or changing a global. It does not see a write through raw memory, atomics, or a
+  local alias of a global.
+- **A closure written in a clause** is still generated, unused, in a build without checks.
+- **Code intelligence** (find references, rename) has not been checked against names used only
+  inside a clause.
+- **A local may not hide** a name an `ensures` clause reads.
+- **Compile-time evaluation** (`const fn` in a constant) does not check contracts.
+- **A clause on a function with no body** (`extern fn`, a trait's declaration) is a parse error.
+
+Left in Phase 0: `prove`, `ghost fn`, `lemma fn`, `forall` / `exists`, `*.spec.psm`, the `@total`,
+`@trust` and `@unverified` tags, and contracts on trait method declarations.
+
+One correction to the examples for Phase 1: `divide` with only `requires b != 0` is not
+panic-free, since `Int.MIN / -1` overflows.
 
 ### Phase 1 — Layer 1 VC generation + SMT-LIB2 backend (`prismio check --prove`)
 - Generate verification conditions from PIR (which already tracks place versions linearly in

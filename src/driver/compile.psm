@@ -38,6 +38,7 @@ import common.library_emission
 import common.package_imports
 import common.expectations
 import sema.testing
+import sema.contracts
 import ast.lang_marks
 import common.prelude_needs
 
@@ -60,6 +61,8 @@ public struct CompileOptions {
     public optLevel: Int,
     public jit: Bool,
     public overflowChecks: Bool,
+    // Run `requires`, `ensures` and `invariant` (sema/contracts.psm).
+    public contractChecks: Bool,
     public strictFloat: Bool,
     public installedRuntime: Bool,
     // No result line: the caller reports what the compile was for (a PLIB section).
@@ -88,6 +91,7 @@ public fn compileOptions() -> CompileOptions {
         optLevel: -1,
         jit: false,
         overflowChecks: false,
+        contractChecks: false,
         strictFloat: false,
         installedRuntime: true,
         quiet: false,
@@ -228,6 +232,7 @@ private fn analyzedModule(path: String, prune: Bool) -> ASTNode {
     }
 
     diag_progress("checking types")
+    semaSetContractChecks(false)
     analyzeModule(mergedAst)
     diag_check_expectations()
 
@@ -483,6 +488,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     }
 
     diag_progress("checking types")
+    semaSetContractChecks(options.contractChecks)
     analyzeModule(mergedAst)
     diag_check_expectations()
 

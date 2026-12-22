@@ -272,6 +272,12 @@ private fn cliOptionSpecs() -> Vec<CliOptionSpec> {
         sourceArity: 0, valueArity: 0, developer: false
     })
     specs.push(CliOptionSpec {
+        id: "contract-checks", name: "--contract-checks", syntax: "--contract-checks",
+        description: "Check `requires`, `ensures` and `invariant` as the program runs",
+        contexts: "|build|run|", form: CliOptionForm.EXACT,
+        sourceArity: 0, valueArity: 0, developer: false
+    })
+    specs.push(CliOptionSpec {
         id: "debug", name: "--debug", syntax: "--debug",
         description: "Use the zero-analysis level",
         contexts: "|build|run|", form: CliOptionForm.EXACT,

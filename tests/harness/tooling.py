@@ -2563,3 +2563,58 @@ def run_lsp_test():
     print(f"{GREEN}[PASS] lsp: negotiation, positions, unsaved buffers, partial analysis, bursts, "
           f"a crashed check, invalid input, size and memory{RESET}")
     return True
+
+
+@harness_test(suite="tooling")
+def run_contract_checks_test():
+    """`--contract-checks` traps a broken `requires`, `ensures` or `invariant` at run time,
+    a build without it runs straight past them, `--debug` changes neither, and `fmt` indents
+    the clauses one step under their header."""
+    print(f"\n{BLUE}--- Running contract_checks ---{RESET}")
+    problems = []
+    source = ("import std.process\n"
+              "\n"
+              "fn halve(x: Int) -> Int\n"
+              "    requires x >= 0\n"
+              "    ensures result * 2 == x\n"
+              "{\n"
+              "    return x / 2\n"
+              "}\n"
+              "\n"
+              "fn main() -> Int {\n"
+              "    if (process.args[1] == \"requires\") { halve(0 - 2) }\n"
+              "    if (process.args[1] == \"ensures\") { halve(3) }\n"
+              "    let mut i = 0\n"
+              "    while i < 3\n"
+              "        invariant i < 2\n"
+              "    {\n"
+              "        i = i + 1\n"
+              "        if (process.args[1] != \"invariant\" and i == 2) { break }\n"
+              "    }\n"
+              "    return 0\n"
+              "}\n")
+    with tempfile.TemporaryDirectory(prefix="prismio-contracts-") as tmp:
+        entry = Path(tmp).resolve() / "main.psm"
+        entry.write_text(source)
+        for flags in (["--contract-checks"], ["--contract-checks", "--debug"], []):
+            program = Path(tmp).resolve() / ("p" + "".join(flags).replace("-", ""))
+            built = run_command([str(PRISMIO_EXE), "build", str(entry), "-o", str(program), *flags])
+            if built.returncode != 0:
+                problems.append(f"{flags}: {built.stderr!r}")
+                continue
+            for case in ("requires", "ensures", "invariant", "none"):
+                ran = run_command([str(program), case])
+                traps = bool(flags) and case != "none"
+                if traps and f"`{case}` clause failed" not in ran.stdout + ran.stderr:
+                    problems.append(f"{flags} {case}: no trap: {ran.returncode} {ran.stderr!r}")
+                if not traps and ran.returncode != 0:
+                    problems.append(f"{flags} {case}: {ran.returncode} {ran.stderr!r}")
+        formatted = run_command([str(PRISMIO_EXE), "fmt", str(entry), "--check"])
+        if formatted.returncode != 0:
+            problems.append(f"fmt would change the clauses: {formatted.stdout!r} {formatted.stderr!r}")
+
+    if problems:
+        for problem in problems:
+            print(f"{RED}{problem}{RESET}")
+        return False
+    return True

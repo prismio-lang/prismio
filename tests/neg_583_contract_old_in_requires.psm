@@ -1,0 +1,6 @@
+@expect("P4001", message: "`old` is for `ensures`")
+fn f(x: Int) -> Int
+    requires old(x) > 0
+{ return x }
+
+fn main() -> Int { return 0 }

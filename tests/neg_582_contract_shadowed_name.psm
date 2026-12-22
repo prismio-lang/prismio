@@ -1,0 +1,12 @@
+@expect("P4001", message: "`x` here hides the one an `ensures` clause reads")
+fn f(x: Int) -> Int
+    ensures result >= x
+{
+    if (x > 0) {
+        let x = 100
+        return x
+    }
+    return x
+}
+
+fn main() -> Int { return 0 }

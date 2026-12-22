@@ -327,6 +327,8 @@ public fn umsProfileOptions(workspace: UmsWorkspace) -> CompileOptions {
     let options = compileOptions()
     options.debugInfo = workspace.project.build.debugInfo
     options.overflowChecks = workspace.project.build.overflowChecks
+    // A profile that checks arithmetic is a checked build, so it checks contracts too.
+    options.contractChecks = workspace.project.build.overflowChecks
     options.strictFloat = workspace.project.build.strictFloat
     options.optLevel = umsOptimizationLevel(workspace.project.build.optimization)
     return options

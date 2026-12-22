@@ -1,0 +1,75 @@
+// `requires`, `ensures`, `invariant` and `decreases` (docs/VERIFICATION_PLAN.md).
+//
+// All four are words only where a clause can stand: after a function's header, or between a
+// loop's header and its body. Each becomes a CONTRACT_CLAUSE at the head of that body, which
+// sema/contracts.psm takes out again.
+
+import lexer.token
+import ast.nodes
+import common.diagnostics
+import std.string
+
+impl Parser {
+    // `-> name: Type`: the name `ensures` calls the result by. Answers it, or "" when the
+    // arrow is followed by a type alone.
+    internal fn parseReturnBinder(self) -> String {
+        if (self.check(TokenType.IDENTIFIER) == false) { return "" }
+        let next = self.peek()
+        if (next.type != TokenType.SEPARATOR or next.value.equals(":") == false) { return "" }
+        let name = self.current().value.clone()
+        self.advance()
+        self.advance()
+        return name
+    }
+
+    // The clauses in front of a block, as a chain, in the order they were written. `binder`
+    // is the function's name for its result; `loop` says which words may appear.
+    internal fn parseContractClauses(self, inLoop: Bool, binder: String) -> Ptr {
+        let clauses = nodeList()
+        // 1 is `requires` or `invariant`, 2 `ensures`, 3 `decreases`: each may only follow
+        // itself or something smaller, so every header reads in the same order.
+        let mut seen = 0
+        while (self.check(TokenType.IDENTIFIER)) {
+            let word = self.current().value.clone()
+            let mut rank = 0
+            if (word.equals("decreases")) {
+                rank = 3
+            } else if (inLoop) {
+                if (word.equals("invariant")) { rank = 1 }
+            } else if (word.equals("requires")) {
+                rank = 1
+            } else if (word.equals("ensures")) {
+                rank = 2
+            }
+            if (rank == 0) { break }
+            if (rank < seen) {
+                self.fatal("`".concat(word, "` comes before the clauses above it: the order is ",
+                                      "`requires`, `ensures`, `decreases`"))
+                break
+            }
+            seen = rank
+
+            let clause = self.node(NodeKind.CONTRACT_CLAUSE)
+            clause.s1 = word
+            if (rank == 2) {
+                if (binder.equals("")) { clause.s2 = "result" } else { clause.s2 = binder.clone() }
+            }
+            self.advance()
+            // A clause is evaluated where it stands, so nothing in it may be moved ahead.
+            self.noHoist = self.noHoist + 1
+            clause.child1 = node_to_ptr(self.parseCondition("clause"))
+            self.noHoist = self.noHoist - 1
+            nodeListPush(clauses, clause)
+        }
+        return clauses.head
+    }
+}
+
+// Puts `clauses` in front of the statements of `block`.
+internal fn contractsPrepend(block: ASTNode, clauses: Ptr) {
+    if (nodeIsNull(clauses)) { return }
+    let mut tail = ptr_to_node(clauses)
+    while (nodeExists(tail.next)) { tail = ptr_to_node(tail.next) }
+    tail.next = block.child1
+    block.child1 = clauses
+}

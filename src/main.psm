@@ -384,6 +384,7 @@ private fn cliTestFile(sourceIndex: Int) -> Int {
     if (depsFile.equals("") == false) { depsStart(depsFile) }
     let options = compileOptions()
     options.overflowChecks = true
+    options.contractChecks = true
     return testSourceFile(process.args[sourceIndex], filters, options)
 }
 
@@ -775,6 +776,9 @@ private fn parseBuildCliRequest(command: String, path: String, startIndex: Int, 
             // per operation defeats vectorization, so a single-file build leaves
             // it off unless asked. A project's debug profile turns it on.
             req.options.overflowChecks = true
+            parser.advance()
+        } else if (optionId.equals("contract-checks")) {
+            req.options.contractChecks = true
             parser.advance()
         } else if (optionId.equals("strict-float")) {
             // Float adds keep their sequential order: no loop reduction is reassociated

@@ -1,0 +1,11 @@
+fn grow(inout v: Vec<Int>) -> Bool {
+    v.push(1)
+    return true
+}
+
+@expect("P4001", message: "a contract clause cannot call `grow`, which takes `inout`")
+fn f(inout v: Vec<Int>)
+    ensures grow(v)
+{ }
+
+fn main() -> Int { return 0 }

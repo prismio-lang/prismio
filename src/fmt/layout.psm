@@ -25,6 +25,22 @@ private fn fmtText(text: String, tokens: FmtTokens, at: Int) -> String {
     return text.substring(tokens.starts[at], tokens.ends[at] - tokens.starts[at])
 }
 
+// Whether the line begins a `requires`, `ensures`, `invariant` or `decreases` clause. All
+// four are ordinary names elsewhere, so what follows has to begin an expression on the same
+// line, apart from it: `ensures (a or b)` is a clause and `ensures(a)` a call.
+private fn fmtOpensClause(text: String, tokens: FmtTokens, at: Int) -> Bool {
+    if (tokens.breaks[at] == 0 or at + 1 >= tokens.kinds.length or tokens.breaks[at + 1] > 0) { return false }
+    let word = fmtText(text, tokens, at)
+    if (word.equals("requires") == false and word.equals("ensures") == false
+            and word.equals("invariant") == false and word.equals("decreases") == false) {
+        return false
+    }
+    let next = tokens.kinds[at + 1]
+    if (next == FmtKind.LPAREN) { return tokens.starts[at + 1] > tokens.ends[at] }
+    return next == FmtKind.WORD or next == FmtKind.KEYWORD or next == FmtKind.CONTEXTUAL
+        or next == FmtKind.NUMBER or next == FmtKind.NEGATION
+}
+
 private fn fmtKindOf(tokens: FmtTokens, at: Int) -> FmtKind {
     if (at < 0 or at >= tokens.kinds.length) { return FmtKind.NONE }
     return tokens.kinds[at]
@@ -651,6 +667,9 @@ public fn fmtLayout(text: String, tokens: FmtTokens, fromLine: Int, toLine: Int,
             if (insideBrackets or midExpression or leadingOperator) {
                 if (closing == false) { target = target + 4 }
                 if (existing > target) { target = existing }
+            } else if (fmtOpensClause(text, tokens, i)) {
+                // A contract clause hangs one step under the header it belongs to.
+                target = target + 4
             } else if (previous == FmtKind.COMMA and innermost == FmtKind.LBRACE) {
                 // The next field of a struct literal or the next variant of an enum: kept where the
                 // author aligned it, but never shallower than its block.

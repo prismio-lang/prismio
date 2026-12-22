@@ -1,0 +1,6 @@
+@expect("P4001", message: "`ensures` clause: expected Bool, found Int")
+fn f(a: Int) -> Int
+    ensures result + 1
+{ return a }
+
+fn main() -> Int { return 0 }

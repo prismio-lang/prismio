@@ -1,0 +1,13 @@
+import std.io
+
+fn noisy(x: Int) -> Bool {
+    println(x)
+    return true
+}
+
+@expect("P4001", message: "has an effect outside the program")
+fn f(x: Int) -> Int
+    requires noisy(x)
+{ return x }
+
+fn main() -> Int { return 0 }

@@ -1,0 +1,195 @@
+// Contract clauses that hold, run with checks on (`prismio test`), over every shape of
+// exit a function has. The traps and the unchecked build are in tests/harness/tooling.py.
+
+struct Account { balance: Int }
+impl Copy for Account {
+    fn copyOf(self) -> Account { return Account { balance: self.balance } }
+}
+
+struct Named { name: String }
+
+struct Counter { n: Int }
+impl Counter {
+    fn bump(inout self, by: Int)
+        requires by > 0
+        ensures self.n == old(self.n) + by
+    {
+        self.n = self.n + by
+    }
+}
+
+fn larger(x: Int, y: Int) -> Int
+    ensures result >= x and result >= y
+    ensures result == x or result == y
+{
+    if (x < y) { return y }
+    return x
+}
+
+fn divide(a: Int, b: Int) -> q: Int
+    requires b != 0
+    ensures q * b + (a % b) == a
+{
+    return a / b
+}
+
+fn total(accounts: Vec<Account>) -> Int {
+    let mut sum = 0
+    for i in 0..<accounts.length
+        invariant i >= 0 and i < accounts.length
+        decreases accounts.length - i
+    {
+        sum = sum + accounts[i].balance
+    }
+    return sum
+}
+
+fn transfer(inout accounts: Vec<Account>, from: Int, to: Int, amount: Int)
+    requires amount > 0
+    ensures total(accounts) == old(total(accounts))
+{
+    if (from == to) { return }
+    let fromBalance = accounts[from].balance
+    let toBalance = accounts[to].balance
+    if (fromBalance < amount) { return }
+    accounts[from].balance = fromBalance - amount
+    accounts[to].balance = toBalance + amount
+}
+
+fn nameOf(who: Named) -> String
+    ensures result.length == who.name.length
+{
+    return who.name
+}
+
+fn parse(x: Int) -> Int? {
+    if (x < 0) { return none }
+    return x
+}
+
+fn optional(x: Int) -> Int?
+    requires x >= 0
+    ensures result != none
+{
+    let value = parse(x)?
+    return value
+}
+
+fn spelled(x: Int) -> String
+    ensures result.length > 0
+{
+    match x {
+        1 => return "a"
+        2 => { return "bb".concat("c") }
+        _ => return "z"
+    }
+}
+
+fn factorial(n: Int) -> Int
+    requires n >= 0
+    ensures result >= 1
+{
+    if (n == 0) { return 1 }
+    return n * factorial(n - 1)
+}
+
+fn countdown(n: Int) -> Int
+    requires n >= 0
+    ensures result == 0
+{
+    let mut i = n
+    while i > 0
+        invariant i <= n
+        decreases i
+    {
+        i = i - 1
+        if (i == 2) { continue }
+    }
+    return i
+}
+
+fn sizeOf<T>(items: Vec<T>) -> Int
+    ensures result == items.length
+{
+    return items.length
+}
+
+// The four words are names everywhere else.
+fn words() -> Int {
+    let requires = 1
+    let ensures = 2
+    let invariant = 3
+    let decreases = 4
+    let old = 5
+    return requires + ensures + invariant + decreases + old
+}
+
+@test fn resultsAreChecked() {
+    assert(larger(2, 9) == 9)
+    assert(divide(17, 5) == 3)
+    assert(spelled(1) == "a")
+    assert(spelled(2) == "bbc")
+    assert(spelled(7) == "z")
+    assert(factorial(5) == 120)
+    assert(countdown(6) == 0)
+    assert(optional(3) != none)
+    let numbers: Vec<Int> = [1, 2, 3]
+    assert(sizeOf(numbers) == 3)
+    assert(words() == 15)
+}
+
+@test fn borrowedResultsStayBorrowed() {
+    let who = Named { name: "hey" }
+    assert(nameOf(who) == "hey")
+    assert(nameOf(who) == "hey")
+}
+
+@test fn oldReadsTheEntryState() {
+    let mut accounts: Vec<Account> = [Account { balance: 100 }, Account { balance: 5 }]
+    transfer(accounts, 0, 1, 50)
+    transfer(accounts, 1, 1, 1)
+    assert(total(accounts) == 105)
+    assert(accounts[1].balance == 55)
+    let mut counter = Counter { n: 1 }
+    counter.bump(2)
+    assert(counter.n == 3)
+}
+
+fn apply(f: fn(Int) -> Int, x: Int) -> Int { return f(x) }
+
+// A `return` inside a closure or a nested function answers that one, not the `ensures`.
+fn outer(x: Int) -> Int
+    ensures result == x + 100
+{
+    let add = |y: Int| {
+        if (y > 0) { return y + 1 }
+        return y
+    }
+    let z = apply(add, x)
+    fn helper(a: Int) -> Int { return a + 99 }
+    return helper(z)
+}
+
+// Worked out at compile time, where contracts are not run.
+const fn triangle(n: Int) -> Int
+    requires n >= 0
+    ensures result >= 0
+{
+    let mut i = 0
+    let mut sum = 0
+    while i < n
+        invariant sum >= 0
+    {
+        i = i + 1
+        sum = sum + i
+    }
+    return sum
+}
+
+const sixth: Int = triangle(3)
+
+@test fn innerReturnsAndConstants() {
+    assert(outer(5) == 105)
+    assert(sixth == 6)
+    assert(triangle(4) == 10)
+}

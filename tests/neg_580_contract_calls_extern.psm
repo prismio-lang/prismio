@@ -1,0 +1,8 @@
+extern fn abs(x: Int) -> Int
+
+@expect("P4001", message: "which is foreign code")
+fn f(x: Int) -> Int
+    requires abs(x) > 0
+{ return x }
+
+fn main() -> Int { return 0 }

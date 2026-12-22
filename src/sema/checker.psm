@@ -23,6 +23,7 @@ import sema.borrow_fields
 import sema.stored_borrows
 import sema.tags
 import sema.fn_types
+import sema.contracts
 import driver.imports
 import common.diag_codes
 import common.source_files
@@ -4343,6 +4344,8 @@ private fn semaStatement(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInf
     if (semaIsTry(stmt)) {
         if (semaTryLower(module, stmt, expectedReturn) == false) { return }
     }
+    // In front of an `ensures`ing `return`, which turns `stmt` into the first check.
+    if (stmt.kind == NodeKind.RETURN_STATEMENT) { contractsReturn(stmt) }
     // `if let` on an optional and `let ... else` (sema/let_forms.psm).
     if (semaIsLetForm(stmt)) {
         if (semaLetFormCheck(module, stmt) == false) { return }
@@ -4370,8 +4373,20 @@ internal fn semaBlock(module: ASTNode, block: ASTNode, expectedReturn: TypeInfo)
     let narrowMark = narrowedNames.length
 
     let mut stmtPtr = block.child1
+    let mut previousPtr = ptr_null()
     while (nodeExists(stmtPtr)) {
         let stmt = ptr_to_node(stmtPtr)
+        // A loop's clauses, which head its body. One that is not run is taken out.
+        if (stmt.kind == NodeKind.CONTRACT_CLAUSE and contractsLoopClause(module, stmt) == false) {
+            if (nodeExists(previousPtr)) {
+                ptr_to_node(previousPtr).next = stmt.next
+            } else {
+                block.child1 = stmt.next
+            }
+            stmtPtr = stmt.next
+            continue
+        }
+        previousPtr = stmtPtr
         semaStatement(module, stmt, expectedReturn)
         // `if x == none { return }` leaves a value in `x` for the rest of the block.
         if (stmt.kind == NodeKind.IF_STATEMENT and nodeIsNull(stmt.child3) and semaBlockDiverges(ptr_to_node(stmt.child2))) {
@@ -4788,6 +4803,8 @@ internal fn semaFunction(module: ASTNode, fnNode: ASTNode) {
         paramPtr = param.next
     }
 
+    let contracts = contractsEnter(module, fnNode, expectedReturn)
+
     if (nodeExists(fnNode.child2)) {
         let mut body = ptr_to_node(fnNode.child2)
         semaCheckJumps(body)
@@ -4830,6 +4847,7 @@ internal fn semaFunction(module: ASTNode, fnNode: ASTNode) {
         if (diag_error_count() != errorsBefore) { semaNoteInstance(fnNode) }
     }
 
+    contractsLeave(contracts)
     ir_scope_pop()
     semaModeFunction = previousModeFunction
     closureEnclosingGenerics = ptr_null()
@@ -6778,6 +6796,8 @@ private fn semaRewriteCapturesChain(ptr: Ptr, captures: NodeList, owner: String,
 // inside `call`; the captures resolve as the enclosing locals they still are at
 // this point, and a capture and its field have the same type by construction.
 private fn semaClosureBodyType(module: ASTNode, expr: ASTNode) -> TypeInfo {
+    // A `return` in a closure answers the closure: the function's `ensures` is not its.
+    let contracts = contractsSuspend()
     ir_scope_push()
     let mut paramPtr = expr.child1
     while (nodeExists(paramPtr)) {
@@ -6795,6 +6815,7 @@ private fn semaClosureBodyType(module: ASTNode, expr: ASTNode) -> TypeInfo {
     if (body.kind != NodeKind.BLOCK) {
         let bodyT = semaExpr(module, body)
         ir_scope_pop()
+        contractsLeave(contracts)
         return bodyT
     }
 
@@ -6818,6 +6839,7 @@ private fn semaClosureBodyType(module: ASTNode, expr: ASTNode) -> TypeInfo {
         statementPtr = statement.next
     }
     ir_scope_pop()
+    contractsLeave(contracts)
     return bodyT
 }
 
@@ -7532,6 +7554,7 @@ public fn analyzeModule(module: ASTNode) {
     }
     traitBoxesFinish(module)
     semaFinishFnTypes(module)
+    contractsJudgeAll(module)
 }
 
 // LAYOUT 3. A workload is checked exactly as a `fn() { … }` body is, and it has

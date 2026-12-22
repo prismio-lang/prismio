@@ -9,6 +9,15 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Contract clauses: `requires`, `ensures`, `invariant`, `decreases`.** A function states what it
+  asks of its caller and what it promises, a loop what holds on each pass; `-> total: Int` names the
+  result and `old(expr)` is a value as it was on entry. Every build type-checks them and refuses one
+  with effects. `--contract-checks`, a project's debug profile and `prismio test` also run them, and
+  a broken one stops the program at its line; other builds run nothing a clause says. Nothing
+  is proved statically yet (docs/VERIFICATION_PLAN.md). All four words remain ordinary names.
+  `prismio fmt` indents the clauses one step under the header they belong to. A `const fn` with
+  clauses still works in a constant; contracts are not checked at compile time.
+
 - **Platform-scoped UMS targets (`Platform` enum, platform blocks, and `platforms = [...]`).**
   Added the built-in `Platform` enum (`linux`, `macos`, `windows`) in `ums/model/builtin_enums.psm`
   and `UmsPlatform` in `ums/targets/target.psm`. Manifests can now scope targets either by

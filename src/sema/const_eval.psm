@@ -473,6 +473,13 @@ impl ConstEval {
 
     private fn exec(self, stmt: ASTNode) -> Int {
         if (self.tick(stmt) == false) { return stepFailed() }
+        // Contracts are checked as a program runs, not while the compiler works out a
+        // constant: neither a clause not yet taken out of its body nor a check written
+        // for one (sema/contracts.psm) is run.
+        if (stmt.kind == NodeKind.CONTRACT_CLAUSE
+                or (stmt.kind == NodeKind.EXPRESSION_STATEMENT and stmt.s2.equals("contract"))) {
+            return stepNormal()
+        }
         if (stmt.kind == NodeKind.VARIABLE_DECL) { return self.execDecl(stmt) }
         if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT) { return self.execAssign(stmt) }
         if (stmt.kind == NodeKind.IF_STATEMENT) { return self.execIf(stmt) }

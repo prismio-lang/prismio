@@ -1,0 +1,15 @@
+let mut hits = 0
+
+fn bump() -> Bool {
+    hits = hits + 1
+    return true
+}
+
+fn top() -> Bool { return bump() }
+
+@expect("P4001", message: "which calls `bump`, which assigns a global")
+fn f(x: Int) -> Int
+    requires top()
+{ return x }
+
+fn main() -> Int { return 0 }

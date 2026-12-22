@@ -38,7 +38,8 @@ public struct PackageGraph {
 public fn packageGraph(directory: String, cache: String, options: CompileOptions, targetSettings: String) -> PackageGraph {
     let target = targetCurrent()
     let flags = target.triple.concat("|", target.explicit.toString(), "|", targetSettings, "|",
-        options.strictFloat.toString(), "|", options.overflowChecks.toString())
+        options.strictFloat.toString(), "|", options.overflowChecks.toString(),
+        "|", options.contractChecks.toString())
     let compatibility = compiler_content_hash(executablePath()).concat("|", compiler_installed_runtime_hash(), "|", flags)
     return PackageGraph { nodes: [], directory: directory.clone(), cache: cache.clone(),
                           compatibility: compiler_text_hash(compatibility) }

@@ -1,0 +1,6 @@
+@expect("P4001", message: "a `sink` parameter is the function")
+fn f(sink s: String) -> Int
+    ensures result == s.length
+{ return 1 }
+
+fn main() -> Int { return 0 }

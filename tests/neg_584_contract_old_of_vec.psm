@@ -1,0 +1,6 @@
+@expect("P4001", message: "`old` keeps a copy of a plain value")
+fn f(inout v: Vec<Int>)
+    ensures old(v).length == 0
+{ }
+
+fn main() -> Int { return 0 }

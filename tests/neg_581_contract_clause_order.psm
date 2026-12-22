@@ -1,0 +1,8 @@
+// expect-error: `requires` comes before the clauses above it
+
+fn f(x: Int) -> Int
+    ensures result > 0
+    requires x > 0
+{ return x }
+
+fn main() -> Int { return f(1) }
