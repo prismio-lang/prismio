@@ -6,7 +6,7 @@
 
 <p align="center">
 A compiled, statically typed language where the compiler decides how memory is managed.<br/>
-No garbage collector, no <code>free</code>, no lifetime annotations.
+No tracing garbage collector, no <code>free</code>, no lifetime annotations.
 </p>
 
 <p align="center">
@@ -151,9 +151,11 @@ Hope you have a wonderful day!
 - **Rust** also frees memory without a collector, but you describe ownership with
   lifetimes. Prismio infers it, and uses a reference count where it cannot prove
   anything cheaper.
-- **Go** and other managed languages use a garbage collector. Prismio has none.
+- **Go** and other managed languages run a tracing garbage collector over the whole heap.
+  Prismio has no such collector. Where the compiler finds that a type can form a reference
+  cycle, it uses reference counting with a cycle collector for those allocations only.
 - **C and C++** leave every `free` to you. In Prismio the compiler places them, and
-  `--verify` reports any it got wrong.
+  `--verify` reports leaks and most mistakes, though not every read of a freed `String` or `Vec`.
 
 `prismio aif` shows what the compiler chose for each allocation, and `--why=<ID>` says why.
 
@@ -169,8 +171,11 @@ Each allocation site gets the cheapest tier the compiler can prove safe:
 | T3 | shared, non-atomic reference count | a count update when sharing survives analysis |
 | T4 | atomic reference count, or cycle collection | the only real overhead, and rare |
 
-What the analysis cannot prove costs performance, never correctness. `prismio aif --why=<ID>`
-explains any decision, `--manifest` prints a stable form for CI to diff, and `--verify`
+The design rule is that what the analysis cannot prove should cost performance, not
+correctness. The compiler does not meet it everywhere yet: a few programs that use no unsafe
+feature still compile and read freed memory. They are listed, with reproducers, under
+[Memory safety](docs/KNOWN_ISSUES.md#memory-safety), so do not treat Prismio as a memory-safe
+language before 1.0. `prismio aif --why=<ID>` explains any decision, `--manifest` prints a stable form for CI to diff, and `--verify`
 builds a program whose run checks the inference held. The specification is in
 [`docs/aif/`](docs/aif/README.md).
 
