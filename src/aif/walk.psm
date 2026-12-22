@@ -1337,7 +1337,7 @@ private fn aifChainJoins(head: Ptr, name: String, inLoop: Bool) -> Bool {
     return false
 }
 
-private fn aifSpawnIsJoined(afterPtr: Ptr, name: String) -> Bool {
+internal fn aifSpawnIsJoined(afterPtr: Ptr, name: String) -> Bool {
     // `inLoop` is false at the top: the scope being analysed is the block
     // holding the spawn, and a `break` written directly in it leaves that block.
     return aifChainJoins(afterPtr, name, false)

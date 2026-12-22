@@ -63,6 +63,37 @@ private fn pirAifLocalName(f: PirFunc, v: Int) -> String {
     return ""
 }
 
+// The site of the struct or array literal `node` makes, with its fields or elements stored
+// into it. Returns the site's value set.
+private fn pirAifLiteralSite(f: PirFunc, st: PirAifState, node: Int, scope: Int, depth: Int) -> Int {
+    let ast = f.nodeAst[node]
+    let isStruct = f.op[node] == PirOp.STRUCT
+    let mut name = if (isStruct) { pirAifStructName(f.nodeName[node]) } else { aifNodeType(ptr_to_node(ast)) }
+    if (name.equals("")) { name = "Array".clone() }
+    let sid = aifNewSite(name, st.fid, scope, ast)
+    pirAifNameOuterFirst(sid, ast)
+    let owner = aifVsOfSite(sid)
+    for i in 0..<f.opCount[node] {
+        let value = pirAifEmpty(st, pirOperandAt(f, node, i))
+        if (isStruct == false) {
+            aif_con_store(aif_key_field(name, "[]"), value, owner)
+            aif_note_owner_use(st.fid, owner)
+            continue
+        }
+        let field = pirAifFieldName(f.nodeName[node], i)
+        if (field.equals("")) { continue }
+        // The layout profile counts source field accesses: an enum variant's payload
+        // and a pattern binder are not one.
+        if (ptr_to_node(ast).kind == NodeKind.STRUCT_LITERAL_EXPR) {
+            aif_field_access(name, field, depth)
+        }
+        let held = if (aif_field_borrows(name, field)) { aifVsEmpty() } else { owner }
+        aif_con_store(aif_key_field(name, field), value, held)
+        aif_note_owner_use(st.fid, owner)
+    }
+    return owner
+}
+
 private fn pirAifEmpty(st: PirAifState, v: Int) -> Int {
     if (v < 0 or v >= st.valVs.length) { return aifVsEmpty() }
     if (st.valVs[v] < 0) { return aifVsEmpty() }
@@ -457,6 +488,21 @@ private fn pirAifNameOuterFirst(site: Int, ast: Ptr) {
     aif_site_precede(site, inner)
 }
 
+// Whether each spawned task is joined before its block ends, stamped on the spawn as
+// walk.psm's statement walk stamps it.
+private fn pirAifStampJoined(ptr: Ptr) {
+    if (nodeIsNull(ptr)) { return }
+    let n = ptr_to_node(ptr)
+    if (n.kind == NodeKind.VARIABLE_DECL and nodeExists(n.child2)) {
+        let init = ptr_to_node(n.child2)
+        if (init.kind == NodeKind.SPAWN_EXPR and aifSpawnIsJoined(n.next, n.s1)) { init.i1 = 1 }
+    }
+    pirAifStampJoined(n.child1)
+    pirAifStampJoined(n.child2)
+    pirAifStampJoined(n.child3)
+    pirAifStampJoined(n.next)
+}
+
 private fn pirAifCollectRegions(ptr: Ptr, inside: Ptr, inout map: HashMap<Usize, Ptr>) {
     if (nodeIsNull(ptr)) { return }
     let n = ptr_to_node(ptr)
@@ -572,36 +618,13 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
         }
         PirOp.STRUCT => {
             if (f.resCount[node] > 0) {
-                let sname = pirAifStructName(f.nodeName[node])
-                let sid = aifNewSite(sname, st.fid, scope, ast)
-                pirAifNameOuterFirst(sid, ast)
-                let owner = aifVsOfSite(sid)
-                for i in 0..<f.opCount[node] {
-                    let field = pirAifFieldName(f.nodeName[node], i)
-                    if (field.equals("")) { continue }
-                    // The layout profile counts source field accesses: an enum variant's payload
-                    // and a pattern binder are not one.
-                    if (ptr_to_node(ast).kind == NodeKind.STRUCT_LITERAL_EXPR) {
-                        aif_field_access(sname, field, depth)
-                    }
-                    let held = if (aif_field_borrows(sname, field)) { aifVsEmpty() } else { owner }
-                    aif_con_store(aif_key_field(sname, field), pirAifEmpty(st, pirOperandAt(f, node, i)), held)
-                    aif_note_owner_use(st.fid, owner)
-                }
+                let owner = pirAifLiteralSite(f, st, node, scope, depth)
                 pirAifSetVal(st, pirResultAt(f, node, 0), owner, false)
             }
         }
         PirOp.ARRAY => {
             if (f.resCount[node] > 0) {
-                let mut aname = aifNodeType(ptr_to_node(ast))
-                if (aname.equals("")) { aname = "Array".clone() }
-                let sid = aifNewSite(aname, st.fid, scope, ast)
-                pirAifNameOuterFirst(sid, ast)
-                let owner = aifVsOfSite(sid)
-                for i in 0..<f.opCount[node] {
-                    aif_con_store(aif_key_field(aname, "[]"), pirAifEmpty(st, pirOperandAt(f, node, i)), owner)
-                    aif_note_owner_use(st.fid, owner)
-                }
+                let owner = pirAifLiteralSite(f, st, node, scope, depth)
                 pirAifSetVal(st, pirResultAt(f, node, 0), owner, false)
             }
         }
@@ -958,6 +981,30 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                 pirAifSetVal(st, pirResultAt(f, node, 0), pirAifEmpty(st, opVal), st.valGlobal[opVal])
             }
         }
+        PirOp.SPAWN => {
+            aifNoallocSpawn(st.fid, f.nodeAst[node])
+            let spawn = ptr_to_node(f.nodeAst[node])
+            // `spawn fut` recorded its arguments where the future was built.
+            if (spawn.i2 != 3) {
+                // walk.psm evaluates each argument a second time for the task, so a literal
+                // written as an argument gets a second site, which is the one that crosses.
+                let call = ptr_to_node(spawn.child1)
+                let mut args = aifVsEmpty()
+                let mut arg = call.child2
+                for k in 0..<f.opCount[node] {
+                    let value = pirOperandAt(f, node, k)
+                    let literal = nodeExists(arg) and (ptr_to_node(arg).kind == NodeKind.STRUCT_LITERAL_EXPR
+                        or ptr_to_node(arg).kind == NodeKind.ARRAY_LITERAL_EXPR)
+                    if (literal) {
+                        args = aif_vs_union(args, pirAifLiteralSite(f, st, f.valDef[value], scope, depth))
+                    } else {
+                        args = aif_vs_union(args, pirAifEmpty(st, value))
+                    }
+                    if (nodeExists(arg)) { arg = ptr_to_node(arg).next }
+                }
+                aif_con_spawn(args, st.regScope[reg], spawn.i1)
+            }
+        }
         PirOp.COPY => {
             if (f.resCount[node] > 0 and f.opCount[node] > 0) {
                 let opVal = pirOperandAt(f, node, 0)
@@ -1110,6 +1157,7 @@ private fn pirAifEmitFunc(program: PirProgram, f: PirFunc, decl: ASTNode, fid: I
     pirAifCollectElemDecls(decl.child2, elemDecls)
     let mut regionOf = HashMap<Usize, Ptr>()
     pirAifCollectRegions(decl.child2, ptr_null(), regionOf)
+    pirAifStampJoined(decl.child2)
     let st = PirAifState {
         fid: fid,
         valVs: Vec<Int>.filled(f.valDef.length, -1),
@@ -1192,7 +1240,7 @@ private fn pirAifEmitProgram(program: PirProgram) {
         if (sym.equals("")) { sym = d.s1 }
         let fid = aif_fn_lookup(sym)
         if (fid < 0) { continue }
-        if (program.funcs[i].refusal.equals("")) {
+        if (program.funcs[i].refusal.equals("") or program.funcs[i].factsOnly) {
             pirAifEmitFunc(program, program.funcs[i], d, fid)
         } else {
             aifBuildFunction(d, fid)

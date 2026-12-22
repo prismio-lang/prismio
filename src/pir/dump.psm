@@ -81,6 +81,8 @@ private fn pirOpText(op: PirOp) -> String {
         PirOp.COPY => { return "copy" }
         PirOp.SLICE => { return "slice" }
         PirOp.DYN_MAKE => { return "dyn_make" }
+        PirOp.SPAWN => { return "spawn" }
+        PirOp.JOIN => { return "join" }
         PirOp.CALL => { return "call" }
         PirOp.BRANCH => { return "branch" }
         PirOp.LOOP => { return "loop" }

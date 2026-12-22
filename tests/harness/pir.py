@@ -370,6 +370,8 @@ def run_pir_coverage_test():
         ("test_572_void_let_and_inout_string.psm", ("operand with no value",)),
         ("test_44_aif_region.psm", ("region",)),
         ("test_277_guard_dyn_call.psm", ("dyn call",)),
+        ("test_84_task_release.psm", ("spawn", "join")),
+        ("test_69_task_results.psm", ("operand with no value",)),
     )
     problems = []
     exe_suffix = ".exe" if platform.system() == "Windows" else ""

@@ -45,8 +45,8 @@ internal fn pirExpr(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode)
         NodeKind.SLICE_EXPR => { return pirSlice(program, f, s, node) }
         NodeKind.ARRAY_LITERAL_EXPR => { return pirArrayLiteral(program, f, s, node) }
         NodeKind.STRUCT_LITERAL_EXPR => { return pirStructLiteral(program, f, s, node) }
-        NodeKind.SPAWN_EXPR => { pirRefuse(s, "spawn") }
-        NodeKind.JOIN_EXPR => { pirRefuse(s, "join") }
+        NodeKind.SPAWN_EXPR => { return pirSpawn(program, f, s, node) }
+        NodeKind.JOIN_EXPR => { return pirJoin(program, f, s, node) }
         NodeKind.DYN_MAKE => { return pirDynMake(program, f, s, node) }
         NodeKind.DYN_CALL => { return pirDynCall(program, f, s, node) }
         _ => { pirRefuse(s, "unsupported expression") }
@@ -267,6 +267,57 @@ private fn pirDynMake(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNod
     pirOperand(f, object, value, PirUse.BORROW)
     pirAppend(f, s.reg, object)
     return pirResult(f, object, resultType, pirReadMode(program, resultType), "")
+}
+
+// `spawn f(a, b)` is the call, then a task holding what the call was given. `spawn fut`
+// (i2 = 3) starts a future that exists already.
+private fn pirSpawn(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode) -> Int {
+    s.planless = "spawn (no release plan)".clone()
+    let from = f.op.length
+    // The call may answer nothing: what `spawn` hands on is the task.
+    let started = pirExpr(program, f, s, ptr_to_node(node.child1))
+    if (pirOk(s) == false) { return -1 }
+    let mut operands: Vec<Int> = []
+    if (node.i2 == 3) {
+        if (started < 0) {
+            pirRefuse(s, "spawn of something that is not a call")
+            return -1
+        }
+        operands.push(started)
+    } else {
+        let mut call = -1
+        for i in from..<f.op.length {
+            if (f.op[i] == PirOp.CALL and f.nodeAst[i] == node.child1) { call = i }
+        }
+        if (call < 0) {
+            pirRefuse(s, "spawn of something that is not a call")
+            return -1
+        }
+        for k in 0..<f.opCount[call] { operands.push(pirOperandAt(f, call, k)) }
+    }
+    return pirTaskNode(program, f, s, PirOp.SPAWN, operands, node)
+}
+
+private fn pirJoin(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode) -> Int {
+    s.planless = "spawn (no release plan)".clone()
+    let task = pirOperandExpr(program, f, s, ptr_to_node(node.child1))
+    if (pirOk(s) == false) { return -1 }
+    let operands: Vec<Int> = [task]
+    return pirTaskNode(program, f, s, PirOp.JOIN, operands, node)
+}
+
+private fn pirTaskNode(program: PirProgram, f: PirFunc, s: PirScope, op: PirOp, operands: Vec<Int>, node: ASTNode) -> Int {
+    let resultType = pirTypeIntern(program.types, nodeGetType(node))
+    if (pirTypeIsValid(program.types, resultType) == false) {
+        pirRefuse(s, "untyped expression")
+        return -1
+    }
+    let made = pirNodeNew(f, op, "", node)
+    for operand in operands { pirOperand(f, made, operand, PirUse.BORROW) }
+    pirAppend(f, s.reg, made)
+    pirStateClobber(f, s.state, made)
+    if (program.types.kind[resultType] == PirTypeKind.VOID) { return -1 }
+    return pirResult(f, made, resultType, pirFreshMode(program, resultType), "")
 }
 
 // A call through a trait object is a call of the method's dispatcher, which no summary

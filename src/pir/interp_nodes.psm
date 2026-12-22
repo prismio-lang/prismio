@@ -719,6 +719,8 @@ internal fn pirRunNode(program: PirProgram, shapes: PirShapes, heap: PirHeap, ta
         }
         PirOp.SLICE => { pirSliceNode(program, heap, m, f, base, node, site) }
         PirOp.DYN_MAKE => { pirStop(m, "trait object") }
+        PirOp.SPAWN => { pirStop(m, "task") }
+        PirOp.JOIN => { pirStop(m, "task") }
         _ => { pirBroken(m, f, node, "node with no meaning here") }
     }
 }
