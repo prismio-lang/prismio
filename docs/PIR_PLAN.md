@@ -1478,12 +1478,12 @@ In order:
    that may write anything and view any argument), `region` (a block to PIR; the emitter opens the arena's scope for
    the nodes written in it), untyped struct literals (closure captures), `match` against a value that is not a
    constant, and `let _` of a call that answers nothing. Reports are unchanged; `test_536` releases four more
-   blocks. `spawn`, `join`, `scope { }` and `async fn` are built too, as
-   *facts only*: the analysis reads the graph, but the plan, verifier and signatures treat the function as
-   refused, so what releases an object another thread holds is unchanged. Making a release plan for them is its
-   own piece of work. Still refused, by functions across `tests/` and the hosted benchmarks:
-   address of a place 13, aliased `inout` argument 3, index read of a `DataView` 3. No P8 pass can
-   be deleted while any remains, or while `--pir=off` needs it.
+   blocks. `spawn`, `join`, `scope { }`, `async fn`,
+   the address of a place, an argument passed `inout` and named again, and `DataView` rows are built as *facts only*:
+   the analysis reads the graph, but the plan, verifier and signatures treat the function as refused, so its release
+   behaviour is what it was. No program in `tests/` or the hosted benchmarks that compiles has a function PIR
+   refuses, so there the AST walk now runs only under `--pir=off`. Making release plans for the facts-only functions is its
+   own piece of work.
 
    **P7 as made the default.** The bar was the same LLVM IR as the walk on every program of `tests/` (positive),
    `benchmarks/hosted/prismio/`, the PIR probes and `src/main.psm`, and the same `aif --manifest` report on every one of them, site numbers included (a literal is

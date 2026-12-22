@@ -373,6 +373,9 @@ def run_pir_coverage_test():
         ("test_84_task_release.psm", ("spawn", "join")),
         ("test_69_task_results.psm", ("operand with no value",)),
         ("test_289_async_await.psm", ("async fn\t",)),
+        ("test_404_references.psm", ("address of a place\t",)),
+        ("test_130_list_alias_scopes.psm", ("aliased inout argument\t",)),
+        ("test_80_data_view_conversion.psm", ("data element field", "index read of a value that is not a container")),
     )
     problems = []
     exe_suffix = ".exe" if platform.system() == "Windows" else ""

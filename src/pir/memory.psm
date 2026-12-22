@@ -118,8 +118,7 @@ internal fn pirFieldStore(program: PirProgram, f: PirFunc, s: PirScope, target: 
     if (pirOk(s) == false) { return }
     let objectType = f.valType[base]
     if (program.types.kind[objectType] == PirTypeKind.DATAELEMENT) {
-        pirRefuse(s, "data element field")
-        return
+        if (s.planless.equals("")) { s.planless = "DataView field (no release plan)".clone() }
     }
     let mut stored = pirTypeIntern(program.types, nodeGetType(target))
     if (pirTypeIsValid(program.types, stored) == false) {
@@ -156,8 +155,8 @@ internal fn pirElementRead(program: PirProgram, f: PirFunc, s: PirScope, contain
     let mut base = pirOperandExpr(program, f, s, container)
     if (pirOk(s) == false) { return -1 }
     if (pirIsContainer(program, f.valType[base]) == false) {
-        pirRefuse(s, "index read of a value that is not a container")
-        return -1
+        // A `DataView` row: read like an element by the analysis, which is all that is made of it.
+        if (s.planless.equals("")) { s.planless = "DataView index (no release plan)".clone() }
     }
     let position = pirOperandExpr(program, f, s, index)
     let elementType = pirNodeType(program, s, at)
