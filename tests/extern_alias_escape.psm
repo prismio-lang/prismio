@@ -15,7 +15,7 @@
 //
 // **Why, narrowed by three controls.** `return t` with no alias hop was clean;
 // the alias hop with the value used locally and never returned was clean; only
-// the two together failed. So the union in src/aif/walk.psm was firing all
+// the two together failed. So the union in src/aif/pir_emit.psm was firing all
 // along -- `x` really does alias `t` -- and `return x` really did transfer to
 // the caller. What did not happen was `t` losing its local scope drop, so one
 // allocation had two owners.

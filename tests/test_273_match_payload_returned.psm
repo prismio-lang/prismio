@@ -12,7 +12,7 @@
 // `--verify` does not show it (its allocator does not reuse the block at once), so
 // this fixture asserts the *values*, and is also run as an ordinary build by the
 // suite. The ledger is held at 0 in run_aif_verify_test: the PIR plan moves the
-// payload out of the dead `Result`, which `--pir=off` leaks rather than frees.
+// payload out of the dead `Result`, which codegen alone leaks rather than frees.
 //
 // Both spellings are checked and must agree: `match (parse(text))` takes the
 // binding the hoist makes (irHoistBorrowedTemporaries), the other is written out.

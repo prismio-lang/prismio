@@ -19,7 +19,7 @@
 //    wrapper's return is another frame's, and must not undo the callee's drop.
 //
 // Codegen alone refuses these, since releasing would free what the caller holds;
-// the PIR plan releases them on the other paths (`--pir=off` leaks them):
+// the PIR plan releases them on the other paths (codegen alone leaks them):
 // 6. `aliased` -- `let t = a; return t` carries `a` out under another name.
 // 7. `rebound` -- `let a = a` in an inner block binds the name twice.
 

@@ -1,5 +1,5 @@
 // The two uses of a checked module's PIR. `pirMakePlan` builds, verifies and writes the
-// plan (pir.plan) every build follows unless `--pir=off`. `--emit-pir`, `--pir-coverage`
+// plan (pir.plan) every build follows. `--emit-pir`, `--pir-coverage`
 // and `--pir-run` build PIR again to report on it or interpret it, and nothing they do
 // reaches the AST, the analysis or the emitted program.
 
@@ -30,19 +30,19 @@ import pir.delegate
 // `emit` is "" for no dump, "-" for standard output, and otherwise the file to write.
 // False when the dump could not be written or the verifier found something, with the
 // diagnostics already raised.
-public fn pirRun(module: ASTNode, sourcePath: String, emit: String, coverage: Bool, overflowChecks: Bool, plan: Bool) -> Bool {
-    let program = pirBuildProgram(module, overflowChecks, plan)
+public fn pirRun(module: ASTNode, sourcePath: String, emit: String, coverage: Bool, overflowChecks: Bool) -> Bool {
+    let program = pirBuildProgram(module, overflowChecks)
     return pirReportProgram(program, sourcePath, emit, coverage)
 }
 
 // `--pir-run`: what `pirRun` does and then, if the verifier accepted it, the program run by
 // the interpreter. Answers the status to exit with.
-public fn pirRunInterpreted(module: ASTNode, sourcePath: String, emit: String, coverage: Bool, overflowChecks: Bool, argv0: String, plan: Bool) -> Int {
-    let program = pirBuildProgram(module, overflowChecks, plan)
+public fn pirRunInterpreted(module: ASTNode, sourcePath: String, emit: String, coverage: Bool, overflowChecks: Bool, argv0: String) -> Int {
+    let program = pirBuildProgram(module, overflowChecks)
     // The calling forms are the compiled program's, so codegen's question is asked here too.
     aifParamViewsMark(module)
     if (pirReportProgram(program, sourcePath, emit, coverage) == false) { return 1 }
-    return pirInterpret(program, module, argv0, plan)
+    return pirInterpret(program, module, argv0)
 }
 
 // Builds PIR with its moves at last use, verifies it, and writes each move
@@ -51,10 +51,19 @@ public fn pirRunInterpreted(module: ASTNode, sourcePath: String, emit: String, c
 // the analysis of the same module to read.
 public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, replacesMain: Bool,
                       inout planned: Vec<PirProgram>) -> Bool {
-    let program = pirBuildProgram(module, overflowChecks, true)
+    let program = pirBuildProgram(module, overflowChecks)
     let verified = pirVerifyProgram(program)
     pirRaiseFindings(verified)
     if (verified.findings.length > 0) { return false }
+
+    // The analysis reads a function from its graph and has no other way to read it.
+    for i in 0..<program.funcs.length {
+        let f = program.funcs[i]
+        if (f.refusal.equals("") or f.factsOnly) { continue }
+        diag_error_code(DIAG_DRIVER_PIR_UNBUILT, "PIR cannot build `".concat(f.name, "` (a compiler bug): ",
+            f.refusal))
+        return false
+    }
 
     let declined = pirTakesNew()
     for i in 0..<program.funcs.length {

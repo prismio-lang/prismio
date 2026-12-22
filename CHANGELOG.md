@@ -75,8 +75,7 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   with a conservative fallback to `chainLetsPartLeave`. Field ownership delegation (`PirOp.DELEGATE`,
   `src/pir/delegate.psm`) releases delegated struct fields through generated typed release hooks.
 - **The memory analysis now reads PIR (P7).** `src/aif/pir_emit.psm` emits AIF constraints from
-  PIR for every function PIR covers, and the syntax-tree walk remains for the ones it refuses
-  (`spawn`, `dyn make`, `region`, `async`) and for `--pir=off`. The change keeps compiler output
+  PIR. The change keeps compiler output
   byte-identical: every test, benchmark and probe program, and the compiler's own source, produce
   the same LLVM IR as with the walk. `PRISMIO_PIR_AIF` is gone. Making it the default fixed three
   faults in the opt-in emitter: `??` of a binding and a store through a `Slice` parameter both
@@ -87,6 +86,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   PIR instead of being refused, so the ownership plan applies to them. The memory analysis also
   reads PIR for `async` functions and ones using `spawn`, `join`, `scope { }`, `&` places or `DataView`
   rows; their release behaviour is unchanged.
+- **`--pir=off` and `--pir=plan` are gone**, and so is the syntax-tree walk the analysis used to
+  gather its evidence with. Every build follows the PIR plan. A function PIR cannot build is a
+  compiler error (`P1169`).
 - **Library-defined DSL guards and receiver closures.** A library can declare a tag with
   `@tag("Name")`. Tagged calls receive an implicit typed receiver and a static source key, and
   the library decides whether the body runs. Receiver closures use `fn(using Scope)` and `this`.

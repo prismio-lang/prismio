@@ -1036,9 +1036,8 @@ private fn aifEmitBracketing() {
 // unproven facts to the conservative end, so every tier that follows is at or
 // above the true one.
 public fn aifRun(module: ASTNode, ownedCollections: Bool, thetaFields: Bool,
-           budget: Int) -> Bool {
-    let unplanned: Vec<PirProgram> = []
-    return aifRunProfiled(module, ownedCollections, thetaFields, budget, "", unplanned)
+           budget: Int, planned: Vec<PirProgram>) -> Bool {
+    return aifRunProfiled(module, ownedCollections, thetaFields, budget, "", planned)
 }
 
 // LAYOUT 2's two paths into one profile. `profilePath` empty is the static
@@ -1053,8 +1052,6 @@ public fn aifRunProfiled(module: ASTNode, ownedCollections: Bool, thetaFields: B
     aifOpaqueReturns = 0
     aifStaticReturns = 0
     aifBudget = budget
-    aifLoopDepth = 0
-    aifStmtCursor = 0
 
     if (ownedCollections) {
         aif_set_owned_collections(1)
@@ -1068,11 +1065,7 @@ public fn aifRunProfiled(module: ASTNode, ownedCollections: Bool, thetaFields: B
     }
 
     aifDeclare(module)
-    if (planned.length > 0) {
-        pirAifBuild(module, planned)
-    } else {
-        aifBuild(module)
-    }
+    pirAifBuild(module, planned)
 
     // LAYOUT 7.2, and it has to sit exactly here. The access profile is built by
     // the walk above, and the sizes below are summed in the order this chooses --

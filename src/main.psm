@@ -398,28 +398,17 @@ private fn cliDumpAst() -> Int {
         pointAtUsage()
         return 1
     }
-    let mut plan = true
     let parser = cliArgParser(2)
     while (parser.hasNext()) {
         if (parser.index == sourceIndex) {
             parser.advance()
             continue
         }
-        let flag = parser.peek()
-        let optionId = parser.optionId("dump-ast")
-        if (optionId.equals("pir-plan")) {
-            plan = true
-            parser.advance()
-        } else if (optionId.equals("pir-off")) {
-            plan = false
-            parser.advance()
-        } else {
-            diag_error_code(DIAG_CLI_DUMP_AST_UNKNOWN_ARGUMENT, "unknown argument ".concat(diagQuote(flag)))
-            pointAtUsage()
-            return 1
-        }
+        diag_error_code(DIAG_CLI_DUMP_AST_UNKNOWN_ARGUMENT, "unknown argument ".concat(diagQuote(parser.peek())))
+        pointAtUsage()
+        return 1
     }
-    return dumpAstCommand(process.args[sourceIndex], plan)
+    return dumpAstCommand(process.args[sourceIndex])
 }
 
 // The memory model. `--summary` prints the tier distribution in the form
@@ -447,7 +436,6 @@ private fn cliAif() -> Int {
     let mut aifWhy = ""
     let mut aifLayout = false
     let mut aifManifest = false
-    let mut aifPlan = true
     let mut aifBudgetArg = AIF_DEFAULT_ROUNDS
     let mut targetTriple = ""
     let mut forcedLayouts: Vec<ForcedLayout> = []
@@ -515,12 +503,6 @@ private fn cliAif() -> Int {
             // so explicitly costs nothing.
             aifOwned = true
             parser.advance()
-        } else if (optionId.equals("pir-plan")) {
-            aifPlan = true
-            parser.advance()
-        } else if (optionId.equals("pir-off")) {
-            aifPlan = false
-            parser.advance()
         } else if (optionId.equals("copyable-collections")) {
             // The pre-Level-4 language, where only structs were move-only.
             // Kept because it is the differential's second arm, not because
@@ -554,7 +536,7 @@ private fn cliAif() -> Int {
     }
 
     return aifCommand(process.args[sourceIndex], aifSummary, aifOwned, aifThetaFields, aifBudgetArg,
-        aifWhy, aifLayout, aifManifest, aifPlan)
+        aifWhy, aifLayout, aifManifest)
 }
 
 private fn cliInit() -> Int {
@@ -754,12 +736,6 @@ private fn parseBuildCliRequest(command: String, path: String, startIndex: Int, 
             req.linkKeyFile = expect(value)
         } else if (optionId.equals("pir-coverage")) {
             req.options.pirCoverage = true
-            parser.advance()
-        } else if (optionId.equals("pir-plan")) {
-            req.options.pirPlan = true
-            parser.advance()
-        } else if (optionId.equals("pir-off")) {
-            req.options.pirPlan = false
             parser.advance()
         } else if (optionId.equals("pir-run")) {
             req.options.pirRun = true

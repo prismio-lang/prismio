@@ -182,7 +182,7 @@ private fn dumpNode(ptr: Ptr) {
     }
 
     // A field read or payload binder that moves its value out (pir.plan): the oracle's
-    // one input from PIR. Absent everywhere else, and everywhere under `--pir=off`.
+    // one input from PIR. Absent everywhere else.
     if (pirPlanIsTake(node_to_ptr(n))) { print(",\"take\":true") }
 
     // A `borrow` field is no owner of what is stored in it.

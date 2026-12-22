@@ -302,7 +302,7 @@ def ffi_arena_cannot_serve(name):
             and name not in FFI_ALLOCATES_THROUGH_ARENA_HINT)
 
 # Calls whose return is a channel endpoint -- a runtime object with no site.
-# Kept in step with the chan_new/chan_share arm in src/aif/walk.psm.
+# Kept in step with the chan_new/chan_share arm in src/aif/pir_emit.psm.
 FFI_RETURNS_ENDPOINT = {'chan_new', 'chan_share'}
 
 # Externs whose return value aliases an argument rather than allocating
@@ -949,7 +949,7 @@ class Engine:
                 # `take` in the dump; the choice is PIR's and pir_verify's to
                 # check, not re-derived here) is no view of it, so E-VIEW does
                 # not raise the object. It reads through a location of its own,
-                # as src/aif/walk.psm's aifTaken does.
+                # as src/aif/rules.psm's aifTaken does.
                 if e.get('take'):
                     return self.taken(field, fn, scope)
                 if self.m.is_ref(ty):
@@ -957,7 +957,7 @@ class Engine:
                 return field
             return VS_EMPTY
 
-        # REQUIREMENTS 15. `spawn f(a, b)`. Mirrors src/aif/walk.psm.
+        # REQUIREMENTS 15. `spawn f(a, b)`. Mirrors src/aif/pir_emit.psm.
         #
         # The inner call is evaluated as an ordinary call first -- the callee
         # really is called, so E-CALL, A-CALL and the FFI contracts all apply
@@ -1023,7 +1023,7 @@ class Engine:
             # SPEC 5.2.1's call graph. `drop` is excluded from the opaque case:
             # it is fully modelled, by the `no_stack` constraint below, and the
             # DROP obligation reports it in terms a reader can act on. Mirrors
-            # src/aif/walk.psm.
+            # src/aif/pir_emit.psm.
             if known:
                 self.call_edges.append((fn, callee, scope))
             elif plain != 'drop' and not self.call_is_summarised(plain, len(argvals)):
@@ -1105,7 +1105,7 @@ class Engine:
                 # attached beside it, and says what the points-to graph cannot:
                 # how long the container must live for the reference to be
                 # legal. Both are needed; see the same comment in
-                # src/aif/walk.psm.
+                # src/aif/pir_emit.psm.
                 # Only a reference is a view. Reading an `Int` out of a
                 # `List<Int>` copies it into a register, and a copy that leaves
                 # the function keeps nothing alive. SPEC 8.4 says a view is a
@@ -1118,7 +1118,7 @@ class Engine:
             # no site: nothing to place, count or release, and `chan_free` is
             # where it goes. `chan_share` hands back the same endpoint, which is
             # what makes it a second reference and not a second owner. Mirrors
-            # the same arm in src/aif/walk.psm.
+            # the same arm in src/aif/pir_emit.psm.
             if plain in FFI_RETURNS_ENDPOINT:
                 return VS_EMPTY
             alias_of = FFI_RETURNS_ALIAS_OF.get(plain)
@@ -1166,7 +1166,7 @@ class Engine:
                 return vs_sites(sid)
             return VS_EMPTY
 
-        # An array's scalar element is a copy. Mirrors src/aif/walk.psm: the
+        # An array's scalar element is a copy. Mirrors src/aif/pir_emit.psm: the
         # child walk below would hand the read the array's own value set, and an
         # array field's is a view of its struct.
         if (k == 'INDEX_EXPR' and e['c1'] and (e['c1'][0]['ty'] or '').startswith('[')
@@ -1297,7 +1297,7 @@ class Engine:
     # -- structured-concurrency analysis -------------------------------------
     #
     # INFERENCE 4.1's E-SPAWN-J premise: "joined on every path before scope s
-    # exits". Derived here independently of src/aif/walk.psm, deliberately --
+    # exits". Derived here independently of src/aif/pir_emit.psm, deliberately --
     # this is the fact that decides whether a task's arguments stay region-bound
     # at T1 or are forced to Global and from there to T4, and a shared bug in
     # the two implementations is precisely what a differential cannot see.
@@ -1530,7 +1530,7 @@ class Engine:
 
         # REQUIREMENTS 18. A payload arm binds names out of the scrutinee's fields, and
         # a binder of a reference is a view of the scrutinee: storing it is storing a
-        # view. The scrutinee is evaluated once. Mirrors src/aif/walk.psm.
+        # view. The scrutinee is evaluated once. Mirrors src/aif/pir_emit.psm.
         if k == 'MATCH_STATEMENT':
             scrutinee = VS_EMPTY
             scrutinee_type = ''

@@ -1,9 +1,5 @@
-// P7 (docs/PIR_PLAN.md §8.3, §20.5): emits AIF constraints directly from PIR for every
-// covered function, keeping one location per global (`fnId = -1`), and falls back to
-// `aifBuildFunction` for functions PIR refuses (`spawn`, `dyn make`, `region`, `async`).
-//
-// The default since the plan builds PIR. `--pir=off` makes no plan, and there the analysis
-// walks the AST (`src/aif/walk.psm`).
+// The analysis's constraints and allocation sites, read off the PIR the plan built
+// (docs/PIR_PLAN.md §8.3), keeping one location per global (`fnId = -1`).
 
 import ast.vtables
 import std.string
@@ -15,7 +11,7 @@ import aif.contracts
 import aif.dynamic
 import aif.layout
 import aif.noalloc
-import aif.walk
+import aif.rules
 import aifcore.arenas
 import aifcore.call_graph
 import aifcore.call_results
@@ -162,7 +158,7 @@ private fn pirAifArmValue(f: PirFunc, st: PirAifState, reg: Int) -> Int {
 
 // `a ?? b` is a branch in PIR and a call of `optionCoalesce` to codegen, which asks what that
 // call keeps, what it may hand back and who owns its result (irCallWithholdsTemporaries). So
-// it is recorded as the call `walk.psm` sees: the two arms are its arguments, and its result
+// it is recorded as the call the oracle sees: the two arms are its arguments, and its result
 // is what the callee returns. Recorded as a bare branch, the left operand was released at
 // scope exit while the result still held it.
 private fn pirAifEmitCoalesce(f: PirFunc, st: PirAifState, node: Int, scope: Int) {
@@ -194,7 +190,7 @@ private fn pirAifEmitCoalesce(f: PirFunc, st: PirAifState, node: Int, scope: Int
     pirAifSetVal(st, pirResultAt(f, node, f.resCount[node] - 1), result, false)
 }
 
-// `aifDynCallSites` (walk.psm) over operands PIR has already evaluated.
+// A call through a trait object, over operands PIR has already evaluated.
 private fn pirAifEmitDynCall(f: PirFunc, st: PirAifState, node: Int, scope: Int) {
     let callPtr = f.nodeAst[node]
     let e = ptr_to_node(callPtr)
@@ -489,7 +485,7 @@ private fn pirAifNameOuterFirst(site: Int, ast: Ptr) {
 }
 
 // Whether each spawned task is joined before its block ends, stamped on the spawn as
-// walk.psm's statement walk stamps it.
+// the analysis reads it there.
 private fn pirAifStampJoined(ptr: Ptr) {
     if (nodeIsNull(ptr)) { return }
     let n = ptr_to_node(ptr)
@@ -515,7 +511,7 @@ private fn pirAifCollectRegions(ptr: Ptr, inside: Ptr, inout map: HashMap<Usize,
     pirAifCollectRegions(n.next, inside, map)
 }
 
-// The scope of one `region` block, as walk.psm opens it, made the first time a node in it is
+// The scope of one `region` block, made the first time a node in it is
 // met. `outer` is the scope around the block.
 private fn pirAifRegionScope(st: PirAifState, stmt: Ptr, outer: Int) -> Int {
     let found = st.regionScope.getOr(addressOf(stmt), -1)
@@ -629,7 +625,7 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
             }
         }
         PirOp.ARRAY_ZERO => {
-            // Uninitialised fixed arrays are frame storage, not allocation sites in `walk.psm`.
+            // Uninitialised fixed arrays are frame storage, not allocation sites.
             if (f.resCount[node] > 0) {
                 pirAifSetVal(st, pirResultAt(f, node, 0), aifVsEmpty(), false)
             }
@@ -986,8 +982,8 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
             let spawn = ptr_to_node(f.nodeAst[node])
             // `spawn fut` recorded its arguments where the future was built.
             if (spawn.i2 != 3) {
-                // walk.psm evaluates each argument a second time for the task, so a literal
-                // written as an argument gets a second site, which is the one that crosses.
+                // A literal written as an argument gets a second site for the task, which is the one
+                // that crosses; codegen reads the first (tools/aif_oracle counts it the same way).
                 let call = ptr_to_node(spawn.child1)
                 let mut args = aifVsEmpty()
                 let mut arg = call.child2
@@ -1039,7 +1035,7 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
             let vs = pirAifEmpty(st, res)
             let key = aif_key_var(st.fid, name)
             aif_con_bind(key, vs)
-            // Mirror `walk.psm`'s identifier read rule: subsequent uses of this binding
+            // The identifier read rule: subsequent uses of this binding
             // carry its variable key so `bindingFlowReaches` (`aif_binding_value_held` /
             // `aif_binding_reaches`) sees every store, push, call, and return of the name.
             if (op != PirOp.GLOBAL) {
@@ -1217,9 +1213,8 @@ private fn pirAifEmitFunc(program: PirProgram, f: PirFunc, decl: ASTNode, fid: I
     aif_con_fn(0 - 1)
 }
 
-// Emits AIF constraints from PIR for every covered function and falls back to
-// `aifBuildFunction` for refused functions. `planned` is the program the plan was built
-// from.
+// Emits the constraints of every function from PIR. `planned` is the program the plan was
+// built from; a function it could not build has already failed the build.
 public fn pirAifBuild(module: ASTNode, planned: Vec<PirProgram>) {
     let mut p = module.child1
     while (nodeExists(p)) {
@@ -1240,10 +1235,6 @@ private fn pirAifEmitProgram(program: PirProgram) {
         if (sym.equals("")) { sym = d.s1 }
         let fid = aif_fn_lookup(sym)
         if (fid < 0) { continue }
-        if (program.funcs[i].refusal.equals("") or program.funcs[i].factsOnly) {
-            pirAifEmitFunc(program, program.funcs[i], d, fid)
-        } else {
-            aifBuildFunction(d, fid)
-        }
+        pirAifEmitFunc(program, program.funcs[i], d, fid)
     }
 }

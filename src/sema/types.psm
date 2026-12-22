@@ -29,8 +29,8 @@ private fn semaAnnotationHas(encoded: String, name: String) -> Bool {
 }
 
 // The `pin:` argument used to be read back out here, by a copy of the three
-// lines src/aif/walk.psm uses. It is gone with the check that needed it, and
-// walk.psm is the one reader now.
+// lines src/aif/rules.psm uses. It is gone with the check that needed it, and
+// rules.psm is the one reader now.
 
 // **`pin`'s argument is deliberately not checked here any more, and that is the
 // change rather than an omission.** This used to warn "unknown tier `X`" for any

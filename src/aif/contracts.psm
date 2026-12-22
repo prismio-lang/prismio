@@ -199,7 +199,7 @@ private fn aifRuntimeContract(name: String, index: Int) -> Int {
     // least the caller's (`escape_caller`).
     //
     // **The endpoint itself contributes no site**, exactly as a task handle does
-    // not -- see the chan_new arm in aifCallSites. It is a runtime object this
+    // not -- see the chan_new arm in aif.pir_emit. It is a runtime object this
     // compilation did not allocate, so there is nothing to place, count or
     // release, and `chan_free` is the program saying when it goes.
     if (name.equals("chan_send")) {

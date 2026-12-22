@@ -6,6 +6,7 @@
 // real build skip the declarations the profiling pass registered, and the
 // failure lands in generateModule with nothing pointing here.
 
+import pir.graph
 import std.io
 import lexer.scanner
 import lexer.token
@@ -24,7 +25,8 @@ import std.fs
 import common.native
 import common.diag_codes
 
-public fn runWorkloadProfile(module: ASTNode, sourcePath: String, verifyMode: Bool) -> String {
+public fn runWorkloadProfile(module: ASTNode, sourcePath: String, verifyMode: Bool,
+                              planned: Vec<PirProgram>) -> String {
     let count = moduleWorkloadCount(module)
     if (count == 0) { return "" }
 
@@ -74,7 +76,7 @@ public fn runWorkloadProfile(module: ASTNode, sourcePath: String, verifyMode: Bo
     // The layout search runs too and is *ignored*: its input is the static
     // estimate, and its output is overwritten by the real pass. Suppressing it
     // would be a second code path for no gain.
-    aifRun(module, true, false, AIF_DEFAULT_ROUNDS)
+    aifRun(module, true, false, AIF_DEFAULT_ROUNDS, planned)
 
     irSetProfileMode(true, profilePath)
     generateModule(module)

@@ -2211,8 +2211,8 @@ internal fn generateBlock(block: ASTNode) {
     ir_scope_push()
     debugPushScope(block)
 
-    // The index has to count what the AIF walk counted, which is every node of
-    // this chain. `aifWalk` numbers a BLOCK's child1/child2/child3 as one list
+    // The index has to count what the analysis counted, which is every node of
+    // this chain. `pirAifBuildStmtIndex` numbers a BLOCK's child1/child2/child3 as one list
     // and the parser only ever fills child1 (src/parse/stmt.psm), so this loop
     // and that one agree -- and if that ever stops being true the arena opens at
     // the wrong statement.

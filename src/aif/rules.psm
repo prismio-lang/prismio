@@ -1,0 +1,471 @@
+// What the analysis reads off declarations and shares between its passes: registering
+// functions and types, annotations, names for globals, and whether a spawned task is
+// joined. The sites and constraints of a body come from its PIR (aif.pir_emit).
+
+import ast.nodes
+import aif.noalloc
+import ast.types
+import ast.vtables
+import sema.enums
+import aif.dynamic
+import common.text
+import common.diagnostics
+import std.string
+import aifcore.arenas
+import aifcore.call_graph
+import aifcore.call_results
+import aifcore.constraints
+import aifcore.keys
+import aifcore.layout_search
+import aifcore.nominals
+import aifcore.sites
+import aifcore.structure
+import pir.plan
+
+// ---------------------------------------------------------------------------
+// Abstract evaluation
+//
+// The set of allocation sites an expression may denote, creating a site where
+// the expression allocates. Takes a node pointer rather than a node so that the
+// recursion never has to reason about who owns the ASTNode it is looking at --
+// the same idiom dumpast.psm uses.
+// ---------------------------------------------------------------------------
+
+// Whether an argument is a value only this call holds: a struct built here, or the result of a call this compilation
+// can see, which says for itself what it may be a view of. Everything else may be named again -- a binding, a field, an
+// `??`, an extern that hands an argument back.
+internal fn aifArgIsTemporary(a: ASTNode) -> Bool {
+    if (a.kind == NodeKind.STRUCT_LITERAL_EXPR) { return true }
+    if (a.kind != NodeKind.CALL_EXPR) { return false }
+    let mut callee = a.s2
+    if (callee.equals("") and nodeExists(a.child1)) {
+        let target = ptr_to_node(a.child1)
+        callee = target.s1
+    }
+    let calleeId = aif_fn_lookup(callee)
+    return calleeId >= 0 and aif_fn_is_sealed(calleeId) == 0
+}
+
+private fn aifIsStatementKind(k: NodeKind) -> Bool {
+    match (k) {
+        NodeKind.BLOCK => { return true }
+        NodeKind.VARIABLE_DECL => { return true }
+        NodeKind.ASSIGNMENT_STATEMENT => { return true }
+        NodeKind.RETURN_STATEMENT => { return true }
+        NodeKind.IF_STATEMENT => { return true }
+        NodeKind.WHILE_STATEMENT => { return true }
+        NodeKind.FOR_STATEMENT => { return true }
+        NodeKind.LOOP_STATEMENT => { return true }
+        NodeKind.MATCH_STATEMENT => { return true }
+        NodeKind.MATCH_ARM => { return true }
+        NodeKind.EXPRESSION_STATEMENT => { return true }
+        NodeKind.REGION_STATEMENT => { return true }
+        _ => { }
+    }
+    return false
+}
+
+// SPEC 5's annotations, read off the declaration the parser stored them on.
+//
+// They apply to the value set the *initialiser* denotes, not to the name: an
+// annotation is a statement about an allocation, and the binding is how the
+// source points at one. `let unique b = a` therefore annotates whatever `a`
+// already named, which is the same value -- the move made it this scope's.
+//
+// `pin(X)` carries one identifier and there are two things it can be. A tier
+// name is one; anything else is a **region name** (SPEC 5.4 as a placement
+// constraint), and this is the only place the two are told apart.
+//
+// Sema no longer adjudicates the name, and that is a deliberate move rather than
+// an omission. It used to warn "unknown tier" for anything not in the list here
+// and then *drop the annotation* -- which is this project's signature defect
+// wearing an annotation's clothes: the programmer asserted something, the
+// compiler said something back, and nothing could ever fail. A name is now
+// either a tier or a region, and a region that does not exist or does not serve
+// the value is refuted by aif_check_placement_pins, which is an error.
+private fn aifTierFromName(name: String) -> Int {
+    if (name.equals("T0")) { return 0 }
+    if (name.equals("T1")) { return 1 }
+    if (name.equals("T2")) { return 2 }
+    if (name.equals("T3")) { return 3 }
+    if (name.equals("T4b")) { return 4 }
+    // REQUIREMENTS 15. `pin(T4a)` asks for an atomic count, and it is honoured
+    // wherever the derived tier is cheaper -- raising a tier is always sound, so
+    // this is the one direction a pin can go without the facts backing it.
+    // `pin(T4b)` on a site the solver put at T4a goes the other way and is
+    // refuted, which is what the ordinal order buys.
+    if (name.equals("T4a")) { return 5 }
+    return 0 - 1
+}
+
+internal fn aifApplyAnnotations(decl: ASTNode, vs: Int) {
+    if (decl.s2.equals("")) { return }
+
+    if (decl.s2.contains("unique ")) {
+        aif_con_unique(vs)
+    }
+
+    let at = decl.s2.indexOf("pin:")
+    if (at >= 0) {
+        let mut name = decl.s2.substring(at + 4, decl.s2.length - at - 4)
+        let space = name.indexOf(" ")
+        if (space >= 0) { name = name.substring(0, space) }
+        let tier = aifTierFromName(name)
+        if (tier >= 0) {
+            aif_con_pin(vs, tier)
+        } else {
+            // SPEC 5.4 on the placement rather than on the tier. Recorded here
+            // and adjudicated after aif_place_arenas, because what it asserts is
+            // an *output* of placement -- the tier pins are settled before the
+            // cost model runs, and this one cannot be.
+            aif_con_pin_region(vs, name)
+        }
+    }
+}
+
+// The location a name stands for. A module-level `let` this function did not shadow
+// has one, shared by every function, so what one stores is what another reads: with a
+// location per function, a push in `grow` never reached the Vec `main` assigned, and
+// the element it pushed was uncounted in a Vec that retains what it is given.
+//
+// Not for a String or a raw pointer, whose stores into a global do not escape them
+// (aifStoredIntoGlobal): sharing would hand a reader a site it might release.
+internal fn aifNameKey(fnId: Int, name: String, ty: String) -> Int {
+    if (aif_var_scope(fnId, name) < 0 and aif_var_scope(0 - 1, name) >= 0) {
+        let base = aifBaseType(ty)
+        if (base.equals("String") == false and base.equals("Ptr") == false) {
+            return aif_key_var(0 - 1, name)
+        }
+    }
+    return aif_key_var(fnId, name)
+}
+
+// What a store into a global does to the value stored.
+//
+// **Not for a String or a raw pointer**, and both for the same reason: the value is
+// not what the analysis could place wrongly, but its site is shared. A String is one
+// flat block that codegen already keeps off the scope release when it is stored (the
+// alias guards in src/ir), so `label = s` and `names.push(s)` were not found wrong; yet every
+// `concat` and `clone` result comes from one site in std, and escaping one stored String
+// would stop every String the program builds that way from being released. A `Ptr` is
+// an address the program manages by hand, and `mergeTailPtr = node_to_ptr(stmt)` would
+// do the same to every AST node. A struct, or a container of them, is the case that was
+// wrong: stack-promoted, or released at the end of the function that stored it.
+internal fn aifStoredIntoGlobal(val: Int, ty: String) {
+    let base = aifBaseType(ty)
+    if (base.equals("String") or base.equals("Ptr")) { return }
+    aif_con_escape_global(val)
+}
+
+// One payload arm's binders, bound to the fields they read.
+//
+// A reference-shaped payload is a **view** of the scrutinee -- the same split
+// the element and field rules make above, and for the same reason: a reference
+// read out of a container shares the container's lifetime, while a scalar is a
+// copy that has none of it. `arm.s2` is empty on any arm sema did not stamp with
+// a variant, which is every arm of a match that is not over a payload enum.
+// A read the plan moves out of its object (pir.plan): the value read is the field's,
+// through a location of its own, and no view of the object -- the object's slot is nulled,
+// so nothing has to keep it alive for the value's sake.
+private fn aifIsString(ty: String) -> Bool {
+    return ty.equals("String") or ty.equals("String?")
+}
+
+internal fn aifTaken(field: Int, ty: String, fnId: Int, scope: Int) -> Int {
+    let key = aif_key_take(fnId, scope, aifIsString(ty))
+    aif_con_bind(key, field)
+    return aifVsOfKey(key)
+}
+
+// REQUIREMENTS 15, in service of INFERENCE 4.1's E-SPAWN-J. Does this
+// expression tree contain `join <name>`?
+//
+// Stops dead at any statement kind, which is what keeps it from wandering out
+// of the expression it was handed and into a nested block's statements. Without
+// that guard `if (c) { join t }` would read as an unconditional join.
+private fn aifExprHasJoinOf(ptr: Ptr, name: String) -> Bool {
+    if (nodeIsNull(ptr)) { return false }
+    let n = ptr_to_node(ptr)
+    if (aifIsStatementKind(n.kind)) { return false }
+
+    if (n.kind == NodeKind.JOIN_EXPR) {
+        if (nodeExists(n.child1)) {
+            let target = ptr_to_node(n.child1)
+            if (target.kind == NodeKind.IDENTIFIER_EXPR and target.s1.equals(name)) {
+                return true
+            }
+        }
+    }
+
+    if (aifExprHasJoinOf(n.child1, name)) { return true }
+    if (aifExprHasJoinOf(n.child2, name)) { return true }
+    if (aifExprHasJoinOf(n.child3, name)) { return true }
+    // Call arguments are a sibling chain, so `use(join t)` needs this. Safe
+    // because the statement guard above already stopped the walk at any
+    // statement, so a chain reached from here is an expression list.
+    return aifExprHasJoinOf(n.next, name)
+}
+
+// INFERENCE 4.1's E-SPAWN-J: "joined on every path before scope `s` exits".
+//
+// This decides E-SPAWN-J against E-SPAWN, which INFERENCE calls the place
+// structured concurrency pays. It is the whole difference between a task's
+// arguments staying region-bound at T1 and being forced to Global, and from
+// there through A-ESCAPE to Shared and on to T4a with an atomic count.
+//
+// **The previous version was a forward scan and it was wrong in a way no
+// fixture caught.** Its early-exit helper recursed into `n.next`, so it did not
+// ask "can control leave this statement" but "does anything between here and
+// the end of the block leave" -- and the block always ends in `return join t`,
+// which answered yes. The measured consequence: a single inert `let x = 1`
+// between a spawn and its join moved the argument from **T0 with no count at
+// all to T4a with an atomic one**. Four of five ordinary shapes fell off that
+// cliff, including a loop with no break and a bare `if`. The two fixtures in
+// tests/aif_concurrency.psm both happen to join on the statement immediately
+// after the spawn, which is the one shape the scan got right.
+//
+// What replaces it is two mutually recursive judgements over the statement
+// tree, in the style src/sema/flow.psm already uses for definite-return:
+//
+//   * `aifChainJoins`          -- does **every** path through this chain reach a
+//                                 join before control leaves the chain?
+//   * `aifChainEscapesUnjoined` -- is there **some** path that leaves the
+//                                 enclosing scope without having joined?
+//
+// They are not negations of each other and both are needed. Falling out of the
+// bottom of a chain means "not joined" for the first (the scope exits with the
+// task still running) but "did not escape" for the second (control simply
+// continues into the enclosing chain). Conflating them is how an analysis of
+// this shape becomes unsound.
+//
+// Every default is the conservative one. Being wrong towards "not joined" costs
+// a tier; being wrong the other way hands a value a scope-bound lifetime while
+// a task still holds it, which is a use-after-free.
+
+// A join in this statement's own expression -- not in any block it contains.
+private fn aifStmtDirectJoin(n: ASTNode, name: String) -> Bool {
+    match (n.kind) {
+        NodeKind.VARIABLE_DECL => { return aifExprHasJoinOf(n.child2, name) }
+        NodeKind.EXPRESSION_STATEMENT => { return aifExprHasJoinOf(n.child1, name) }
+        NodeKind.RETURN_STATEMENT => { return aifExprHasJoinOf(n.child1, name) }
+        NodeKind.ASSIGNMENT_STATEMENT => { return aifExprHasJoinOf(n.child2, name) }
+        _ => { }
+    }
+    return false
+}
+
+// The statement chain under a block, or "" when there is no block there.
+private fn aifBlockChain(ptr: Ptr) -> Ptr {
+    if (nodeIsNull(ptr)) { return ptr_null() }
+    return ptr_to_node(ptr).child1
+}
+
+// Some path through this statement leaves the scope being analysed without
+// having joined first.
+//
+// `inLoop` is what makes `break` and `continue` mean different things at
+// different depths. Inside a loop that is itself part of the chain being
+// scanned, a break is *absorbed* by that loop and control continues in the
+// chain; at the top level it leaves. The old scan could not tell those apart
+// and counted every break as an exit, which its own comment admitted.
+private fn aifStmtEscapesUnjoined(n: ASTNode, name: String, inLoop: Bool) -> Bool {
+    if (n.kind == NodeKind.RETURN_STATEMENT) {
+        return aifExprHasJoinOf(n.child1, name) == false
+    }
+    // A labelled jump may leave loops outside the chain being scanned, which
+    // `inLoop` cannot see, so it is taken to leave. That costs a tier when the
+    // label names a loop inside the chain, and nothing worse.
+    if (n.kind == NodeKind.BREAK_STATEMENT or n.kind == NodeKind.CONTINUE_STATEMENT) {
+        if (n.s1.equals("") == false) { return true }
+        return inLoop == false
+    }
+    match (n.kind) {
+        NodeKind.IF_STATEMENT => {
+            if (aifChainEscapesUnjoined(aifBlockChain(n.child2), name, inLoop)) { return true }
+            if (nodeIsNull(n.child3)) { return false }
+            let elseNode = ptr_to_node(n.child3)
+            if (elseNode.kind == NodeKind.IF_STATEMENT) {
+                return aifStmtEscapesUnjoined(elseNode, name, inLoop)
+            }
+            return aifChainEscapesUnjoined(elseNode.child1, name, inLoop)
+        }
+        NodeKind.WHILE_STATEMENT => {
+            return aifChainEscapesUnjoined(aifBlockChain(n.child2), name, true)
+        }
+        NodeKind.LOOP_STATEMENT => {
+            return aifChainEscapesUnjoined(aifBlockChain(n.child1), name, true)
+        }
+        NodeKind.FOR_STATEMENT => {
+            return aifChainEscapesUnjoined(aifBlockChain(n.child3), name, true)
+        }
+    // A region is not a loop, so a break inside one belongs to whatever encloses
+    // it and `inLoop` passes through unchanged -- the same reading
+    // semaBlockBreaksOut takes.
+        NodeKind.REGION_STATEMENT => {
+            return aifChainEscapesUnjoined(aifBlockChain(n.child1), name, inLoop)
+        }
+        NodeKind.BLOCK => {
+            return aifChainEscapesUnjoined(n.child1, name, inLoop)
+        }
+        NodeKind.MATCH_STATEMENT => {
+            let mut armPtr = n.child2
+            while (nodeExists(armPtr)) {
+                let arm = ptr_to_node(armPtr)
+                if (aifChainEscapesUnjoined(aifBlockChain(arm.child2), name, inLoop)) { return true }
+                armPtr = arm.next
+            }
+            return false
+        }
+        _ => { }
+    }
+    return false
+}
+
+// Every path through this statement joins.
+private fn aifStmtAlwaysJoins(n: ASTNode, name: String, inLoop: Bool) -> Bool {
+    if (aifStmtDirectJoin(n, name)) { return true }
+
+    match (n.kind) {
+        NodeKind.IF_STATEMENT => {
+            // Without an else there is a path that runs none of the arm, so the
+            // fall-through decides it and the enclosing chain is what sees that.
+            if (nodeIsNull(n.child3)) { return false }
+            if (aifChainJoins(aifBlockChain(n.child2), name, inLoop) == false) { return false }
+            let elseNode = ptr_to_node(n.child3)
+            if (elseNode.kind == NodeKind.IF_STATEMENT) {
+                return aifStmtAlwaysJoins(elseNode, name, inLoop)
+            }
+            return aifChainJoins(elseNode.child1, name, inLoop)
+        }
+        NodeKind.BLOCK => {
+            return aifChainJoins(n.child1, name, inLoop)
+        }
+        NodeKind.REGION_STATEMENT => {
+            return aifChainJoins(aifBlockChain(n.child1), name, inLoop)
+        }
+        _ => { }
+    }
+
+    // Deliberately **not** MATCH, even though exhaustiveness is checked and
+    // "every arm joins" would therefore be sound today. The soundness would be
+    // borrowed from another pass: a hole in exhaustiveness would turn into a
+    // use-after-free here rather than into a missing-case diagnostic there. A
+    // match between a spawn and its join costs a tier and nothing worse.
+    //
+    // Nor a loop of any kind. `while` and `for` may run zero times, and a `loop`
+    // may never terminate; neither is a path this can prove joins.
+    return false
+}
+
+// Some path through this chain leaves the scope without joining. Statements
+// after one that always joins cannot contribute -- the join already happened.
+private fn aifChainEscapesUnjoined(head: Ptr, name: String, inLoop: Bool) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (aifStmtEscapesUnjoined(n, name, inLoop)) { return true }
+        if (aifStmtAlwaysJoins(n, name, inLoop)) { return false }
+        p = n.next
+    }
+    return false
+}
+
+// Every path through this chain joins before control leaves it.
+//
+// The escape test runs first, and the order is the whole correctness argument:
+// `if (c) { return 0 }` followed by `return join t` has a path that leaves
+// without joining, and asking "does something later join" first would answer
+// yes and miss it. That shape is tests/aif_concurrency.psm's
+// `unjoined_is_cross_thread`, which is why it still reports CrossThread.
+private fn aifChainJoins(head: Ptr, name: String, inLoop: Bool) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (aifStmtEscapesUnjoined(n, name, inLoop)) { return false }
+        if (aifStmtAlwaysJoins(n, name, inLoop)) { return true }
+        p = n.next
+    }
+    // Fell out of the bottom with the task still running.
+    return false
+}
+
+internal fn aifSpawnIsJoined(afterPtr: Ptr, name: String) -> Bool {
+    // `inLoop` is false at the top: the scope being analysed is the block
+    // holding the spawn, and a `break` written directly in it leaves that block.
+    return aifChainJoins(afterPtr, name, false)
+}
+
+internal fn aifDeclare(module: ASTNode) {
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let d = ptr_to_node(p)
+
+        if (d.kind == NodeKind.STRUCT_DECL) {
+            aif_struct_new(d.s1)
+            let mut fPtr = d.child1
+            while (nodeExists(fPtr)) {
+                let f = ptr_to_node(fPtr)
+                if (f.kind == NodeKind.STRUCT_FIELD) {
+                    let mut width = 8
+                    if (nodeExists(f.child1)) {
+                        width = aifTypeBytes(ptr_to_node(f.child1))
+                    }
+                    aif_struct_add_field(d.s1, f.s1, aifFieldTypeName(f), width)
+                    if (fieldDeclBorrows(f)) { aif_struct_field_borrows(d.s1, f.s1) }
+                    // The same question `fieldTypeFor` asks in src/ir/module.psm,
+                    // from the same definition, so the analysis and the layout
+                    // cannot disagree about which fields own a pointer. An inline
+                    // field owns nothing: the value is copied into the object's
+                    // own storage and whoever produced it still has to free it.
+                    if (nodeExists(f.child1)) {
+                        if (aifFieldIsInlineExact(module, ptr_to_node(f.child1))) {
+                            aif_struct_field_inline(d.s1, f.s1, 1)
+                        }
+                    }
+                }
+                fPtr = f.next
+            }
+        } else if (d.kind == NodeKind.ENUM_DECL) {
+            aif_enum_new(d.s1)
+        } else if (d.kind == NodeKind.VARIABLE_DECL or d.kind == NodeKind.EXTERN_VARIABLE) {
+            // A global, recorded under function -1 so a read can tell one from a
+            // local no body has declared.
+            aif_var_note_scope(0 - 1, d.s1, 0)
+        } else if (d.kind == NodeKind.EXTERN_FUNCTION) {
+            // Contracts live on each type annotation's s2 (see parser.psm). The
+            // return's is filed under index -1.
+            let mut index = 0
+            let mut pPtr = d.child1
+            while (nodeExists(pPtr)) {
+                let param = ptr_to_node(pPtr)
+                if (param.kind == NodeKind.FUNCTION_PARAMETER) {
+                    if (nodeExists(param.child1)) {
+                        let ann = ptr_to_node(param.child1)
+                        if (ann.s2.equals("") == false) {
+                            aif_extern_contract_set(d.s1, index, ann.s2)
+                        }
+                    }
+                    index = index + 1
+                }
+                pPtr = param.next
+            }
+            if (nodeExists(d.child2)) {
+                let ret = ptr_to_node(d.child2)
+                if (ret.s2.equals("") == false) {
+                    aif_extern_contract_set(d.s1, 0 - 1, ret.s2)
+                }
+            }
+        } else if (d.kind == NodeKind.FUNCTION) {
+            // s2 is the mangled symbol, which is the identity an overloaded name
+            // does not have. Falling back to s1 keeps this working on an AST
+            // that has not been through sema, which is a debugging convenience
+            // rather than a supported path.
+            let mut sym = d.s2
+            if (sym.equals("")) { sym = d.s1 }
+            aif_fn_new(sym, d.s1, d.file)
+        }
+
+        p = d.next
+    }
+    aifDispatchDeclare(module)
+}

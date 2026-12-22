@@ -69,7 +69,7 @@ private fn cliBuiltinSpecs() -> Vec<CliCommandSpec> {
         description: "Inspect allocation inference", developer: true, project: false
     })
     specs.push(CliCommandSpec {
-        name: "dump-ast", kind: CliCommandKind.DUMP_AST, synopsis: "<source.psm> [--pir=off]",
+        name: "dump-ast", kind: CliCommandKind.DUMP_AST, synopsis: "<source.psm>",
         description: "Dump the syntax tree", developer: true, project: false
     })
     specs.push(CliCommandSpec {
@@ -221,18 +221,6 @@ private fn cliOptionSpecs() -> Vec<CliOptionSpec> {
         id: "pir-coverage", name: "--pir-coverage", syntax: "--pir-coverage",
         description: "Report PIR coverage and moves",
         contexts: "|build|run|", form: CliOptionForm.EXACT,
-        sourceArity: 0, valueArity: 0, developer: true
-    })
-    specs.push(CliOptionSpec {
-        id: "pir-plan", name: "--pir=plan", syntax: "--pir=plan",
-        description: "Use the default PIR plan",
-        contexts: "|build|run|aif|dump-ast|", form: CliOptionForm.EXACT,
-        sourceArity: 0, valueArity: 0, developer: true
-    })
-    specs.push(CliOptionSpec {
-        id: "pir-off", name: "--pir=off", syntax: "--pir=off",
-        description: "Disable the PIR plan",
-        contexts: "|build|run|aif|dump-ast|", form: CliOptionForm.EXACT,
         sourceArity: 0, valueArity: 0, developer: true
     })
     specs.push(CliOptionSpec {

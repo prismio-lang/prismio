@@ -155,17 +155,6 @@ let mut aifStaticReturns = 0
 // actually enforced rather than the default.
 let mut aifBudget = 200
 
-// How many loops enclose the statement being walked. LAYOUT 7.1 weights a site's
-// contribution to an arena's benefit by the loops between them.
-let mut aifLoopDepth = 0
-// M3.2. Which statement of its block the walk is on, **one-based**: 0 means
-// "not in a statement list" and n means statement n-1. A global needs a constant
-// initializer and the language has no negative literal, so the off-by-one buys
-// the sentinel. Saved and restored around a nested block rather than reset
-// globally: a block numbers its own statements on the way down and the
-// enclosing chain has to resume its own on the way back out.
-let mut aifStmtCursor = 0
-
 // SPEC 5.4's verdicts, mirroring AIF_PIN_* in src/aifcore/.
 const AIF_PIN_NONE = 0
 const AIF_PIN_HONOURED = 1

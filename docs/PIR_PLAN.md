@@ -2,8 +2,8 @@
 
 **Status (2026-12-08):** 0.3 ships stages P0–P4, five slices of P5 (§20.3b), the counted-holder slices of P6
 (§20.3c) and P6's signatures as a report; the rest of P6, P8 and the compile-cost cut are planned for 0.4 (§20.5).
-P7, AIF reading PIR, is the default since 2026-12-22 (§20.5). PIR is a stage of the compiler: its plan runs on every build, `aif` and `dump-ast` (`--pir=off` leaves
-it out, for comparisons). It covers all 5,578 functions of the compiler's own build (2026-12-08), and its interpreter disagrees with
+P7, AIF reading PIR, is the default since 2026-12-22 (§20.5). PIR is a stage of the compiler: its plan runs on every build, `aif` and `dump-ast`. `--pir=off` and
+the AST walk were removed on 2026-12-22; `--pir=off` in the records below was the comparison arm until then. It covers all 5,578 functions of the compiler's own build (2026-12-08), and its interpreter disagrees with
 one program of `tests/` (`test_287`).
 §2–§19 are the design; what is built is §14 ("As built") and §20.1–§20.3c. What 0.3 measured is §20.4, and
 **what to do next is §20.5**. The design was revised
@@ -1016,8 +1016,8 @@ replaces its AST implementation and must reproduce its decisions byte for byte:
 
 ## 20 · Migration
 
-Stage A's decisions are the **plan**, on by default since 0.3; `--pir=off` leaves it out, to compare
-against, and `--pir=plan` names the default. A later stage's decisions join the plan only when the
+Stage A's decisions are the **plan**, on by default since 0.3 and, since 2026-12-22, with no switch to leave
+it out. A later stage's decisions join the plan only when the
 whole suite is byte-identical except for measured fixes, each with a fixture. Stage B's emission
 (`--pir=emit`) is off by default and turned on per function until it passes the same gate (§22).
 
@@ -1389,11 +1389,12 @@ The leak ledger is `python3 docs/pir_impact/audit.py --compiler <c> --out <file>
 **Done:**
 - [x] **P6 complete (default on):** `PirOp.SETTLE` (`src/pir/settle.psm`), mixed frame/heap storage agreement (`irRaisedFrameSites`), signature-driven `pir.parts` (`src/pir/parts.psm`, with conservative fallback to `chainLetsPartLeave`), `PirOp.DELEGATE` (`src/pir/delegate.psm`), and `run_pir_p6_test` in `tests/harness/pir.py`.
 - [x] **P7, the default.** The plan's `PirProgram` is handed to the analysis (`pirAifBuild`), so PIR is
-  built once. `--pir=off` makes no plan and walks the AST. See "P7 as made the default" below.
+  built once. `--pir=off` and the walk are gone (2026-12-22); `src/aif/rules.psm` keeps what the two shared. See
+  "P7 as made the default" below.
 
 **Next up (start here):**
 - [ ] **P8 — Fact engine on PIR:** migrate one domain at a time (`ranges`, `relations`, `nowrap`, `counters`, `contents`, `residues`, `strides`, `reductions`, `tiling`), matching each AST pass's marks byte-for-byte before deleting it.
-- [ ] **Compile-cost cut:** bring default compile instructions under +5% over `--pir=off` (see item 5 below).
+- [ ] **Compile-cost cut:** bring default compile instructions under +5% over the 0.3 build without PIR, +10% when last measured (see item 5 below).
 - [ ] **P9 / P10:** PIR-L emission and PIR-H in `.plib`.
 
 **Reminder / guardrails for next turn:**

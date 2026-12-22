@@ -12,7 +12,7 @@
 //
 //   * A reference-shaped **field read** recorded no view of the object it was
 //     read from, so a function returning `b.text` looked like it returned
-//     something unrelated to `b` (src/aif/walk.psm, MEMBER_ACCESS_EXPR).
+//     something unrelated to `b` (src/aif/pir_emit.psm, MEMBER_ACCESS_EXPR).
 //   * A payload **arm binder** was bound to nothing at all -- the AIF walk had
 //     no case for MATCH_STATEMENT -- so `v` in `v => return v`
 //     carried neither the scrutinee's sites nor a view of them. Sema was also

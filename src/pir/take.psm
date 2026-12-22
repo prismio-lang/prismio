@@ -9,8 +9,7 @@
 // the remainder, and the remainder is dropped right after.
 //
 // What PIR decides here is only that moving is meaningful. Whether anything releases the
-// moved value is still the analysis's answer (src/aif/walk.psm treats a taken read as no
-// view), and the release of the local stays where codegen puts it: the slot is null.
+// moved value is still the analysis's answer (a taken read is no view to it), and the release of the local stays where codegen puts it: the slot is null.
 
 import std.string
 import ast.nodes

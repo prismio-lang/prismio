@@ -287,7 +287,7 @@ private fn chainAssignsUnowned(head: Ptr, name: String) -> Bool {
 // in nodeProducesOwnedValue.
 internal fn irOwningAccumulator(name: String) -> Bool {
     if (chainAssignsName(irFunctionBody, name) == false) { return false }
-    // Where PIR did not look (a function it refuses, --pir=off), a view read out of `name`
+    // Where PIR makes no plan (a function it reads for facts only), a view read out of `name`
     // and a later assignment are enough to keep every value: PIR is what tells which store
     // the view outlives (pir.rebind).
     if ((nodeIsNull(irFunctionDecl) or pirPlanCovers(irFunctionDecl) == false)

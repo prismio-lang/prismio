@@ -411,7 +411,7 @@ private fn pirReportLeaks(program: PirProgram, heap: PirHeap, m: PirMachine) {
 }
 
 // Runs `main`, answering the status the process should exit with.
-public fn pirInterpret(program: PirProgram, module: ASTNode, argv0: String, leaks: Bool) -> Int {
+public fn pirInterpret(program: PirProgram, module: ASTNode, argv0: String) -> Int {
     let shapes = pirShapesNew(module)
     pirShapesClassify(shapes, program.types)
     let heap = pirHeapNew()
@@ -472,7 +472,7 @@ public fn pirInterpret(program: PirProgram, module: ASTNode, argv0: String, leak
         m.halted = false
     }
     pirReportHazards(program, heap, m)
-    if (leaks) { pirReportLeaks(program, heap, m) }
+    pirReportLeaks(program, heap, m)
     return m.status
 }
 

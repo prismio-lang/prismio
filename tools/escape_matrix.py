@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Every way a part of a call's result can leave its owner, one program each.
 
-    python3 tools/escape_matrix.py <compiler> <outdir> [build flag, e.g. --pir=off]
+    python3 tools/escape_matrix.py <compiler> <outdir> [build flag, e.g. --debug]
 
 Where the part comes from (a field, a nested field, an element, an element of a field, an
 optional) x how it travels (calls, names, `if`, `match`) x where it ends up (returned,

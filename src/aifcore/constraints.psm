@@ -205,10 +205,6 @@ public fn aif_argv_push(vs: Int) {
     argvLen = argvLen + 1
 }
 
-public fn aif_argv_count(base: Int) -> Int {
-    return argvLen - base
-}
-
 // Out of range yields -1, which every consumer reads as the empty value set: a contract naming an argument the
 // call does not have contributes nothing.
 public fn aif_argv_get(base: Int, i: Int) -> Int {

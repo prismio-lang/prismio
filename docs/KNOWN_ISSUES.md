@@ -274,7 +274,7 @@ compile error (§3.3), not a repaired view.
 ### What the test suite still leaks
 
 `python3 docs/pir_impact/audit.py`, 2026-12-08: **9,249 leaked blocks in 57 programs, 0 violations** (13,355 in 62
-under `--pir=off`). It was 6,262 on 2026-12-07: the difference is almost all fixtures added since, `test_560` (2,820)
+under the since-removed `--pir=off`). It was 6,262 on 2026-12-07: the difference is almost all fixtures added since, `test_560` (2,820)
 and `test_559` (250), which pin shapes that now leak where they read freed memory.
 
 | Program | Leaked | Cause |
@@ -708,7 +708,7 @@ planned for 0.4 ([`PIR_PLAN.md`](PIR_PLAN.md) §20.5).
 
 ### The plan costs more to compile with than its budget
 
-On `src/main.psm`, the default build against `--pir=off`, median of 5, 2026-12-08: 7.9% more instructions (86.52 G
+On `src/main.psm`, the default build against one without the plan (`--pir=off`, since removed), median of 5, 2026-12-08: 7.9% more instructions (86.52 G
 against 80.17 G), 13% more wall time (4.09 s against 3.62 s) and a 15% larger peak memory footprint (2,212 MiB against
 1,917 MiB). The budget is 5% of instructions; it ships over it by decision (`PIR_PLAN.md` §20.4). Building PIR for the
 whole program, then rebuilding the "may answer a view" fixed point, is most of it: the plan reads a small part of what
