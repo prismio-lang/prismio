@@ -108,9 +108,6 @@ public struct PirFunc {
     public library: Bool,
     // Why the function is not covered; "" when it is, and then the graph is complete.
     public refusal: String,
-    // The graph is complete and the analysis reads it, but the function holds something no
-    // release plan is made for (tasks): `refusal` says which, and every other pass skips it.
-    public factsOnly: Bool,
     // The Prismio functions this one calls, by symbol: whose summaries it was built on.
     public callees: Vec<String>,
 
@@ -208,7 +205,6 @@ public fn pirFuncNew(name: String, file: Int, line: Int, library: Bool) -> PirFu
         file: file,
         line: line,
         library: library,
-        factsOnly: false,
         refusal: "".clone(),
         callees: [],
         op: [], nodeFlags: [], nodeRegion: [], nodeNext: [], nodeName: [],

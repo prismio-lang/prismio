@@ -59,7 +59,7 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, repla
     // The analysis reads a function from its graph and has no other way to read it.
     for i in 0..<program.funcs.length {
         let f = program.funcs[i]
-        if (f.refusal.equals("") or f.factsOnly) { continue }
+        if (f.refusal.equals("")) { continue }
         diag_error_code(DIAG_DRIVER_PIR_UNBUILT, "PIR cannot build `".concat(f.name, "` (a compiler bug): ",
             f.refusal))
         return false

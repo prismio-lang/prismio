@@ -84,8 +84,7 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - **PIR covers more of the language.** Functions using trait objects (`dyn`), `region` blocks,
   closure captures, `match` on a non-constant value and `let _` of a `Void` call are now built into
   PIR instead of being refused, so the ownership plan applies to them. The memory analysis also
-  reads PIR for `async` functions and ones using `spawn`, `join` or `scope { }`; their release
-  behaviour is unchanged.
+  reads PIR for `async` functions and ones using `spawn`, `join` or `scope { }`.
 - **`--pir=off` and `--pir=plan` are gone**, and so is the syntax-tree walk the analysis used to
   gather its evidence with. Every build follows the PIR plan. A function PIR cannot build is a
   compiler error (`P1169`).
@@ -149,6 +148,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   released the value the pointer was into. The old value is now kept.
 - **Functions that take an address, pass one value `inout` and again, or use `DataView` rows** follow
   the PIR release plan, so they release what they used to leak.
+- **Every function follows the release plan**, `spawn`, `join`, `scope { }` and `async fn` included.
+  What a task holds is still never released.
 
 - A program's own `extern fn` is no longer silently replaced by a std function of the same name and
   parameter types: the declaration wins, and the std function is reached through its module

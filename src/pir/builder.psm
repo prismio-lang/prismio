@@ -73,8 +73,6 @@ internal struct PirScope {
     internal done: Bool,
     // Why the function is not covered; "" while it is.
     internal refusal: String,
-    // Why the function gets no release plan though its graph is complete.
-    internal planless: String,
     internal state: PirState,
     // The states kept at the ends of arms and at loop exits, until their join is built.
     internal snapshots: Vec<PirState>,
@@ -216,10 +214,6 @@ public fn pirBuildFunction(program: PirProgram, index: Int) -> PirFunc {
             pirRefuse(s, "loop state did not settle")
         }
         f.refusal = s.refusal.clone()
-        if (s.refusal.equals("") and s.planless.equals("") == false) {
-            f.refusal = s.planless.clone()
-            f.factsOnly = true
-        }
         return f
     }
 }
@@ -244,7 +238,6 @@ private fn pirScopeNew() -> PirScope {
         reg: 0,
         done: false,
         refusal: "".clone(),
-        planless: "".clone(),
         state: pirStateEntry(),
         snapshots: [],
         loopLabels: [],
@@ -261,7 +254,6 @@ private fn pirScopeNew() -> PirScope {
 }
 
 private fn pirBuildSignature(program: PirProgram, f: PirFunc, s: PirScope, func: ASTNode) {
-    if (nodeIsAsync(func)) { s.planless = "async fn (no release plan)".clone() }
 
     let mut resultType = -1
     if (func.s1.equals("main")) {
@@ -412,7 +404,6 @@ internal fn pirStatement(program: PirProgram, f: PirFunc, s: PirScope, stmt: AST
         NodeKind.REGION_STATEMENT => {
             // An arena is the analysis's and codegen's business, and so is the join at the
             // end of `scope { }`: to PIR each is a block.
-            if (stmt.i3 == 1) { s.planless = "task scope (no release plan)".clone() }
             let from = f.stores.old.length
             pirBlock(program, f, s, ptr_to_node(stmt.child1))
             for i in from..<f.stores.bare.length { f.stores.bare[i] = true }

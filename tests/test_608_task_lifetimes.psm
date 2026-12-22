@@ -1,0 +1,87 @@
+// test: cache=never
+//
+// What a task or a future holds stays alive until it has been read, wherever the function
+// that started it has got to: past the last mention of the value, past the end of the
+// function, and in a result that is a view of an argument.
+
+import std.string
+
+struct Job { label: String, items: Vec<String> }
+
+fn make(count: Int) -> Job {
+    let mut items: Vec<String> = []
+    for i in 0..<count { items.push("item-number-".concat(i.toString())) }
+    return Job { label: "a-long-label-".concat(count.toString()), items: items }
+}
+
+fn total(job: Job) -> Int {
+    let mut sum = 0
+    for round in 0..<3000 {
+        for s in job.items { sum = sum + s.length + round - round }
+    }
+    return sum
+}
+
+fn parts(job: Job) -> Vec<String> { return job.items }
+
+fn churn() -> Int {
+    let mut sum = 0
+    for round in 0..<300 {
+        let job = make(5)
+        sum = sum + job.items.length
+    }
+    return sum
+}
+
+fn afterLastMention() -> Bool {
+    let job = make(5)
+    let task = spawn total(job)
+    let churned = churn()
+    return join task == 195000 and churned == 1500
+}
+
+fn started() -> Task<Int> {
+    let job = make(5)
+    return spawn total(job)
+}
+
+fn pastTheFunction() -> Bool {
+    let task = started()
+    let churned = churn()
+    return join task == 195000 and churned == 1500
+}
+
+fn consumed(sink job: Job) -> Task<Int> { return spawn total(job) }
+
+fn throughASink() -> Bool {
+    let task = consumed(make(5))
+    let churned = churn()
+    return join task == 195000 and churned == 1500
+}
+
+fn resultViewsTheArgument() -> Bool {
+    let job = make(5)
+    let task = spawn parts(job)
+    let result = join task
+    let churned = churn()
+    return result.length == 5 and churned == 1500
+}
+
+async fn late(job: Job) -> Int { return total(job) }
+
+fn heldByAFuture() -> Bool {
+    let job = make(5)
+    let future = late(job)
+    let churned = churn()
+    let task = spawn future
+    return join task == 195000 and churned == 1500
+}
+
+fn main() -> Int {
+    if (afterLastMention() == false) { return 1 }
+    if (pastTheFunction() == false) { return 2 }
+    if (throughASink() == false) { return 3 }
+    if (resultViewsTheArgument() == false) { return 4 }
+    if (heldByAFuture() == false) { return 5 }
+    return 0
+}

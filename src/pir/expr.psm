@@ -263,7 +263,6 @@ private fn pirDynMake(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNod
 // `spawn f(a, b)` is the call, then a task holding what the call was given. `spawn fut`
 // (i2 = 3) starts a future that exists already.
 private fn pirSpawn(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode) -> Int {
-    if (s.planless.equals("")) { s.planless = "spawn (no release plan)".clone() }
     let from = f.op.length
     // The call may answer nothing: what `spawn` hands on is the task.
     let started = pirExpr(program, f, s, ptr_to_node(node.child1))
@@ -290,7 +289,6 @@ private fn pirSpawn(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode)
 }
 
 private fn pirJoin(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode) -> Int {
-    if (s.planless.equals("")) { s.planless = "spawn (no release plan)".clone() }
     let task = pirOperandExpr(program, f, s, ptr_to_node(node.child1))
     if (pirOk(s) == false) { return -1 }
     let operands: Vec<Int> = [task]
