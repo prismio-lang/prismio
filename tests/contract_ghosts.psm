@@ -1,0 +1,7 @@
+// Ghost and lemma functions another file uses (test_586_proof_hints.psm).
+public ghost fn isPositive(n: Int) -> Bool { return n > 0 }
+
+public lemma fn squareGrows(n: Int)
+    requires n > 0
+{
+}

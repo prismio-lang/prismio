@@ -32,6 +32,26 @@ impl Stack for Box {
     }
 }
 
+// A second implementation inherits the same default, with its clauses once each.
+struct Empty { n: Int }
+impl Stack for Empty {
+    fn size(self) -> Int { return 0 }
+    fn push(inout self, value: Int) { self.n = self.n + 1 }
+    fn top(self, fallback: Int) -> Int { return fallback }
+}
+
+// The trait's parameter name bound again inside a clause is not the parameter.
+trait Echo {
+    fn echo(self, x: Int) -> Int
+        ensures forall x in 0..<1: x == 0
+        ensures everywhere(|x: Int| x >= 0)
+        ensures result == x
+}
+impl Echo for Empty {
+    fn echo(self, y: Int) -> Int { return y }
+}
+fn everywhere(f: fn(Int) -> Bool) -> Bool { return f(1) }
+
 fn through(s: dyn Stack) -> Int { return s.twice(3) }
 
 @test fn traitClausesReachImplementations() {
@@ -41,4 +61,11 @@ fn through(s: dyn Stack) -> Int { return s.twice(3) }
     assert(box.top(9) == 5)
     assert(box.twice(1) == 2)
     assert(through(box) == 6)
+}
+
+@test fn everyImplementationGetsItsOwn() {
+    let empty = Empty { n: 0 }
+    assert(empty.twice(4) == 8)
+    assert(through(empty) == 6)
+    assert(empty.echo(5) == 5)
 }

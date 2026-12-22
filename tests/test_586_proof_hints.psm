@@ -1,6 +1,29 @@
 // `forall` / `exists`, `ghost fn`, `lemma fn` and `prove`. All are type-checked and erased;
 // only a `prove` or clause without them runs.
 
+import contract_ghosts
+import std.string
+
+// Ordinary functions that share a name with a lemma or a ghost keep running.
+let mut checkedWords = 0
+lemma fn check(n: Int) {}
+fn check(word: String) { checkedWords = checkedWords + word.length }
+ghost fn contains(v: Vec<Int>, x: Int) -> Bool { return exists i in 0..<v.length: v[i] == x }
+
+fn fromElsewhere(n: Int) -> Int
+    requires isPositive(n)
+{
+    squareGrows(n)
+    return n
+}
+
+lemma fn counted(n: Int) {}
+const fn three() -> Int {
+    counted(1)
+    return 3
+}
+const THREE = three()
+
 ghost fn isSorted(v: Vec<Int>) -> Bool {
     return forall i in 1..<v.length: v[i - 1] <= v[i]
 }
@@ -60,4 +83,13 @@ fn prove(x: Int) -> Int { return x }
     let lemma = 4
     assert(forall + exists + ghost + lemma == 10)
     assert(prove(9) == 9)
+}
+
+@test fn ordinaryOverloadsAreKept() {
+    check("four")
+    check(1)
+    assert(checkedWords == 4)
+    assert("abc".contains("b"))
+    assert(fromElsewhere(2) == 2)
+    assert(THREE == 3)
 }

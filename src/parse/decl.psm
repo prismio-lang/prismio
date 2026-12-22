@@ -310,6 +310,7 @@ impl Parser {
         if (next.value.equals("type")) { return level }
         if (next.type == TokenType.IDENTIFIER and self.isFnModifierWord(next.value)) { return level }
         if (next.type == TokenType.IDENTIFIER and self.isStructModifierWord(next.value)) { return level }
+        if (next.type == TokenType.IDENTIFIER and (next.value.equals("ghost") or next.value.equals("lemma"))) { return level }
         if (next.type != TokenType.KEYWORD) { return -1 }
         if (next.value.equals("fn")) { return level }
         if (next.value.equals("extern")) { return level }
@@ -351,6 +352,7 @@ impl Parser {
             or next.value.equals("codeset") or next.value.equals("typelist") or next.value.equals("type")
             or self.isStructModifierWord(next.value)
             or self.isFnModifierWord(next.value)
+            or next.value.equals("ghost") or next.value.equals("lemma")
     }
 }
 

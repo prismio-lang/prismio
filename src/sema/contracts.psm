@@ -609,7 +609,9 @@ private fn contractsInheritImpl(module: ASTNode, implNode: ASTNode) {
         let mut recordPtr = implNode.child2
         while (nodeExists(recordPtr)) {
             let record = ptr_to_node(recordPtr)
-            if (record.s1.equals(signature.s1)) {
+            // A default's record has the trait's span; it got its clauses when it was copied.
+            if (record.s1.equals(signature.s1) and (record.file != signature.file
+                    or record.line != signature.line or record.col != signature.col)) {
                 let method = contractsMethodOf(module, record)
                 if (nodeExists(method)) {
                     contractsInheritMethod(header, traitRef, traitDecl, signature, ptr_to_node(method))
@@ -670,15 +672,18 @@ private fn contractsInheritMethod(header: ASTNode, traitRef: ASTNode, traitDecl:
     let clauses = monoCopyChain(written)
     monoSubstituteChain(clauses, "Self", header.child1)
     monoSubstituteChain(clauses, traitDecl.s2, traitRef.child1)
-    if (from.length > 0) { contractsRename(clauses, from, to) }
+    if (from.length > 0) {
+        let mut bound: Vec<String> = []
+        contractsRename(clauses, from, to, bound)
+    }
     contractsPrepend(body, clauses)
 }
 
-private fn contractsRename(head: Ptr, from: Vec<String>, to: Vec<String>) {
+private fn contractsRename(head: Ptr, from: Vec<String>, to: Vec<String>, inout bound: Vec<String>) {
     let mut p = head
     while (nodeExists(p)) {
         let node = ptr_to_node(p)
-        if (node.kind == NodeKind.IDENTIFIER_EXPR) {
+        if (node.kind == NodeKind.IDENTIFIER_EXPR and contractsAmong(bound, node.s1) == false) {
             for i in 0..<from.length {
                 if (node.s1.equals(from[i])) {
                     node.s1 = to[i].clone()
@@ -686,22 +691,31 @@ private fn contractsRename(head: Ptr, from: Vec<String>, to: Vec<String>) {
                 }
             }
         }
-        // A closure's parameter or a quantifier's variable spelled like a name this
-        // implementation renames to would capture it.
-        if (node.kind == NodeKind.QUANTIFIER_EXPR and contractsAmong(to, node.s2)) {
-            contractsCaptured(node, node.s2)
-        }
-        if (node.kind == NodeKind.CLOSURE_EXPR) {
-            let mut param = node.child1
-            while (nodeExists(param)) {
-                let bound = ptr_to_node(param)
-                if (contractsAmong(to, bound.s1)) { contractsCaptured(bound, bound.s1) }
-                param = bound.next
+        // A closure's parameter or a quantifier's variable hides the trait's name from here
+        // in, and one spelled like a name this implementation renames to would capture it.
+        let mark = bound.length
+        if (node.kind == NodeKind.QUANTIFIER_EXPR) {
+            if (contractsAmong(to, node.s2)) { contractsCaptured(node, node.s2) }
+            // The bounds are read outside the variable's scope.
+            contractsRename(node.child1, from, to, bound)
+            contractsRename(node.child2, from, to, bound)
+            bound.push(node.s2.clone())
+            contractsRename(node.child3, from, to, bound)
+        } else {
+            if (node.kind == NodeKind.CLOSURE_EXPR) {
+                let mut param = node.child1
+                while (nodeExists(param)) {
+                    let inner = ptr_to_node(param)
+                    if (contractsAmong(to, inner.s1)) { contractsCaptured(inner, inner.s1) }
+                    bound.push(inner.s1.clone())
+                    param = inner.next
+                }
             }
+            contractsRename(node.child1, from, to, bound)
+            contractsRename(node.child2, from, to, bound)
+            contractsRename(node.child3, from, to, bound)
         }
-        contractsRename(node.child1, from, to)
-        contractsRename(node.child2, from, to)
-        contractsRename(node.child3, from, to)
+        while (bound.length > mark) { bound.pop() }
         p = node.next
     }
 }
@@ -745,17 +759,75 @@ private fn contractsAmong(names: Vec<String>, name: String) -> Bool {
     return false
 }
 
-private fn contractsUsesSpec(head: Ptr, names: Vec<String>) -> Bool {
+// Whether a parameter list is exactly what the arguments were checked as. Unlike
+// `contractsMatches`, a missing type is a mismatch: erasing the wrong call is silent.
+private fn contractsTakes(module: ASTNode, decl: ASTNode, args: Ptr) -> Bool {
+    let mut param = decl.child1
+    let mut arg = args
+    while (nodeExists(param) and nodeExists(arg)) {
+        let p = ptr_to_node(param)
+        let a = ptr_to_node(arg)
+        if (nodeHasType(a) == false) { return false }
+        let mut wanted = typeInvalid()
+        if (nodeHasType(p)) {
+            wanted = nodeGetType(p)
+        } else if (nodeExists(p.child1)) {
+            wanted = semaAnnotationType(module, ptr_to_node(p.child1))
+        }
+        if (typeSemKey(wanted).equals(typeSemKey(nodeGetType(a))) == false) { return false }
+        param = p.next
+        arg = a.next
+    }
+    return nodeIsNull(param) and nodeIsNull(arg)
+}
+
+// What a call resolves to among the declarations of its name that its file can see:
+// 0 ordinary code, 1 a ghost function, 2 a lemma, 3 cannot be told apart.
+private fn contractsCallee(module: ASTNode, call: ASTNode) -> Int {
+    let name = ptr_to_node(call.child1).s1
+    let count = ir_decl_count(name)
+    let mut exact = false
+    for i in 0..<count {
+        let decl = ptr_to_node(ir_decl_at(name, i))
+        if (decl.kind == NodeKind.FUNCTION and semaVisibleFrom(decl.i2, decl.file, call.file)
+                and contractsTakes(module, decl, call.child2)) {
+            exact = true
+        }
+    }
+    let mut ordinary = false
+    let mut ghost = false
+    let mut lemma = false
+    for i in 0..<count {
+        let decl = ptr_to_node(ir_decl_at(name, i))
+        if (decl.kind != NodeKind.FUNCTION and decl.kind != NodeKind.EXTERN_FUNCTION) { continue }
+        if (semaVisibleFrom(decl.i2, decl.file, call.file) == false) { continue }
+        if (exact and contractsTakes(module, decl, call.child2) == false) { continue }
+        if (decl.kind == NodeKind.FUNCTION and nodeIsGhost(decl)) {
+            ghost = true
+        } else if (decl.kind == NodeKind.FUNCTION and nodeIsLemma(decl)) {
+            lemma = true
+        } else {
+            ordinary = true
+        }
+    }
+    if ((ghost or lemma) and ordinary) { return 3 }
+    if (ghost) { return 1 }
+    if (lemma) { return 2 }
+    return 0
+}
+
+private fn contractsUsesSpec(module: ASTNode, head: Ptr, names: Vec<String>) -> Bool {
     let mut p = head
     while (nodeExists(p)) {
         let node = ptr_to_node(p)
         if (node.kind == NodeKind.QUANTIFIER_EXPR) { return true }
         if (node.kind == NodeKind.CALL_EXPR and nodeExists(node.child1)
                 and contractsAmong(names, ptr_to_node(node.child1).s1)) {
-            return true
+            // One that cannot be told apart is not run; `contractsErase` refuses it.
+            if (contractsCallee(module, node) != 0) { return true }
         }
-        if (contractsUsesSpec(node.child1, names) or contractsUsesSpec(node.child2, names)
-                or contractsUsesSpec(node.child3, names)) {
+        if (contractsUsesSpec(module, node.child1, names) or contractsUsesSpec(module, node.child2, names)
+                or contractsUsesSpec(module, node.child3, names)) {
             return true
         }
         p = node.next
@@ -768,12 +840,12 @@ private fn contractsUsesSpec(head: Ptr, names: Vec<String>) -> Bool {
 private fn contractsSpecOnly(module: ASTNode, expr: Ptr) -> Bool {
     let mut names: Vec<String> = []
     contractsSpecNames(module, names)
-    return contractsUsesSpec(expr, names)
+    return contractsUsesSpec(module, expr, names)
 }
 
 // Takes the lemma calls out of an ordinary body and refuses every other use of what only
 // contracts may use. Answers the chain's new head.
-private fn contractsStrip(module: ASTNode, head: Ptr, lemmas: Vec<String>, names: Vec<String>) -> Ptr {
+private fn contractsStrip(module: ASTNode, head: Ptr, names: Vec<String>) -> Ptr {
     let mut first = head
     let mut previous = ptr_null()
     let mut p = head
@@ -782,31 +854,43 @@ private fn contractsStrip(module: ASTNode, head: Ptr, lemmas: Vec<String>, names
         let next = node.next
         // A clause still here belongs to a template, which is never emitted.
         if (node.kind != NodeKind.CONTRACT_CLAUSE) {
-            if (node.kind == NodeKind.EXPRESSION_STATEMENT and nodeExists(node.child1)
-                    and ptr_to_node(node.child1).kind == NodeKind.CALL_EXPR
-                    and nodeExists(ptr_to_node(node.child1).child1)
-                    and contractsAmong(lemmas, ptr_to_node(ptr_to_node(node.child1).child1).s1)) {
-                // The arguments are read, so they are held to what a clause is.
-                contractsJudge(module, ptr_to_node(node.child1).child2)
-                if (nodeExists(previous)) {
-                    ptr_to_node(previous).next = next
-                } else {
-                    first = next
+            if (node.kind == NodeKind.EXPRESSION_STATEMENT and nodeExists(node.child1)) {
+                let call = ptr_to_node(node.child1)
+                if (call.kind == NodeKind.CALL_EXPR and nodeExists(call.child1)
+                        and contractsAmong(names, ptr_to_node(call.child1).s1)
+                        and contractsCallee(module, call) == 2) {
+                    // The arguments are read, so they are held to what a clause is.
+                    contractsJudge(module, call.child2)
+                    if (nodeExists(previous)) {
+                        ptr_to_node(previous).next = next
+                    } else {
+                        first = next
+                    }
+                    p = next
+                    continue
                 }
-                p = next
-                continue
             }
             if (node.kind == NodeKind.QUANTIFIER_EXPR) {
                 semaErrorAt(node, diagQuote(node.s1).concat(" is only for contract clauses, `prove` and ghost functions"))
-            } else if (node.kind == NodeKind.CALL_EXPR and nodeExists(node.child1)
-                    and contractsAmong(names, ptr_to_node(node.child1).s1)) {
-                semaErrorAt(node, diagQuote(contractsShown(ptr_to_node(node.child1).s1)).concat(
-                    " is only for contract clauses, `prove` and ghost functions"))
-                diag_note("a `lemma fn` may also be called as a statement; a closure's body is ordinary code")
             } else {
-                node.child1 = contractsStrip(module, node.child1, lemmas, names)
-                node.child2 = contractsStrip(module, node.child2, lemmas, names)
-                node.child3 = contractsStrip(module, node.child3, lemmas, names)
+                let mut callee = 0
+                if (node.kind == NodeKind.CALL_EXPR and nodeExists(node.child1)
+                        and contractsAmong(names, ptr_to_node(node.child1).s1)) {
+                    callee = contractsCallee(module, node)
+                }
+                if (callee == 1 or callee == 2) {
+                    semaErrorAt(node, diagQuote(contractsShown(ptr_to_node(node.child1).s1)).concat(
+                        " is only for contract clauses, `prove` and ghost functions"))
+                    diag_note("a `lemma fn` may also be called as a statement; a closure's body is ordinary code")
+                } else if (callee == 3) {
+                    semaErrorAt(node, "cannot tell whether this calls the ghost or the ordinary `".concat(
+                        contractsShown(ptr_to_node(node.child1).s1), "`"))
+                    diag_note("give the `ghost` or `lemma` function a name of its own")
+                } else {
+                    node.child1 = contractsStrip(module, node.child1, names)
+                    node.child2 = contractsStrip(module, node.child2, names)
+                    node.child3 = contractsStrip(module, node.child3, names)
+                }
             }
         }
         previous = p
@@ -840,21 +924,13 @@ private fn contractsErase(module: ASTNode) {
     contractsSpecNames(module, names)
     if (names.length == 0 and contractsQuantified == false) { return }
 
-    let mut lemmas: Vec<String> = []
     let mut p = module.child1
-    while (nodeExists(p)) {
-        let node = ptr_to_node(p)
-        if (node.kind == NodeKind.FUNCTION and nodeIsLemma(node)) { lemmas.push(node.s1.clone()) }
-        p = node.next
-    }
-
-    p = module.child1
     while (nodeExists(p)) {
         let node = ptr_to_node(p)
         if (contractsIsSpecFn(node)) {
             contractsJudgeSpecFn(module, node)
         } else if (node.kind == NodeKind.FUNCTION) {
-            node.child2 = contractsStrip(module, node.child2, lemmas, names)
+            node.child2 = contractsStrip(module, node.child2, names)
         }
         p = node.next
     }

@@ -360,6 +360,26 @@ impl ConstEval {
 
     // --- calls ---
 
+    // A lemma call is a proof hint, so there is nothing to work out. Only a name that
+    // nothing but a lemma has.
+    private fn callsLemma(self, stmt: ASTNode) -> Bool {
+        if (nodeIsNull(stmt.child1)) { return false }
+        let call = ptr_to_node(stmt.child1)
+        if (call.kind != NodeKind.CALL_EXPR or nodeIsNull(call.child1)) { return false }
+        let name = ptr_to_node(call.child1).s1.clone()
+        let mut lemma = false
+        let mut p = ptr_to_node(self.module).child1
+        while (nodeExists(p)) {
+            let decl = ptr_to_node(p)
+            if (decl.kind == NodeKind.FUNCTION and decl.s1.equals(name)) {
+                if (nodeIsLemma(decl) == false) { return false }
+                lemma = true
+            }
+            p = decl.next
+        }
+        return lemma
+    }
+
     private fn evalCall(self, call: ASTNode) -> ConstValue {
         let calleePtr = call.child1
         if (nodeIsNull(calleePtr) or ptr_to_node(calleePtr).kind != NodeKind.IDENTIFIER_EXPR) {
@@ -480,6 +500,7 @@ impl ConstEval {
                 or (stmt.kind == NodeKind.EXPRESSION_STATEMENT and stmt.s2.equals("contract"))) {
             return stepNormal()
         }
+        if (stmt.kind == NodeKind.EXPRESSION_STATEMENT and self.callsLemma(stmt)) { return stepNormal() }
         if (stmt.kind == NodeKind.VARIABLE_DECL) { return self.execDecl(stmt) }
         if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT) { return self.execAssign(stmt) }
         if (stmt.kind == NodeKind.IF_STATEMENT) { return self.execIf(stmt) }

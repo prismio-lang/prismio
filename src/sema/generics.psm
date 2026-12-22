@@ -29,6 +29,7 @@ import common.diagnostics
 import ir.bridge
 import std.string
 import sema.decl_index
+import parse.contracts
 
 // The separator in an instantiated name. `$` rather than `_` because a mangled
 // name has to be one no user declaration can collide with, and `_` is a legal
@@ -1668,6 +1669,13 @@ private fn monoImplDeclaresMethod(implNode: ASTNode, name: String) -> Bool {
 private fn monoAddDefaultMethod(module: ASTNode, implNode: ASTNode, header: ASTNode,
                                 traitRef: ASTNode, traitDecl: ASTNode, signature: ASTNode) {
     let method = monoCopyOne(node_to_ptr(signature))
+
+    // The trait's clauses, before the substitutions so they are rewritten with the body.
+    // The parameters are the trait's own, so nothing needs renaming.
+    let clauses = contractsOfTrait(node_to_ptr(signature))
+    if (nodeExists(clauses) and nodeExists(method.child2)) {
+        contractsPrepend(ptr_to_node(method.child2), monoCopyChain(clauses))
+    }
 
     // `Self` before the trait's arguments. The target may itself be written in
     // terms of those arguments -- `impl<T> From<T> for Box<T>` -- so expanding

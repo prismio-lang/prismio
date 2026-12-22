@@ -278,7 +278,9 @@ Choices made where this document left them open or assumed otherwise:
 - **Compile-time evaluation** (`const fn` in a constant) does not check contracts.
 - **A clause on a function with no body** (`extern fn`, a trait's declaration) is a parse error.
 
-`forall` / `exists`, `ghost fn`, `lemma fn` and `prove` are parsed, typed and erased. A clause
+`forall` / `exists`, `ghost fn`, `lemma fn` and `prove` are parsed, typed and erased. A call is a ghost or
+lemma call only if it resolves to one; where it cannot be told from an ordinary function of the
+same name it is refused. A clause
 using a quantifier or ghost function is never run, so it is unchecked until Phase 1. `old(e)` in
 such a clause has no plain-value restriction. `old` is not accepted inside `prove`. Ghost
 functions in a precompiled library's contracts are untested.

@@ -204,6 +204,7 @@ private fn analyzedModule(path: String, prune: Bool) -> ASTNode {
     tagsReset()
     expectReset()
     fnAttrsReset()
+    contractsReset()
     let rootFile = diag_add_file(path, content)
     if (honourHeaders) { expectHeaders(rootFile, content) }
     registerEntryModule(rootFile, entryModule())
@@ -464,6 +465,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     tagsReset()
     expectReset()
     fnAttrsReset()
+    contractsReset()
     compiler_plib_reset()
     let rootFile = diag_add_file(path, content)
     registerEntryModule(rootFile, libraryEmissionModule())

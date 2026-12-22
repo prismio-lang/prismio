@@ -13,6 +13,11 @@ import std.string
 private let mut contractsTraitSignatures: Vec<Ptr>
 private let mut contractsTraitChains: Vec<Ptr>
 
+public fn contractsReset() {
+    contractsTraitSignatures = []
+    contractsTraitChains = []
+}
+
 // The clauses written on a trait's method, kept until the impls are known.
 public fn contractsRecordTrait(signature: ASTNode, clauses: Ptr) {
     if (nodeIsNull(clauses)) { return }
