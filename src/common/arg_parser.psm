@@ -1,0 +1,161 @@
+// Native declarative argument parsing primitives. The caller supplies option
+// declarations and decides how recognized values map to application state.
+// Argument views point into process.args; consumed values are returned owned.
+import std.string
+import std.process
+import common.diagnostics
+
+public enum CliOptionForm {
+    EXACT,
+    SPACE_OR_EQUALS,
+    EQUALS,
+    PREFIX
+}
+
+public struct CliOptionSpec {
+    public id: String,
+    public name: String,
+    public syntax: String,
+    public description: String,
+    public contexts: String,
+    public form: CliOptionForm,
+    public sourceArity: Int,
+    public valueArity: Int,
+    public developer: Bool
+}
+
+public fn cliOptionInContext(spec: CliOptionSpec, context: String) -> Bool {
+    return spec.contexts.indexOf("|".concat(context, "|")) >= 0
+}
+
+private fn cliOptionMatches(spec: CliOptionSpec, arg: String) -> Bool {
+    if (spec.form == CliOptionForm.EXACT) { return arg.equals(spec.name) }
+    if (spec.form == CliOptionForm.SPACE_OR_EQUALS) {
+        return arg.equals(spec.name) or (arg.startsWith(spec.name)
+            and arg.length > spec.name.length and arg.byteAt(spec.name.length) == 61)
+    }
+    if (spec.form == CliOptionForm.EQUALS) { return arg.startsWith(spec.name.concat("=")) }
+    return arg.startsWith(spec.name)
+}
+
+// Return a stable option ID; command handlers apply their own semantic checks
+// and emit their established diagnostics. Unknown input returns an empty ID.
+private fn cliOptionId(specs: Vec<CliOptionSpec>, context: String, arg: String) -> String {
+    for i in 0..<specs.length {
+        if (cliOptionInContext(specs[i], context) and cliOptionMatches(specs[i], arg)) {
+            return specs[i].id.clone()
+        }
+    }
+    return "".clone()
+}
+
+// Render the options for any command context from the same declarations used
+// by the parser. Applications can decide where to put the resulting section.
+public fn argOptionsHelp(specs: Vec<CliOptionSpec>, context: String, all: Bool) -> String {
+    let mut text = ""
+    for i in 0..<specs.length {
+        let spec = specs[i]
+        if (cliOptionInContext(spec, context) and (all or spec.developer == false)) {
+            text = text.concat("  ", spec.syntax, "\n      ", spec.description, "\n")
+        }
+    }
+    return text
+}
+
+// Lightweight cursor over `process.args` without copying argv.
+public struct ArgParser {
+    public index: Int,
+    private specs: Vec<CliOptionSpec>
+}
+
+public fn argParser(startIndex: Int, sink specs: Vec<CliOptionSpec>) -> ArgParser {
+    return ArgParser { index: startIndex, specs: specs }
+}
+
+impl ArgParser {
+    // Recognize the current token against the command's option declarations.
+    public fn optionId(self, context: String) -> String {
+        return cliOptionId(self.specs, context, self.peek())
+    }
+
+    public fn hasNext(self) -> Bool {
+        return self.index < process.args.count
+    }
+
+    public fn remaining(self) -> Int {
+        return process.args.count - self.index
+    }
+
+    public fn peek(self) -> String {
+        return process.args[self.index]
+    }
+
+    public fn peekAt(self, offset: Int) -> String {
+        return process.args[self.index + offset]
+    }
+
+    public fn advance(self) {
+        self.index = self.index + 1
+    }
+
+    public fn advanceBy(self, count: Int) {
+        self.index = self.index + count
+    }
+
+    // Reads the value for `--flag <value>` or `--flag=<value>`.
+    public fn consumeOptionValue(self, flag: String, code: String,
+                                  message: String) -> String? {
+        let arg = process.args[self.index]
+        if (arg.equals(flag)) {
+            if (self.index + 1 >= process.args.count) {
+                diag_error_code(code, message)
+                return none
+            }
+            let value = process.args[self.index + 1].clone()
+            self.index = self.index + 2
+            return value
+        }
+        let prefixLen = flag.length + 1
+        let value = arg.substring(prefixLen, arg.length - prefixLen)
+        if (value.equals("")) {
+            diag_error_code(code, message)
+            return none
+        }
+        self.index = self.index + 1
+        return value
+    }
+
+    // Reads a space-separated value following the current flag token.
+    public fn consumeValue(self, code: String, message: String) -> String? {
+        if (self.index + 1 >= process.args.count) {
+            diag_error_code(code, message)
+            return none
+        }
+        let value = process.args[self.index + 1].clone()
+        self.index = self.index + 2
+        return value
+    }
+
+    // Reads the value after `--prefix=` and rejects an empty suffix.
+    public fn consumeEqValue(self, prefix: String, code: String,
+                              message: String) -> String? {
+        let arg = process.args[self.index]
+        let value = arg.substring(prefix.length, arg.length - prefix.length)
+        if (value.equals("")) {
+            diag_error_code(code, message)
+            return none
+        }
+        self.index = self.index + 1
+        return value
+    }
+
+    // Verifies `count` arguments follow the current flag token.
+    public fn requireValues(self, count: Int, code: String, message: String) -> Bool {
+        if (self.index + count >= process.args.count) {
+            diag_error_code(code, message)
+            return false
+        }
+        return true
+    }
+}
+

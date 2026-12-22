@@ -1,32 +1,16 @@
 import std.io
 import std.math
+import std.mem
 
 // ReLU activation
 fn ReLU(x: F64) -> F64 {
     return max(0.0, x)
 }
 
-
-
 fn main() {
     // Training data: y = x^2
-    let mut inputs = Vec<Float>()
-    let mut targets = Vec<Float>()
-
-    for i in -10..10 {
-        let x = i as Float / 5.0
-        inputs.push(x)
-        targets.push(x*x)
-    }
-
-    
-
-
-
-    let input = 2
-    let bias = 1
-    let weight = 5
-
-    let sol = weight * input + bias
+    let x = 40   // x has type String (move-only)
+    let i = &x            // MOVED into i
+    println(i)                  // ERROR P4001: use of moved value `x`
 
 }

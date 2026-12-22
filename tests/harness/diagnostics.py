@@ -90,7 +90,125 @@ def run_cli_usage_test():
         print(f"{RED}[FAIL] --help-all does not explain manifest migration and writing{RESET}")
         return False
 
+    # Built-in command help comes from the command table, including developer tools.
+    for command in ("build", "check", "aif"):
+        for flag in ("--help", "-h"):
+            result = run_command([str(PRISMIO_EXE), command, flag])
+            if (result.returncode != 0 or f"Usage: prismio {command}" not in result.stdout
+                    or result.stderr):
+                print(f"{RED}[FAIL] `{command} {flag}` did not show command help{RESET}")
+                return False
+
     print(f"{GREEN}[PASS] CLI usage and help formatting verified{RESET}")
+    return True
+
+
+@harness_test("cli_parser", suite="diagnostics", reads=["tests/test_01_variables.psm"])
+def run_cli_parser_test():
+    """Option forms, source routing, help and the program-argument boundary."""
+    source = str(TEST_DIR / "test_01_variables.psm")
+    cases = [
+        (["check", source, "--target="], "P1161"),
+        (["check", source, "--target", "not-a-triple"], "P1162"),
+        (["check", "--overlay", "buffer.psm", "text.psm", source, "--bad"], "P1026"),
+        (["check", source, "--overlay", "buffer.psm"], "P1073"),
+        (["build", source, "-o"], "P1040"),
+        (["build", source, "--native=foo"], "P1050"),
+        (["build", source, "--emit-pir="], "P1141"),
+        (["build", source, "--force-layout=bad"], "P1048"),
+        (["build", source, "--", "--help"], "P1079"),
+        (["build", source, "--native-flag", "--help", "--bad"], "P1050"),
+        (["fmt", "--range", "--help"], "P1106"),
+        (["build", "--profile", "-h"], "P1149"),
+        (["run", "one", "two"], "P1087"),
+        (["aif", source, "--budget=0"], "P1030"),
+        (["build", source, "--emit", "plib", "--module", "m"], "P1127"),
+    ]
+    for args, code in cases:
+        result = run_command([str(PRISMIO_EXE), *args])
+        if result.returncode == 0 or code not in result.stderr:
+            print(f"{RED}[FAIL] {args}: expected {code}, got {result.returncode}, {result.stdout!r}, {result.stderr!r}{RESET}")
+            return False
+
+    for args, expected in [
+        (["check", source, "--help"], ("Usage: prismio check", "--overlay", "--type-of")),
+        (["build", "--help"], ("Usage: prismio build", "--target", "--profile")),
+        (["build", "--help-all"], ("--emit-pir", "--freestanding-target", "--module")),
+        (["--help-all"], ("Compiler-development commands", "--emit-pir", "--range", "--freestanding-target")),
+    ]:
+        result = run_command([str(PRISMIO_EXE), *args])
+        if result.returncode != 0 or any(item not in result.stdout for item in expected):
+            print(f"{RED}[FAIL] {args}: missing {expected}: {result.stdout!r}, {result.stderr!r}{RESET}")
+            return False
+
+    with tempfile.TemporaryDirectory(prefix="prismio-cli-") as directory:
+        directory = Path(directory)
+        program = directory / "args.psm"
+        program.write_text(
+            'import std.io\nimport std.process\n'
+            'fn main() -> Int {\n'
+            '    for i in 1..<process.args.count { println(process.args[i]) }\n'
+            '    return 0\n}\n', encoding="utf-8")
+        result = run_command([str(PRISMIO_EXE), "run", str(program), "-o", str(directory / "args"),
+                              "--", "--help", "-x", ""])
+        if result.returncode != 0 or "--help\n-x\n\n" not in result.stdout:
+            print(f"{RED}[FAIL] run did not forward program arguments: {result.stdout!r}, {result.stderr!r}{RESET}")
+            return False
+
+    print(f"{GREEN}[PASS] native CLI option forms, routing, help and forwarding{RESET}")
+    return True
+
+
+@harness_test("cli_parser_api", suite="diagnostics", reads=["src/common/arg_parser.psm"])
+def run_cli_parser_api_test():
+    """An independent program supplies its own option declarations to the parser."""
+    with tempfile.TemporaryDirectory(prefix="prismio-cli-api-") as temp:
+        root = Path(temp)
+        common = root / "common"
+        common.mkdir()
+        (common / "arg_parser.psm").write_text(
+            (PROJECT_ROOT / "src/common/arg_parser.psm").read_text(encoding="utf-8"), encoding="utf-8")
+        (common / "diagnostics.psm").write_text(
+            'public fn diag_error_code(code: String, message: String) {}\n', encoding="utf-8")
+        program = root / "main.psm"
+        program.write_text("""
+import common.arg_parser
+import std.string
+import std.core.option
+
+fn main() -> Int {
+    let mut options: Vec<CliOptionSpec> = []
+    options.push(CliOptionSpec { id: "name", name: "--name", syntax: "--name <name>",
+        description: "Set a name", contexts: "|demo|", form: CliOptionForm.SPACE_OR_EQUALS,
+        sourceArity: 0, valueArity: 1, developer: false })
+    options.push(CliOptionSpec { id: "flag", name: "--flag", syntax: "--flag",
+        description: "A flag", contexts: "|demo|", form: CliOptionForm.EXACT,
+        sourceArity: 0, valueArity: 0, developer: true })
+    let help = argOptionsHelp(options, "demo", false)
+    if (help.indexOf("--name") < 0 or help.indexOf("--flag") >= 0) { return 1 }
+    let parser = argParser(1, options)
+    if (parser.optionId("other").equals("") == false) { return 2 }
+    if (parser.optionId("demo").equals("name") == false) { return 3 }
+    let name = parser.consumeOptionValue("--name", "TEST", "name required")
+    if (name == none) { return 4 }
+    if (expect(name).equals("Alice") == false) { return 5 }
+    if (parser.optionId("demo").equals("flag") == false) { return 6 }
+    parser.advance()
+    if (parser.hasNext()) { return 7 }
+    return 0
+}
+""", encoding="utf-8")
+        executable = root / ("probe.exe" if os.name == "nt" else "probe")
+        built = run_command([str(PRISMIO_EXE), "build", str(program), "-o", str(executable)])
+        if built.returncode != 0:
+            print(f"{RED}[FAIL] native parser API program did not build: {built.stdout!r}, {built.stderr!r}{RESET}")
+            return False
+        for args in (["--name", "Alice", "--flag"], ["--name=Alice", "--flag"]):
+            result = run_command([str(executable), *args])
+            if result.returncode != 0:
+                print(f"{RED}[FAIL] native parser API {args}: {result.returncode}, {result.stderr!r}{RESET}")
+                return False
+    print(f"{GREEN}[PASS] native CLI parser accepts application-defined option tables{RESET}")
     return True
 
 

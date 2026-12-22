@@ -24,6 +24,7 @@ import common.diagnostics
 import fmt.scan
 import fmt.layout
 import common.diag_codes
+import common.cli
 import ums.format.format
 import ums.model.diagnostic
 
@@ -83,26 +84,27 @@ public fn fmtCommand() -> Int {
     let mut fix = false
     let mut fromLine = 0
     let mut toLine = 0
-    let mut argIndex = 2
-    while (argIndex < process.args.count) {
-        let argument = process.args[argIndex]
-        if (argument.equals("--check")) {
+    let parser = cliArgParser(2)
+    while (parser.hasNext()) {
+        let argument = parser.peek()
+        let optionId = parser.optionId("fmt")
+        if (optionId.equals("fmt-check")) {
             check = true
-        } else if (argument.equals("--write")) {
+        } else if (optionId.equals("fmt-write")) {
             write = true
-        } else if (argument.equals("--stdin")) {
+        } else if (optionId.equals("stdin")) {
             fromStdin = true
-        } else if (argument.equals("--ums")) {
+        } else if (optionId.equals("ums")) {
             asManifest = true
-        } else if (argument.equals("--fix")) {
+        } else if (optionId.equals("fix")) {
             fix = true
-        } else if (argument.equals("--range")) {
-            if (argIndex + 1 >= process.args.count) {
+        } else if (optionId.equals("range")) {
+            if (parser.remaining() < 2) {
                 diag_error_code(DIAG_FMT_RANGE_NEEDS_BOUNDS, "`--range` needs `<from>:<to>`")
                 fmtUsage()
                 return 1
             }
-            let parts = process.args[argIndex + 1].split(":")
+            let parts = parser.peekAt(1).split(":")
             if (parts.length != 2) {
                 diag_error_code(DIAG_FMT_RANGE_NEEDS_NUMBERS, "`--range` needs `<from>:<to>`, two line numbers")
                 fmtUsage()
@@ -114,7 +116,7 @@ public fn fmtCommand() -> Int {
                 diag_error_code(DIAG_FMT_RANGE_OUT_OF_ORDER, "`--range` needs line numbers counted from 1, `from` not after `to`")
                 return 1
             }
-            argIndex = argIndex + 1
+            parser.advance()
         } else if (argument.startsWith("--")) {
             diag_error_code(DIAG_FMT_UNKNOWN_ARGUMENT, "unknown argument ".concat(diagQuote(argument)))
             fmtUsage()
@@ -122,7 +124,7 @@ public fn fmtCommand() -> Int {
         } else {
             files.push(argument.clone())
         }
-        argIndex = argIndex + 1
+        parser.advance()
     }
 
     if (fromStdin) {

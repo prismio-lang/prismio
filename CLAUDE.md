@@ -174,20 +174,13 @@ Rules:
 
 ## Where the project's state lives
 
-There is no `TODO.md` or `HANDOFF.md`. They were session scaffolding and were
-removed at 0.1.0. What replaced them:
-
-- **`RELEASE.md`** — how to ship, in order, and what must be green first. What
-  else is open is `docs/KNOWN_ISSUES.md`; there is no separate checklist.
-- **`docs/*_PLAN.md`** and `docs/COLLECTIONS.md` — the planners, each split into
-  what the current release needs and what comes later. Root is not the place
+- **`RELEASE.md`** — how to ship, in order, and what must be green first.
+- **`docs/*_PLAN.md`** — the planners/todo. Root is not the place
   for a new handoff or spec; a plan goes in `docs/`.
 - **`docs/KNOWN_ISSUES.md`** — what is open, with enough of each to act on.
 - **`docs/aif/`** — the memory model's specification and design record. Measured decisions
   and rejected experiments are the developer docs' *Performance decisions and rejected
   experiments* page; the raw experiment records (`aif/evidence/`, removed 2026-10-07) are in Git
   history, see `docs/aif/README.md`.
-- **`git log`** — the record. Commit messages here carry their own evidence, and
-  are usually better than any document summarising them.
 - **The docs site's release pages** (`../website/apps/*/content/releases/`) — what
   shipped. There is no `CHANGELOG.md`.

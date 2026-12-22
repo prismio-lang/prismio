@@ -378,14 +378,16 @@ typedef struct {
     char field_keys[64][NAME_LEN];
 } StructType;
 
-static StructType g_structs[256];
+static StructType *g_structs;
 static int g_struct_count;
+static int g_struct_capacity;
 
 static StructType *struct_entry(const char *name) {
     for (int i = 0; i < g_struct_count; i++) {
         if (strcmp(g_structs[i].name, name) == 0) return &g_structs[i];
     }
-    if (g_struct_count >= 256) backend_fail("too many struct types", name);
+    grow_table((void **)&g_structs, &g_struct_capacity, g_struct_count,
+               sizeof(StructType), 256, "the struct table");
     // Looked up by this copy afterwards, so a truncated one would never match
     // again and the next use would create a second, different type.
     if (strlen(name) >= NAME_LEN) backend_fail("struct type name too long", name);
@@ -3503,31 +3505,31 @@ static LLVMValueRef constant_for_field(const char *value, LLVMTypeRef field) {
     return const_from_text(value, field);
 }
 
-typedef struct { StructType *type; unsigned count; LLVMValueRef values[64]; } ConstStruct;
+typedef struct { LLVMTypeRef type; unsigned count; LLVMValueRef values[64]; } ConstStruct;
 static ConstStruct g_const_structs[8];
 static int g_const_struct_depth;
 
 void ir_const_struct_begin(const char *name) {
     if (g_const_struct_depth >= 8) backend_fail("constant structs nested too deep", name);
     ConstStruct *c = &g_const_structs[g_const_struct_depth++];
-    c->type = struct_entry(name);
+    c->type = struct_entry(name)->type;
     c->count = 0;
 }
 
 void ir_const_struct_field(const char *value) {
     ConstStruct *c = &g_const_structs[g_const_struct_depth - 1];
-    LLVMTypeRef field = LLVMStructGetTypeAtIndex(c->type->type, c->count);
+    LLVMTypeRef field = LLVMStructGetTypeAtIndex(c->type, c->count);
     if (c->count >= 64) backend_fail("too many fields in a constant struct", value);
     c->values[c->count++] = constant_for_field(value, field);
 }
 
 int ir_const_struct_end(void) {
     ConstStruct *c = &g_const_structs[--g_const_struct_depth];
-    unsigned total = LLVMCountStructElementTypes(c->type->type);
+    unsigned total = LLVMCountStructElementTypes(c->type);
     for (unsigned i = c->count; i < total; i++) {
-        c->values[i] = LLVMConstNull(LLVMStructGetTypeAtIndex(c->type->type, i));
+        c->values[i] = LLVMConstNull(LLVMStructGetTypeAtIndex(c->type, i));
     }
-    return intern_value(LLVMConstNamedStruct(c->type->type, c->values, total));
+    return intern_value(LLVMConstNamedStruct(c->type, c->values, total));
 }
 
 // A global holding one struct, `value` from ir_const_struct_end: a table of operations or a
@@ -5529,8 +5531,9 @@ void ir_vtable_end(const char *name) {
 // global, `__fnaddr.<name>`, which is replaced by the function itself when the module is
 // finished (resolve_function_addresses).
 typedef struct { char *name; LLVMValueRef stand_in; } FunctionAddress;
-static FunctionAddress g_function_addresses[256];
+static FunctionAddress *g_function_addresses;
 static int g_function_address_count;
+static int g_function_address_capacity;
 
 static LLVMValueRef function_or_stand_in(const char *name) {
     LLVMValueRef fn = LLVMGetNamedFunction(g_module, name);
@@ -5538,7 +5541,9 @@ static LLVMValueRef function_or_stand_in(const char *name) {
     for (int i = 0; i < g_function_address_count; i++) {
         if (strcmp(g_function_addresses[i].name, name) == 0) return g_function_addresses[i].stand_in;
     }
-    if (g_function_address_count >= 256) backend_fail("too many function addresses", name);
+    grow_table((void **)&g_function_addresses, &g_function_address_capacity,
+               g_function_address_count, sizeof(FunctionAddress), 256,
+               "the function address table");
     char label[512];
     snprintf(label, sizeof label, "__fnaddr.%s", name);
     LLVMValueRef stand_in = LLVMAddGlobal(g_module, LLVMInt8TypeInContext(g_ctx), label);
@@ -6981,14 +6986,16 @@ typedef struct {
     int file;
     int line;
 } DIStructSite;
-static DIStructSite g_di_struct_sites[256];
+static DIStructSite *g_di_struct_sites;
 static int g_di_struct_site_count;
+static int g_di_struct_site_capacity;
 
 // The same, for enums. A separate table rather than a shared one keyed by kind:
 // the two are looked up by different code and a name can only be one of them,
 // so sharing would buy nothing and cost a kind check on every lookup.
-static DIStructSite g_di_enum_sites[256];
+static DIStructSite *g_di_enum_sites;
 static int g_di_enum_site_count;
+static int g_di_enum_site_capacity;
 
 // The source-level type name of one field, for the same reason a local has one:
 // The type registry stores the *storage* key, and String, List<T>, [T], `T?` and every
@@ -7003,8 +7010,9 @@ typedef struct {
     char field[NAME_LEN];
     char type[NAME_LEN];
 } DIFieldType;
-static DIFieldType g_di_field_types[1024];
+static DIFieldType *g_di_field_types;
 static int g_di_field_type_count;
+static int g_di_field_type_capacity;
 
 static const char *di_field_type_name(const char *owner, const char *field) {
     for (int i = 0; i < g_di_field_type_count; i++) {
@@ -7017,7 +7025,10 @@ static const char *di_field_type_name(const char *owner, const char *field) {
 }
 
 void ir_debug_field_type(const char *owner, const char *field, const char *type_name) {
-    if (!g_di || g_di_field_type_count >= 1024) return;
+    if (!g_di) return;
+    grow_table((void **)&g_di_field_types, &g_di_field_type_capacity,
+               g_di_field_type_count, sizeof(DIFieldType), 1024,
+               "the debug field type table");
     snprintf(g_di_field_types[g_di_field_type_count].owner, NAME_LEN, "%s", owner);
     snprintf(g_di_field_types[g_di_field_type_count].field, NAME_LEN, "%s", field);
     snprintf(g_di_field_types[g_di_field_type_count].type, NAME_LEN, "%s", type_name);
@@ -7911,13 +7922,14 @@ void ir_debug_global(const char *name, const char *type_key, const char *type_na
 // reads it.
 void ir_debug_enum(const char *name, int file_id, int line) {
     if (!g_di) return;
-    if (g_di_enum_site_count < 256) {
-        strncpy(g_di_enum_sites[g_di_enum_site_count].name, name, NAME_LEN - 1);
-        g_di_enum_sites[g_di_enum_site_count].name[NAME_LEN - 1] = '\0';
-        g_di_enum_sites[g_di_enum_site_count].file = file_id;
-        g_di_enum_sites[g_di_enum_site_count].line = line;
-        g_di_enum_site_count++;
-    }
+    grow_table((void **)&g_di_enum_sites, &g_di_enum_site_capacity,
+               g_di_enum_site_count, sizeof(DIStructSite), 256,
+               "the debug enum site table");
+    strncpy(g_di_enum_sites[g_di_enum_site_count].name, name, NAME_LEN - 1);
+    g_di_enum_sites[g_di_enum_site_count].name[NAME_LEN - 1] = '\0';
+    g_di_enum_sites[g_di_enum_site_count].file = file_id;
+    g_di_enum_sites[g_di_enum_site_count].line = line;
+    g_di_enum_site_count++;
     di_enum_type(name);
 }
 
@@ -7926,13 +7938,14 @@ void ir_debug_enum(const char *name, int file_id, int line) {
 // make a type visible to `p` even in a program that only passes it around.
 void ir_debug_struct(const char *name, int file_id, int line) {
     if (!g_di) return;
-    if (g_di_struct_site_count < 256) {
-        strncpy(g_di_struct_sites[g_di_struct_site_count].name, name, NAME_LEN - 1);
-        g_di_struct_sites[g_di_struct_site_count].name[NAME_LEN - 1] = '\0';
-        g_di_struct_sites[g_di_struct_site_count].file = file_id;
-        g_di_struct_sites[g_di_struct_site_count].line = line;
-        g_di_struct_site_count++;
-    }
+    grow_table((void **)&g_di_struct_sites, &g_di_struct_site_capacity,
+               g_di_struct_site_count, sizeof(DIStructSite), 256,
+               "the debug struct site table");
+    strncpy(g_di_struct_sites[g_di_struct_site_count].name, name, NAME_LEN - 1);
+    g_di_struct_sites[g_di_struct_site_count].name[NAME_LEN - 1] = '\0';
+    g_di_struct_sites[g_di_struct_site_count].file = file_id;
+    g_di_struct_sites[g_di_struct_site_count].line = line;
+    g_di_struct_site_count++;
     di_struct_type(name);
 }
 
