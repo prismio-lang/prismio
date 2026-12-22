@@ -60,15 +60,14 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   agree on heap storage (`irRaisedFrameSites`). Signature-driven `pir.parts` replaces the AST walk
   with a conservative fallback to `chainLetsPartLeave`. Field ownership delegation (`PirOp.DELEGATE`,
   `src/pir/delegate.psm`) releases delegated struct fields through generated typed release hooks.
-- **Opt-in PIR-to-AIF constraint emitter (P7, `PRISMIO_PIR_AIF=1`).** `src/aif/pir_emit.psm` emits
-  AIF constraints directly from PIR for every covered function (keeping one location per global and
-  falling back to `aifBuildFunction` for refused functions). Reaches exact leak-ledger parity with
-  the AST walk across 957 programs (`9,018` leaked in 55 programs, 0 violations, and 4 strict
-  allocation wins removing 68 allocations), 42/48 agreement on `tools/aif_differential.py` (all 23
-  non-`main.psm` files match 100% of tier, site, and thread counts), 62/62 clean under
-  `tools/sanitizer_smoke.py`, 416/417 on `tools/pir_differential.py` (`test_287` known), and
-  byte-identical two-generation LLVM IR fixpoints on `src/main.psm`. Adds `run_pir_p6_test` and
-  `run_pir_p7_test` in `tests/harness/pir.py`.
+- **The memory analysis now reads PIR (P7).** `src/aif/pir_emit.psm` emits AIF constraints from
+  PIR for every function PIR covers, and the syntax-tree walk remains for the ones it refuses
+  (`spawn`, `dyn make`, `region`, `async`) and for `--pir=off`. The change keeps compiler output
+  byte-identical: every test, benchmark and probe program, and the compiler's own source, produce
+  the same LLVM IR as with the walk. `PRISMIO_PIR_AIF` is gone. Making it the default fixed three
+  faults in the opt-in emitter: `??` of a binding and a store through a `Slice` parameter both
+  freed memory still in use, and `??` over a call writing back through `inout` lost track of its
+  result. `test_602` and `test_603` pin them.
 - **Library-defined DSL guards and receiver closures.** A library can declare a tag with
   `@tag("Name")`. Tagged calls receive an implicit typed receiver and a static source key, and
   the library decides whether the body runs. Receiver closures use `fn(using Scope)` and `this`.

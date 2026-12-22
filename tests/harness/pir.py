@@ -307,7 +307,7 @@ def run_pir_p6_test():
 
 @harness_test(suite="pir")
 def run_pir_p7_test():
-    """P7 opt-in PIR-to-AIF constraint emitter (`PRISMIO_PIR_AIF=1`): leak ledger parity
+    """P7, the PIR-to-AIF constraint emitter (the default): leak ledger parity
     across binding keys, field stores, temporary hoists, inline `??`, `expect(...)`, and
     refuted tier/placement pins."""
     print(f"\n{BLUE}--- Running pir_p7 ---{RESET}")
@@ -318,12 +318,13 @@ def run_pir_p7_test():
         ("test_452_string_binding_held.psm", " 46 allocated, 45 released, 1 leaked, 0 violation(s)"),
         ("coalesce_probe.psm", " 6 allocated, 6 released, 0 leaked, 0 violation(s)"),
         ("test_502_checked_arithmetic.psm", " 2 allocated, 2 released, 0 leaked, 0 violation(s)"),
+        ("test_602_coalesce_of_binding_returned.psm", " 13 allocated, 13 released, 0 leaked, 0 violation(s)"),
+        ("test_603_store_through_slice_parameter.psm", " 354 allocated, 354 released, 0 leaked, 0 violation(s)"),
     )
     negatives = (
         ("neg_25_pin_refuted.psm", "error[P5002]:"),
         ("neg_26_placement_pin_refuted.psm", "error[P5005]:"),
     )
-    pir_env = dict(os.environ, PRISMIO_PIR_AIF="1")
     problems = []
     exe_suffix = ".exe" if platform.system() == "Windows" else ""
     with tempfile.TemporaryDirectory(prefix="prismio-pir-p7-") as tmp:
@@ -332,7 +333,7 @@ def run_pir_p7_test():
             source = str(TEST_DIR / name)
             built = subprocess.run(
                 [str(PRISMIO_EXE), "build", source, "--verify", "-o", str(exe)],
-                env=pir_env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             if built.returncode != 0:
                 problems.append(f"{name} build failed: {elide_middle((built.stdout or '') + (built.stderr or ''))}")
                 continue
@@ -344,7 +345,7 @@ def run_pir_p7_test():
             source = str(TEST_DIR / name)
             built = subprocess.run(
                 [str(PRISMIO_EXE), "build", source, "-o", str(exe)],
-                env=pir_env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             output = (built.stdout or "") + (built.stderr or "")
             if built.returncode == 0 or want not in output:
                 problems.append(f"{name} exited {built.returncode}, wanted {want!r}: {elide_middle(output)}")

@@ -30,6 +30,7 @@ import build.BUILD_VERSION
 from lexer import { scanner, token, identifier_security }
 from driver import { imports, workload, prune }
 import pir.run
+import pir.builder
 import pir.plan
 import common.native
 import common.diag_codes
@@ -273,7 +274,8 @@ public fn dumpAstCommand(path: String, plan: Bool) -> Int {
     }
 
     pirPlanReset()
-    if (plan and pirMakePlan(merged, false, false, false) == false) {
+    let mut planned: Vec<PirProgram> = []
+    if (plan and pirMakePlan(merged, false, false, false, planned) == false) {
         diag_finish()
         return 1
     }
@@ -373,7 +375,8 @@ public fn aifCommand(path: String, summary: Bool, ownedCollections: Bool, thetaF
 
     // What `build` analyses, so that this command describes it.
     pirPlanReset()
-    if (plan and pirMakePlan(merged, false, false, false) == false) {
+    let mut planned: Vec<PirProgram> = []
+    if (plan and pirMakePlan(merged, false, false, false, planned) == false) {
         diag_finish()
         return 1
     }
@@ -399,13 +402,13 @@ public fn aifCommand(path: String, summary: Bool, ownedCollections: Bool, thetaF
     // A-COPY was the answer to every "why is this T3" the compiler could ask.
     if (why.equals("") == false) {
         let converged = aifRunProfiled(merged, ownedCollections, thetaFields, budget,
-                                        profilePath)
+                                        profilePath, planned)
         discardWorkloadProfile(profilePath)
         return 1 - aifExplain(why, path, converged)
     }
 
     aifAnalyzeProfiled(merged, path, BUILD_VERSION, ownedCollections, summary,
-                        thetaFields, budget, profilePath, layout, manifest)
+                        thetaFields, budget, profilePath, layout, manifest, planned)
     discardWorkloadProfile(profilePath)
     reportForcedLayouts()
     return 0
@@ -511,9 +514,10 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     // The stage-A plan (docs/PIR_PLAN.md §20) is made before the analysis, which reads
     // it: a read that moves its value out is no view of what it was read from.
     pirPlanReset()
+    let mut planned: Vec<PirProgram> = []
     if (options.pirPlan) {
         diag_progress("planning moves at last use")
-        if (pirMakePlan(mergedAst, options.overflowChecks, options.pirCoverage, irTestMode) == false) {
+        if (pirMakePlan(mergedAst, options.overflowChecks, options.pirCoverage, irTestMode, planned) == false) {
             diag_finish()
             return 1
         }
@@ -573,7 +577,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     // `@noalloc` is a fact about the program, so it is asked of the full analysis even
     // when the build runs none: SPEC 7.2's level does not change which programs compile.
     if (options.debug and tagsAnyNamed("noalloc")) {
-        aifRunProfiled(mergedAst, true, false, AIF_DEFAULT_ROUNDS, "")
+        aifRunProfiled(mergedAst, true, false, AIF_DEFAULT_ROUNDS, "", planned)
         if (aifCheckNoalloc(mergedAst) > 0) {
             diag_finish()
             return 1
@@ -582,7 +586,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
 
     // A measured profile comes from running the program, which no list of files can vouch for.
     if (profilePath.length > 0) { depsNote("unknown", "workload") }
-    let aifConverged = aifRunProfiled(mergedAst, true, false, aif_rounds, profilePath)
+    let aifConverged = aifRunProfiled(mergedAst, true, false, aif_rounds, profilePath, planned)
     discardWorkloadProfile(profilePath)
 
     if (options.debug == false and aifCheckNoalloc(mergedAst) > 0) {

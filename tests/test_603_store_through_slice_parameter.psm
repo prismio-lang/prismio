@@ -1,0 +1,35 @@
+// What a callee stores through a `Slice` parameter is held by the list the slice views, after the
+// callee returns. A slice moves nothing and still refers to elements; the PIR analysis once gave a
+// slice parameter no value and put the stored struct in the callee's frame.
+
+import std.string
+import std.core.vec
+
+struct Named { name: String, n: Int }
+
+fn putNamed(inout s: Slice<Named>, at: Int, round: Int) {
+    s[at] = Named { name: "a name long enough for the heap ".concat(round.toString()), n: round }
+}
+
+fn putText(inout s: Slice<String>, at: Int, round: Int) {
+    s[at] = "a text long enough for the heap ".concat(round.toString())
+}
+
+@test
+fn whatIsStoredOutlivesTheCall() {
+    for round in 0..<50 {
+        let mut names: Vec<Named> = []
+        names.push(Named { name: "a".concat("b"), n: -1 })
+        let mut texts: Vec<String> = []
+        texts.push("c".concat("d"))
+        let mut a = names[0..<1]
+        let mut b = texts[0..<1]
+        putNamed(a, 0, round)
+        putText(b, 0, round)
+        let junk = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz".concat(round.toString())
+        assert(junk.length > 36, "allocated over whatever was freed")
+        assert(names[0].n == round, "the struct")
+        assert(names[0].name.equals("a name long enough for the heap ".concat(round.toString())), "its name")
+        assert(texts[0].equals("a text long enough for the heap ".concat(round.toString())), "the text")
+    }
+}

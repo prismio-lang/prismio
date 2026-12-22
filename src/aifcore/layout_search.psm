@@ -167,6 +167,16 @@ public fn aif_traversal_end() {
     if (loopDepthNow > 0) { loopDepthNow = loopDepthNow - 1 }
 }
 
+// Steps outside the innermost loop without closing it, for what belongs to the enclosing scope (a
+// `while` condition reached from inside the loop's region). Always paired with `aif_traversal_resume`.
+public fn aif_traversal_suspend() {
+    if (loopDepthNow > 0) { loopDepthNow = loopDepthNow - 1 }
+}
+
+public fn aif_traversal_resume() {
+    loopDepthNow = loopDepthNow + 1
+}
+
 // The traversal record for `type` in the loop the walk is inside, made on first use, or -1 outside one.
 private fn traversalFor(type: Int) -> Int {
     layoutOpen()

@@ -14,6 +14,7 @@ import std.string
 import std.core.option
 import aif.model
 import aif.pir_emit
+import pir.builder
 import aifcore.arenas
 import aifcore.brackets
 import aifcore.call_graph
@@ -1036,14 +1037,15 @@ private fn aifEmitBracketing() {
 // above the true one.
 public fn aifRun(module: ASTNode, ownedCollections: Bool, thetaFields: Bool,
            budget: Int) -> Bool {
-    return aifRunProfiled(module, ownedCollections, thetaFields, budget, "")
+    let unplanned: Vec<PirProgram> = []
+    return aifRunProfiled(module, ownedCollections, thetaFields, budget, "", unplanned)
 }
 
 // LAYOUT 2's two paths into one profile. `profilePath` empty is the static
 // estimate -- what every caller but the build path wants, and what the build
 // path itself gets when no workload is declared or the run failed (W2).
 public fn aifRunProfiled(module: ASTNode, ownedCollections: Bool, thetaFields: Bool,
-                   budget: Int, profilePath: String) -> Bool {
+                   budget: Int, profilePath: String, planned: Vec<PirProgram>) -> Bool {
     aif_reset()
     aifNoallocReset()
     aifLiteralStrings = 0
@@ -1066,8 +1068,8 @@ public fn aifRunProfiled(module: ASTNode, ownedCollections: Bool, thetaFields: B
     }
 
     aifDeclare(module)
-    if (pirAifEnabled()) {
-        pirAifBuild(module)
+    if (planned.length > 0) {
+        pirAifBuild(module, planned)
     } else {
         aifBuild(module)
     }
@@ -1817,9 +1819,9 @@ private fn aifEmitLayout(module: ASTNode, sourcePath: String) {
 public fn aifAnalyzeProfiled(module: ASTNode, sourcePath: String, version: String,
                        ownedCollections: Bool, summary: Bool, thetaFields: Bool,
                        budget: Int, profilePath: String, layout: Bool,
-                       manifest: Bool) {
+                       manifest: Bool, planned: Vec<PirProgram>) {
     let converged = aifRunProfiled(module, ownedCollections, thetaFields, budget,
-                                    profilePath)
+                                    profilePath, planned)
 
     // The reporting command has to describe the build, which is the same reason
     // `prismio aif` runs a declared workload. A manifest that shows no arena for

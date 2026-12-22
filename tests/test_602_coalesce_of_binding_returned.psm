@@ -1,0 +1,57 @@
+// `a ?? b` whose left side is a binding and whose result outlives it: the value `??` answers is
+// the left operand's, so the operand cannot be released while the result holds it. The PIR
+// analysis once read `??` as a bare branch and released it.
+
+import std.string
+
+fn named(n: Int) -> String? {
+    if (n == 0) { return none }
+    return "a version long enough for the heap ".concat(n.toString())
+}
+
+fn version(n: Int) -> String {
+    let found = named(n) ?? ""
+    if (found.equals("")) { return "14.0".clone() }
+    return found
+}
+
+@test
+fn theResultOutlivesTheOperand() {
+    let mut args: Vec<String> = []
+    args.push("-v=".concat(version(7)))
+    let noise = "progressive".substring(0, 4).clone()
+    let second = version(99)
+    assert(args[0].equals("-v=a version long enough for the heap 7"), "the first answer")
+    assert(second.equals("a version long enough for the heap 99"), "the second answer")
+    assert(noise.equals("prog"), "what was allocated between")
+}
+
+@test
+fn theFallbackOutlivesToo() {
+    assert(version(0).equals("14.0"), "nothing named")
+}
+
+// The left side is a call that writes a local back through `inout`: the branch `??` becomes then
+// merges that local beside its own value, and the two must not be taken for each other.
+fn takeLast(inout items: Vec<String>) -> String? {
+    if (items.length == 0) { return none }
+    let taken = "".concat(items[items.length - 1])
+    items.truncate(items.length - 1)
+    return taken
+}
+
+fn lastOf(n: Int) -> String {
+    let mut work: Vec<String> = []
+    work.push("a stacked name long enough for the heap ".concat(n.toString()))
+    let top = takeLast(work) ?? "none".clone()
+    assert(work.length == 0, "the list was written back")
+    return top
+}
+
+@test
+fn theResultIsNotTheListItCameFrom() {
+    let first = lastOf(1)
+    let second = lastOf(2)
+    assert(first.equals("a stacked name long enough for the heap 1"), "the first taken")
+    assert(second.equals("a stacked name long enough for the heap 2"), "the second taken")
+}

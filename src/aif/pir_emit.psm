@@ -2,11 +2,10 @@
 // covered function, keeping one location per global (`fnId = -1`), and falls back to
 // `aifBuildFunction` for functions PIR refuses (`spawn`, `dyn make`, `region`, `async`).
 //
-// Enabled when `PRISMIO_PIR_AIF=1` so parity against the AST walk can be checked across
-// `tools/aif_differential.py` and the leak ledger before retiring `src/aif/walk.psm`.
+// The default since the plan builds PIR. `--pir=off` makes no plan, and there the analysis
+// walks the AST (`src/aif/walk.psm`).
 
 import std.string
-import std.process
 import std.sys
 import ast.nodes
 import ast.types
@@ -28,7 +27,6 @@ import aifcore.structure
 import pir.types
 import pir.graph
 import pir.builder
-import pir.summaries
 
 private struct PirAifState {
     fid: Int,
@@ -39,7 +37,11 @@ private struct PirAifState {
     regCursor: Vec<Int>,
     storeHead: Vec<Int>,
     storeNext: Vec<Int>,
-    declByInit: HashMap<Usize, Ptr>
+    declByInit: HashMap<Usize, Ptr>,
+    // `let x = list_get(..)` by its initialiser: the binding the layout search reads as a traversal.
+    elemDecls: HashMap<Usize, Ptr>,
+    // The nodes of each `while` condition, which belong to the scope around the loop.
+    conditions: HashMap<Usize, Int>
 }
 
 // Returns a value's source binding name: `valBinding` records `let` declarations while
@@ -100,8 +102,59 @@ private fn pirAifTypeText(program: PirProgram, ty: Int) -> String {
     return text
 }
 
+// The walk's question, asked by name: a `Slice` moves nothing and still refers to the
+// elements a store through it keeps.
 private fn pirAifIsRef(program: PirProgram, ty: Int) -> Bool {
-    return program.types.moveOnly[ty] or program.types.kind[ty] == PirTypeKind.PTR
+    return aifIsRef(pirAifTypeText(program, ty))
+}
+
+// The value arm `reg` of a branch hands to the merge, or nothing.
+// The value an arm of `??` leaves with. A merge carries the locals the arms replaced first and
+// the branch's own value last (pirBranchClose).
+private fn pirAifArmValue(f: PirFunc, st: PirAifState, reg: Int) -> Int {
+    let mut node = f.regHead[reg]
+    while (node >= 0) {
+        if (f.op[node] == PirOp.EXIT and f.nodePort[node] == PirPort.MERGE as Int
+                and f.opCount[node] > 0) {
+            return pirAifEmpty(st, pirOperandAt(f, node, f.opCount[node] - 1))
+        }
+        node = f.nodeNext[node]
+    }
+    return aifVsEmpty()
+}
+
+// `a ?? b` is a branch in PIR and a call of `optionCoalesce` to codegen, which asks what that
+// call keeps, what it may hand back and who owns its result (irCallWithholdsTemporaries). So
+// it is recorded as the call `walk.psm` sees: the two arms are its arguments, and its result
+// is what the callee returns. Recorded as a bare branch, the left operand was released at
+// scope exit while the result still held it.
+private fn pirAifEmitCoalesce(f: PirFunc, st: PirAifState, node: Int, scope: Int) {
+    let callPtr = f.nodeAst[node]
+    let e = ptr_to_node(callPtr)
+    let calleeId = aif_fn_lookup(e.s2)
+    if (calleeId < 0 or f.resCount[node] == 0) { return }
+    aif_call_edge(st.fid, calleeId, scope)
+    aif_note_call_args(callPtr, calleeId)
+
+    let branchReg = f.nodeTarget[node]
+    let mut argPtr = e.child2
+    let mut index = 0
+    for r in (branchReg + 1)..<f.regKind.length {
+        if (f.regParent[r] != branchReg or nodeIsNull(argPtr)) { continue }
+        let arg = ptr_to_node(argPtr)
+        let value = pirAifArmValue(f, st, r)
+        if (aifArgIsTemporary(arg)) {
+            aif_con_arg(aif_key_param(calleeId, index), value)
+        } else {
+            aif_con_arg_named(aif_key_param(calleeId, index), value)
+        }
+        argPtr = arg.next
+        index = index + 1
+    }
+
+    let result = aifVsOfKey(aif_key_ret(calleeId))
+    aif_note_call_result(callPtr, result, calleeId)
+    pirAifSetVal(st, pirResultAt(f, node, f.resCount[node] - 1), result, false)
 }
 
 private fn pirAifEmitCall(program: PirProgram, f: PirFunc, st: PirAifState,
@@ -302,6 +355,51 @@ private fn pirAifNotePatternCalls(ptr: Ptr) {
     pirAifNotePatternCalls(n.next)
 }
 
+private fn pirAifCollectElemDecls(ptr: Ptr, inout map: HashMap<Usize, Ptr>) {
+    if (nodeIsNull(ptr)) { return }
+    let n = ptr_to_node(ptr)
+    if (n.kind == NodeKind.VARIABLE_DECL and nodeExists(n.child2)) {
+        let init = ptr_to_node(n.child2)
+        if (init.kind == NodeKind.CALL_EXPR and nodeExists(init.child1)
+                and ptr_to_node(init.child1).s1.equals("list_get")) {
+            map.insert(addressOf(n.child2), ptr)
+        }
+    }
+    pirAifCollectElemDecls(n.child1, map)
+    pirAifCollectElemDecls(n.child2, map)
+    pirAifCollectElemDecls(n.child3, map)
+    pirAifCollectElemDecls(n.next, map)
+}
+
+private fn pirAifCollectSubtree(ptr: Ptr, inout map: HashMap<Usize, Int>) {
+    if (nodeIsNull(ptr)) { return }
+    let n = ptr_to_node(ptr)
+    map.insert(addressOf(ptr), 1)
+    pirAifCollectSubtree(n.child1, map)
+    pirAifCollectSubtree(n.child2, map)
+    pirAifCollectSubtree(n.child3, map)
+    pirAifCollectSubtree(n.next, map)
+}
+
+private fn pirAifCollectNodes(ptr: Ptr, inout nodes: Vec<Ptr>) {
+    if (nodeIsNull(ptr)) { return }
+    let n = ptr_to_node(ptr)
+    nodes.push(ptr)
+    pirAifCollectNodes(n.child1, nodes)
+    pirAifCollectNodes(n.child2, nodes)
+    pirAifCollectNodes(n.child3, nodes)
+    pirAifCollectNodes(n.next, nodes)
+}
+
+private fn pirAifNameOuterFirst(site: Int, ast: Ptr) {
+    let literal = ptr_to_node(ast)
+    let mut inner: Vec<Ptr> = []
+    pirAifCollectNodes(literal.child1, inner)
+    pirAifCollectNodes(literal.child2, inner)
+    pirAifCollectNodes(literal.child3, inner)
+    aif_site_precede(site, inner)
+}
+
 private fn pirAifCollectAnnotatedDecls(ptr: Ptr, inout map: HashMap<Usize, Ptr>) {
     if (nodeIsNull(ptr)) { return }
     let n = ptr_to_node(ptr)
@@ -388,11 +486,16 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
             if (f.resCount[node] > 0) {
                 let sname = pirAifStructName(f.nodeName[node])
                 let sid = aifNewSite(sname, st.fid, scope, ast)
+                pirAifNameOuterFirst(sid, ast)
                 let owner = aifVsOfSite(sid)
                 for i in 0..<f.opCount[node] {
                     let field = pirAifFieldName(f.nodeName[node], i)
                     if (field.equals("")) { continue }
-                    aif_field_access(sname, field, depth)
+                    // The layout profile counts source field accesses: an enum variant's payload
+                    // and a pattern binder are not one.
+                    if (ptr_to_node(ast).kind == NodeKind.STRUCT_LITERAL_EXPR) {
+                        aif_field_access(sname, field, depth)
+                    }
                     let held = if (aif_field_borrows(sname, field)) { aifVsEmpty() } else { owner }
                     aif_con_store(aif_key_field(sname, field), pirAifEmpty(st, pirOperandAt(f, node, i)), held)
                     aif_note_owner_use(st.fid, owner)
@@ -405,6 +508,7 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                 let mut aname = aifNodeType(ptr_to_node(ast))
                 if (aname.equals("")) { aname = "Array".clone() }
                 let sid = aifNewSite(aname, st.fid, scope, ast)
+                pirAifNameOuterFirst(sid, ast)
                 let owner = aifVsOfSite(sid)
                 for i in 0..<f.opCount[node] {
                     aif_con_store(aif_key_field(aname, "[]"), pirAifEmpty(st, pirOperandAt(f, node, i)), owner)
@@ -450,7 +554,9 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                 let baseOp = pirOperandAt(f, node, 0)
                 let objBase = pirTypeText(program.types, f.valType[baseOp])
                 let ty = aifNodeType(ptr_to_node(ast))
-                aif_field_access(objBase, f.nodeName[node], depth)
+                if (ptr_to_node(ast).kind == NodeKind.MEMBER_ACCESS_EXPR) {
+                    aif_field_access(objBase, f.nodeName[node], depth)
+                }
                 let field = aifVsOfKey(aif_key_field(objBase, f.nodeName[node]))
                 if (aifIsRef(ty)) { aif_vs_view_of(field, pirAifEmpty(st, baseOp)) }
                 pirAifSetVal(st, pirResultAt(f, node, 0), field, st.valGlobal[baseOp])
@@ -461,7 +567,9 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                 let baseOp = pirOperandAt(f, node, 0)
                 let objBase = pirTypeText(program.types, f.valType[baseOp])
                 let ty = aifNodeType(ptr_to_node(ast))
-                aif_field_access(objBase, f.nodeName[node], depth)
+                if (ptr_to_node(ast).kind == NodeKind.MEMBER_ACCESS_EXPR) {
+                    aif_field_access(objBase, f.nodeName[node], depth)
+                }
                 let field = aifVsOfKey(aif_key_field(objBase, f.nodeName[node]))
                 // Taken read: no `aif_vs_view_of` (P2 rule, §8.3).
                 let taken = aifTaken(field, ty, st.fid, scope)
@@ -491,6 +599,10 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
             if (f.resCount[node] > 0 and f.opCount[node] > 0) {
                 let baseOp = pirOperandAt(f, node, 0)
                 let ty = aifNodeType(ptr_to_node(ast))
+                if (st.elemDecls.contains(addressOf(ast))) {
+                    let decl = st.elemDecls.get(addressOf(ast)) ?? ptr_null()
+                    aif_traversal_elem(aifBaseType(aifNodeType(ptr_to_node(decl))), 1)
+                }
                 let elemKey = aifElemKey(aifElementContainerType(pirAifTypeText(program, f.valType[baseOp])))
                 let element = aifVsOfKey(elemKey)
                 if (aifIsRef(ty)) { aif_vs_view_of(element, pirAifEmpty(st, baseOp)) }
@@ -566,15 +678,14 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                 while (nodeExists(armPtr)) {
                     let arm = ptr_to_node(armPtr)
                     pirAifNotePatternCalls(arm.child1)
+                    // The walk reads a payload pattern as a call it cannot see into, which keeps
+                    // the caller's region from serving a call around it. Matched here so the
+                    // two analyses place alike (docs/PIR_PLAN.md §20.5).
+                    if (nodeExists(arm.child1) and ptr_to_node(arm.child1).kind == NodeKind.CALL_EXPR) {
+                        aif_call_opaque(st.fid, scope)
+                    }
                     armPtr = arm.next
                 }
-            } else if (branchNode.kind == NodeKind.CALL_EXPR) {
-                // Inline `??` lowers to a branch on its `CALL_EXPR` node; record it
-                // so `aif_call_arg_retained` knows it retains neither operand, and
-                // note that its result aliases both operands.
-                aif_note_call_args(ast, 0 - 1)
-                aif_note_arg_aliased(ast, 0)
-                aif_note_arg_aliased(ast, 1)
             }
             for r in (branchReg + 1)..<f.regKind.length {
                 if (f.regParent[r] != branchReg) { continue }
@@ -607,6 +718,7 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                 pirAifWalkRegion(program, f, st, r, scopeAst)
                 if (newScope) { aif_env_leave() }
             }
+            if (branchNode.kind == NodeKind.CALL_EXPR) { pirAifEmitCoalesce(f, st, node, scope) }
         }
         PirOp.LOOP => {
             let loopReg = f.nodeTarget[node]
@@ -643,6 +755,9 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                     pirAifJoinVal(st, portVal, outerVs, st.valGlobal[outer])
                 }
             }
+            if (loopNode.kind == NodeKind.WHILE_STATEMENT) {
+                pirAifCollectSubtree(loopNode.child1, st.conditions)
+            }
             aif_env_enter()
             aif_traversal_begin()
             pirAifWalkRegion(program, f, st, loopReg, scopeAst)
@@ -672,14 +787,21 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                 }
             } else if (port == PirPort.MERGE as Int or port == PirPort.BREAK as Int) {
                 let owner = f.regNode[target]
+                // A `??` gets its value, the last result, from the call it is
+                // (pirAifEmitCoalesce), not from its arms. The locals merge as usual.
+                let coalesced = f.op[owner] == PirOp.BRANCH
+                    and ptr_to_node(f.nodeAst[owner]).kind == NodeKind.CALL_EXPR
                 for i in 0..<f.opCount[node] {
-                    if (i < f.resCount[owner]) {
+                    if (i < f.resCount[owner] and (coalesced == false or i < f.resCount[owner] - 1)) {
                         let opVal = pirOperandAt(f, node, i)
                         let resVal = pirResultAt(f, owner, i)
                         let opVs = pirAifEmpty(st, opVal)
                         pirAifJoinVal(st, resVal, opVs, st.valGlobal[opVal])
                         let binding = pirAifLocalName(f, resVal)
-                        if (binding.equals("") == false and pirAifIsRef(program, f.valType[resVal])) {
+                        // An arm that hands the binding through unchanged writes nothing:
+                        // what was assigned to it was bound where it was assigned.
+                        if (binding.equals("") == false and pirAifIsRef(program, f.valType[resVal])
+                                and binding.equals(pirAifLocalName(f, opVal)) == false) {
                             aif_con_bind(aif_key_var(st.fid, binding), opVs)
                             let mut holderScope = aif_var_scope(st.fid, binding)
                             if (holderScope < 0) { holderScope = scope }
@@ -694,7 +816,9 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                         let portVal = pirPortAt(f, target, i)
                         let opVs = pirAifEmpty(st, opVal)
                         let binding = pirAifLocalName(f, portVal)
-                        if (binding.equals("") == false and pirAifIsRef(program, f.valType[portVal])) {
+                        // As at a merge: a binding carried round unchanged is not written again.
+                        if (binding.equals("") == false and pirAifIsRef(program, f.valType[portVal])
+                                and binding.equals(pirAifLocalName(f, opVal)) == false) {
                             if (st.valGlobal[opVal]) { st.valGlobal[portVal] = true }
                             aif_con_bind(aif_key_var(st.fid, binding), opVs)
                             let mut holderScope = aif_var_scope(st.fid, binding)
@@ -759,6 +883,9 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
     for i in 0..<f.resCount[node] {
         let res = pirResultAt(f, node, i)
         let name = pirAifLocalName(f, res)
+        // What a call writes back through `inout` is the binding it was given: not a declaration
+        // in this scope, and not a new write that would hold its value set live here.
+        if (op == PirOp.CALL and f.valFrom[res] >= 0) { continue }
         if (name.equals("") == false and pirAifIsRef(program, f.valType[res])) {
             let isDecl = f.valBinding[res].equals("") == false and f.valBinding[res].startsWith("$") == false
             if (isDecl) {
@@ -777,7 +904,12 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
             }
             let mut holderScope = aif_var_scope(st.fid, name)
             if (holderScope < 0) { holderScope = scope }
-            aif_con_live_in(vs, holderScope, st.fid)
+            // The version a branch or a loop leaves is not a new write: each write extended its
+            // value's life where it was made, and doing it again would hold the whole set
+            // live in this scope.
+            if (isDecl or (op != PirOp.BRANCH and op != PirOp.LOOP)) {
+                aif_con_live_in(vs, holderScope, st.fid)
+            }
             if (op == PirOp.TAKE and program.types.kind[f.valType[res]] == PirTypeKind.STRING) {
                 aif_key_holds_moved_string(key)
             }
@@ -789,7 +921,6 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                     aifApplyAnnotations(ptr_to_node(ast), vs)
                 }
             }
-            aif_var_note_use(st.fid, name, scope)
         }
     }
 
@@ -824,7 +955,23 @@ private fn pirAifWalkRegion(program: PirProgram, f: PirFunc, st: PirAifState,
         let cur = stmtIndex.get(addr) ?? st.regCursor[reg]
         aif_stmt_at(st.regScope[reg], cur)
         st.regCursor[reg] = cur
-        pirAifEmitNode(program, f, st, reg, node)
+        // A `while` condition is evaluated in the enclosing scope: its allocations are not the
+        // loop's and its field reads are not part of the traversal.
+        if (f.regKind[reg] == PirRegionKind.LOOP and st.conditions.contains(addr)) {
+            let inner = st.regScope[reg]
+            let depth = st.regDepth[reg]
+            let outer = f.nodeRegion[f.regNode[reg]]
+            st.regScope[reg] = st.regScope[outer]
+            st.regDepth[reg] = st.regDepth[outer]
+            aif_stmt_at(st.regScope[reg], st.regCursor[outer])
+            aif_traversal_suspend()
+            pirAifEmitNode(program, f, st, reg, node)
+            aif_traversal_resume()
+            st.regScope[reg] = inner
+            st.regDepth[reg] = depth
+        } else {
+            pirAifEmitNode(program, f, st, reg, node)
+        }
         node = f.nodeNext[node]
     }
 }
@@ -849,6 +996,8 @@ private fn pirAifEmitFunc(program: PirProgram, f: PirFunc, decl: ASTNode, fid: I
     }
     let mut declByInit = HashMap<Usize, Ptr>()
     pirAifCollectAnnotatedDecls(decl.child2, declByInit)
+    let mut elemDecls = HashMap<Usize, Ptr>()
+    pirAifCollectElemDecls(decl.child2, elemDecls)
     let st = PirAifState {
         fid: fid,
         valVs: Vec<Int>.filled(f.valDef.length, -1),
@@ -858,7 +1007,9 @@ private fn pirAifEmitFunc(program: PirProgram, f: PirFunc, decl: ASTNode, fid: I
         regCursor: Vec<Int>.filled(f.regKind.length, 0),
         storeHead: storeHead,
         storeNext: storeNext,
-        declByInit: declByInit
+        declByInit: declByInit,
+        elemDecls: elemDecls,
+        conditions: HashMap<Usize, Int>()
     }
 
     // Bind parameters (including `sink` and `unique` attributes).
@@ -875,7 +1026,9 @@ private fn pirAifEmitFunc(program: PirProgram, f: PirFunc, decl: ASTNode, fid: I
                     let pVs = aifVsOfKey(aif_key_param(fid, index))
                     aif_con_bind(aif_key_var(fid, param.s1), pVs)
                     if (param.i2 == 1) { aif_con_unique(pVs) }
-                    pirAifSetVal(st, portVal, pVs, false)
+                    // A use reads the binding, as in the walk, so what is asked of the name
+                    // (a view handed back, a store, a release) sees it.
+                    pirAifSetVal(st, portVal, aifVsOfKey(aif_key_var(fid, param.s1)), false)
                 }
             }
             index = index + 1
@@ -901,14 +1054,10 @@ private fn pirAifEmitFunc(program: PirProgram, f: PirFunc, decl: ASTNode, fid: I
     aif_con_fn(0 - 1)
 }
 
-// Opt-in P7 path (`PRISMIO_PIR_AIF=1`).
-public fn pirAifEnabled() -> Bool {
-    return (process.env("PRISMIO_PIR_AIF") ?? "").equals("1")
-}
-
 // Emits AIF constraints from PIR for every covered function and falls back to
-// `aifBuildFunction` for refused functions.
-public fn pirAifBuild(module: ASTNode) {
+// `aifBuildFunction` for refused functions. `planned` is the program the plan was built
+// from.
+public fn pirAifBuild(module: ASTNode, planned: Vec<PirProgram>) {
     let mut p = module.child1
     while (nodeExists(p)) {
         let d = ptr_to_node(p)
@@ -917,7 +1066,11 @@ public fn pirAifBuild(module: ASTNode) {
     }
     aif_compute_type_acyclic()
 
-    let program = pirBuildProgram(module, false, true)
+    pirAifEmitProgram(planned[0])
+    aifDispatchBuild()
+}
+
+private fn pirAifEmitProgram(program: PirProgram) {
     for i in 0..<program.funcs.length {
         let d = ptr_to_node(pirProgramSource(program, i))
         let mut sym = d.s2
@@ -930,5 +1083,4 @@ public fn pirAifBuild(module: ASTNode) {
             aifBuildFunction(d, fid)
         }
     }
-    aifDispatchBuild()
 }

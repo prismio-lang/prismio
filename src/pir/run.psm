@@ -47,8 +47,10 @@ public fn pirRunInterpreted(module: ASTNode, sourcePath: String, emit: String, c
 
 // Builds PIR with its moves at last use, verifies it, and writes each move
 // into the plan (pir.plan) the analysis and codegen read. `report` prints how many were
-// made and why the other candidates were left views.
-public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, replacesMain: Bool) -> Bool {
+// made and why the other candidates were left views. The program is left in `planned`, for
+// the analysis of the same module to read.
+public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, replacesMain: Bool,
+                      inout planned: Vec<PirProgram>) -> Bool {
     let program = pirBuildProgram(module, overflowChecks, true)
     let verified = pirVerifyProgram(program)
     pirRaiseFindings(verified)
@@ -99,6 +101,7 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, repla
         }
         pirPrintTaken(program)
     }
+    planned.push(program)
     return true
 }
 

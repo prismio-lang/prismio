@@ -247,6 +247,26 @@ public fn aif_site_note_node(site: Int, node: Ptr) {
     siteOfNode.set(at, site)
 }
 
+// A literal is named before the sites inside it (`#0` is the outer one). The AST walk creates
+// it first; PIR creates it after its elements, so it takes the lowest ordinal among them, and
+// the ordinals from there up to its own move up by one. Sites of one function have consecutive
+// ids, but a literal inside may already have reordered them.
+public fn aif_site_precede(site: Int, inner: Vec<Ptr>) {
+    let mut lowestId = site
+    let mut ordinal = siteOrdinal[site]
+    for node in inner {
+        let found = siteAtNode(node)
+        if (found < 0 or found >= site or siteFn[found] != siteFn[site]) { continue }
+        if (found < lowestId) { lowestId = found }
+        if (siteOrdinal[found] < ordinal) { ordinal = siteOrdinal[found] }
+    }
+    if (ordinal == siteOrdinal[site]) { return }
+    for id in lowestId..<site {
+        if (siteOrdinal[id] >= ordinal) { siteOrdinal[id] = siteOrdinal[id] + 1 }
+    }
+    siteOrdinal[site] = ordinal
+}
+
 // The site recorded for `node`, or -1.
 internal fn siteAtNode(node: Ptr) -> Int {
     sitesOpen()
