@@ -205,7 +205,7 @@ internal fn monoCopyOne(ptr: Ptr) -> ASTNode {
 // reader. Returning the ASTNode moves it to the caller; nodeListPush moves it
 // into the chain. Every node-building function in the frontend is shaped this
 // way -- parseParameterList returns `params.head` for exactly this reason.
-private fn monoCopyChain(ptr: Ptr) -> Ptr {
+internal fn monoCopyChain(ptr: Ptr) -> Ptr {
     let copies = nodeList()
     let mut p = ptr
     while (nodeExists(p)) {

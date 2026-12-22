@@ -10,6 +10,23 @@ import ast.fn_attrs
 import common.diagnostics
 import std.string
 
+private let mut contractsTraitSignatures: Vec<Ptr>
+private let mut contractsTraitChains: Vec<Ptr>
+
+// The clauses written on a trait's method, kept until the impls are known.
+public fn contractsRecordTrait(signature: ASTNode, clauses: Ptr) {
+    if (nodeIsNull(clauses)) { return }
+    contractsTraitSignatures.push(node_to_ptr(signature))
+    contractsTraitChains.push(clauses)
+}
+
+public fn contractsOfTrait(signature: Ptr) -> Ptr {
+    for i in 0..<contractsTraitSignatures.length {
+        if (contractsTraitSignatures[i] == signature) { return contractsTraitChains[i] }
+    }
+    return ptr_null()
+}
+
 impl Parser {
     // `-> name: Type`: the name `ensures` calls the result by. Answers it, or "" when the
     // arrow is followed by a type alone.
@@ -146,7 +163,7 @@ impl Parser {
 }
 
 // Puts `clauses` in front of the statements of `block`.
-internal fn contractsPrepend(block: ASTNode, clauses: Ptr) {
+public fn contractsPrepend(block: ASTNode, clauses: Ptr) {
     if (nodeIsNull(clauses)) { return }
     let mut tail = ptr_to_node(clauses)
     while (nodeExists(tail.next)) { tail = ptr_to_node(tail.next) }

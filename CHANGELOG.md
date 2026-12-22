@@ -9,6 +9,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Contracts on trait methods.** Clauses written on a trait's method hold for every
+  implementation, matched to its parameters by position, and for the default. An implementation may
+  add `ensures`; adding `requires` is an error. A trait with no implementation has its clauses
+  unchecked.
+
 - **Proof vocabulary: `forall` / `exists`, `ghost fn`, `lemma fn`, `prove`.** Specification-only
   code that is type-checked and then erased. A clause that quantifies or calls a ghost function is
   checked at compile time and never run; a `prove` without them runs where contracts do. Ordinary

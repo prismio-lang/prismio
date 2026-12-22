@@ -283,8 +283,11 @@ using a quantifier or ghost function is never run, so it is unchecked until Phas
 such a clause has no plain-value restriction. `old` is not accepted inside `prove`. Ghost
 functions in a precompiled library's contracts are untested.
 
-Left in Phase 0: `*.spec.psm`, the `@total` / `@trust` tags, and contracts on trait method
-declarations. `@unverified` waits for `--prove`: with nothing to opt out of, it would mislead.
+Trait method clauses are copied into each implementation before type checking, so they are typed
+and checked as the implementation's own, once per implementation; with none they are not checked
+at all. Traits from a precompiled library are untested.
+
+Left in Phase 0: `*.spec.psm` and the `@total` / `@trust` tags. `@unverified` waits for `--prove`: with nothing to opt out of, it would mislead.
 
 One correction to the examples for Phase 1: `divide` with only `requires b != 0` is not
 panic-free, since `Int.MIN / -1` overflows.

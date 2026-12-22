@@ -1,0 +1,9 @@
+trait A {
+    fn f(self, low: Int) -> Int
+        ensures all(|x: Int| x >= low)
+}
+struct S { n: Int }
+impl A for S { fn f(self, x: Int) -> Int { return x } }
+fn all(f: fn(Int) -> Bool) -> Bool { return f(1) }
+fn main() -> Int { return 0 }
+// expect-error: `x` is also an implementation's name for a parameter of this method

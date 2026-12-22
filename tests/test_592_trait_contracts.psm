@@ -1,0 +1,44 @@
+// A trait method's clauses hold for every implementation, by parameter position, and for
+// a default. An implementation may add `ensures`.
+
+trait Stack {
+    fn size(self) -> Int
+        ensures result >= 0
+    fn push(inout self, value: Int)
+        requires value > 0
+        ensures self.size() == old(self.size()) + 1
+    fn top(self, fallback: Int) -> t: Int
+        ensures self.size() > 0 or t == fallback
+    fn twice(self, n: Int) -> Int
+        requires n >= 0
+        ensures result == n * 2
+    {
+        return n * 2
+    }
+}
+
+struct Box { items: Vec<Int> }
+
+impl Stack for Box {
+    fn size(self) -> Int { return self.items.length }
+    fn push(inout self, v: Int)
+        ensures self.items.length > 0
+    {
+        self.items.push(v)
+    }
+    fn top(self, other: Int) -> Int {
+        if (self.items.length == 0) { return other }
+        return self.items[self.items.length - 1]
+    }
+}
+
+fn through(s: dyn Stack) -> Int { return s.twice(3) }
+
+@test fn traitClausesReachImplementations() {
+    let mut box = Box { items: [] }
+    assert(box.top(9) == 9)
+    box.push(5)
+    assert(box.top(9) == 5)
+    assert(box.twice(1) == 2)
+    assert(through(box) == 6)
+}

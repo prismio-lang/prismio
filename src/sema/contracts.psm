@@ -25,6 +25,9 @@ import common.diagnostics
 import common.source_files
 import common.diag_codes
 import std.string
+import parse.contracts
+import sema.generics
+import sema.decl_index
 
 private let mut contractsChecked = false
 // The prepared `ensures` clauses of the function being checked, and its `-> T` annotation.
@@ -515,6 +518,139 @@ internal fn contractsLoopClause(module: ASTNode, stmt: ASTNode) -> Bool {
     contractsBecome(stmt, contractsAssert(stmt, contractsCopy(written)))
     stmt.next = next
     return true
+}
+
+// --- traits ---------------------------------------------------------------------
+
+// Gives every implementation of a trait method the trait's clauses, with the trait's
+// parameter names rewritten to the implementation's by position. Run once defaults have
+// been expanded and before the templates are collected, so what sema sees are functions
+// with clauses of their own. An implementation may promise more, never ask for more:
+// a caller through the trait cannot see what it asks.
+public fn contractsInheritTraits(module: ASTNode) {
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let stmt = ptr_to_node(p)
+        if (stmt.kind == NodeKind.IMPL_DECL and stmt.s2.equals("") == false) {
+            contractsInheritImpl(module, stmt)
+        }
+        p = stmt.next
+    }
+}
+
+private fn contractsInheritImpl(module: ASTNode, implNode: ASTNode) {
+    let header = ptr_to_node(implNode.child3)
+    if (nodeIsNull(header.child2)) { return }
+    let traitRef = ptr_to_node(header.child2)
+    let traitDecl = declFindTrait(module, traitRef.s1)
+    if (nodeIsNull(node_to_ptr(traitDecl))) { return }
+
+    let mut signaturePtr = traitDecl.child1
+    while (nodeExists(signaturePtr)) {
+        let signature = ptr_to_node(signaturePtr)
+        let mut recordPtr = implNode.child2
+        while (nodeExists(recordPtr)) {
+            let record = ptr_to_node(recordPtr)
+            if (record.s1.equals(signature.s1)) {
+                let method = contractsMethodOf(module, record)
+                if (nodeExists(method)) {
+                    contractsInheritMethod(header, traitRef, traitDecl, signature, ptr_to_node(method))
+                }
+            }
+            recordPtr = record.next
+        }
+        signaturePtr = signature.next
+    }
+}
+
+private fn contractsMethodOf(module: ASTNode, record: ASTNode) -> Ptr {
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.FUNCTION and node.file == record.file and node.line == record.line
+                and node.col == record.col and node.s1.equals(record.s2)) {
+            return p
+        }
+        p = node.next
+    }
+    return ptr_null()
+}
+
+private fn contractsInheritMethod(header: ASTNode, traitRef: ASTNode, traitDecl: ASTNode,
+                                  signature: ASTNode, method: ASTNode) {
+    if (nodeIsNull(method.child2)) { return }
+    let body = ptr_to_node(method.child2)
+    // A default copied from the trait carries no clauses of its own; a written one might.
+    let mut own = body.child1
+    while (nodeExists(own) and ptr_to_node(own).kind == NodeKind.CONTRACT_CLAUSE) {
+        let clause = ptr_to_node(own)
+        if (clause.s1.equals("requires")) {
+            semaErrorAt(clause, "an implementation of a trait method cannot add `requires`")
+            diag_note("a caller through the trait does not see it; write it on the trait, or check in the body")
+        }
+        own = clause.next
+    }
+
+    let written = contractsOfTrait(node_to_ptr(signature))
+    if (nodeIsNull(written)) { return }
+
+    let mut from: Vec<String> = []
+    let mut to: Vec<String> = []
+    let mut theirs = signature.child1
+    let mut ours = method.child1
+    while (nodeExists(theirs) and nodeExists(ours)) {
+        let a = ptr_to_node(theirs)
+        let b = ptr_to_node(ours)
+        if (a.s1.equals(b.s1) == false) {
+            from.push(a.s1.clone())
+            to.push(b.s1.clone())
+        }
+        theirs = a.next
+        ours = b.next
+    }
+
+    let clauses = monoCopyChain(written)
+    monoSubstituteChain(clauses, "Self", header.child1)
+    monoSubstituteChain(clauses, traitDecl.s2, traitRef.child1)
+    if (from.length > 0) { contractsRename(clauses, from, to) }
+    contractsPrepend(body, clauses)
+}
+
+private fn contractsRename(head: Ptr, from: Vec<String>, to: Vec<String>) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.IDENTIFIER_EXPR) {
+            for i in 0..<from.length {
+                if (node.s1.equals(from[i])) {
+                    node.s1 = to[i].clone()
+                    break
+                }
+            }
+        }
+        // A closure's parameter or a quantifier's variable spelled like a name this
+        // implementation renames to would capture it.
+        if (node.kind == NodeKind.QUANTIFIER_EXPR and contractsAmong(to, node.s2)) {
+            contractsCaptured(node, node.s2)
+        }
+        if (node.kind == NodeKind.CLOSURE_EXPR) {
+            let mut param = node.child1
+            while (nodeExists(param)) {
+                let bound = ptr_to_node(param)
+                if (contractsAmong(to, bound.s1)) { contractsCaptured(bound, bound.s1) }
+                param = bound.next
+            }
+        }
+        contractsRename(node.child1, from, to)
+        contractsRename(node.child2, from, to)
+        contractsRename(node.child3, from, to)
+        p = node.next
+    }
+}
+
+private fn contractsCaptured(node: ASTNode, name: String) {
+    semaErrorAt(node, "`".concat(name, "` is also an implementation's name for a parameter of this method"))
+    diag_note("give the variable in the trait's clause a different name")
 }
 
 // --- quantifiers, ghost and lemma functions -----------------------------------

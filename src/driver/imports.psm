@@ -1653,6 +1653,7 @@ public fn resolveImports(module: ASTNode, baseDir: String, entryPath: String) ->
     expandTypeAliases(merged)
     deriveEnumImpls(merged)
     monoExpandDefaultMethods(merged)
+    contractsInheritTraits(merged)
 
     // Before the templates are collected: a generic enum is numbered once, on
     // the template, and every instantiation copies the numbers.

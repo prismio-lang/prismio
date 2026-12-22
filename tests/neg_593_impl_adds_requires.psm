@@ -1,0 +1,9 @@
+trait A { fn f(self, n: Int) -> Int }
+struct S { x: Int }
+impl A for S {
+    fn f(self, n: Int) -> Int
+        requires n > 0
+    { return n }
+}
+fn main() -> Int { return 0 }
+// expect-error: an implementation of a trait method cannot add `requires`
