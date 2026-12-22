@@ -18,6 +18,7 @@ import symbols.bindings
 import symbols.declarations
 import ast.nodes
 import ast.fn_attrs
+import ast.tags
 import lexer.token
 import ast.types
 import ir.bridge
@@ -38,6 +39,8 @@ private let mut contractsToJudge: Vec<Ptr>
 private let mut contractsOldSeq = 0
 // Set by the first `forall` / `exists`, so a program without one is not walked for any.
 private let mut contractsQuantified = false
+// `@total` functions with no `decreases` of their own, to be refused if they call themselves.
+private let mut contractsUnmeasured: Vec<Ptr>
 
 public fn semaSetContractChecks(on: Bool) {
     contractsChecked = on
@@ -318,6 +321,7 @@ internal fn contractsEnter(module: ASTNode, fnNode: ASTNode, expectedReturn: Typ
     contractsReturnType = fnNode.child3
     if (nodeIsNull(fnNode.child2)) { return node_to_ptr(saved) }
     let body = ptr_to_node(fnNode.child2)
+    if (tagsMarked(fnNode, "total")) { contractsTotal(fnNode, body) }
 
     let entry = nodeList()
     let snapshots = nodeList()
@@ -518,6 +522,60 @@ internal fn contractsLoopClause(module: ASTNode, stmt: ASTNode) -> Bool {
     contractsBecome(stmt, contractsAssert(stmt, contractsCopy(written)))
     stmt.next = next
     return true
+}
+
+// --- @total ----------------------------------------------------------------------
+
+private fn contractsMeasured(head: Ptr) -> Bool {
+    let mut p = head
+    while (nodeExists(p) and ptr_to_node(p).kind == NodeKind.CONTRACT_CLAUSE) {
+        if (ptr_to_node(p).s1.equals("decreases")) { return true }
+        p = ptr_to_node(p).next
+    }
+    return false
+}
+
+// `@total` asks for a measure wherever a function could run for ever: a `while` or `loop`,
+// and a call of itself. Nothing checks that the measure falls, and recursion through
+// another function is not seen.
+private fn contractsTotal(fnNode: ASTNode, body: ASTNode) {
+    contractsLoopsMeasured(body.child1)
+    if (contractsMeasured(body.child1) == false) { contractsUnmeasured.push(node_to_ptr(fnNode)) }
+}
+
+private fn contractsLoopsMeasured(head: Ptr) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        let mut inner = ptr_null()
+        if (node.kind == NodeKind.WHILE_STATEMENT) { inner = node.child2 }
+        if (node.kind == NodeKind.LOOP_STATEMENT) { inner = node.child1 }
+        if (nodeExists(inner) and contractsMeasured(ptr_to_node(inner).child1) == false) {
+            semaErrorAt(node, "a loop in a `@total` function needs a `decreases` clause")
+        }
+        contractsLoopsMeasured(node.child1)
+        contractsLoopsMeasured(node.child2)
+        contractsLoopsMeasured(node.child3)
+        p = node.next
+    }
+}
+
+private fn contractsCallsItself(head: Ptr, fnNode: ASTNode) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.CALL_EXPR and nodeExists(node.child1)
+                and ptr_to_node(node.child1).s1.equals(fnNode.s1)
+                and contractsMatches(fnNode, node.child2)) {
+            return true
+        }
+        if (contractsCallsItself(node.child1, fnNode) or contractsCallsItself(node.child2, fnNode)
+                or contractsCallsItself(node.child3, fnNode)) {
+            return true
+        }
+        p = node.next
+    }
+    return false
 }
 
 // --- traits ---------------------------------------------------------------------
@@ -873,7 +931,7 @@ private fn contractsImpurity(module: ASTNode, callee: ASTNode, inout seen: Vec<S
     // A library's own `extern fn` is judged by the library function that wraps it: the
     // same runtime symbol is declared both by modules that print and ones that do not.
     if (callee.kind == NodeKind.EXTERN_FUNCTION) {
-        if (fileFromLibraryRoot(callee.file)) { return "" }
+        if (fileFromLibraryRoot(callee.file) or tagsMarked(callee, "trust")) { return "" }
         return "is foreign code, whose effects the compiler cannot see"
     }
     if (contractsEffectModule(callee.file)) { return "has an effect outside the program" }
@@ -1054,5 +1112,12 @@ internal fn contractsJudgeAll(module: ASTNode) {
         contractsJudge(module, contractsToJudge[i])
     }
     contractsToJudge = []
+    for i in 0..<contractsUnmeasured.length {
+        let fnNode = ptr_to_node(contractsUnmeasured[i])
+        if (contractsCallsItself(fnNode.child2, fnNode)) {
+            semaErrorAt(fnNode, "a recursive `@total` function needs a `decreases` clause")
+        }
+    }
+    contractsUnmeasured = []
     contractsErase(module)
 }

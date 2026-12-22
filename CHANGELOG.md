@@ -9,6 +9,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **`@total` and `@trust`.** `@trust` on an `extern fn` lets a contract clause call it, on your word
+  that it has no effects. `@total` requires `decreases` on a function's `while` and `loop`, and on the
+  function if it calls itself directly. It proves nothing yet, and recursion through another
+  function is not noticed.
+
 - **Contracts on trait methods.** Clauses written on a trait's method hold for every
   implementation, matched to its parameters by position, and for the default. An implementation may
   add `ensures`; adding `requires` is an error. A trait with no implementation has its clauses

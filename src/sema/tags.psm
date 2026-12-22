@@ -78,6 +78,8 @@ private fn tagLines() -> Vec<String> {
     lines.push("noalloc\tnoalloc\tRefuses any allocation in this function or what it calls.")
     lines.push("unchecked\tunchecked\tNo bounds check on an array or `[T]` index in this function or loop; an index out of range is undefined.")
     lines.push("symbol\tsymbol(\"{name}\")\tThe linker name of this foreign function.")
+    lines.push("total\ttotal\tRequires `decreases` on loops and recursion; termination is not proved yet.")
+    lines.push("trust\ttrust\tTaken to have no effects, so a contract clause may call it. Not checked.")
     lines.push("test\ttest\tA test, run by `prismio test`.")
     lines.push("expect\texpect(\"{P4001}\")\tRequires the declaration or statement to be refused with this code.")
     lines.push("derive\tderive({Eq})\tWrites the implementations of these traits for the type.")
@@ -189,6 +191,7 @@ private fn targetAllowed(name: String, t: TagTarget) -> Bool {
     if (name.equals("derive")) { return t == TagTarget.STRUCT or t == TagTarget.ENUM }
     if (name.equals("expect")) { return targetIsRejectable(t) or targetIsStatement(t) }
     if (tagIsHint(name) or name.equals("noalloc")) { return targetHasBody(t) }
+    if (name.equals("total")) { return targetHasBody(t) }
     if (name.equals("nodiscard")) {
         return targetHasBody(t) or t == TagTarget.TRAIT_METHOD or t == TagTarget.EXTERN_FN
     }
@@ -243,7 +246,8 @@ private fn tagPlace(name: String) -> String {
     if (name.equals("unchecked")) { return "it goes above a function with a body, or in front of a loop" }
     if (name.equals("nodiscard")) { return "it goes above a function" }
     if (name.equals("likely") or name.equals("unlikely")) { return "it goes in front of an `if`" }
-    if (name.equals("symbol")) { return "it goes above an `extern fn`" }
+    if (name.equals("symbol") or name.equals("trust")) { return "it goes above an `extern fn`" }
+    if (name.equals("total")) { return "it goes above a function with a body" }
     if (name.equals("hosted") or name.equals("freestanding")) {
         return "it goes above a top-level function or inherent method"
     }

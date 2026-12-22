@@ -269,6 +269,20 @@ public fn tagsSymbolOf(name: String) -> String {
     return name.clone()
 }
 
+// Whether the declaration written where `node` is carries the tag `name`. By position, so a
+// generic instantiation's copy answers as its template does.
+public fn tagsMarked(node: ASTNode, name: String) -> Bool {
+    if (tagsOpened == false) { return false }
+    for i in 0..<siteTags.length {
+        if (nodeIsNull(tagNamed(siteTags[i], name))) { continue }
+        let marked = ptr_to_node(siteNodes[i])
+        if (marked.file == node.file and marked.line == node.line and marked.col == node.col) {
+            return true
+        }
+    }
+    return false
+}
+
 // The text of a tag's first argument, "" when it has none.
 public fn tagFirstArgument(tag: Ptr) -> String {
     if (nodeIsNull(tag)) { return "" }

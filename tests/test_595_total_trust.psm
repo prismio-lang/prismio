@@ -1,0 +1,23 @@
+// `@trust` lets a clause call foreign code. `@total` requires `decreases` on `while`, `loop`
+// and recursion; nothing proves the measure falls yet.
+
+@trust
+extern fn abs(x: I32) -> I32
+
+@total
+fn triangle(n: Int) -> Int
+    requires abs(n as I32) >= 0
+    decreases n
+{
+    if (n <= 0) { return 0 }
+    let mut k = n
+    for i in 0..<n { }
+    while k > 0
+        decreases k
+    { k = k - 1 }
+    return n + triangle(n - 1)
+}
+
+@test fn totalAndTrustedRun() {
+    assert(triangle(3) == 6)
+}

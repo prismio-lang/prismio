@@ -287,7 +287,12 @@ Trait method clauses are copied into each implementation before type checking, s
 and checked as the implementation's own, once per implementation; with none they are not checked
 at all. Traits from a precompiled library are untested.
 
-Left in Phase 0: `*.spec.psm` and the `@total` / `@trust` tags. `@unverified` waits for `--prove`: with nothing to opt out of, it would mislead.
+`@trust` is accepted on `extern fn` only, where it has an effect today: a clause may call it.
+`@total` requires `decreases` on `while`, `loop` and direct recursion, and proves nothing.
+
+Left in Phase 0: `*.spec.psm`. It needs a rule for private names across the two files and a place
+in the module loader, build cache keys and packaging; ghost and lemma functions work today in the
+module itself or in an imported one. `@unverified` waits for `--prove`: with nothing to opt out of, it would mislead.
 
 One correction to the examples for Phase 1: `divide` with only `requires b != 0` is not
 panic-free, since `Int.MIN / -1` overflows.

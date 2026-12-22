@@ -1,0 +1,8 @@
+@expect("P4001", message: "needs a `decreases` clause")
+@total
+fn f(n: Int) {
+    let mut k = n
+    while k > 0 { k = k - 1 }
+}
+
+fn main() -> Int { return 0 }
