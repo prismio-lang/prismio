@@ -143,6 +143,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Reassigning a local after handing it to `spawn`** released the old value while the task was still
+  reading it: a crash for a `Vec` or a struct, a wrong answer for a `String`. The old value is now kept.
+
 - A program's own `extern fn` is no longer silently replaced by a std function of the same name and
   parameter types: the declaration wins, and the std function is reached through its module
   (`std.fs.rename`).

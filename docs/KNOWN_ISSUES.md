@@ -203,6 +203,13 @@ reaches another that does not, and a result that one implementation passes throu
 caller's to release when another returns a fresh one. Measured 2026-12-03: with three implementations that keep,
 drop and read a `sink` argument, 31 allocated, 23 released, 0 violations.
 
+### A value reassigned after it was handed to `spawn` leaks
+
+Codegen keeps what a local held whenever any `spawn` in the function is given it (`chainLendsToTask`,
+`src/ir/expr.psm`), because a task may still be reading it at the store. It keeps it even where the task was
+joined before the assignment. Releasing it there needs a release plan for functions that use `spawn`, which
+PIR does not make yet.
+
 ### A `sink` parameter dropped on only some paths leaks on the others
 
 `fn f(sink s: S, n: Int) { if n > 0 { drop(s) } }`: the caller leaves `s` to `f`, which releases it only when

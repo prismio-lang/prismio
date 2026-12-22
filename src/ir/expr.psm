@@ -292,6 +292,8 @@ internal fn irOwningAccumulator(name: String) -> Bool {
     // the view outlives (pir.rebind).
     if ((nodeIsNull(irFunctionDecl) or pirPlanCovers(irFunctionDecl) == false)
             and chainReadsViewOf(irFunctionBody, name)) { return false }
+    // A task may still be reading what `name` held when the store runs.
+    if (chainLendsToTask(irFunctionBody, name)) { return false }
     if (chainAssignsUnowned(irFunctionBody, name)) { return false }
     if (chainAssignsAliasOf(irFunctionBody, name)) { return false }
     if (chainOutlivesAssignment(irFunctionBody, name)) { return false }
@@ -301,6 +303,34 @@ internal fn irOwningAccumulator(name: String) -> Bool {
     // A workload body has no declaration to name it by.
     if (nodeIsNull(irFunctionDecl)) { return false }
     return aif_binding_value_held(functionSymbolName(ptr_to_node(irFunctionDecl)), name) == 0
+}
+
+// Whether some `spawn` in these statements is handed `name`, or anything read from it.
+private fn chainLendsToTask(head: Ptr, name: String) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.SPAWN_EXPR and nodeExists(n.child1)) {
+            if (chainMentions(ptr_to_node(n.child1).child2, name)) { return true }
+        }
+        if (chainLendsToTask(n.child1, name) or chainLendsToTask(n.child2, name)
+                or chainLendsToTask(n.child3, name)) { return true }
+        p = n.next
+    }
+    return false
+}
+
+private fn chainMentions(head: Ptr, name: String) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.IDENTIFIER_EXPR and n.s1.equals(name)) { return true }
+        if (chainMentions(n.child1, name) or chainMentions(n.child2, name) or chainMentions(n.child3, name)) {
+            return true
+        }
+        p = n.next
+    }
+    return false
 }
 
 // Whether `expr` reads a field, an element or a slice out of `name`, itself or through a call.
