@@ -278,8 +278,13 @@ Choices made where this document left them open or assumed otherwise:
 - **Compile-time evaluation** (`const fn` in a constant) does not check contracts.
 - **A clause on a function with no body** (`extern fn`, a trait's declaration) is a parse error.
 
-Left in Phase 0: `prove`, `ghost fn`, `lemma fn`, `forall` / `exists`, `*.spec.psm`, the `@total`,
-`@trust` and `@unverified` tags, and contracts on trait method declarations.
+`forall` / `exists`, `ghost fn`, `lemma fn` and `prove` are parsed, typed and erased. A clause
+using a quantifier or ghost function is never run, so it is unchecked until Phase 1. `old(e)` in
+such a clause has no plain-value restriction. `old` is not accepted inside `prove`. Ghost
+functions in a precompiled library's contracts are untested.
+
+Left in Phase 0: `*.spec.psm`, the `@total` / `@trust` tags, and contracts on trait method
+declarations. `@unverified` waits for `--prove`: with nothing to opt out of, it would mislead.
 
 One correction to the examples for Phase 1: `divide` with only `requires b != 0` is not
 panic-free, since `Int.MIN / -1` overflows.
@@ -310,7 +315,7 @@ panic-free, since `Int.MIN / -1` overflows.
 - Add heap-abstraction / functional-model encoding for recursive structs and shared graphs
   (including cycles) at the PIR level, staying free of RC/arena/layout details.
 - Enforce termination (`decreases` lexicographic measures) and panic-freedom under `@total`.
-- Add `@lemma` and `forall`/`exists` trigger controls for complex properties (plus clear
+- Add `forall`/`exists` trigger controls for complex properties (plus clear
   diagnostics when solver instantiations blow up or time out).
 
 ### Phase 4 — Layer 2: AIF translation validation

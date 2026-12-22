@@ -3292,6 +3292,7 @@ internal fn semaExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         NodeKind.UNARY_EXPR => { return semaUnaryExpr(module, expr) }
         NodeKind.BINARY_EXPR => { return semaBinaryExpr(module, expr) }
         NodeKind.CLOSURE_EXPR => { return semaClosureExpr(module, expr) }
+        NodeKind.QUANTIFIER_EXPR => { return contractsQuantifier(module, expr) }
         NodeKind.CALL_EXPR => { return semaCallExpr(module, expr) }
         NodeKind.SPAWN_EXPR => { return semaSpawnExpr(module, expr) }
         NodeKind.JOIN_EXPR => { return semaJoinExpr(module, expr) }

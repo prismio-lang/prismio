@@ -823,6 +823,7 @@ impl Parser {
     }
 
     private fn parsePrimaryAt(self) -> ASTNode {
+        if (self.atQuantifier()) { return self.parseQuantifier() }
         if (self.atTag()) {
             let tags = self.parseTagList()
             if (self.checkVal(TokenType.SEPARATOR, "{") or self.atClosure()) {

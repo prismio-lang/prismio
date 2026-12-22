@@ -41,6 +41,15 @@ private fn fmtOpensClause(text: String, tokens: FmtTokens, at: Int) -> Bool {
         or next == FmtKind.NUMBER or next == FmtKind.NEGATION
 }
 
+// `prove (a) > 0` as a statement, which `prove(a)` is not.
+private fn fmtOpensProof(text: String, tokens: FmtTokens, at: Int) -> Bool {
+    if (at < 0 or tokens.breaks[at] == 0 or at + 1 >= tokens.kinds.length or tokens.breaks[at + 1] > 0) {
+        return false
+    }
+    return fmtText(text, tokens, at).equals("prove") and tokens.kinds[at + 1] == FmtKind.LPAREN
+        and tokens.starts[at + 1] > tokens.ends[at]
+}
+
 private fn fmtKindOf(tokens: FmtTokens, at: Int) -> FmtKind {
     if (at < 0 or at >= tokens.kinds.length) { return FmtKind.NONE }
     return tokens.kinds[at]
@@ -699,7 +708,9 @@ public fn fmtLayout(text: String, tokens: FmtTokens, fromLine: Int, toLine: Int,
             lineIndent = fmtSpaces(target)
             out.push(lineIndent.clone())
         } else {
-            let spaces = fmtSpacing(text, tokens, angles, pipes, tags, i - 1, i)
+            let mut spaces = fmtSpacing(text, tokens, angles, pipes, tags, i - 1, i)
+            // Closing this gap would turn a clause or a `prove` into a call.
+            if (fmtOpensClause(text, tokens, i - 1) or fmtOpensProof(text, tokens, i - 1)) { spaces = 1 }
             if (spaces == 0 - 2) {
                 // Several spaces are kept, a tab or none is one space.
                 if (gap.length > 1 and gap.trim().equals("") and gap.contains("\t") == false and gap.contains("\r") == false) {

@@ -112,6 +112,9 @@ public fn fnAttrBitConst() -> Int { return 512 }
 
 public fn fnAttrBitHosted() -> Int { return 1024 }
 public fn fnAttrBitFreestanding() -> Int { return 2048 }
+// `ghost fn` and `lemma fn`: for contracts and proof hints only, erased after checking.
+public fn fnAttrBitGhost() -> Int { return 4096 }
+public fn fnAttrBitLemma() -> Int { return 8192 }
 
 public fn functionModeTagsSeen() -> Bool { return hasFunctionMode }
 
@@ -193,6 +196,8 @@ public fn nodeIsHot(fnNode: ASTNode) -> Bool { return nodeHasFnAttr(fnNode, fnAt
 
 // `noreturn fn`: control never comes back from a call to it. Sema holds the body to
 // that (semaCheckNoreturn) and reads the marker to end the path at a call.
+public fn nodeIsGhost(fnNode: ASTNode) -> Bool { return nodeHasFnAttr(fnNode, fnAttrBitGhost()) }
+public fn nodeIsLemma(fnNode: ASTNode) -> Bool { return nodeHasFnAttr(fnNode, fnAttrBitLemma()) }
 public fn nodeIsNoreturn(fnNode: ASTNode) -> Bool { return nodeHasFnAttr(fnNode, fnAttrBitNoreturn()) }
 
 // `const fn`: an ordinary function that a constant expression may also call

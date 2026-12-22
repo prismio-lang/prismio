@@ -17,6 +17,7 @@
 import symbols.bindings
 import symbols.declarations
 import ast.nodes
+import ast.fn_attrs
 import lexer.token
 import ast.types
 import ir.bridge
@@ -32,6 +33,8 @@ private let mut contractsReturnType: Ptr
 // Every clause as checked, for the purity pass that runs once every body has been.
 private let mut contractsToJudge: Vec<Ptr>
 private let mut contractsOldSeq = 0
+// Set by the first `forall` / `exists`, so a program without one is not walked for any.
+private let mut contractsQuantified = false
 
 public fn semaSetContractChecks(on: Bool) {
     contractsChecked = on
@@ -113,7 +116,11 @@ private fn contractsAssert(clause: ASTNode, condition: ASTNode) -> ASTNode {
     let text = createNode(NodeKind.LITERAL_EXPR)
     nodeSpanFrom(text, clause)
     text.i1 = TokenType.STRING_LITERAL as Int
-    text.s1 = "`".concat(clause.s1, "` clause failed")
+    if (clause.s1.equals("prove")) {
+        text.s1 = "`prove` failed"
+    } else {
+        text.s1 = "`".concat(clause.s1, "` clause failed")
+    }
     condition.next = node_to_ptr(text)
     let call = createNode(NodeKind.CALL_EXPR)
     nodeSpanFrom(call, clause)
@@ -201,14 +208,14 @@ private fn contractsSubstitute(head: Ptr, name: String, value: ASTNode) {
 
 // `old(e)` is what `e` was on entry. Each one is replaced by a name bound at the head of
 // the body when checks are on, and by `e` itself when they are off.
-private fn contractsLowerOld(module: ASTNode, head: Ptr, snapshots: NodeList) {
+private fn contractsLowerOld(module: ASTNode, head: Ptr, snapshots: NodeList, runs: Bool) {
     let mut p = head
     while (nodeExists(p)) {
         let node = ptr_to_node(p)
         if (contractsIsOld(node) == false) {
-            contractsLowerOld(module, node.child1, snapshots)
-            contractsLowerOld(module, node.child2, snapshots)
-            contractsLowerOld(module, node.child3, snapshots)
+            contractsLowerOld(module, node.child1, snapshots, runs)
+            contractsLowerOld(module, node.child2, snapshots, runs)
+            contractsLowerOld(module, node.child3, snapshots, runs)
             p = node.next
             continue
         }
@@ -219,6 +226,15 @@ private fn contractsLowerOld(module: ASTNode, head: Ptr, snapshots: NodeList) {
         }
         let inner = ptr_to_node(node.child2)
         let entry = contractsCopy(inner)
+        // A clause that is never run takes no snapshot: `old(e)` is only typed, as `e`,
+        // where it stands, which may be under a quantifier's variable.
+        if (runs == false) {
+            let after = node.next
+            contractsBecome(node, entry)
+            node.next = after
+            p = after
+            continue
+        }
         let held = semaExpr(module, contractsCopy(inner))
         // A copy of the value is the whole snapshot. Anything that owns or aliases would
         // need a deep copy here, which the program did not ask for.
@@ -316,13 +332,14 @@ internal fn contractsEnter(module: ASTNode, fnNode: ASTNode, expectedReturn: Typ
         } else if (clause.s1.equals("requires")) {
             if (contractsReads(clause.child1, "old")) {
                 semaErrorAt(written, "`old` is for `ensures`: on entry every value is already the old one")
-            } else if (contractsCheck(module, clause, contractsCopy(written)) and contractsChecked) {
-                nodeListPush(entry, contractsAssert(clause, contractsCopy(written)))
+            } else {
+                let typed = contractsCopy(written)
+                if (contractsCheck(module, clause, typed) and contractsChecked
+                        and contractsSpecOnly(module, node_to_ptr(typed)) == false) {
+                    nodeListPush(entry, contractsAssert(clause, contractsCopy(written)))
+                }
             }
         } else {
-            let prepared = contractsCopy(written)
-            contractsLowerOld(module, node_to_ptr(prepared), snapshots)
-
             let mut p = fnNode.child1
             while (nodeExists(p)) {
                 let param = ptr_to_node(p)
@@ -330,21 +347,24 @@ internal fn contractsEnter(module: ASTNode, fnNode: ASTNode, expectedReturn: Typ
                     semaErrorAt(written, "`".concat(clause.s2, "` names both a parameter and the result"))
                     diag_note("name the result something else: `-> total: Int`")
                 }
-                if (param.s2.equals("sink") and contractsReads(node_to_ptr(prepared), param.s1)) {
+                if (param.s2.equals("sink") and contractsReads(clause.child1, param.s1)) {
                     semaErrorAt(written, "`ensures` cannot read `".concat(param.s1,
                         "`: a `sink` parameter is the function's to give away"))
                 }
                 p = param.next
             }
 
-            let typed = contractsCopy(prepared)
+            let typed = contractsCopy(written)
+            contractsLowerOld(module, node_to_ptr(typed), snapshots, false)
             ir_scope_push()
             if (expectedReturn.kind != TypeKind.VOID) {
                 ir_set_var_type(clause.s2, typeSemKey(expectedReturn))
             }
             let sound = contractsCheck(module, clause, typed)
             ir_scope_pop()
-            if (sound) {
+            if (sound and contractsSpecOnly(module, node_to_ptr(typed)) == false) {
+                let prepared = contractsCopy(written)
+                contractsLowerOld(module, node_to_ptr(prepared), snapshots, true)
                 let kept = createNode(NodeKind.CONTRACT_CLAUSE)
                 nodeSpanFrom(kept, clause)
                 kept.s1 = clause.s1.clone()
@@ -486,13 +506,182 @@ internal fn contractsLoopClause(module: ASTNode, stmt: ASTNode) -> Bool {
         contractsToJudge.push(node_to_ptr(measure))
         return false
     }
-    if (contractsCheck(module, stmt, contractsCopy(written)) == false or contractsChecked == false) {
+    let typed = contractsCopy(written)
+    if (contractsCheck(module, stmt, typed) == false or contractsChecked == false
+            or contractsSpecOnly(module, node_to_ptr(typed))) {
         return false
     }
     let next = stmt.next
     contractsBecome(stmt, contractsAssert(stmt, contractsCopy(written)))
     stmt.next = next
     return true
+}
+
+// --- quantifiers, ghost and lemma functions -----------------------------------
+
+internal fn contractsQuantifier(module: ASTNode, expr: ASTNode) -> TypeInfo {
+    contractsQuantified = true
+    semaCheckValue(module, ptr_to_node(expr.child1), typeInt(), "`".concat(expr.s1, "` bound"))
+    semaCheckValue(module, ptr_to_node(expr.child2), typeInt(), "`".concat(expr.s1, "` bound"))
+    ir_scope_push()
+    ir_set_var_type(expr.s2, typeSemKey(typeInt()))
+    semaCheckValue(module, ptr_to_node(expr.child3), typeBool(), "`".concat(expr.s1, "` body"))
+    ir_scope_pop()
+    nodeSetType(expr, typeBool())
+    return typeBool()
+}
+
+private fn contractsIsSpecFn(node: ASTNode) -> Bool {
+    return node.kind == NodeKind.FUNCTION and (nodeIsGhost(node) or nodeIsLemma(node))
+}
+
+private fn contractsSpecNames(module: ASTNode, inout names: Vec<String>) {
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (contractsIsSpecFn(node)) { names.push(node.s1.clone()) }
+        p = node.next
+    }
+}
+
+private fn contractsAmong(names: Vec<String>, name: String) -> Bool {
+    for i in 0..<names.length {
+        if (names[i].equals(name)) { return true }
+    }
+    return false
+}
+
+private fn contractsUsesSpec(head: Ptr, names: Vec<String>) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.QUANTIFIER_EXPR) { return true }
+        if (node.kind == NodeKind.CALL_EXPR and nodeExists(node.child1)
+                and contractsAmong(names, ptr_to_node(node.child1).s1)) {
+            return true
+        }
+        if (contractsUsesSpec(node.child1, names) or contractsUsesSpec(node.child2, names)
+                or contractsUsesSpec(node.child3, names)) {
+            return true
+        }
+        p = node.next
+    }
+    return false
+}
+
+// Whether a checked expression can only be read by a prover: it quantifies, or calls a
+// `ghost` or `lemma` function. Such a clause is never run.
+private fn contractsSpecOnly(module: ASTNode, expr: Ptr) -> Bool {
+    let mut names: Vec<String> = []
+    contractsSpecNames(module, names)
+    return contractsUsesSpec(expr, names)
+}
+
+// Takes the lemma calls out of an ordinary body and refuses every other use of what only
+// contracts may use. Answers the chain's new head.
+private fn contractsStrip(module: ASTNode, head: Ptr, lemmas: Vec<String>, names: Vec<String>) -> Ptr {
+    let mut first = head
+    let mut previous = ptr_null()
+    let mut p = head
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        let next = node.next
+        // A clause still here belongs to a template, which is never emitted.
+        if (node.kind != NodeKind.CONTRACT_CLAUSE) {
+            if (node.kind == NodeKind.EXPRESSION_STATEMENT and nodeExists(node.child1)
+                    and ptr_to_node(node.child1).kind == NodeKind.CALL_EXPR
+                    and nodeExists(ptr_to_node(node.child1).child1)
+                    and contractsAmong(lemmas, ptr_to_node(ptr_to_node(node.child1).child1).s1)) {
+                // The arguments are read, so they are held to what a clause is.
+                contractsJudge(module, ptr_to_node(node.child1).child2)
+                if (nodeExists(previous)) {
+                    ptr_to_node(previous).next = next
+                } else {
+                    first = next
+                }
+                p = next
+                continue
+            }
+            if (node.kind == NodeKind.QUANTIFIER_EXPR) {
+                semaErrorAt(node, diagQuote(node.s1).concat(" is only for contract clauses, `prove` and ghost functions"))
+            } else if (node.kind == NodeKind.CALL_EXPR and nodeExists(node.child1)
+                    and contractsAmong(names, ptr_to_node(node.child1).s1)) {
+                semaErrorAt(node, diagQuote(contractsShown(ptr_to_node(node.child1).s1)).concat(
+                    " is only for contract clauses, `prove` and ghost functions"))
+                diag_note("a `lemma fn` may also be called as a statement; a closure's body is ordinary code")
+            } else {
+                node.child1 = contractsStrip(module, node.child1, lemmas, names)
+                node.child2 = contractsStrip(module, node.child2, lemmas, names)
+                node.child3 = contractsStrip(module, node.child3, lemmas, names)
+            }
+        }
+        previous = p
+        p = next
+    }
+    return first
+}
+
+// A ghost or lemma function has no effects and keeps nothing it is given: it is erased,
+// so whatever it did would be missing from the program.
+private fn contractsJudgeSpecFn(module: ASTNode, fnNode: ASTNode) {
+    let mut p = fnNode.child1
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        if (param.s2.equals("inout") or param.s2.equals("sink")) {
+            semaErrorAt(param, "a `ghost` or `lemma` function cannot take `".concat(param.s2, "`"))
+        }
+        p = param.next
+    }
+    let mut seen: Vec<String> = []
+    let why = contractsBodyImpurity(module, fnNode.child2, seen)
+    if (why.equals("") == false) {
+        semaErrorAt(fnNode, diagQuote(contractsShown(fnNode.s1)).concat(
+            " is for contracts, and so cannot have effects: it ", why))
+    }
+}
+
+// Holds ordinary code to not using ghost and lemma functions, then removes them.
+private fn contractsErase(module: ASTNode) {
+    let mut names: Vec<String> = []
+    contractsSpecNames(module, names)
+    if (names.length == 0 and contractsQuantified == false) { return }
+
+    let mut lemmas: Vec<String> = []
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (node.kind == NodeKind.FUNCTION and nodeIsLemma(node)) { lemmas.push(node.s1.clone()) }
+        p = node.next
+    }
+
+    p = module.child1
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        if (contractsIsSpecFn(node)) {
+            contractsJudgeSpecFn(module, node)
+        } else if (node.kind == NodeKind.FUNCTION) {
+            node.child2 = contractsStrip(module, node.child2, lemmas, names)
+        }
+        p = node.next
+    }
+
+    let mut previous = ptr_null()
+    p = module.child1
+    while (nodeExists(p)) {
+        let node = ptr_to_node(p)
+        let next = node.next
+        if (contractsIsSpecFn(node)) {
+            if (nodeExists(previous)) {
+                ptr_to_node(previous).next = next
+            } else {
+                module.child1 = next
+            }
+        } else {
+            previous = p
+        }
+        p = next
+    }
+    contractsQuantified = false
 }
 
 // --- purity -------------------------------------------------------------------
@@ -729,4 +918,5 @@ internal fn contractsJudgeAll(module: ASTNode) {
         contractsJudge(module, contractsToJudge[i])
     }
     contractsToJudge = []
+    contractsErase(module)
 }

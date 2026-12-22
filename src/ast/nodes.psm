@@ -228,7 +228,12 @@ public enum NodeKind {
     // the word, child1 the expression, `s2` an `ensures` clause's name for the result. The
     // parser puts them first in the function's or loop's body block and sema/contracts.psm
     // takes them out again, so no pass after sema sees one. Last, so no ordinal moves.
-    CONTRACT_CLAUSE
+    CONTRACT_CLAUSE,
+
+    // `forall i in a..<b: e` and `exists ...`. `s1` is the word, `s2` the variable, child1 and
+    // child2 the bounds (`i1` 1 when the range includes its end), child3 the body. Compile-time
+    // only: a clause holding one is checked and never run.
+    QUANTIFIER_EXPR
 }
 
 // Flat AST Node using String for pointers (type punning)

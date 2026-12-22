@@ -77,6 +77,7 @@ impl Parser {
         if (self.atDataModifiers()) { return self.parseModifiedGlobal() }
         if (self.checkVal(TokenType.KEYWORD, "extern")) { return self.parseExternDecl() }
         if (self.checkVal(TokenType.KEYWORD, "fn") or self.atPropDecl()) { return self.parseFunctionDecl() }
+        if (self.atSpecFn()) { return self.parseSpecFn() }
         if (self.atFnModifiers()) { return self.parseModifiedFunctionDecl() }
         if (self.atStructModifiers()) { return self.parseModifiedStructDecl() }
         if (self.checkVal(TokenType.KEYWORD, "struct")) { return self.parseStructDecl() }
@@ -118,7 +119,7 @@ impl Parser {
         if (self.checkVal(TokenType.KEYWORD, "struct") or self.atStructModifiers()) { return true }
         if (self.checkVal(TokenType.KEYWORD, "enum") or self.atCodesetDecl() or self.atTypelistDecl()) { return true }
         if (self.checkVal(TokenType.KEYWORD, "impl") or self.checkVal(TokenType.KEYWORD, "trait")) { return true }
-        return self.atWorkload()
+        return self.atWorkload() or self.atSpecFn()
     }
 
     // Puts a parser that `fatal` gave up on back on the grammar: clears the state

@@ -9,6 +9,12 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Proof vocabulary: `forall` / `exists`, `ghost fn`, `lemma fn`, `prove`.** Specification-only
+  code that is type-checked and then erased. A clause that quantifies or calls a ghost function is
+  checked at compile time and never run; a `prove` without them runs where contracts do. Ordinary
+  code may not use a quantifier or ghost function, and a `lemma fn` only as a statement. No prover
+  reads any of it yet. The words remain ordinary names.
+
 - **Contract clauses: `requires`, `ensures`, `invariant`, `decreases`.** A function states what it
   asks of its caller and what it promises, a loop what holds on each pass; `-> total: Int` names the
   result and `old(expr)` is a value as it was on entry. Every build type-checks them and refuses one

@@ -6,6 +6,7 @@
 
 import lexer.token
 import ast.nodes
+import ast.fn_attrs
 import common.diagnostics
 import std.string
 
@@ -62,6 +63,85 @@ impl Parser {
             nodeListPush(clauses, clause)
         }
         return clauses.head
+    }
+}
+
+impl Parser {
+    // `ghost fn` and `lemma fn`. Both words are names everywhere else.
+    internal fn atSpecFn(self) -> Bool {
+        if (self.check(TokenType.IDENTIFIER) == false) { return false }
+        let word = self.current().value.clone()
+        if (word.equals("ghost") == false and word.equals("lemma") == false) { return false }
+        let next = self.peek()
+        return next.type == TokenType.KEYWORD and next.value.equals("fn")
+    }
+
+    internal fn parseSpecFn(self) -> ASTNode {
+        let ghost = self.current().value.equals("ghost")
+        self.advance()
+        let fnNode = self.parseFunctionDecl()
+        if (ghost) {
+            nodeMergeFnAttrs(fnNode, fnAttrBitGhost())
+        } else {
+            nodeMergeFnAttrs(fnNode, fnAttrBitLemma())
+        }
+        return fnNode
+    }
+
+    // `prove e` as a statement. `prove(x)` stays a call of a function of that name, and
+    // `prove = 1` an assignment: the expression has to stand apart on the same line.
+    internal fn atProve(self) -> Bool {
+        if (self.check(TokenType.IDENTIFIER) == false or self.current().value.equals("prove") == false) {
+            return false
+        }
+        let word = self.current()
+        let next = self.peek()
+        if (next.line != word.line) { return false }
+        if (next.type == TokenType.SEPARATOR and next.value.equals("(")) {
+            return next.col > word.col + word.len
+        }
+        return next.type == TokenType.IDENTIFIER or next.type == TokenType.KEYWORD
+            or next.type == TokenType.NUMBER_LITERAL
+    }
+
+    internal fn parseProve(self) -> ASTNode {
+        let clause = self.node(NodeKind.CONTRACT_CLAUSE)
+        clause.s1 = "prove"
+        self.advance()
+        self.noHoist = self.noHoist + 1
+        clause.child1 = node_to_ptr(self.parseExpression(0))
+        self.noHoist = self.noHoist - 1
+        return clause
+    }
+
+    // `forall <name> in`, so both words stay usable as names.
+    internal fn atQuantifier(self) -> Bool {
+        if (self.check(TokenType.IDENTIFIER) == false) { return false }
+        let word = self.current().value.clone()
+        if (word.equals("forall") == false and word.equals("exists") == false) { return false }
+        if (self.peek().type != TokenType.IDENTIFIER) { return false }
+        let third = self.parserPeekSecond()
+        return third.type == TokenType.KEYWORD and third.value.equals("in")
+    }
+
+    internal fn parseQuantifier(self) -> ASTNode {
+        let node = self.node(NodeKind.QUANTIFIER_EXPR)
+        node.s1 = self.current().value.clone()
+        self.advance()
+        node.s2 = self.current().value.clone()
+        self.advance()
+        self.advance()
+        node.child1 = node_to_ptr(self.parseExpression(0))
+        let range = self.current()
+        if (self.matchToken(TokenType.RANGE) == false) {
+            self.fatal("`".concat(node.s1, "` ranges over `a..<b`"))
+            return node
+        }
+        if (range.value.equals("..")) { node.i1 = 1 }
+        node.child2 = node_to_ptr(self.parseExpression(0))
+        self.expectVal(TokenType.SEPARATOR, ":", "quantifier")
+        node.child3 = node_to_ptr(self.parseExpression(0))
+        return node
     }
 }
 

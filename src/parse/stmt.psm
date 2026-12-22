@@ -496,7 +496,7 @@ impl Parser {
 
 impl Parser {
     // The token after the one the parser is looking at, and the one after that.
-    private fn parserPeekSecond(self) -> Token {
+    internal fn parserPeekSecond(self) -> Token {
         let next = self.peek()
         return ptr_to_token(next.tokNext)
     }
@@ -830,6 +830,7 @@ impl Parser {
         if (self.atScopeStatement()) { return self.parseScopeStatement() }
         if (self.atPlatformBlock()) { return self.parsePlatformStatement() }
         if (self.atUnsafeBlock()) { return self.parseUnsafeStatement() }
+        if (self.atProve()) { return self.parseProve() }
 
         // Held before anything is consumed: every node built below is built *after*
         // its own text has been parsed, so `parserCurrent` is by then the token that

@@ -1,0 +1,4 @@
+@expect("P4001", message: "`forall` is only for contract clauses")
+fn f() -> Bool { return forall i in 0..<3: i >= 0 }
+
+fn main() -> Int { return 0 }

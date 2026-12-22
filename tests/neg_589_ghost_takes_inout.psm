@@ -1,0 +1,4 @@
+@expect("P4001", message: "cannot take `inout`")
+ghost fn g(inout v: Vec<Int>) -> Bool { return true }
+
+fn main() -> Int { return 0 }

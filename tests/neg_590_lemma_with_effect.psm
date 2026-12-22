@@ -1,0 +1,6 @@
+import std.io
+
+@expect("P4001", message: "is for contracts, and so cannot have effects")
+lemma fn l(x: Int) { println(x) }
+
+fn main() -> Int { return 0 }

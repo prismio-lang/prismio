@@ -1,0 +1,4 @@
+@expect("P4001", message: "`prove` clause: expected Bool, found Int")
+fn f() { prove 5 }
+
+fn main() -> Int { return 0 }

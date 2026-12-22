@@ -27,7 +27,8 @@ let vocabularyContextualWords = [
     "Fn", "always", "never", "C",
     "asm",
     "module", "prelude", "part", "freestanding", "runtime",
-    "unsafe", "using"
+    "unsafe", "using",
+    "requires", "ensures", "invariant", "decreases", "old", "forall", "exists", "ghost", "lemma", "prove"
 ]
 
 let vocabularyContextualContexts = [
@@ -46,7 +47,12 @@ let vocabularyContextualContexts = [
     "declaration of a file's role, the first item of the file", "marker in the header of a file", "marker in the header of a file", "marker in the header of a file",
     "qualifier inside freestanding(...) in the header of a file",
     "statement: a block whose array indexes are not bounds-checked",
-    "receiver at the start of a function type's parameter list"
+    "receiver at the start of a function type's parameter list",
+    "contract clause after a function's header", "contract clause after a function's header",
+    "contract clause after a loop's header", "contract clause after a function's or loop's header",
+    "the entry value of an expression, in ensures", "quantifier before a name and in", "quantifier before a name and in",
+    "marker before fn: a function for contracts only", "marker before fn: a proof-only function",
+    "statement: a fact to establish"
 ]
 
 // Integer types by spelling. `I32` is another name for `Int` (the parser renames it), and

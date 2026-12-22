@@ -1,0 +1,6 @@
+ghost fn g() -> Int { return 1 }
+
+@expect("P4001", message: "`g` is only for contract clauses")
+fn f() -> Int { return g() }
+
+fn main() -> Int { return 0 }

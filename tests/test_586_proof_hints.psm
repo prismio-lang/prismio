@@ -1,0 +1,63 @@
+// `forall` / `exists`, `ghost fn`, `lemma fn` and `prove`. All are type-checked and erased;
+// only a `prove` or clause without them runs.
+
+ghost fn isSorted(v: Vec<Int>) -> Bool {
+    return forall i in 1..<v.length: v[i - 1] <= v[i]
+}
+
+ghost fn size<T>(v: Vec<T>) -> Int { return v.length }
+
+lemma fn squareIsNotNegative(n: Int)
+    requires n >= 0
+    ensures n * n >= 0
+{
+}
+
+fn smallest(v: Vec<Int>) -> Int
+    requires v.length > 0
+    requires isSorted(v)
+    ensures forall i in 0..<v.length: result <= v[i]
+    ensures exists i in 0..<v.length: v[i] == old(v[i])
+    ensures size(v) > 0
+    ensures result == v[0]
+{
+    squareIsNotNegative(v.length)
+    prove v.length > 0
+    prove (v.length + 1) > 1
+    let mut i = 0
+    while i < v.length
+        invariant forall j in 0..<i: v[0] <= v[j]
+        invariant i >= 0
+    {
+        i = i + 1
+    }
+    return v[0]
+}
+
+fn lengthOf<T>(items: Vec<T>) -> Int
+    ensures forall i in 0..<items.length: i < result
+{
+    prove size(items) == items.length
+    return items.length
+}
+
+// A function of the name keeps being called.
+fn prove(x: Int) -> Int { return x }
+
+@test fn specsDoNotRun() {
+    let v: Vec<Int> = [1, 2, 3]
+    assert(smallest(v) == 1)
+    assert(lengthOf(v) == 3)
+    // Not sorted: the `requires` that says otherwise is never run.
+    let unsorted: Vec<Int> = [3, 1]
+    assert(smallest(unsorted) == 3)
+}
+
+@test fn theWordsAreStillNames() {
+    let forall = 1
+    let exists = 2
+    let ghost = 3
+    let lemma = 4
+    assert(forall + exists + ghost + lemma == 10)
+    assert(prove(9) == 9)
+}
