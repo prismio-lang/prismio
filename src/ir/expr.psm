@@ -1040,7 +1040,7 @@ private fn irCallWithholdsTemporaries(call: ASTNode) -> Bool {
     // `expect(o)` hands its argument back, so nothing may release it once it
     // returns -- and `expect(find(key))` has no binding to do it later.
     if (funcName.equals("expect") and callTakesOneArgument(call)) { return true }
-    if (callIsPrismioFn(funcName) == false) { return false }
+    if (callReachesPrismioFn(call, funcName) == false) { return false }
     let mut callName = funcName.clone()
     if (call.s2.equals("") == false) { callName = call.s2.clone() }
     return irCallReleasesTemporaries(funcName, callName, false) == false
@@ -1417,7 +1417,7 @@ private fn irStructLiteralArgIsHoistable(call: ASTNode, arg: ASTNode) -> Bool {
     // by the caller as well.
     if (nodeExists(arg.child1) and ptr_to_node(arg.child1).s1.equals("$tag")) { return false }
     if (nodeIsNull(call.child1)) { return false }
-    return callIsPrismioFn(ptr_to_node(call.child1).s1)
+    return callReachesPrismioFn(call, ptr_to_node(call.child1).s1)
 }
 
 // The declared type an owned temporary is released as. Only a typed release
@@ -1974,6 +1974,18 @@ private fn fatMarkedAsView(pair: String) -> String {
     let tag = ir_get_temp_name(ir_select("i64", isInline, "0", "4294967296"))
     let marked = ir_get_temp_name(ir_or("i64", word, tag))
     return ir_get_temp_name(ir_insert_value("struct:prismio.str", pair, marked, "i64", 1))
+}
+
+// Whether this call runs a Prismio function of the name it was written with. Sema resolves a call to
+// an `extern fn` to the bare C name, and that call is foreign although std may define the name too.
+private fn callReachesPrismioFn(call: ASTNode, funcName: String) -> Bool {
+    if (callIsPrismioFn(funcName) == false) { return false }
+    if (call.s2.equals(funcName) == false) { return true }
+    let n = ir_decl_count(funcName)
+    for i in 0..<n {
+        if (ptr_to_node(ir_decl_at(funcName, i)).kind == NodeKind.EXTERN_FUNCTION) { return false }
+    }
+    return true
 }
 
 private fn callIsPrismioFn(funcName: String) -> Bool {
@@ -7168,7 +7180,7 @@ private fn generateCall(expr: ASTNode) -> String {
     // and both are true at once. Overload resolution then picks the Prismio
     // one, so extracting the pointer half on the argument side handed a bare
     // pointer to `@print__String`, which wants the pair.
-    let isForeign = callIsPrismioFn(funcName) == false
+    let isForeign = callReachesPrismioFn(expr, funcName) == false
     // Where this call's arguments stop being the named ones of a C function ending in `...`, or
     // past the end when it is not one.
     let mut variadicFrom = 1000000

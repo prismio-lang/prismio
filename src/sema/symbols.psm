@@ -519,7 +519,13 @@ private fn semaUnwrappedArgumentCount(module: ASTNode, fnNode: ASTNode, argPtr: 
 
 // True when the module contains a real `fn` body for `name`, as opposed to only an
 // `extern fn` declaration of it.
-internal fn semaHasFunctionDefinition(module: ASTNode, name: String) -> Bool {
+//
+// **A standard-library `fn` is not the definition of a program's `extern fn`.** The program declared
+// a C function; std.fs also having a `rename` says nothing about libc's, and counting it replaced the
+// program's declaration with std's, from any import that reached std.fs. Both stay candidates, and
+// semaModulePreference gives each caller its own.
+public fn semaHasFunctionDefinition(module: ASTNode, name: String) -> Bool {
+    let programExtern = ir_extern_declared_by_program(name)
     let count = ir_decl_count(name)
     for i in 0..<count {
         let scan = ptr_to_node(ir_decl_at(name, i))
@@ -530,7 +536,8 @@ internal fn semaHasFunctionDefinition(module: ASTNode, name: String) -> Bool {
         // `write` every benchmark module declares for stdout: importing
         // std.process anywhere left `write(1, text, len)` with no candidate at
         // all, in a file that declares the extern itself.
-        if (scan.kind == NodeKind.FUNCTION and semaIsReceiverMethod(scan) == false) {
+        if (scan.kind == NodeKind.FUNCTION and semaIsReceiverMethod(scan) == false
+                and (programExtern == false or fileFromLibraryRoot(scan.file) == false)) {
             return true
         }
     }
@@ -962,8 +969,9 @@ internal fn semaFindFunctionOverload(module: ASTNode, call: ASTNode, name: Strin
     // parser.psm, ir.psm and sema.psm all forward-declare their mutually recursive
     // functions with `extern fn` and then define them with `fn` in the same file.
     // Both nodes carry the same name and signature, so counting both would report
-    // every such call as an ambiguous overload. Once a real definition exists the
-    // extern is only its forward declaration, so skip it -- generateModule()
+    // every such call as an ambiguous overload. Once a definition exists the extern
+    // is only its forward declaration, so skip it (a std function is not a program
+    // extern's definition; see semaHasFunctionDefinition) -- generateModule()
     // applies the same rule when deciding whether to emit a `declare`.
     let definitionExists = semaHasFunctionDefinition(module, name)
 

@@ -136,6 +136,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- A program's own `extern fn` is no longer silently replaced by a std function of the same name and
+  parameter types: the declaration wins, and the std function is reached through its module
+  (`std.fs.rename`).
+
 - **A borrowed value stored after a function handed it back is refused.** `Out { edges: same(e) }`,
   where `same` returns its argument, gave one allocation two owners and read it after it was freed.
   `P4134` and `P4140` now follow a value through named functions, to any depth, `??`, fields, elements

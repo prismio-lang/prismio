@@ -19,6 +19,7 @@ import common.source_files
 import common.target
 import common.float_builtins
 import sema.enums
+import sema.symbols
 import sema.enum_discriminants
 import aif.model
 import pir.plan
@@ -1355,6 +1356,13 @@ public fn moduleWorkloadCount(module: ASTNode) -> Int {
 // Asked once per extern declaration, from a walk over every declaration, so the
 // walk it used to do was the same quadratic REQUIREMENTS 16 names in sema. Same
 // answer, from the index generateModule fills.
+// Whether an `extern fn` of `name` gets no declaration of its own because a `fn` defines the name.
+// A program's extern that std's functions do not retire is a C function and is declared.
+private fn externIsForwardDeclaration(module: ASTNode, name: String) -> Bool {
+    if (moduleHasFunction(module, name) == false) { return false }
+    return ir_extern_declared_by_program(name) == false or semaHasFunctionDefinition(module, name)
+}
+
 private fn moduleHasFunction(module: ASTNode, name: String) -> Bool {
     let count = ir_decl_count(name)
     for i in 0..<count {
@@ -2692,7 +2700,7 @@ public fn generateModule(module: ASTNode) {
         let stmt = ptr_to_node(stmtPtr)
 
         if (stmt.kind == NodeKind.EXTERN_FUNCTION) {
-            if (moduleHasFunction(module, stmt.s1) == false) {
+            if (externIsForwardDeclaration(module, stmt.s1) == false) {
                 // W3. A foreign extern gets a stub *definition* below instead of
                 // this declaration. Emitting both would be a redefinition, so the
                 // choice has to be made here, and it is made by the same
@@ -2865,7 +2873,7 @@ public fn generateModule(module: ASTNode) {
         // pass above has decided not to declare these.
         if (irProfileMode) {
             if (stmt2.kind == NodeKind.EXTERN_FUNCTION) {
-                if (moduleHasFunction(module, stmt2.s1) == false) {
+                if (externIsForwardDeclaration(module, stmt2.s1) == false) {
                     if (irRuntimeProvides(stmt2.s1) == false) {
                         generateExternStub(stmt2)
                     }

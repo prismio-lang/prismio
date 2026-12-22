@@ -1,0 +1,7 @@
+// Reaches std.fs for a file that does not import it (test_605), and calls std's `rename` while that
+// file declares libc's.
+import std.fs
+
+public fn visibilityStdRenames() -> Bool {
+    return rename("/nonexistent/prismio-a", "/nonexistent/prismio-b")
+}

@@ -730,7 +730,7 @@ internal fn packResolveCall(module: ASTNode, callExpr: ASTNode, callee: ASTNode)
     if (callee.kind != NodeKind.IDENTIFIER_EXPR) { return }
     let named = packTemplateNamed(module, callee.s1)
     if (nodeIsNull(node_to_ptr(named))) { return }
-    if (monoConcreteOverloadFits(module, callee.s1, callExpr.child2)) { return }
+    if (monoConcreteOverloadFits(module, callee.s1, callExpr.child2, callExpr.file)) { return }
 
     let total = chainLength(callExpr.child2)
     if (total < packFixedCount(named)) { return }

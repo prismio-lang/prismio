@@ -273,6 +273,18 @@ private fn externModule(at: Int) -> Int {
     return externModules[at]
 }
 
+// Whether a file outside the standard library declares an `extern fn` of this name. The merge keeps
+// one node per signature, possibly std's, so the node's own file cannot answer this.
+public fn ir_extern_declared_by_program(name: String) -> Bool {
+    declarationsOpen()
+    if (externFiles.length == 0) { return false }
+    let nameId = irNameId(name)
+    for i in 0..<externFiles.length {
+        if (externNames[i] == nameId and fileFromLibraryRoot(externFiles[i]) == false) { return true }
+    }
+    return false
+}
+
 public fn ir_caller_can_access_extern(callerFile: Int, qualifier: String, name: String) -> Int {
     declarationsOpen()
     if (externFiles.length == 0) { return 0 }

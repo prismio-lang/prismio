@@ -1455,7 +1455,7 @@ private fn monoLiteralFits(expected: TypeInfo, arg: ASTNode) -> Bool {
 // One that does is the call's callee, and no template is instantiated for it:
 // `f(5)` beside `fn f(x: Int)` and `fn f<T>(x: T)` used to name `f<Int>`, so the
 // overload written for `Int` could never be called.
-internal fn monoConcreteOverloadFits(module: ASTNode, name: String, argPtr: Ptr) -> Bool {
+internal fn monoConcreteOverloadFits(module: ASTNode, name: String, argPtr: Ptr, callerFile: Int) -> Bool {
     // An `extern fn` is a candidate only while no `fn` of the name is defined (semaFindFunctionOverload):
     // after that it is the forward declaration of the definition, and resolution never picks it. Counted
     // here anyway, it would stop a generic or a pack from being tried for a call that nothing else takes --
@@ -1464,7 +1464,10 @@ internal fn monoConcreteOverloadFits(module: ASTNode, name: String, argPtr: Ptr)
     let count = ir_decl_count(name)
     for i in 0..<count {
         let decl = ptr_to_node(ir_decl_at(name, i))
-        let usable = decl.kind == NodeKind.FUNCTION or (decl.kind == NodeKind.EXTERN_FUNCTION and definitionExists == false)
+        // An extern the caller cannot reach is no candidate: std calling its own generic must not be
+        // stopped by a program's private `extern fn` of the name.
+        let usable = decl.kind == NodeKind.FUNCTION or (decl.kind == NodeKind.EXTERN_FUNCTION and definitionExists == false
+            and ir_caller_can_access_extern(callerFile, "", name) == 1)
         if (usable and monoParamsTakeExactly(module, decl.child1, argPtr)) {
             return true
         }
@@ -1530,7 +1533,7 @@ internal fn monoResolveGenericCall(module: ASTNode, callExpr: ASTNode, callee: A
         return
     }
 
-    if (monoConcreteOverloadFits(module, callee.s1, callExpr.child2)) { return }
+    if (monoConcreteOverloadFits(module, callee.s1, callExpr.child2, callExpr.file)) { return }
 
     // A name may have several generic templates. This was unobservable while
     // generic functions were effectively unique by name, but generic inherent

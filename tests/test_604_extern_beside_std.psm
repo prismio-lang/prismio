@@ -1,0 +1,25 @@
+// A program's `extern fn` is the program's: a std function of the same name does not take its place.
+import std.fs
+
+private extern fn rename(a: String borrow, b: String borrow) -> Int
+
+// The same name as std.fs's `fileExists`, with other parameters.
+@symbol("abs")
+private extern fn fileExists(x: Int) -> Int
+
+@test
+fn the_extern_is_the_one_called() {
+    let status: Int = rename("/nonexistent/prismio-a", "/nonexistent/prismio-b")
+    assert(status == -1)
+}
+
+@test
+fn the_std_function_is_reached_by_its_module() {
+    assert(std.fs.rename("/nonexistent/prismio-a", "/nonexistent/prismio-b") == false)
+}
+
+@test
+fn other_parameters_are_an_overload() {
+    assert(fileExists(-7) == 7)
+    assert(fileExists("/nonexistent/prismio-a") == false)
+}

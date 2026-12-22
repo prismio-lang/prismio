@@ -1,0 +1,15 @@
+// As test_604, where std.fs is reached only through another module.
+import visibility.extern_beside_std
+
+private extern fn rename(a: String borrow, b: String borrow) -> Int
+
+@test
+fn the_extern_is_the_one_called() {
+    let status: Int = rename("/nonexistent/prismio-a", "/nonexistent/prismio-b")
+    assert(status == -1)
+}
+
+@test
+fn the_module_still_calls_std() {
+    assert(visibilityStdRenames() == false)
+}
