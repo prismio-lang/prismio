@@ -129,6 +129,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Changed
 
+- **Large programs compile with less work.** The pass that bounds integer parameters searched lists of
+  names for every identifier. Compiling the compiler takes 19% fewer instructions (152.9 G to 123.4 G)
+  and 18% less peak memory (2.67 GB to 2.18 GB), with identical output.
+
 - **Status lines show short paths on a terminal.** `Using ... toolchain:`, `Built`, `Fresh`,
   `Checked`, `Wrote`, `Running`, the `Compiling` progress line and the project compiler's
   promotion messages show a path relative to the current directory when it is inside it, `~/...`
