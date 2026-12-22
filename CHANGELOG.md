@@ -36,6 +36,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   A local may share a name with a closure parameter or a function a clause calls; only a local
   that would hide a value an `ensures` reads is refused.
 
+- **`prismio init` writes an `AGENTS.md`.** A short file that tells a coding assistant where the
+  language guide is, to run `prismio check` after each edit, and the rules that knowing Rust or C gets
+  wrong. An existing `AGENTS.md` is left alone; `P1168` reports one that could not be written.
 - **Platform-scoped UMS targets (`Platform` enum, platform blocks, and `platforms = [...]`).**
   Added the built-in `Platform` enum (`linux`, `macos`, `windows`) in `ums/model/builtin_enums.psm`
   and `UmsPlatform` in `ums/targets/target.psm`. Manifests can now scope targets either by
@@ -122,6 +125,12 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A borrowed value stored after a function handed it back is refused.** `Out { edges: same(e) }`,
+  where `same` returns its argument, gave one allocation two owners and read it after it was freed.
+  `P4134` and `P4140` now follow a value through named functions, to any depth, `??`, fields, elements
+  and `match` payloads. Take the parameter as `sink` or store a copy. Calls through a function value or
+  a trait object are not followed yet. The generated code of accepted programs is unchanged (713
+  programs compared); checking the compiler's own source takes about 4% more CPU time.
 - **String size arithmetic no longer overflows into out-of-bounds memory access.** `Int` sums and
   products of lengths wrapped. `repeat` under-allocated and wrote past the block (`"abc".repeat(1431655766)`
   segfaulted), `substring`, `removeRange` and `scalarSubstring` returned lengths past the end of the

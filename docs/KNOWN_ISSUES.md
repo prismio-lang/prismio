@@ -59,24 +59,12 @@ assert the value, after allocating a block of the same size so the freed one is 
 instrumented loads (AddressSanitizer on the emitted IR); poisoning freed blocks changes the bytes read but reports
 nothing.
 
-### A field of an element handed back by a function is read after it is freed
+### A borrowed value handed back through a function value or a trait object is read after it is freed
 
-2026-12-08. Moving a `Vec` or struct field out of a `Vec` element is refused (`P4140`), by name or by `v[i].field`, and so is an enum element's payload bound by `match`. The
-check does not follow a call that hands the field back, and neither does `P4134`. Under AddressSanitizer, release:
-
-```prismio
-struct Node { value: Int, edges: Vec<Int> }
-fn same(e: Vec<Int>) -> Vec<Int> { return e }
-fn main() -> Int {
-    let mut slots: Vec<Node> = []
-    slots.push(Node { value: 1, edges: [1, 2, 3] })
-    let old = slots[0]
-    slots[0] = Node { value: 2, edges: same(old.edges) }
-    return slots[0].edges[2] - 3
-}
-```
-
-Following it needs a summary of what each function hands back (`PIR_PLAN.md` §10.1a, 0.4).
+2026-12-22. Storing a borrowed value, or a part of a `Vec` element, is refused by name (`P4134`, `P4140`) and after a
+named function hands it back (`src/sema/handed_back.psm`). That pass does not follow a call through a function value or
+a trait object, a function with no body in the program, or a value put into a container and read back out of it. Such a
+store still gives one allocation two owners.
 
 ### An element of a `Vec` of optional structs keeps what was read
 

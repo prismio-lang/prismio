@@ -108,6 +108,18 @@ public fn pathLeaf(path: String) -> String {
     return path.substring(cut + 1, path.length - cut - 1)
 }
 
+// What a coding assistant needs before it writes Prismio: no model has seen much of it, and
+// each rule here is one that knowing Rust or C gets wrong.
+private const AGENTS_TEXT = "# Working in this Prismio project\n\nPrismio is a young language. Do not guess its syntax from Rust, C or Swift.\n\n- Read https://docs.prismio.org/guides/ai-agents.md before writing Prismio.\n- After each edit run `prismio check` and fix the first error before the others. Its notes say what to write.\n- `prismio build`, `prismio run`, `prismio test` and `prismio fmt` do what their names say.\n- `a..b` includes `b`; `a..<b` does not. A range counts down when it starts above its end.\n- Boolean operators are `and`, `or` and `not`. Text is interpolated as `\${name}`.\n- Passing a value lends it. To keep a `Vec`, struct or `String`, take the parameter as `sink` or store `.clone()`.\n- There are no lifetimes and there is no `free`.\n"
+
+// Absent only: an existing file holds the author's own instructions.
+private fn writeAgentsGuide(root: String) -> Bool {
+    let path = joinPath(root, "AGENTS.md")
+    if (fileExists(path) or writeFile(path, AGENTS_TEXT)) { return true }
+    diag_error_code(DIAG_PROJECT_INIT_AGENTS_NOT_WRITTEN, "could not write ".concat(path))
+    return false
+}
+
 // `prismio init [name]` -- a project in the current directory, or in a new one.
 //
 // One command rather than Cargo's `new` plus `init`: the only difference between
@@ -179,6 +191,8 @@ public fn initUmsProject(nameArg: String) -> Int {
         }
     }
 
+    if (writeAgentsGuide(root) == false) { return 1 }
+
     diag_styled("ok", "created ")
     diag_styled("heading", name)
     println("")
@@ -190,6 +204,9 @@ public fn initUmsProject(nameArg: String) -> Int {
     println("")
     print("  ")
     diag_styled("dim", ignorePath)
+    println("")
+    print("  ")
+    diag_styled("dim", joinPath(root, "AGENTS.md"))
     println("")
     println("")
     print("build it with `")

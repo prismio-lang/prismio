@@ -1,0 +1,440 @@
+// A borrowed value, or a part of a `Vec` element, that a call hands back is still the
+// caller's or the element's. `stored_borrows.psm` refuses storing one where it is written
+// (P4134, P4140); this pass refuses storing it after a function has passed it through:
+//
+//     fn same(e: Vec<Int>) -> Vec<Int> { return e }
+//     fn wrap(e: Vec<Int>) -> Out { return Out { edges: same(e) } }   // two owners
+//
+// It runs over the checked module, where every call names its function. First each function
+// whose result owns memory is summarised by the ways its result reaches a parameter, as a
+// least fixed point over the calls; then every store is read against the summaries.
+//
+// Followed: names, fields, elements, `match` payloads, optionals, and calls to any depth.
+// Not followed: a call through a function value or a trait object, a function with no body
+// here, and a value put into a container and read back out of it.
+
+import std.string
+import ast.nodes
+import ast.types
+import common.diagnostics
+import common.diag_codes
+import symbols.declarations
+import sema.borrow_fields
+import sema.ownership
+import sema.stored_borrows
+import sema.fn_types
+
+private const HANDED_LOCAL = -1
+private const HANDED_GLOBAL = -2
+
+// One way a value is reached from a root: a parameter's index, a local or a global. `field`
+// is a part of the root itself, `element` an element of a `Vec` in it, `part` a part of that
+// element, and `called` says that a call handed the value back.
+public struct HandedWay {
+    root: Int,
+    field: Bool,
+    element: Bool,
+    part: Bool,
+    called: Bool
+}
+
+private fn handedSame(a: HandedWay, b: HandedWay) -> Bool {
+    return a.root == b.root and a.field == b.field and a.element == b.element
+        and a.part == b.part and a.called == b.called
+}
+
+// Adds `way` to `ways`; false when it was there.
+private fn handedAdd(inout ways: Vec<HandedWay>, way: HandedWay) -> Bool {
+    for i in 0..<ways.length {
+        if (handedSame(ways[i], way)) { return false }
+    }
+    ways.push(HandedWay { root: way.root, field: way.field, element: way.element,
+                          part: way.part, called: way.called })
+    return true
+}
+
+private struct HandedSummaries {
+    decls: Vec<Ptr>,
+    ways: Vec<Vec<HandedWay>>,
+    // The summarised functions each one calls, by index.
+    callees: Vec<Vec<Int>>,
+    index: HashMap<String, Int>,
+    // The functions with a `sink` parameter, which takes what it is given.
+    sinks: HashMap<String, Ptr>
+}
+
+// One function being walked. A name keeps the ways of everything it was given; `scopes`
+// restores the outer name when a block ends.
+private struct HandedFrame {
+    names: Vec<String>,
+    held: Vec<Vec<HandedWay>>,
+    answers: Vec<HandedWay>,
+    calls: Vec<Int>,
+    checking: Bool
+}
+
+internal fn semaCheckHandedBack(module: ASTNode) {
+    let mut sums = HandedSummaries { decls: [], ways: [], callees: [], index: HashMap<String, Int>(),
+                                 sinks: HashMap<String, Ptr>() }
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let decl = ptr_to_node(p)
+        if (handedTakesSink(decl)) { sums.sinks.set(decl.s2.clone(), p) }
+        if (handedAnswersOwned(module, decl)) {
+            sums.index.set(decl.s2.clone(), sums.decls.length)
+            sums.decls.push(p)
+            sums.ways.push([])
+            sums.callees.push([])
+        }
+        p = decl.next
+    }
+    if (handedSolve(module, sums) == false) { return }
+
+    p = module.child1
+    while (nodeExists(p)) {
+        let decl = ptr_to_node(p)
+        if (decl.kind == NodeKind.FUNCTION and nodeExists(decl.child2)) {
+            let frame = handedFrame(p, true)
+            frame.walk(module, sums, decl.child2)
+        }
+        p = decl.next
+    }
+}
+
+private fn handedTakesSink(decl: ASTNode) -> Bool {
+    if (decl.kind != NodeKind.FUNCTION or decl.s2.length == 0) { return false }
+    let mut p = decl.child1
+    while (nodeExists(p)) {
+        if (ptr_to_node(p).s2.equals("sink")) { return true }
+        p = ptr_to_node(p).next
+    }
+    return false
+}
+
+private fn handedAnswersOwned(module: ASTNode, decl: ASTNode) -> Bool {
+    if (decl.kind != NodeKind.FUNCTION or nodeIsNull(decl.child2) or nodeIsNull(decl.child3)
+            or nodeIsNull(decl.child1) or decl.s2.length == 0) {
+        return false
+    }
+    let result = ptr_to_node(decl.child3)
+    return nodeHasType(result) and semaStoredOwnsMemory(module, nodeGetType(result))
+}
+
+// Reads every function until no summary grows. A function is read again only when one it
+// calls has grown. Answers whether any function hands a parameter back.
+private fn handedSolve(module: ASTNode, sums: HandedSummaries) -> Bool {
+    let mut grew: Vec<Bool> = []
+    for i in 0..<sums.decls.length { grew.push(true) }
+    let mut any = false
+    let mut first = true
+    loop {
+        let mut next: Vec<Bool> = []
+        let mut changed = false
+        for i in 0..<sums.decls.length {
+            let mut read = first
+            for c in 0..<sums.callees[i].length {
+                if (grew[sums.callees[i][c]]) { read = true }
+            }
+            let mut grown = false
+            if (read) {
+                let frame = handedFrame(sums.decls[i], false)
+                frame.walk(module, sums, ptr_to_node(sums.decls[i]).child2)
+                for w in 0..<frame.answers.length {
+                    if (handedAdd(sums.ways[i], frame.answers[w])) { grown = true }
+                }
+                if (first) {
+                    for c in 0..<frame.calls.length { sums.callees[i].push(frame.calls[c]) }
+                }
+            }
+            if (grown) {
+                changed = true
+                any = true
+            }
+            next.push(grown)
+        }
+        for i in 0..<next.length { grew[i] = next[i] }
+        first = false
+        if (changed == false) { return any }
+    }
+}
+
+private fn handedFrame(fnPtr: Ptr, checking: Bool) -> HandedFrame {
+    let frame = HandedFrame { names: [], held: [], answers: [], calls: [], checking: checking }
+    let mut p = ptr_to_node(fnPtr).child1
+    let mut index = 0
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        frame.names.push(param.s1.clone())
+        let mut ways: Vec<HandedWay> = []
+        let mut root = index
+        // A `sink` parameter is this function's own.
+        if (param.s2.equals("sink")) { root = HANDED_LOCAL }
+        ways.push(HandedWay { root: root, field: false, element: false, part: false, called: false })
+        frame.held.push(ways)
+        index = index + 1
+        p = param.next
+    }
+    return frame
+}
+
+private fn handedField(ways: Vec<HandedWay>) -> Vec<HandedWay> {
+    let mut out: Vec<HandedWay> = []
+    for i in 0..<ways.length {
+        let w = ways[i]
+        handedAdd(out, HandedWay { root: w.root, field: w.field or w.element == false, element: w.element,
+                                   part: w.element, called: w.called })
+    }
+    return out
+}
+
+private fn handedElement(ways: Vec<HandedWay>) -> Vec<HandedWay> {
+    let mut out: Vec<HandedWay> = []
+    for i in 0..<ways.length {
+        let w = ways[i]
+        handedAdd(out, HandedWay { root: w.root, field: w.field, element: true, part: false, called: w.called })
+    }
+    return out
+}
+
+private fn handedJoin(inout into: Vec<HandedWay>, ways: Vec<HandedWay>) {
+    for i in 0..<ways.length { handedAdd(into, ways[i]) }
+}
+
+impl HandedFrame {
+    private fn declare(self, name: String, ways: Vec<HandedWay>) {
+        let mut held: Vec<HandedWay> = []
+        handedJoin(held, ways)
+        if (held.length == 0) {
+            held.push(HandedWay { root: HANDED_LOCAL, field: false, element: false, part: false, called: false })
+        }
+        self.names.push(name.clone())
+        self.held.push(held)
+    }
+
+    private fn slot(self, name: String) -> Int {
+        let mut i = self.names.length - 1
+        while (i >= 0) {
+            if (self.names[i].equals(name)) { return i }
+            i = i - 1
+        }
+        return -1
+    }
+
+    // The ways `value` reaches something it did not make.
+    private fn waysOf(self, sums: HandedSummaries, value: ASTNode) -> Vec<HandedWay> {
+        let mut out: Vec<HandedWay> = []
+        if (value.kind == NodeKind.IDENTIFIER_EXPR) {
+            let at = self.slot(value.s1)
+            if (at >= 0) {
+                handedJoin(out, self.held[at])
+            } else if (nodeHasType(value)) {
+                out.push(HandedWay { root: HANDED_GLOBAL, field: false, element: false, part: false, called: false })
+            }
+            return out
+        }
+        if (nodeIsNull(value.child1)) { return out }
+        let inner = ptr_to_node(value.child1)
+        if (value.kind == NodeKind.DYN_MAKE) { return self.waysOf(sums, inner) }
+        if (value.kind == NodeKind.MEMBER_ACCESS_EXPR) { return handedField(self.waysOf(sums, inner)) }
+        if (value.kind == NodeKind.INDEX_EXPR) { return handedElement(self.waysOf(sums, inner)) }
+        if (value.kind != NodeKind.CALL_EXPR or inner.kind != NodeKind.IDENTIFIER_EXPR
+                or nodeIsNull(value.child2)) {
+            return out
+        }
+        let first = ptr_to_node(value.child2)
+        if (semaIsElementRead(value)) { return handedElement(self.waysOf(sums, first)) }
+        if (inner.s1.equals("expect")) { return self.waysOf(sums, first) }
+        let callee = sums.index.getOr(value.s2, -1)
+        if (callee < 0) { return out }
+        let mut argument = value.child2
+        let mut param = 0
+        while (nodeExists(argument)) {
+            let node = ptr_to_node(argument)
+            let mut reached: Vec<HandedWay> = []
+            let mut asked = false
+            for i in 0..<sums.ways[callee].length {
+                let back = sums.ways[callee][i]
+                if (back.root != param) { continue }
+                if (asked == false) {
+                    handedJoin(reached, self.waysOf(sums, node))
+                    asked = true
+                }
+                for j in 0..<reached.length {
+                    let w = reached[j]
+                    let mut part = back.part
+                    if (back.element == false) { part = w.part or (w.element and back.field) }
+                    handedAdd(out, HandedWay { root: w.root, field: w.field or back.field,
+                                               element: w.element or back.element, part: part, called: true })
+                }
+            }
+            param = param + 1
+            argument = node.next
+        }
+        return out
+    }
+
+    private fn walk(self, module: ASTNode, sums: HandedSummaries, nodePtr: Ptr) {
+        let mut p = nodePtr
+        while (nodeExists(p)) {
+            let n = ptr_to_node(p)
+            self.visit(module, sums, n)
+            p = n.next
+        }
+    }
+
+    private fn leave(self, names: Int) {
+        self.names.truncate(names)
+        self.held.truncate(names)
+    }
+
+    private fn visit(self, module: ASTNode, sums: HandedSummaries, n: ASTNode) {
+        let names = self.names.length
+        if (n.kind == NodeKind.BLOCK) {
+            self.walk(module, sums, n.child1)
+            self.leave(names)
+            return
+        }
+        if (n.kind == NodeKind.FOR_STATEMENT) {
+            self.walk(module, sums, n.child1)
+            self.walk(module, sums, n.child2)
+            self.declare(n.s1, [])
+            if (n.s2.length > 0) { self.declare(n.s2, []) }
+            self.walk(module, sums, n.child3)
+            self.leave(names)
+            return
+        }
+        if (n.kind == NodeKind.MATCH_STATEMENT and nodeExists(n.child1)) {
+            self.walk(module, sums, n.child1)
+            let payload = handedField(self.waysOf(sums, ptr_to_node(n.child1)))
+            let mut a = n.child2
+            while (nodeExists(a)) {
+                let arm = ptr_to_node(a)
+                self.bindPattern(arm.child1, payload)
+                self.walk(module, sums, arm.child3)
+                self.walk(module, sums, arm.child2)
+                self.leave(names)
+                a = arm.next
+            }
+            return
+        }
+        if (n.kind == NodeKind.VARIABLE_DECL) {
+            self.walk(module, sums, n.child2)
+            let mut ways: Vec<HandedWay> = []
+            if (nodeExists(n.child2)) { handedJoin(ways, self.waysOf(sums, ptr_to_node(n.child2))) }
+            self.declare(n.s1, ways)
+            return
+        }
+        self.walk(module, sums, n.child1)
+        self.walk(module, sums, n.child2)
+        self.walk(module, sums, n.child3)
+        if (n.kind == NodeKind.CALL_EXPR and self.checking == false) {
+            let callee = sums.index.getOr(n.s2, -1)
+            if (callee >= 0 and self.calls.contains(callee) == false) { self.calls.push(callee) }
+        }
+        if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1) and nodeExists(n.child2)) {
+            let target = ptr_to_node(n.child1)
+            let at = self.slot(target.s1)
+            if (target.kind == NodeKind.IDENTIFIER_EXPR and at >= 0) {
+                handedJoin(self.held[at], self.waysOf(sums, ptr_to_node(n.child2)))
+            } else if (self.checking and semaBorrowFieldPlace(module, target) == false) {
+                self.stored(module, sums, ptr_to_node(n.child2), true)
+            }
+            return
+        }
+        if (n.kind == NodeKind.RETURN_STATEMENT and nodeExists(n.child1)) {
+            self.returned(module, sums, ptr_to_node(n.child1))
+            return
+        }
+        if (self.checking) { self.stores(module, sums, n) }
+    }
+
+    // The names a `match` arm binds, each a part of what is matched.
+    private fn bindPattern(self, pattern: Ptr, payload: Vec<HandedWay>) {
+        let mut p = pattern
+        while (nodeExists(p)) {
+            let n = ptr_to_node(p)
+            if (n.kind == NodeKind.CALL_EXPR) {
+                let mut b = n.child2
+                while (nodeExists(b)) {
+                    let binder = ptr_to_node(b)
+                    if (binder.kind == NodeKind.IDENTIFIER_EXPR) { self.declare(binder.s1, payload) }
+                    b = binder.next
+                }
+                self.bindPattern(n.child2, payload)
+            }
+            p = n.next
+        }
+    }
+
+    private fn returned(self, module: ASTNode, sums: HandedSummaries, value: ASTNode) {
+        let ways = self.waysOf(sums, value)
+        for i in 0..<ways.length {
+            let w = ways[i]
+            if (self.checking) {
+                // A getter may hand a part back out of a `Vec` its caller or a global owns.
+                if (w.root == HANDED_LOCAL and w.called and w.part and self.owned(module, value)) {
+                    semaStoredRefusePart(value)
+                    return
+                }
+            } else if (w.root >= 0) {
+                handedAdd(self.answers, HandedWay { root: w.root, field: w.field, element: w.element,
+                                                    part: w.part, called: false })
+            }
+        }
+    }
+
+    private fn stores(self, module: ASTNode, sums: HandedSummaries, n: ASTNode) {
+        if (n.kind == NodeKind.STRUCT_LITERAL_EXPR and n.s1.startsWith(semaClosurePrefix()) == false) {
+            let decl = findStructDeclNamed(module, n.s1)
+            let mut f = n.child1
+            while (nodeExists(f)) {
+                let field = ptr_to_node(f)
+                if (nodeExists(field.child1) and structFieldBorrows(decl, field.s1) == false) {
+                    self.stored(module, sums, ptr_to_node(field.child1), true)
+                }
+                f = field.next
+            }
+            return
+        }
+        if (n.kind != NodeKind.CALL_EXPR or nodeIsNull(n.child1) or nodeIsNull(n.child2)) { return }
+        let name = ptr_to_node(n.child1).s1
+        if (name.equals("list_push") or name.equals("list_set") or name.equals("list_insert")) {
+            let mut last = ptr_to_node(n.child2)
+            while (nodeExists(last.next)) { last = ptr_to_node(last.next) }
+            self.stored(module, sums, last, false)
+            return
+        }
+        let taker = sums.sinks.getOr(n.s2, ptr_null())
+        if (nodeIsNull(taker)) { return }
+        let mut param = ptr_to_node(taker).child1
+        let mut argument = n.child2
+        while (nodeExists(param) and nodeExists(argument)) {
+            if (ptr_to_node(param).s2.equals("sink")) { self.stored(module, sums, ptr_to_node(argument), false) }
+            param = ptr_to_node(param).next
+            argument = ptr_to_node(argument).next
+        }
+    }
+
+    private fn owned(self, module: ASTNode, value: ASTNode) -> Bool {
+        return nodeHasType(value) and semaStoredOwnsMemory(module, nodeGetType(value))
+    }
+
+    // `value` goes somewhere that releases it. A Vec takes a count of an element it is given,
+    // so with `elements` false a whole element may be stored.
+    private fn stored(self, module: ASTNode, sums: HandedSummaries, value: ASTNode, elements: Bool) {
+        if (self.owned(module, value) == false) { return }
+        let ways = self.waysOf(sums, value)
+        for i in 0..<ways.length {
+            let w = ways[i]
+            if (w.called == false) { continue }
+            if (w.root >= 0 and (elements or w.element == false)) {
+                semaStoredRefuseBorrow(value, self.names[w.root])
+                return
+            }
+            if (w.part) {
+                semaStoredRefusePart(value)
+                return
+            }
+        }
+    }
+}

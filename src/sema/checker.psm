@@ -21,6 +21,7 @@ import std.core.option
 import sema.decl_index
 import sema.borrow_fields
 import sema.stored_borrows
+import sema.handed_back
 import sema.tags
 import sema.fn_types
 import sema.contracts
@@ -7556,6 +7557,8 @@ public fn analyzeModule(module: ASTNode) {
     traitBoxesFinish(module)
     semaFinishFnTypes(module)
     contractsJudgeAll(module)
+    // Over a module with no errors: what is wrong already has its own words.
+    if (diag_error_count() == 0) { semaCheckHandedBack(module) }
 }
 
 // LAYOUT 3. A workload is checked exactly as a `fn() { … }` body is, and it has

@@ -1,0 +1,60 @@
+// What a function hands back may be read, copied, or stored where it was this function's own;
+// only a second owner for somebody else's value is refused (neg_575).
+
+struct Node { value: Int, edges: Vec<Int> }
+struct Out { edges: Vec<Int> }
+struct View { borrow edges: Vec<Int> }
+
+fn same(e: Vec<Int>) -> Vec<Int> { return e }
+fn copyOf(e: Vec<Int>) -> Vec<Int> { return e.clone() }
+fn firstEdges(v: Vec<Node>) -> Vec<Int> { return v[0].edges }
+fn shadowed(e: Vec<Int>) -> Vec<Int> {
+    if e.length > 0 {
+        let e: Vec<Int> = [7]
+        return e
+    }
+    return []
+}
+fn read(e: Vec<Int>) -> Int { return same(e)[0] }
+fn copied(e: Vec<Int>) -> Out { return Out { edges: copyOf(e) } }
+fn cloned(e: Vec<Int>) -> Out { return Out { edges: same(e).clone() } }
+fn fresh(e: Vec<Int>) -> Out { return Out { edges: shadowed(e) } }
+fn taken(sink e: Vec<Int>) -> Out { return Out { edges: same(e) } }
+
+fn churn() -> Int {
+    let mut t = 0
+    for i in 0..<20 {
+        let v: Vec<Int> = [i, 90, 91]
+        t = t + v[1]
+    }
+    return t
+}
+
+@test
+fn storesWhatIsItsOwn() {
+    let mut e: Vec<Int> = [1, 2]
+    e.push(3)
+    let a = copied(e)
+    let b = cloned(e)
+    let c = fresh(e)
+    assert(read(e) == 1)
+    churn()
+    assert(a.edges[2] == 3)
+    assert(b.edges[2] == 3)
+    assert(c.edges[0] == 7)
+    assert(e[2] == 3)
+    let d = taken(e)
+    churn()
+    assert(d.edges[2] == 3)
+}
+
+@test
+fn readsAPartOfAnElement() {
+    let mut v: Vec<Node> = []
+    v.push(Node { value: 1, edges: [4, 5] })
+    let edges = firstEdges(v)
+    let view = View { edges: edges }
+    churn()
+    assert(view.edges[1] == 5)
+    assert(firstEdges(v)[0] == 4)
+}

@@ -9,7 +9,8 @@
 // Followed: parameters that are not `sink`, a field chain of one, an element or a slice of
 // one, an optional narrowed or expected, a name given any of those (an `if` value and a
 // `for` binder are such names) and a `match` binder of one.
-// Not followed: a call's result and `??`.
+// Not followed here: `??`, and a call's result, which `handed_back.psm` follows once every
+// call is resolved.
 
 import std.string
 import sema.ownership
@@ -197,6 +198,10 @@ internal fn semaElementPartRefuse(module: ASTNode, value: ASTNode, returned: Boo
             or semaReadsThroughBorrow(module, value))) {
         return
     }
+    semaStoredRefusePart(value)
+}
+
+internal fn semaStoredRefusePart(value: ASTNode) {
     diag_error_at_code(DIAG_SEMA_MOVE_OUT_OF_ELEMENT, value.file, value.line, value.col, value.len,
         "cannot move a field out of a Vec element".clone())
     diag_note("the element releases it: change the element in place, or store a copy such as `.clone()`")
@@ -205,7 +210,7 @@ internal fn semaElementPartRefuse(module: ASTNode, value: ASTNode, returned: Boo
 // Whether a value of this type is released by whoever holds it: a Vec, or a struct or enum
 // that is neither stored inline nor `Copy`, and the optional of one. A String is copied when
 // it is stored.
-private fn semaStoredOwnsMemory(module: ASTNode, t: TypeInfo) -> Bool {
+internal fn semaStoredOwnsMemory(module: ASTNode, t: TypeInfo) -> Bool {
     if (t.kind == TypeKind.OPTIONAL and nodeExists(t.child)) {
         return semaStoredOwnsMemory(module, ptr_to_type(t.child))
     }
@@ -227,6 +232,10 @@ internal fn semaStoredRefuse(module: ASTNode, value: ASTNode, elements: Bool) {
         semaElementPartRefuse(module, value, false)
         return
     }
+    semaStoredRefuseBorrow(value, root)
+}
+
+internal fn semaStoredRefuseBorrow(value: ASTNode, root: String) {
     diag_error_at_code(DIAG_SEMA_STORE_OF_BORROW, value.file, value.line, value.col, value.len,
         "cannot store a value borrowed through ".concat(diagQuote(root)))
     diag_note("it belongs to the caller: take the parameter as `sink`, declare the field `borrow`, or store a copy")

@@ -1,0 +1,84 @@
+// A borrowed value, or a part of a Vec element, is still its owner's after a function hands
+// it back, so storing the result is refused as storing the value itself is. `wrap`, `kept`
+// and `payload` compiled and read freed memory; the others kept the value for good.
+
+struct Node { value: Int, edges: Vec<Int> }
+struct Out { edges: Vec<Int> }
+enum Shape { Poly(Vec<Int>), No }
+
+let mut held: Vec<Int>
+
+fn same(e: Vec<Int>) -> Vec<Int> { return e }
+fn twice(e: Vec<Int>) -> Vec<Int> { return same(e) }
+fn edgesOf(n: Node) -> Vec<Int> { return n.edges }
+fn firstEdges(v: Vec<Node>) -> Vec<Int> { return v[0].edges }
+fn either(a: Vec<Int>, b: Vec<Int>, first: Bool) -> Vec<Int> { return if first { a } else { b } }
+fn renamed(e: Vec<Int>) -> Vec<Int> {
+    let mut x: Vec<Int> = []
+    x = e
+    return x
+}
+fn walk(n: Node, depth: Int) -> Vec<Int> {
+    if depth > 0 { return walk(n, depth - 1) }
+    return n.edges
+}
+fn keep(sink e: Vec<Int>) -> Out { return Out { edges: e } }
+
+fn fill(inout slots: Vec<Node>) { slots.push(Node { value: 1, edges: [1] }) }
+
+@expect("P4134", message: "borrowed through `e`")
+fn wrap(e: Vec<Int>) -> Out { return Out { edges: same(e) } }
+
+@expect("P4134", message: "borrowed through `e`")
+fn kept(e: Vec<Int>) -> Out { return keep(same(e)) }
+
+@expect("P4134", message: "borrowed through `e`")
+fn payload(e: Vec<Int>) -> Shape { return Shape.Poly(same(e)) }
+
+@expect("P4134", message: "borrowed through `e`")
+fn deeper(e: Vec<Int>) -> Out { return Out { edges: twice(e) } }
+
+@expect("P4134", message: "borrowed through `b`")
+fn secondOf(b: Vec<Int>) -> Out {
+    let a: Vec<Int> = [1]
+    return Out { edges: either(a, b, false) }
+}
+
+@expect("P4134", message: "borrowed through `e`")
+fn named(e: Vec<Int>) -> Out {
+    let k = renamed(e)
+    return Out { edges: k }
+}
+
+@expect("P4134", message: "borrowed through `n`")
+fn recursive(n: Node) -> Out { return Out { edges: walk(n, 3) } }
+
+@expect("P4134", message: "borrowed through `e`")
+fn global(e: Vec<Int>) { held = same(e) }
+
+@expect("P4134", message: "borrowed through `e`")
+fn pushed(e: Vec<Int>, inout out: Vec<Vec<Int>>) { out.push(same(e)) }
+
+@expect("P4140", message: "out of a Vec element")
+fn replaced() {
+    let mut slots: Vec<Node> = []
+    fill(slots)
+    let old = slots[0]
+    slots[0] = Node { value: 2, edges: same(old.edges) }
+}
+
+@expect("P4140", message: "out of a Vec element")
+fn getter() -> Out {
+    let mut slots: Vec<Node> = []
+    fill(slots)
+    return Out { edges: firstEdges(slots) }
+}
+
+@expect("P4140", message: "out of a Vec element")
+fn returned() -> Vec<Int> {
+    let mut slots: Vec<Node> = []
+    fill(slots)
+    return edgesOf(slots[0])
+}
+
+fn main() -> Int { return 0 }

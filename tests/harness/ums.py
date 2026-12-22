@@ -352,6 +352,16 @@ def run_ums_project_test():
             print(f"{RED}[FAIL] ums_project: `prismio init` failed{RESET}")
             show_run(created)
             return False
+        guide = project / "AGENTS.md"
+        if "`${name}`" not in guide.read_text(encoding="utf-8"):
+            print(f"{RED}[FAIL] ums_project: `prismio init` wrote no AGENTS.md{RESET}")
+            return False
+        kept = Path(temp_dir) / "kept"
+        kept.mkdir()
+        (kept / "AGENTS.md").write_text("mine\n", encoding="utf-8")
+        if prismio("init", cwd=kept).returncode != 0 or (kept / "AGENTS.md").read_text(encoding="utf-8") != "mine\n":
+            print(f"{RED}[FAIL] ums_project: `prismio init` did not keep an existing AGENTS.md{RESET}")
+            return False
 
         (project / "src" / "main.psm").write_text(
             "import std.io\nimport std.process\nimport std.string\n"
