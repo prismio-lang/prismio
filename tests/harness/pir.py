@@ -372,6 +372,7 @@ def run_pir_coverage_test():
         ("test_277_guard_dyn_call.psm", ("dyn call",)),
         ("test_84_task_release.psm", ("spawn", "join")),
         ("test_69_task_results.psm", ("operand with no value",)),
+        ("test_289_async_await.psm", ("async fn\t",)),
     )
     problems = []
     exe_suffix = ".exe" if platform.system() == "Windows" else ""
@@ -386,7 +387,7 @@ def run_pir_coverage_test():
                 problems.append(f"{name} exited {built.returncode}: {elide_middle(output)}")
                 continue
             for reason in reasons:
-                if any(line.strip().startswith(reason + "\t") for line in output.splitlines()):
+                if any(line.strip().startswith(reason.rstrip("\t") + "\t") for line in output.splitlines()):
                     problems.append(f"{name}: a function is refused again ({reason})")
     if problems:
         print(f"{RED}[FAIL] pir coverage{RESET}")

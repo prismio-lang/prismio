@@ -261,10 +261,7 @@ private fn pirScopeNew() -> PirScope {
 }
 
 private fn pirBuildSignature(program: PirProgram, f: PirFunc, s: PirScope, func: ASTNode) {
-    if (nodeIsAsync(func)) {
-        pirRefuse(s, "async fn")
-        return
-    }
+    if (nodeIsAsync(func)) { s.planless = "async fn (no release plan)".clone() }
 
     let mut resultType = -1
     if (func.s1.equals("main")) {

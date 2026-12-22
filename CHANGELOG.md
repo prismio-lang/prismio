@@ -85,7 +85,7 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - **PIR covers more of the language.** Functions using trait objects (`dyn`), `region` blocks,
   closure captures, `match` on a non-constant value and `let _` of a `Void` call are now built into
   PIR instead of being refused, so the ownership plan applies to them. The memory analysis also
-  reads PIR for functions using `spawn`, `join` and `scope { }`; their release behaviour is unchanged.
+  reads PIR for `async` functions and ones using `spawn`, `join` and `scope { }`; their release behaviour is unchanged.
 - **Library-defined DSL guards and receiver closures.** A library can declare a tag with
   `@tag("Name")`. Tagged calls receive an implicit typed receiver and a static source key, and
   the library decides whether the body runs. Receiver closures use `fn(using Scope)` and `this`.
