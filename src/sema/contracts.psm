@@ -148,14 +148,37 @@ private fn contractsReads(head: Ptr, name: String) -> Bool {
     return false
 }
 
-private fn contractsNames(head: Ptr, inout names: Vec<String>) {
+// The values the expressions in the chain at `head` read from around them. A closure's
+// own parameters are bound inside it, and the name of a called function is not a value, so
+// neither is something a local could put a different value under.
+private fn contractsNames(head: Ptr, inout bound: Vec<String>, inout names: Vec<String>) {
     let mut p = head
     while (nodeExists(p)) {
         let node = ptr_to_node(p)
-        if (node.kind == NodeKind.IDENTIFIER_EXPR) { names.push(node.s1.clone()) }
-        contractsNames(node.child1, names)
-        contractsNames(node.child2, names)
-        contractsNames(node.child3, names)
+        if (node.kind == NodeKind.IDENTIFIER_EXPR) {
+            let mut own = false
+            for i in 0..<bound.length {
+                if (bound[i].equals(node.s1)) { own = true }
+            }
+            if (own == false) { names.push(node.s1.clone()) }
+        }
+        if (node.kind == NodeKind.CLOSURE_EXPR) {
+            let mark = bound.length
+            let mut param = node.child1
+            while (nodeExists(param)) {
+                bound.push(ptr_to_node(param).s1.clone())
+                param = ptr_to_node(param).next
+            }
+            contractsNames(node.child2, bound, names)
+            while (bound.length > mark) { bound.pop() }
+        } else if (node.kind == NodeKind.CALL_EXPR and nodeExists(node.child1)
+                and ptr_to_node(node.child1).kind == NodeKind.IDENTIFIER_EXPR) {
+            contractsNames(node.child2, bound, names)
+        } else {
+            contractsNames(node.child1, bound, names)
+            contractsNames(node.child2, bound, names)
+            contractsNames(node.child3, bound, names)
+        }
         p = node.next
     }
 }
@@ -244,7 +267,10 @@ private fn contractsShadows(head: Ptr, names: Vec<String>) {
         // A pattern's bindings are the arguments written in it.
         if (node.kind == NodeKind.MATCH_ARM and nodeExists(node.child1)) {
             let pattern = ptr_to_node(node.child1)
-            if (pattern.kind == NodeKind.CALL_EXPR) { contractsNames(pattern.child2, bound) }
+            if (pattern.kind == NodeKind.CALL_EXPR) {
+                let mut none_: Vec<String> = []
+                contractsNames(pattern.child2, none_, bound)
+            }
         }
         for binding in 0..<bound.length {
             for named in 0..<names.length {
@@ -335,11 +361,19 @@ internal fn contractsEnter(module: ASTNode, fnNode: ASTNode, expectedReturn: Typ
         while (nodeExists(p)) {
             let clause = ptr_to_node(p)
             let mut read: Vec<String> = []
-            contractsNames(clause.child1, read)
+            let mut bound: Vec<String> = []
+            contractsNames(clause.child1, bound, read)
             for i in 0..<read.length {
                 if (read[i].equals(clause.s2) == false and read[i].startsWith("__contract_") == false) {
                     names.push(read[i].clone())
                 }
+            }
+            // A parameter that is called is a value all the same.
+            let mut param = fnNode.child1
+            while (nodeExists(param)) {
+                let name = ptr_to_node(param).s1
+                if (contractsReads(clause.child1, name)) { names.push(name.clone()) }
+                param = ptr_to_node(param).next
             }
             p = clause.next
         }

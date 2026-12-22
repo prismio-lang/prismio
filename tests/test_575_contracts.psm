@@ -193,3 +193,24 @@ const sixth: Int = triangle(3)
     assert(sixth == 6)
     assert(triangle(4) == 10)
 }
+
+fn allPositive(v: Vec<Int>, f: fn(Int) -> Bool) -> Bool {
+    for i in 0..<v.length { if (not f(v[i])) { return false } }
+    return true
+}
+
+// A closure's parameter and a called function's name are not values a local could hide.
+fn summed(v: Vec<Int>) -> Int
+    ensures allPositive(v, |x: Int| x > 0)
+    ensures result == sizeOf(v)
+{
+    let x = v.length
+    let mut sizeOf = 0
+    sizeOf = sizeOf + x
+    return sizeOf
+}
+
+@test fn localsMayShareNamesWithClauses() {
+    let numbers: Vec<Int> = [1, 2]
+    assert(summed(numbers) == 2)
+}

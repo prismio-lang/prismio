@@ -17,6 +17,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   is proved statically yet (docs/VERIFICATION_PLAN.md). All four words remain ordinary names.
   `prismio fmt` indents the clauses one step under the header they belong to. A `const fn` with
   clauses still works in a constant; contracts are not checked at compile time.
+  A local may share a name with a closure parameter or a function a clause calls; only a local
+  that would hide a value an `ensures` reads is refused.
 
 - **Platform-scoped UMS targets (`Platform` enum, platform blocks, and `platforms = [...]`).**
   Added the built-in `Platform` enum (`linux`, `macos`, `windows`) in `ums/model/builtin_enums.psm`
