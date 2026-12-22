@@ -1,0 +1,45 @@
+// test: cache=never
+//
+// A pointer into a local may be read after the local is assigned again: the store must not
+// release what the pointer is into. It did, and the pointer read freed memory.
+
+import std.string
+
+struct Big { n: Int, name: String, items: Vec<String> }
+
+fn big(count: Int) -> Big {
+    let mut items: Vec<String> = []
+    for i in 0..<count { items.push("item-".concat(i.toString())) }
+    return Big { n: count, name: "name-".concat(count.toString()), items: items }
+}
+
+fn churn() -> Int {
+    let mut total = 0
+    for round in 0..<200 {
+        let b = big(7)
+        total = total + b.n
+    }
+    return total
+}
+
+fn intoStruct() -> Bool {
+    let mut value = big(3)
+    let p = &value.n
+    value = big(5)
+    let churned = churn()
+    return churned == 1400 and *p == 3 and value.n == 5
+}
+
+fn intoVec() -> Bool {
+    let mut v: Vec<Int> = [11, 22, 33]
+    let p = &v[1]
+    v = [1]
+    let churned = churn()
+    return churned == 1400 and *p == 22 and v.length == 1
+}
+
+fn main() -> Int {
+    if (intoStruct() == false) { return 1 }
+    if (intoVec() == false) { return 2 }
+    return 0
+}

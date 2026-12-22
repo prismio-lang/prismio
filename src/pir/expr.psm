@@ -119,11 +119,6 @@ internal fn pirCompute(program: PirProgram, f: PirFunc, s: PirScope, op: PirOp, 
 }
 
 private fn pirUnary(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode) -> Int {
-    // A place whose address is taken can change by a write no operand shows.
-    if (semaRefIsAddressOf(node)) {
-        // Only the release plan and the interpreter need to know; the analysis reads the value.
-        if (s.planless.equals("")) { s.planless = "address of a place (no release plan)".clone() }
-    }
     let operand = pirOperandExpr(program, f, s, ptr_to_node(node.child1))
     let resultType = pirNodeType(program, s, node)
     if (pirOk(s) == false) { return -1 }
@@ -222,10 +217,6 @@ private fn pirMember(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode
     let base = pirOperandExpr(program, f, s, object)
     if (pirOk(s) == false) { return -1 }
     let objectType = f.valType[base]
-    if (program.types.kind[objectType] == PirTypeKind.DATAELEMENT) {
-        // Read like a struct's field by the analysis, which is all that is made of it.
-        if (s.planless.equals("")) { s.planless = "DataView field (no release plan)".clone() }
-    }
     // Sema leaves a closure's captured name, rewritten to `self.name`, untyped; the
     // capture struct's field says what it is.
     if (pirTypeIsValid(program.types, resultType) == false) {
@@ -354,15 +345,6 @@ private fn pirDynCall(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNod
     }
     let resultType = pirNodeType(program, s, node)
     if (pirOk(s) == false) { return -1 }
-    for i in 0..<values.length {
-        if (uses[i] != PirUse.INOUT or named[i] < 0) { continue }
-        for k in 0..<values.length {
-            if (k != i and named[k] == named[i]) {
-                if (s.planless.equals("")) { s.planless = "aliased inout argument (no release plan)".clone() }
-            }
-        }
-    }
-
     let call = pirNodeNew(f, PirOp.CALL, vtableDispatchName(vtableCallTrait(node), node.i1), node)
     for i in 0..<values.length { pirOperand(f, call, values[i], uses[i]) }
     f.nodeFlags[call] = f.nodeFlags[call] | PIR_UNKNOWN_BASE
@@ -650,17 +632,6 @@ private fn pirCall(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode) 
     if (pirTypeIsValid(program.types, resultType) == false) {
         pirRefuse(s, "untyped expression")
         return -1
-    }
-
-    // One local passed `inout` and named again (`pushBoth(xs, xs)`) is two names for one
-    // object during the call, which a value taken and given back cannot say.
-    for i in 0..<operands.length {
-        if (uses[i] != PirUse.INOUT or named[i] < 0) { continue }
-        for k in 0..<operands.length {
-            if (k != i and named[k] == named[i]) {
-                if (s.planless.equals("")) { s.planless = "aliased inout argument (no release plan)".clone() }
-            }
-        }
     }
 
     // A later argument may itself have passed an earlier local `inout`

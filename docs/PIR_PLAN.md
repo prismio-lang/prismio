@@ -1486,6 +1486,12 @@ In order:
    refuses, so there the AST walk now runs only under `--pir=off`. Making release plans for the facts-only functions is its
    own piece of work.
 
+   **Plans for three of them (2026-12-22).** The address of a place, an `inout` argument named again and `DataView`
+   rows have release plans now. No program of `tests/` or the benchmarks changed its IR; a probe taking the address
+   of a field went from 15 leaked blocks to none. Two shapes read freed memory with and without the plan, a pointer
+   into a local read after the local was assigned again (a struct and a `Vec`), so codegen keeps what such a local
+   held (`test_607`). `spawn`, `join`, `scope { }` and `async fn` are still facts only.
+
    **P7 as made the default.** The bar was the same LLVM IR as the walk on every program of `tests/` (positive),
    `benchmarks/hosted/prismio/`, the PIR probes and `src/main.psm`, and the same `aif --manifest` report on every one of them, site numbers included (a literal is
    numbered before the sites inside it, `aif_site_precede`; the solver's round count may differ). The opt-in numbers of 2026-12-19 (ledger parity,

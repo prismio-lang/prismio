@@ -294,6 +294,8 @@ internal fn irOwningAccumulator(name: String) -> Bool {
             and chainReadsViewOf(irFunctionBody, name)) { return false }
     // A task may still be reading what `name` held when the store runs.
     if (chainLendsToTask(irFunctionBody, name)) { return false }
+    // And a pointer into it may still be read.
+    if (chainTakesAddress(irFunctionBody, name)) { return false }
     if (chainAssignsUnowned(irFunctionBody, name)) { return false }
     if (chainAssignsAliasOf(irFunctionBody, name)) { return false }
     if (chainOutlivesAssignment(irFunctionBody, name)) { return false }
@@ -315,6 +317,21 @@ private fn chainLendsToTask(head: Ptr, name: String) -> Bool {
         }
         if (chainLendsToTask(n.child1, name) or chainLendsToTask(n.child2, name)
                 or chainLendsToTask(n.child3, name)) { return true }
+        p = n.next
+    }
+    return false
+}
+
+// Whether `&` or `&mut` is taken of `name` or of a place inside it.
+private fn chainTakesAddress(head: Ptr, name: String) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.UNARY_EXPR and semaRefIsAddressOf(n) and chainMentions(n.child1, name)) {
+            return true
+        }
+        if (chainTakesAddress(n.child1, name) or chainTakesAddress(n.child2, name)
+                or chainTakesAddress(n.child3, name)) { return true }
         p = n.next
     }
     return false

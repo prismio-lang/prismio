@@ -210,6 +210,11 @@ Codegen keeps what a local held whenever any `spawn` in the function is given it
 joined before the assignment. Releasing it there needs a release plan for functions that use `spawn`, which
 PIR does not make yet.
 
+### A value reassigned while a pointer into it exists leaks
+
+The same rule for `&` and `&mut` (`chainTakesAddress`, `src/ir/expr.psm`): a local whose address the function
+takes anywhere keeps what each assignment replaces, whether or not the pointer is read again.
+
 ### A `sink` parameter dropped on only some paths leaks on the others
 
 `fn f(sink s: S, n: Int) { if n > 0 { drop(s) } }`: the caller leaves `s` to `f`, which releases it only when
