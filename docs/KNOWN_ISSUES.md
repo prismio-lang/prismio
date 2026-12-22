@@ -215,6 +215,13 @@ PIR does not make yet.
 The same rule for `&` and `&mut` (`chainTakesAddress`, `src/ir/expr.psm`): a local whose address the function
 takes anywhere keeps what each assignment replaces, whether or not the pointer is read again.
 
+### What a task was given is released only for the plain join shapes
+
+`join` on a local task on every path, or a `spawn` written directly in a `scope { }` that no `return`, `break`
+or `continue` leaves, on names the block does not declare. A task kept in a container, returned, assigned
+rather than declared, or a `spawn` nested inside a `scope` leaks its arguments and everything else the same
+allocation sites make. Releasing inside `scope` in general needs codegen to join before it drops.
+
 ### A `sink` parameter dropped on only some paths leaks on the others
 
 `fn f(sink s: S, n: Int) { if n > 0 { drop(s) } }`: the caller leaves `s` to `f`, which releases it only when

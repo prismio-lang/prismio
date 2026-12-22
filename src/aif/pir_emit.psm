@@ -493,6 +493,9 @@ private fn pirAifStampJoined(ptr: Ptr) {
         let init = ptr_to_node(n.child2)
         if (init.kind == NodeKind.SPAWN_EXPR and aifSpawnIsJoined(n.next, n.s1)) { init.i1 = 1 }
     }
+    if (n.kind == NodeKind.REGION_STATEMENT and n.i3 == 1 and nodeExists(n.child1)) {
+        aifStampScopeSpawns(ptr_to_node(n.child1).child1)
+    }
     pirAifStampJoined(n.child1)
     pirAifStampJoined(n.child2)
     pirAifStampJoined(n.child3)

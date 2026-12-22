@@ -1,0 +1,70 @@
+// test: cache=never
+//
+// What a task was given is released only once the task is known to have been joined. A
+// `join` on the right of `and` may not run, and counting it freed a value the task was
+// still reading.
+
+import std.string
+
+struct Job { label: String, items: Vec<String> }
+
+fn make(count: Int) -> Job {
+    let mut items: Vec<String> = []
+    for i in 0..<count { items.push("item-number-".concat(i.toString())) }
+    return Job { label: "a-long-label-".concat(count.toString()), items: items }
+}
+
+fn total(job: Job) -> Int {
+    let mut sum = 0
+    for round in 0..<3000 {
+        for s in job.items { sum = sum + s.length + round - round }
+    }
+    return sum
+}
+
+fn churn() -> Int {
+    let mut sum = 0
+    for round in 0..<300 {
+        let job = make(5)
+        sum = sum + job.items.length
+    }
+    return sum
+}
+
+fn joinedOnlyIf(wait: Bool) -> Bool {
+    let job = make(5)
+    let task = spawn total(job)
+    let done = wait and join task == 195000
+    return done
+}
+
+fn joinedInACondition() -> Bool {
+    let job = make(5)
+    let task = spawn total(job)
+    return if (join task == 195000) { true } else { false }
+}
+
+fn joinedByAScope() {
+    let job = make(5)
+    scope {
+        spawn total(job)
+    }
+}
+
+fn leftAScope(leave: Bool) -> Int {
+    let job = make(5)
+    scope {
+        spawn total(job)
+        if (leave) { return 1 }
+    }
+    return 0
+}
+
+fn main() -> Int {
+    let skipped = joinedOnlyIf(false)
+    if (joinedInACondition() == false or skipped) { return 1 }
+    joinedByAScope()
+    let left = leftAScope(true)
+    if (churn() != 1500 or left != 1) { return 2 }
+    return 0
+}

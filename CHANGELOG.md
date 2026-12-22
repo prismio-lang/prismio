@@ -149,7 +149,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - **Functions that take an address, pass one value `inout` and again, or use `DataView` rows** follow
   the PIR release plan, so they release what they used to leak.
 - **Every function follows the release plan**, `spawn`, `join`, `scope { }` and `async fn` included.
-  What a task holds is still never released.
+  What a task was given is released where the task is known to be joined first: `join` of a local task
+  on every path, including in an `if` or `match` header, or a `spawn` directly in a `scope { }` with no
+  `return` or `break`, on values declared outside it.
+- **A `join` on the right of `and`, `or` or `??` no longer counts as joining.** It may not run, and the
+  value the task was reading was freed.
 
 - A program's own `extern fn` is no longer silently replaced by a std function of the same name and
   parameter types: the declaration wins, and the std function is reached through its module

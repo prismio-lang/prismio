@@ -1494,7 +1494,11 @@ In order:
 
    **And the rest (2026-12-22).** `spawn`, `join`, `scope { }` and `async fn` have plans, so no function is built
    as facts only and that mode is gone. Only `test_69` changed its IR (a joined struct is released). What a task or a
-   future holds is still released by nobody: the analysis takes it to have escaped (`test_608`).
+   future holds is released by nobody unless the task is known to be joined first: the analysis takes it to
+   have escaped (`test_608`). Joins it knows: of a local task on every path (`if` and `match` headers count, the
+   right of `and`, `or`, `??` no longer does, which had freed memory in use), and now a `spawn` directly in a
+   `scope` (`test_609`). The AST fallback in `irOwningAccumulator` is gone: a body with no plan releases
+   nothing there.
 
    **P7 as made the default.** The bar was the same LLVM IR as the walk on every program of `tests/` (positive),
    `benchmarks/hosted/prismio/`, the PIR probes and `src/main.psm`, and the same `aif --manifest` report on every one of them, site numbers included (a literal is

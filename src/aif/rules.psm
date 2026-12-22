@@ -10,6 +10,7 @@ import sema.enums
 import aif.dynamic
 import common.text
 import common.diagnostics
+import common.lang_items
 import std.string
 import aifcore.arenas
 import aifcore.call_graph
@@ -177,33 +178,51 @@ internal fn aifTaken(field: Int, ty: String, fnId: Int, scope: Int) -> Int {
     return aifVsOfKey(key)
 }
 
-// REQUIREMENTS 15, in service of INFERENCE 4.1's E-SPAWN-J. Does this
-// expression tree contain `join <name>`?
+// REQUIREMENTS 15, in service of INFERENCE 4.1's E-SPAWN-J. Is `join <name>`
+// evaluated whenever this expression, or any of its siblings, is?
 //
-// Stops dead at any statement kind, which is what keeps it from wandering out
-// of the expression it was handed and into a nested block's statements. Without
-// that guard `if (c) { join t }` would read as an unconditional join.
+// Stops at any statement kind but the two below, which is what keeps it from
+// wandering out of the expression it was handed and into a nested block's
+// statements. Without that guard `if (c) { join t }` would read as an
+// unconditional join.
 private fn aifExprHasJoinOf(ptr: Ptr, name: String) -> Bool {
+    let mut p = ptr
+    while (nodeExists(p)) {
+        if (aifNodeHasJoinOf(p, name)) { return true }
+        p = ptr_to_node(p).next
+    }
+    // Call arguments are a sibling chain, so `use(join t)` needs the walk. A
+    // chain reached from here is an expression list.
+    return false
+}
+
+// The same of one node, its siblings aside.
+private fn aifNodeHasJoinOf(ptr: Ptr, name: String) -> Bool {
     if (nodeIsNull(ptr)) { return false }
     let n = ptr_to_node(ptr)
+    // The condition of an `if` and the value a `match` looks at are always
+    // evaluated; no arm is sure to be.
+    if (n.kind == NodeKind.IF_STATEMENT or n.kind == NodeKind.MATCH_STATEMENT) {
+        return aifNodeHasJoinOf(n.child1, name)
+    }
     if (aifIsStatementKind(n.kind)) { return false }
 
-    if (n.kind == NodeKind.JOIN_EXPR) {
-        if (nodeExists(n.child1)) {
-            let target = ptr_to_node(n.child1)
-            if (target.kind == NodeKind.IDENTIFIER_EXPR and target.s1.equals(name)) {
-                return true
-            }
-        }
+    // A right-hand side that may not be evaluated joins nothing.
+    if (n.kind == NodeKind.BINARY_EXPR and (n.s1.equals("and") or n.s1.equals("or"))) {
+        return aifNodeHasJoinOf(n.child1, name)
+    }
+    if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1) and nodeExists(n.child2)
+            and langNameIsInstance(ptr_to_node(n.child1).s1, LangItem.OPTION_COALESCE)) {
+        return aifNodeHasJoinOf(n.child2, name)
     }
 
-    if (aifExprHasJoinOf(n.child1, name)) { return true }
-    if (aifExprHasJoinOf(n.child2, name)) { return true }
-    if (aifExprHasJoinOf(n.child3, name)) { return true }
-    // Call arguments are a sibling chain, so `use(join t)` needs this. Safe
-    // because the statement guard above already stopped the walk at any
-    // statement, so a chain reached from here is an expression list.
-    return aifExprHasJoinOf(n.next, name)
+    if (n.kind == NodeKind.JOIN_EXPR and nodeExists(n.child1)) {
+        let target = ptr_to_node(n.child1)
+        if (target.kind == NodeKind.IDENTIFIER_EXPR and target.s1.equals(name)) { return true }
+    }
+
+    return aifExprHasJoinOf(n.child1, name) or aifExprHasJoinOf(n.child2, name)
+            or aifExprHasJoinOf(n.child3, name)
 }
 
 // INFERENCE 4.1's E-SPAWN-J: "joined on every path before scope `s` exits".
@@ -249,6 +268,8 @@ private fn aifStmtDirectJoin(n: ASTNode, name: String) -> Bool {
         NodeKind.EXPRESSION_STATEMENT => { return aifExprHasJoinOf(n.child1, name) }
         NodeKind.RETURN_STATEMENT => { return aifExprHasJoinOf(n.child1, name) }
         NodeKind.ASSIGNMENT_STATEMENT => { return aifExprHasJoinOf(n.child2, name) }
+        NodeKind.IF_STATEMENT => { return aifExprHasJoinOf(n.child1, name) }
+        NodeKind.MATCH_STATEMENT => { return aifExprHasJoinOf(n.child1, name) }
         _ => { }
     }
     return false
@@ -386,6 +407,57 @@ private fn aifChainJoins(head: Ptr, name: String, inLoop: Bool) -> Bool {
         p = n.next
     }
     // Fell out of the bottom with the task still running.
+    return false
+}
+
+// A `scope` joins its tasks after codegen has dropped the block's own values, and after the
+// drops of a jump out of it. So a task there is joined before its arguments die only where
+// nothing jumps out, the spawn is a statement of the block itself and each argument is a
+// literal or a name the block does not declare.
+internal fn aifStampScopeSpawns(head: Ptr) {
+    if (aifChainJumps(head)) { return }
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.EXPRESSION_STATEMENT and nodeExists(n.child1)) {
+            let spawn = ptr_to_node(n.child1)
+            if (spawn.kind == NodeKind.SPAWN_EXPR and spawn.i2 != 3 and nodeExists(spawn.child1)) {
+                let mut outside = true
+                let mut arg = ptr_to_node(spawn.child1).child2
+                while (nodeExists(arg)) {
+                    let a = ptr_to_node(arg)
+                    if (a.kind != NodeKind.LITERAL_EXPR
+                            and (a.kind != NodeKind.IDENTIFIER_EXPR or aifChainDeclares(head, a.s1))) {
+                        outside = false
+                    }
+                    arg = a.next
+                }
+                if (outside) { spawn.i1 = 1 }
+            }
+        }
+        p = n.next
+    }
+}
+
+private fn aifChainDeclares(head: Ptr, name: String) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(name)) { return true }
+        p = n.next
+    }
+    return false
+}
+
+private fn aifChainJumps(head: Ptr) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.RETURN_STATEMENT or n.kind == NodeKind.BREAK_STATEMENT
+                or n.kind == NodeKind.CONTINUE_STATEMENT) { return true }
+        if (aifChainJumps(n.child1) or aifChainJumps(n.child2) or aifChainJumps(n.child3)) { return true }
+        p = n.next
+    }
     return false
 }
 
