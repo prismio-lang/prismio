@@ -4,7 +4,8 @@
 // Each is decided per stream, because `prismio build | tee log` has a terminal on stderr and a
 // pipe on stdout, and the pipe must get the plain text. Styled output is the exact plain text
 // plus escape sequences: the test suite, an IDE and every script that greps a build log match on
-// that text, and none of them is a terminal.
+// that text, and none of them is a terminal. The one difference a terminal sees is in paths,
+// which `diag_display_path` shortens.
 //
 // **Output goes through `print` and `eprint`, which write straight to the descriptor.** Nothing
 // here is buffered, so a line on stdout cannot be overtaken by one on stderr.
@@ -12,6 +13,7 @@
 import std.io
 import std.mem
 import std.core.option
+import std.fs
 import std.platform
 import std.process
 import std.string
@@ -130,10 +132,11 @@ public export fn diag_progress_clear() {
 public fn diag_progress_begin(subject: String) {
     clockStart = Instant.now()
     clockStarted = true
-    if (subject.length > PROGRESS_SUBJECT_LIMIT) {
-        progressSubject = subject.substring(0, PROGRESS_SUBJECT_LIMIT).clone()
+    let shown = diag_display_path(subject, 2)
+    if (shown.length > PROGRESS_SUBJECT_LIMIT) {
+        progressSubject = shown.substring(0, PROGRESS_SUBJECT_LIMIT).clone()
     } else {
-        progressSubject = subject.clone()
+        progressSubject = shown.clone()
     }
 }
 
@@ -200,11 +203,11 @@ public fn diag_result(plain: String, verb: String, subject: String, detail: Stri
     phaseTime("", false)
     diag_progress_clear()
     if (diag_tty_styled(1) == 0) {
-        if (plain.length > 0) { print(plain.concat(subject, "\n")) }
+        if (plain.length > 0) { print(plain.concat(diag_display_path(subject, 1), "\n")) }
         return
     }
     let elapsed = elapsedText()
-    let mut line = SGR_GREEN.concat(padLeft(verb, 12), SGR_RESET, " ", subject)
+    let mut line = SGR_GREEN.concat(padLeft(verb, 12), SGR_RESET, " ", diag_display_path(subject, 1))
     if (detail.length > 0 or elapsed.length > 0) {
         let mut separator = ""
         if (detail.length > 0 and elapsed.length > 0) { separator = ", " }
@@ -218,7 +221,32 @@ public fn diag_result(plain: String, verb: String, subject: String, detail: Stri
 public fn diag_status(verb: String, subject: String) {
     diag_progress_clear()
     if (diag_tty_styled(1) == 0) { return }
-    print(SGR_GREEN.concat(padLeft(verb, 12), SGR_RESET, " ", subject, "\n"))
+    print(SGR_GREEN.concat(padLeft(verb, 12), SGR_RESET, " ", diag_display_path(subject, 1), "\n"))
+}
+
+// A path as a person reads it on stream `fd`: relative when it is inside the current directory,
+// `~/...` when it is elsewhere under the home directory, unchanged otherwise. Anything that is
+// not a terminal gets the path as given, because tests, IDEs and scripts match on it. Colour is
+// not the question: `NO_COLOR` leaves a person reading, and forced colour can go down a pipe.
+public fn diag_display_path(path: String, fd: Int) -> String {
+    if (jsonMode or isTerminal(fd) == false) { return path.clone() }
+    let local = pathBelow(path, currentDirectory())
+    if (local.length > 0) { return local }
+    let mut home = process.env("HOME") ?? ""
+    if (home.length == 0) { home = process.env("USERPROFILE") ?? "" }
+    let below = pathBelow(path, home)
+    if (below.length > 0) { return "~/".concat(below) }
+    return path.clone()
+}
+
+// What follows `directory` and a separator in `path`, or "" when `path` is not inside it. A
+// root or an empty directory contains nothing here: stripping it would shorten nothing.
+private fn pathBelow(path: String, directory: String) -> String {
+    if (directory.length < 2 or path.length <= directory.length + 1) { return "".clone() }
+    if (path.startsWith(directory) == false) { return "".clone() }
+    let separator = path.byteAt(directory.length)
+    if (separator != 47 and separator != 92) { return "".clone() }
+    return path.substring(directory.length + 1, path.length - directory.length - 1)
 }
 
 // The escape sequence for a stdout role. The roles are names rather than colours so the palette

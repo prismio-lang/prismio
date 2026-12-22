@@ -23,6 +23,7 @@ import std.process
 import std.platform
 import std.json
 import std.core.option
+import std.term
 
 // Compiled into every program a build links. tools/check_source_lists.py holds it to
 // prismio_toolchain_files[] in runtime/build_driver.c.
@@ -475,7 +476,13 @@ fn buildStagedLibrary(self: Layout, sources: String, staged: String, modules: Ve
         }
     }
     removeStaleModules(library, "", modules)
-    eprintln("toolchain: ".concat(self.out, " (", built.toString(), " standard-library modules)"))
+    // Relative to the checkout on a terminal, as the compiler's own result lines are.
+    let mut shown = self.out.clone()
+    let here = currentDirectory().concat("/")
+    if (isTerminal(2) and shown.startsWith(here)) {
+        shown = shown.substring(here.length, shown.length - here.length).clone()
+    }
+    eprintln("toolchain: ".concat(shown, " (", built.toString(), " standard-library modules)"))
     return 0
 }
 

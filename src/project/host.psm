@@ -49,7 +49,7 @@ public fn promoteUmsCompilerCandidate(candidate: String, active: String) -> Int 
     }
 
     diag_styled("ok", "promoted project compiler: ")
-    println(active)
+    println(diag_display_path(active, 1))
     return 0
 }
 
@@ -79,7 +79,7 @@ private fn cliWantsMachineOutput() -> Bool {
 // local one is the shape the `list_set_elem_inline` failure arrived in.
 private fn announceToolchain(kind: String, path: String) {
     if (cliWantsMachineOutput()) { return }
-    diag_styled_err("dim", "Using ".concat(kind, " toolchain: ", path, "\n"))
+    diag_styled_err("dim", "Using ".concat(kind, " toolchain: ", diag_display_path(path, 2), "\n"))
 }
 
 // Compared by output path, because the output path is what buildUmsHostTarget
@@ -129,7 +129,7 @@ public fn buildUmsHostTarget(workspace: UmsWorkspace, target: UmsTarget,
         // checked. The launcher renames it over this binary after this process exits.
         if (runUmsAfterSteps(workspace, target, candidate) != 0) { return 1 }
         print("staged project compiler: ")
-        println(candidate)
+        println(diag_display_path(candidate, 1))
         return 0
     }
     let promoted = promoteUmsCompilerCandidate(candidate, target.outputPath)
@@ -246,7 +246,7 @@ public fn dispatchToUmsHost() -> Int {
     if (compiler_host_stamp_matches(host) == 0) {
         if (cliWantsMachineOutput() == false) {
             diag_warning_code(DIAG_PROJECT_HOST_BUILT_ELSEWHERE, "the project compiler is not the one this machine last built, so it will not be run")
-            diag_note(host)
+            diag_note(diag_display_path(host, 2))
             diag_note("`".concat(umsHostBuildCommand(), "` builds it here; until then the global compiler serves this project"))
         }
         announceToolchain("global", currentPath)
@@ -273,7 +273,7 @@ public fn dispatchToUmsHost() -> Int {
     if (cleaning == false and
         compiler_check_host_abi(host) != 0) {
         diag_warning_code(DIAG_PROJECT_HOST_OLDER_GENERATION, "the project compiler is from an older toolchain generation")
-        diag_note("rebuilding ".concat(host, " with the global compiler first"))
+        diag_note("rebuilding ".concat(diag_display_path(host, 2), " with the global compiler first"))
 
         // Named before the rebuild rather than after it, because the rebuild is
         // the part that can fail and the reader needs to know whose diagnostics

@@ -51,6 +51,77 @@ def run_check_type_of_test():
 
 
 @harness_test(suite="tooling")
+def run_display_paths_test():
+    """A status line on a terminal shows a path relative to the current directory, or under
+    `~`; piped, it keeps the path as given, which scripts and IDEs match on."""
+    print(f"\n{BLUE}--- Running display_paths ---{RESET}")
+    if os.name == "nt":
+        return True
+    import pty
+    problems = []
+    with tempfile.TemporaryDirectory(prefix="prismio-display-") as tmp:
+        root = Path(tmp).resolve()
+        home = root / "home"
+        entry = home / "project" / "main.psm"
+        entry.parent.mkdir(parents=True)
+        (home / "elsewhere").mkdir()
+        (root / "outside").mkdir()
+        entry.write_text("fn main() {\n}\n")
+        env = dict(os.environ, HOME=str(home), TERM="xterm")
+        env.pop("NO_COLOR", None)
+
+        def terminal_output(cwd, home_directory, **extra):
+            master, slave = pty.openpty()
+            process = subprocess.Popen([str(PRISMIO_EXE), "check", str(entry)], cwd=cwd,
+                                       env=dict(env, HOME=str(home_directory), **extra),
+                                       stdin=subprocess.DEVNULL, stdout=slave, stderr=slave)
+            os.close(slave)
+            output = b""
+            while True:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:  # Linux reports the closed terminal as an error
+                    break
+                if not chunk:
+                    break
+                output += chunk
+            os.close(master)
+            process.wait()
+            return re.sub(r"\x1b\[[0-9;]*[mK]", "", output.decode("utf-8", "replace"))
+
+        for label, cwd, home_directory, shown in (
+                ("inside the current directory", entry.parent, home, "main.psm"),
+                ("under home", home / "elsewhere", home, "~/project/main.psm"),
+                ("outside both", root / "outside", root / "outside", str(entry))):
+            output = terminal_output(cwd, home_directory)
+            if f"Checked {shown}  (" not in output:
+                problems.append(f"{label}: wanted {shown!r} in {output!r}")
+
+        # A terminal without colour is still a person reading.
+        plain = terminal_output(entry.parent, home, NO_COLOR="1")
+        if "Checked" in plain and str(entry) in plain.split("Checked")[-1]:
+            problems.append(f"NO_COLOR on a terminal: wanted a short path, got {plain!r}")
+
+        # `check` says nothing on success when piped, so the plain line is read off `build`.
+        binary = entry.parent / "program"
+        piped = subprocess.run([str(PRISMIO_EXE), "build", str(entry), "-o", str(binary)],
+                               cwd=entry.parent, env=env, capture_output=True, text=True)
+        if f"Built {binary}\n" not in piped.stdout:
+            problems.append(f"piped: wanted the full path, got {piped.stdout!r} {piped.stderr!r}")
+        forced = subprocess.run([str(PRISMIO_EXE), "build", str(entry), "-o", str(binary)],
+                                cwd=entry.parent, env=dict(env, FORCE_COLOR="1", CLICOLOR_FORCE="1"),
+                                capture_output=True, text=True)
+        if str(binary) not in forced.stdout:
+            problems.append(f"forced colour through a pipe: wanted the full path, got {forced.stdout!r}")
+
+    if problems:
+        for problem in problems:
+            print(f"{RED}{problem}{RESET}")
+        return False
+    return True
+
+
+@harness_test(suite="tooling")
 def run_check_overlay_test():
     """`check --overlay` and `--module`: one file of a program, checked as the editor sees it.
 

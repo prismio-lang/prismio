@@ -83,6 +83,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Changed
 
+- **Status lines show short paths on a terminal.** `Using ... toolchain:`, `Built`, `Fresh`,
+  `Checked`, `Wrote`, `Running`, the `Compiling` progress line and the project compiler's
+  promotion messages show a path relative to the current directory when it is inside it, `~/...`
+  when it is elsewhere under the home directory, and in full otherwise. Piped output is unchanged.
+
 - **Named arguments use `=`.** Write `size = 14` at the call site. Parameter type annotations
   and struct fields retain `:`.
 
