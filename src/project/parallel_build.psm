@@ -1,0 +1,92 @@
+// Building several executables at once, one child compiler each.
+//
+// **Processes, not tasks**: a compile keeps its state in globals, so two in one
+// process would share them. Each child is this compiler run again for one target,
+// with the parent's streams, so what it prints is what a build of it prints.
+//
+// **Only targets that cannot see each other** go through here: executables with
+// no `after` step, in a project with no library target and no dependency. Anything
+// else keeps the manifest's order, one at a time.
+
+import std.core.option
+import std.core.vec
+import std.fs
+import std.process
+import std.string
+import std.task
+import std.time
+import common.terminal
+import ums.model.workspace
+import ums.targets.target
+import project.host
+import project.packages
+
+// How many children to run at once: PRISMIO_BUILD_JOBS, else one per processor.
+private fn buildJobs() -> Int {
+    if let asked = process.env("PRISMIO_BUILD_JOBS") {
+        if let count = parseInt(asked) {
+            if (count > 0) { return count }
+        }
+    }
+    return process.cpuCount
+}
+
+public fn canBuildInParallel(workspace: UmsWorkspace, selected: Vec<Int>) -> Bool {
+    if (selected.length < 2 or buildJobs() < 2) { return false }
+    if (workspace.project.dependencies.length != 0) { return false }
+    for candidate in workspace.project.targets {
+        if (candidate.kind == UmsTargetKind.LIBRARY) { return false }
+    }
+    for i in 0..<selected.length {
+        let target = workspace.target(selected[i])
+        if (target.kind != UmsTargetKind.EXECUTABLE) { return false }
+        if (target.after.length != 0) { return false }
+        if (isUmsHostTarget(workspace, target)) { return false }
+    }
+    return true
+}
+
+// 0 when every target built. After the first failure nothing new is started, and
+// the builds already running finish.
+public fn buildInParallel(workspace: UmsWorkspace, selected: Vec<Int>, profile: String, verify: Bool) -> Int {
+    let jobs = buildJobs()
+    let compiler = executablePath()
+    // The children are the parallelism; a backend thread per processor inside
+    // each of them would only be contention.
+    if let threads = process.env("PRISMIO_CODEGEN_THREADS") { }
+    else { let _ = process.setEnv("PRISMIO_CODEGEN_THREADS", "1") }
+
+    let mut running: Vec<I64> = []
+    let mut next = 0
+    let mut status = 0
+    while (running.length > 0 or (next < selected.length and status == 0)) {
+        while (status == 0 and running.length < jobs and next < selected.length) {
+            let mut command = Process()
+            command.program = compiler.clone()
+            command.arguments.push("build".clone())
+            command.arguments.push(workspace.target(selected[next]).name.clone())
+            if (profile.length > 0) {
+                command.arguments.push("--profile".clone())
+                command.arguments.push(profile.clone())
+            }
+            if (verify) { command.arguments.push("--verify".clone()) }
+            let child = command.spawn()
+            if (child.handle < 0) { status = 1 }
+            else { running.push(child.handle) }
+            next = next + 1
+        }
+        let mut still: Vec<I64> = []
+        for i in 0..<running.length {
+            let child = Child { handle: running[i], stdin: Stream { descriptor: -1 },
+                                stdout: Stream { descriptor: -1 }, stderr: Stream { descriptor: -1 } }
+            if let code = child.tryWait() {
+                if (code != 0) { status = 1 }
+            } else {
+                still.push(running[i])
+            }
+        }
+        if (still.length == running.length and still.length > 0) { sleep(Duration.fromMillis(5 as I64)) }
+        running = still
+    }
+    return status
+}

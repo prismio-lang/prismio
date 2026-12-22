@@ -39,6 +39,17 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - **`prismio init` writes an `AGENTS.md`.** A short file that tells a coding assistant where the
   language guide is, to run `prismio check` after each edit, and the rules that knowing Rust or C gets
   wrong. An existing `AGENTS.md` is left alone; `P1168` reports one that could not be written.
+- **`File` in `std.fs`.** An open descriptor for reading and writing any bytes a piece at a time, from a
+  file, a pipe or a standard stream: `File.open`, `create`, `append`, `openWith(path, OpenOptions)`,
+  `stdin`/`stdout`/`stderr`, then `read`, `write`, `writeText`, `seek`, `sync` and `close`. A failed call
+  returns `none` or `false`, and `File.lastError()` says why. Nothing closes a `File` for you.
+- **`process.cpuCount` and `process.userName(id)`.** The processors online, and the account name for a
+  numeric user id (`none` on Windows).
+- **`arm64 { ... }` and `x86_64 { ... }` blocks.** Code compiled only for that processor, like the
+  `linux`, `macos` and `windows` blocks, so each can hold its own `asm`.
+- **`prismio build` builds independent executables in parallel.** It applies to a project of executables
+  with no library target, no dependencies and no `after` steps. `PRISMIO_BUILD_JOBS` sets how many run
+  at once; the default is one per processor.
 - **Platform-scoped UMS targets (`Platform` enum, platform blocks, and `platforms = [...]`).**
   Added the built-in `Platform` enum (`linux`, `macos`, `windows`) in `ums/model/builtin_enums.psm`
   and `UmsPlatform` in `ums/targets/target.psm`. Manifests can now scope targets either by

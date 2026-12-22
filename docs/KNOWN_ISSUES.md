@@ -932,6 +932,14 @@ rather than the static estimate (`PRISMIO_UNROLL_BUDGET`).
 
 ## Language surface
 
+### A std function silently takes the place of a program's `extern fn` of the same name
+
+A public std function with the same name and parameter types as a user's `extern fn` wins, and nothing says so.
+`import std.fs` beside `extern fn rename(a: String borrow, b: String borrow) -> Int` makes `rename("a", "b")` a
+`Bool`, so the error is at the use (`return: expected Int, found Bool`), and from a file that only reaches `std.fs`
+through another module it is `no overload of `rename` accepts these argument types`. Either the program's own
+declaration should win or the two should be reported as a clash. Seen with 0.4.0 (2026-12-22).
+
 ### A vector literal in a program that never writes `Vec` is refused
 
 2026-12-08, the same before the library was rearranged. A bracket literal is an array unless the program writes `Vec` or

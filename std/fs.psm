@@ -1,5 +1,9 @@
 // Files and paths.
 //
+// Two ways at a file. `readFile` and `writeFile` move the whole of it as text,
+// which ends at the first NUL. `File`, further down, is an open descriptor: any
+// bytes, a piece at a time, from a file, a pipe or a standard stream.
+//
 // Everything here is a thin skin over runtime/program_support.c, and unlike
 // std/string/ none of it could be ported: opening a file, reading a
 // directory and asking the OS for the working directory are the capabilities
@@ -42,6 +46,7 @@ import std.core.option
 import std.string
 import std.time
 import std.core.vec
+import std.mem
 
 internal extern fn file_exists(path: String borrow) -> Int
 internal extern fn read_file(path: String borrow) -> String produce(rt_free)
@@ -328,4 +333,168 @@ public fn tryReadLines(path: String) -> FileLines? {
     let handle = fs_lines_open(path)
     if (handle < 0) { return none }
     return FileLines { handle: handle }
+}
+
+// ---- File: an open descriptor ----
+//
+// **Nothing closes a File for you.** It is a descriptor number; copying it copies
+// the number, and `close` ends it for every copy.
+//
+// **Failure is `none` or `false`, and `File.lastError()` says why.** Ask straight
+// after the call that failed: the next system call overwrites it. An interrupted
+// call is retried here and never reported.
+//
+// Do not mix `File.stdin()` with std.io's readers: they keep a buffer of their
+// own, and bytes already in it are not seen here.
+
+private extern fn file_open(path: String borrow, mode: Int, permissions: Int) -> Int
+private extern fn file_read(descriptor: Int, address: Usize, count: Int) -> Int
+private extern fn file_write_all(descriptor: Int, address: Usize, count: Int) -> Int
+private extern fn file_seek(descriptor: Int, offset: I64, origin: Int) -> I64
+private extern fn file_close(descriptor: Int) -> Int
+private extern fn file_sync(descriptor: Int) -> Int
+private extern fn file_last_error() -> Int
+private extern fn file_error_text(code: Int) -> String produce(rt_free)
+private extern fn proc_write(descriptor: Int, text: String bytes, length: Int) -> Int
+
+// How `File.openWith` opens. `append` implies writing.
+public struct OpenOptions {
+    public read: Bool,
+    public write: Bool,
+    public append: Bool,
+    public create: Bool,
+    public truncate: Bool,
+    // With `create`: fail if the file is already there.
+    public exclusive: Bool,
+    // The permissions of a file this call creates, before the umask.
+    public permissions: Int
+}
+
+// Read only, creating nothing. Set what differs.
+public fn OpenOptions() -> OpenOptions {
+    return OpenOptions { read: true, write: false, append: false, create: false,
+                         truncate: false, exclusive: false, permissions: 438 }
+}
+
+// Where `seek` counts from.
+public enum SeekFrom {
+    Start
+    Current
+    End
+}
+
+private fn fileCheckRange(length: Int, offset: Int, count: Int) {
+    if (offset < 0 or count < 0 or offset > length - count) {
+        panic("std.fs: the range is outside the Buffer")
+    }
+}
+
+public struct File {
+    public descriptor: Int
+}
+
+impl File {
+    public fn stdin() -> File { return File { descriptor: 0 } }
+    public fn stdout() -> File { return File { descriptor: 1 } }
+    public fn stderr() -> File { return File { descriptor: 2 } }
+
+    // An existing file, for reading.
+    public fn open(path: String) -> File? {
+        return File.openWith(path, OpenOptions())
+    }
+
+    // For writing from empty, creating it if it is not there.
+    public fn create(path: String) -> File? {
+        let mut options = OpenOptions()
+        options.read = false
+        options.write = true
+        options.create = true
+        options.truncate = true
+        return File.openWith(path, options)
+    }
+
+    // For writing at the end, creating it if it is not there.
+    public fn append(path: String) -> File? {
+        let mut options = OpenOptions()
+        options.read = false
+        options.append = true
+        options.create = true
+        return File.openWith(path, options)
+    }
+
+    public fn openWith(path: String, options: OpenOptions) -> File? {
+        let mut mode = 0
+        if (options.read) { mode = mode | 1 }
+        if (options.write or options.append) { mode = mode | 2 }
+        if (options.append) { mode = mode | 4 }
+        if (options.create) { mode = mode | 8 }
+        if (options.truncate) { mode = mode | 16 }
+        if (options.exclusive) { mode = mode | 32 }
+        let descriptor = file_open(path, mode, options.permissions)
+        if (descriptor < 0) { return none }
+        return File { descriptor: descriptor }
+    }
+
+    // The system's number for why the last call here failed.
+    public fn lastError() -> Int {
+        return file_last_error()
+    }
+
+    // The system's words for that number.
+    public fn errorMessage(code: Int) -> String {
+        return file_error_text(code)
+    }
+
+    // One read into the start of `into`, up to its length. The count may be less
+    // than asked without being the end; 0 is the end; `none` is a failure.
+    public fn read(self, inout into: Buffer) -> Int? {
+        let count = file_read(self.descriptor, into.address, into.length)
+        if (count < 0) { return none }
+        return count
+    }
+
+    // The same, at most `count` bytes, into `into` from `offset`.
+    public fn read(self, inout into: Buffer, offset: Int, count: Int) -> Int? {
+        fileCheckRange(into.length, offset, count)
+        let got = file_read(self.descriptor, into.address + (offset as Usize), count)
+        if (got < 0) { return none }
+        return got
+    }
+
+    // All of `from`. False when not all of it could be written.
+    public fn write(self, from: Buffer) -> Bool {
+        return file_write_all(self.descriptor, from.address, from.length) == from.length
+    }
+
+    // `count` bytes of `from`, starting at `offset`.
+    public fn write(self, from: Buffer, offset: Int, count: Int) -> Bool {
+        fileCheckRange(from.length, offset, count)
+        return file_write_all(self.descriptor, from.address + (offset as Usize), count) == count
+    }
+
+    // All of `text`.
+    public fn writeText(self, text: String) -> Bool {
+        return proc_write(self.descriptor, text, text.length) == text.length
+    }
+
+    // The new position, or `none` for something that has none, such as a pipe.
+    public fn seek(self, offset: I64, origin: SeekFrom) -> I64? {
+        let mut code = 0
+        if (origin == SeekFrom.Current) { code = 1 }
+        if (origin == SeekFrom.End) { code = 2 }
+        let position = file_seek(self.descriptor, offset, code)
+        if (position < 0) { return none }
+        return position
+    }
+
+    // Waits until what was written is on the device.
+    public fn sync(self) -> Bool {
+        return file_sync(self.descriptor) == 0
+    }
+
+    // False when the system could not finish writing it, which for some file
+    // systems is only reported here.
+    public fn close(self) -> Bool {
+        return file_close(self.descriptor) == 0
+    }
 }

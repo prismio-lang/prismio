@@ -1,0 +1,53 @@
+import std.fs
+import std.mem
+import std.process
+import std.string
+
+@test
+fn writes_and_reads_bytes_past_a_nul() {
+    let path = "std_file_600.tmp"
+    let mut out = Buffer.new(5)
+    out.writeU8(0, 65 as U8)
+    out.writeU8(2, 66 as U8)
+    out.writeU8(4, 67 as U8)
+    let mut wrote = false
+    if let file = File.create(path) {
+        wrote = file.write(out) and file.writeText("xy") and file.sync()
+        wrote = file.close() and wrote
+    }
+    assert(wrote)
+    let mut total = 0
+    if let file = File.open(path) {
+        let mut into = Buffer.new(16)
+        loop {
+            let got = file.read(into, total, 16 - total) ?? 0
+            if (got == 0) { break }
+            total = total + got
+        }
+        assert(into.readU8(2) == (66 as U8))
+        assert(into.readU8(6) == (121 as U8))
+        assert((file.seek(2 as I64, SeekFrom.Start) ?? (-1 as I64)) == (2 as I64))
+        assert((file.read(into, 0, 1) ?? 0) == 1)
+        assert(into.readU8(0) == (66 as U8))
+        let _ = file.close()
+    }
+    assert(total == 7)
+    if let file = File.append(path) {
+        let _ = file.writeText("z")
+        let _ = file.close()
+    }
+    if let file = File.open(path) {
+        assert((file.seek(0 as I64, SeekFrom.End) ?? (0 as I64)) == (8 as I64))
+        let _ = file.close()
+    }
+    let _ = deleteFile(path)
+}
+
+@test
+fn a_failure_says_why() {
+    let mut opened = false
+    if let file = File.open("no/such/file/600") { opened = true }
+    assert(opened == false)
+    assert(File.errorMessage(File.lastError()).length > 0)
+    assert(process.cpuCount >= 1)
+}

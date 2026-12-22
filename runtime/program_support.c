@@ -2853,3 +2853,117 @@ int rt_seed_console_write(int fd, const char* bytes, int count) {
     return (int)write(fd, bytes, (size_t)count);
 #endif
 }
+
+// ---------------------------------------------------------------------------
+// std.fs File: a descriptor, bytes in and out of it, and why the last call failed.
+//
+// The open flags are this file's own numbers, because O_CREAT and the rest
+// differ between systems; std/fs.psm spells the same ones.
+// ---------------------------------------------------------------------------
+
+#include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>
+#include <sys/stat.h>
+#endif
+
+#define PRISMIO_FILE_READ 1
+#define PRISMIO_FILE_WRITE 2
+#define PRISMIO_FILE_APPEND 4
+#define PRISMIO_FILE_CREATE 8
+#define PRISMIO_FILE_TRUNCATE 16
+#define PRISMIO_FILE_EXCLUSIVE 32
+
+int file_open(const char* path, int mode, int permissions) {
+    if (!path) return -1;
+    int flags = (mode & PRISMIO_FILE_WRITE)
+        ? ((mode & PRISMIO_FILE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY;
+    if (mode & PRISMIO_FILE_APPEND) flags |= O_APPEND;
+    if (mode & PRISMIO_FILE_CREATE) flags |= O_CREAT;
+    if (mode & PRISMIO_FILE_TRUNCATE) flags |= O_TRUNC;
+    if (mode & PRISMIO_FILE_EXCLUSIVE) flags |= O_EXCL;
+#ifdef _WIN32
+    return _open(path, flags | _O_BINARY, permissions & (_S_IREAD | _S_IWRITE));
+#else
+    int fd;
+    do {
+        fd = open(path, flags, (mode_t)permissions);
+    } while (fd < 0 && errno == EINTR);
+    return fd;
+#endif
+}
+
+// One read: what has arrived, up to `count`. 0 is the end of the input.
+int file_read(int fd, void* address, int count) {
+    if (count < 0) return -1;
+#ifdef _WIN32
+    return _read(fd, address, (unsigned)count);
+#else
+    ssize_t n;
+    do {
+        n = read(fd, address, (size_t)count);
+    } while (n < 0 && errno == EINTR);
+    return (int)n;
+#endif
+}
+
+// Every byte or a failure, so a caller never has to write its own retry loop.
+int file_write_all(int fd, const void* address, int count) {
+    const char* bytes = (const char*)address;
+    int written = 0;
+    while (written < count) {
+#ifdef _WIN32
+        int n = _write(fd, bytes + written, (unsigned)(count - written));
+#else
+        ssize_t n = write(fd, bytes + written, (size_t)(count - written));
+        if (n < 0 && errno == EINTR) continue;
+#endif
+        if (n <= 0) return -1;
+        written += (int)n;
+    }
+    return written;
+}
+
+long long file_seek(int fd, long long offset, int origin) {
+    int whence = origin == 1 ? SEEK_CUR : (origin == 2 ? SEEK_END : SEEK_SET);
+#ifdef _WIN32
+    return _lseeki64(fd, offset, whence);
+#else
+    return (long long)lseek(fd, (off_t)offset, whence);
+#endif
+}
+
+int file_close(int fd) {
+#ifdef _WIN32
+    return _close(fd);
+#else
+    return close(fd);
+#endif
+}
+
+int file_sync(int fd) {
+#ifdef _WIN32
+    return _commit(fd);
+#else
+    return fsync(fd);
+#endif
+}
+
+int file_last_error(void) {
+    return errno;
+}
+
+char* file_error_text(int code) {
+    return proc_copy_runtime_text(strerror(code));
+}
+
+int proc_cpu_count(void) {
+#ifdef _WIN32
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    int n = (int)info.dwNumberOfProcessors;
+#else
+    int n = (int)sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+    return n < 1 ? 1 : n;
+}

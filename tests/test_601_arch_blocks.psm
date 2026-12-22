@@ -1,0 +1,17 @@
+import std.platform
+
+arm64 {
+    fn builtFor() -> Int { return 2 }
+}
+x86_64 {
+    fn builtFor() -> Int { return 1 }
+}
+
+@test
+fn only_the_target_architecture_is_compiled() {
+    let mut seen = 0
+    arm64 { seen = seen + 2 }
+    x86_64 { seen = seen + 1 }
+    assert(seen == builtFor())
+    assert((builtFor() == 2) == (platform.architecture == Architecture.ARM64))
+}

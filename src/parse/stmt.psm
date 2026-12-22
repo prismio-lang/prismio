@@ -884,26 +884,32 @@ impl Parser {
 }
 
 
-// `linux { ... }`, `macos { ... }` and `windows { ... }`: code that exists only when the
-// target operating system is the one named, decided here while the file is read, from the
-// same triple `platform.current` answers. A block for another target is parsed -- a syntax
-// error in it is an error everywhere -- and then dropped, so it is never type-checked and
-// may name things that only exist on its own platform. A block for this target is an
+// `linux { ... }`, `macos { ... }` and `windows { ... }`, and `arm64 { ... }` and
+// `x86_64 { ... }`: code that exists only when the target is the one named, decided here
+// while the file is read, from the same triple `platform.current` answers. A block for
+// another target is parsed -- a syntax error in it is an error everywhere -- and then
+// dropped, so it is never type-checked and may name things that only exist on its own
+// target, such as that processor's instructions in `asm`. A block for this target is an
 // ordinary scope: `if (true) { ... }`, so a `let` inside it ends with it.
 //
 // Contextual, like `scope`: the word begins a block only when `{` follows, so a variable
 // called `linux` keeps compiling.
 
-// 1 Windows, 2 Linux, 3 macOS (targetOsCode's codes), or 0 for any other word.
+// 1 Windows, 2 Linux, 3 macOS (targetOsCode's codes), 11 x86_64, 12 arm64 (targetArchCode's
+// plus ten), or 0 for any other word.
 public fn platformBlockCode(word: String) -> Int {
     if (word.equals("windows")) { return 1 }
     if (word.equals("linux")) { return 2 }
     if (word.equals("macos")) { return 3 }
+    if (word.equals("x86_64")) { return 11 }
+    if (word.equals("arm64")) { return 12 }
     return 0
 }
 
 public fn platformBlockMatches(word: String) -> Bool {
-    return platformBlockCode(word) == targetOsCode()
+    let code = platformBlockCode(word)
+    if (code > 10) { return code - 10 == targetArchCode() }
+    return code == targetOsCode()
 }
 
 impl Parser {

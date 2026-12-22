@@ -30,6 +30,7 @@ import project.packages
 import project.package_graph.prismioRequirementMet
 import project.commands
 import project.commands
+import project.parallel_build
 import std.fs
 import build.BUILD_VERSION
 import common.native
@@ -532,13 +533,20 @@ public fn buildUmsProject(request: ProjectRequest, runAfterBuild: Bool) -> Int {
         }
     }
 
+    let parallel = canBuildInParallel(workspace, selected)
+    if (parallel and buildInParallel(workspace, selected, request.profile, request.verify) != 0) {
+        return 1
+    }
+
     let mut executables = 0
     let mut firstExecutable = 0
     for i in 0..<selected.length {
         let target = workspace.target(selected[i])
-        let options = umsProfileOptions(workspace)
-        options.verify = request.verify
-        if (buildUmsTargetOptions(workspace, target, options) != 0) { return 1 }
+        if (parallel == false) {
+            let options = umsProfileOptions(workspace)
+            options.verify = request.verify
+            if (buildUmsTargetOptions(workspace, target, options) != 0) { return 1 }
+        }
         if (target.kind == UmsTargetKind.EXECUTABLE) {
             if (executables == 0) { firstExecutable = selected[i] }
             executables = executables + 1

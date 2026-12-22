@@ -51,6 +51,8 @@ private extern fn proc_env_set(name: String borrow, value: String borrow) -> Int
 private extern fn proc_env_remove(name: String borrow) -> Int
 private extern fn proc_env_all() -> String produce(rt_free)
 private extern fn proc_pid() -> Int
+private extern fn proc_cpu_count() -> Int
+private extern fn proc_user_name(uid: Int) -> String produce(rt_free)
 private extern fn stdio_binary()
 
 // The type of `process`. It holds only the argument accessor, which holds
@@ -116,6 +118,19 @@ impl ProcessQuery {
     // This process's id, as the operating system numbers it.
     public prop pid(self) -> Int {
         return proc_pid()
+    }
+
+    // The processors the system has online, and at least 1.
+    public prop cpuCount(self) -> Int {
+        return proc_cpu_count()
+    }
+
+    // The account name for a numeric user id, or `none` when there is none
+    // (always on Windows, which has no numeric ids).
+    public fn userName(self, id: Int) -> String? {
+        let name = proc_user_name(id)
+        if (name.length == 0) { return none }
+        return name
     }
 }
 
