@@ -356,3 +356,40 @@ def run_pir_p7_test():
         return False
     print(f"{GREEN}[PASS] pir p7: PIR-to-AIF emitter matches ledger and pin diagnostics{RESET}")
     return True
+
+
+@harness_test(suite="pir")
+def run_pir_coverage_test():
+    """Constructs PIR once refused: each program's functions are built into PIR, so the
+    reason no longer appears under `--pir-coverage`."""
+    print(f"\n{BLUE}--- Running pir_coverage ---{RESET}")
+    cases = (
+        ("test_116_trait_objects.psm", ("dyn make", "dyn call")),
+        ("test_498_closure_branches.psm", ("untyped expression",)),
+        ("test_170_match_switch.psm", ("match on a computed pattern",)),
+        ("test_572_void_let_and_inout_string.psm", ("operand with no value",)),
+        ("test_44_aif_region.psm", ("region",)),
+        ("test_277_guard_dyn_call.psm", ("dyn call",)),
+    )
+    problems = []
+    exe_suffix = ".exe" if platform.system() == "Windows" else ""
+    with tempfile.TemporaryDirectory(prefix="prismio-pir-cov-") as tmp:
+        exe = Path(tmp) / ("cov" + exe_suffix)
+        for name, reasons in cases:
+            built = subprocess.run(
+                [str(PRISMIO_EXE), "build", str(TEST_DIR / name), "--pir-coverage", "-o", str(exe)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
+            output = (built.stdout or "") + (built.stderr or "")
+            if built.returncode != 0 or "covered" not in output:
+                problems.append(f"{name} exited {built.returncode}: {elide_middle(output)}")
+                continue
+            for reason in reasons:
+                if any(line.strip().startswith(reason + "\t") for line in output.splitlines()):
+                    problems.append(f"{name}: a function is refused again ({reason})")
+    if problems:
+        print(f"{RED}[FAIL] pir coverage{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] pir coverage: the constructs are built{RESET}")
+    return True

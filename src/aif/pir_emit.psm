@@ -5,6 +5,7 @@
 // The default since the plan builds PIR. `--pir=off` makes no plan, and there the analysis
 // walks the AST (`src/aif/walk.psm`).
 
+import ast.vtables
 import std.string
 import std.sys
 import ast.nodes
@@ -35,6 +36,11 @@ private struct PirAifState {
     regScope: Vec<Int>,
     regDepth: Vec<Int>,
     regCursor: Vec<Int>,
+    // `region` blocks, which PIR does not mark: the block each AST node is written in, the one
+    // each PIR region is already inside, and the scope opened for each block.
+    regionOf: HashMap<Usize, Ptr>,
+    regRegion: Vec<Ptr>,
+    regionScope: HashMap<Usize, Int>,
     storeHead: Vec<Int>,
     storeNext: Vec<Int>,
     declByInit: HashMap<Usize, Ptr>,
@@ -157,6 +163,53 @@ private fn pirAifEmitCoalesce(f: PirFunc, st: PirAifState, node: Int, scope: Int
     pirAifSetVal(st, pirResultAt(f, node, f.resCount[node] - 1), result, false)
 }
 
+// `aifDynCallSites` (walk.psm) over operands PIR has already evaluated.
+private fn pirAifEmitDynCall(f: PirFunc, st: PirAifState, node: Int, scope: Int) {
+    let callPtr = f.nodeAst[node]
+    let e = ptr_to_node(callPtr)
+    aifNoallocDynCall(st.fid, callPtr)
+    let target = aifDispatchTarget(vtableCallTrait(e), e.i1)
+    let base = aif_argv_begin()
+    let mut named: Vec<Bool> = []
+    let mut argPtr = e.child2
+    for i in 0..<f.opCount[node] {
+        aif_argv_push(pirAifEmpty(st, pirOperandAt(f, node, i)))
+        if (i == 0) {
+            named.push(true)
+        } else {
+            named.push(aifArgIsTemporary(ptr_to_node(argPtr)) == false)
+            argPtr = ptr_to_node(argPtr).next
+        }
+    }
+    aif_note_call_args(callPtr, target)
+    let mut all = aifVsEmpty()
+    for i in 0..<f.opCount[node] {
+        let av = aif_argv_get(base, i)
+        all = aif_vs_union(all, av)
+        if (target < 0) {
+            aif_note_arg_retained(callPtr, i)
+            aif_con_escape_global(av)
+        } else if (named[i]) {
+            aif_con_arg_named(aif_key_param(target, i), av)
+        } else {
+            aif_con_arg(aif_key_param(target, i), av)
+        }
+    }
+    aif_argv_end(base)
+    let mut result = all
+    if (target < 0) {
+        aif_call_opaque(st.fid, scope)
+    } else {
+        aif_call_edge(st.fid, target, scope)
+        result = aifVsOfKey(aif_key_ret(target))
+        aif_note_call_result(callPtr, result, target)
+    }
+    // An `inout` write-back is a result too, after the call's own, if it has one.
+    if (f.resCount[node] > 0 and f.valFrom[pirResultAt(f, node, 0)] < 0) {
+        pirAifSetVal(st, pirResultAt(f, node, 0), result, false)
+    }
+}
+
 private fn pirAifEmitCall(program: PirProgram, f: PirFunc, st: PirAifState,
                           node: Int, scope: Int) {
     // PIR inserts `prismio_step_check` for loop safety; it has no source call
@@ -164,6 +217,10 @@ private fn pirAifEmitCall(program: PirProgram, f: PirFunc, st: PirAifState,
     if (f.nodeName[node].equals("prismio_step_check")) { return }
     let callPtr = f.nodeAst[node]
     let e = ptr_to_node(callPtr)
+    if (e.kind == NodeKind.DYN_CALL) {
+        pirAifEmitDynCall(f, st, node, scope)
+        return
+    }
     let ty = aifNodeType(e)
     let mut plain = f.nodeName[node].clone()
     if (e.kind == NodeKind.CALL_EXPR and nodeExists(e.child1)) {
@@ -398,6 +455,37 @@ private fn pirAifNameOuterFirst(site: Int, ast: Ptr) {
     pirAifCollectNodes(literal.child2, inner)
     pirAifCollectNodes(literal.child3, inner)
     aif_site_precede(site, inner)
+}
+
+private fn pirAifCollectRegions(ptr: Ptr, inside: Ptr, inout map: HashMap<Usize, Ptr>) {
+    if (nodeIsNull(ptr)) { return }
+    let n = ptr_to_node(ptr)
+    if (nodeExists(inside)) { map.insert(addressOf(ptr), inside) }
+    let mut within = inside
+    if (n.kind == NodeKind.REGION_STATEMENT and n.i3 != 1) { within = ptr }
+    pirAifCollectRegions(n.child1, within, map)
+    pirAifCollectRegions(n.child2, within, map)
+    pirAifCollectRegions(n.child3, within, map)
+    pirAifCollectRegions(n.next, inside, map)
+}
+
+// The scope of one `region` block, as walk.psm opens it, made the first time a node in it is
+// met. `outer` is the scope around the block.
+private fn pirAifRegionScope(st: PirAifState, stmt: Ptr, outer: Int) -> Int {
+    let found = st.regionScope.getOr(addressOf(stmt), -1)
+    if (found >= 0) { return found }
+    let mut parent = outer
+    let around = st.regionOf.get(addressOf(stmt))
+    if (around != none) {
+        parent = pirAifRegionScope(st, expect(around), outer)
+    }
+    let n = ptr_to_node(stmt)
+    let inner = aif_scope_new(parent, st.fid)
+    aif_scope_set_region(inner, n.s1)
+    aif_scope_set_region_span(inner, n.file, n.line, n.col)
+    if (n.i1 > 0) { aif_scope_set_budget(inner, n.i1, n.file, n.line, n.col) }
+    st.regionScope.insert(addressOf(stmt), inner)
+    return inner
 }
 
 private fn pirAifCollectAnnotatedDecls(ptr: Ptr, inout map: HashMap<Usize, Ptr>) {
@@ -707,6 +795,7 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                 }
                 st.regScope[r] = inner
                 st.regDepth[r] = depth
+                st.regRegion[r] = st.regRegion[reg]
                 if (newScope == false) {
                     st.regCursor[r] = st.regCursor[reg]
                 }
@@ -735,6 +824,7 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
             aif_scope_note_node(inner, scopeAst)
             aif_scope_set_loop_depth(inner, depth + 1)
             st.regScope[loopReg] = inner
+            st.regRegion[loopReg] = st.regRegion[reg]
             st.regDepth[loopReg] = depth + 1
             for i in 0..<f.opCount[node] {
                 let outer = pirOperandAt(f, node, i)
@@ -862,6 +952,12 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                 pirAifSetVal(st, pirResultAt(f, node, 0), pirAifEmpty(st, opVal), st.valGlobal[opVal])
             }
         }
+        PirOp.DYN_MAKE => {
+            if (f.resCount[node] > 0 and f.opCount[node] > 0) {
+                let opVal = pirOperandAt(f, node, 0)
+                pirAifSetVal(st, pirResultAt(f, node, 0), pirAifEmpty(st, opVal), st.valGlobal[opVal])
+            }
+        }
         PirOp.COPY => {
             if (f.resCount[node] > 0 and f.opCount[node] > 0) {
                 let opVal = pirOperandAt(f, node, 0)
@@ -955,6 +1051,20 @@ private fn pirAifWalkRegion(program: PirProgram, f: PirFunc, st: PirAifState,
         let cur = stmtIndex.get(addr) ?? st.regCursor[reg]
         aif_stmt_at(st.regScope[reg], cur)
         st.regCursor[reg] = cur
+        let outside = st.regScope[reg]
+        let block = st.regionOf.get(addr) ?? ptr_null()
+        if (nodeExists(block) and block != st.regRegion[reg]) {
+            let around = st.regRegion[reg]
+            st.regScope[reg] = pirAifRegionScope(st, block, outside)
+            st.regRegion[reg] = block
+            let within = pirAifBuildStmtIndex(ptr_to_node(block).child1)
+            aif_stmt_at(st.regScope[reg], within.get(addr) ?? 0)
+            pirAifEmitNode(program, f, st, reg, node)
+            st.regScope[reg] = outside
+            st.regRegion[reg] = around
+            node = f.nodeNext[node]
+            continue
+        }
         // A `while` condition is evaluated in the enclosing scope: its allocations are not the
         // loop's and its field reads are not part of the traversal.
         if (f.regKind[reg] == PirRegionKind.LOOP and st.conditions.contains(addr)) {
@@ -998,6 +1108,8 @@ private fn pirAifEmitFunc(program: PirProgram, f: PirFunc, decl: ASTNode, fid: I
     pirAifCollectAnnotatedDecls(decl.child2, declByInit)
     let mut elemDecls = HashMap<Usize, Ptr>()
     pirAifCollectElemDecls(decl.child2, elemDecls)
+    let mut regionOf = HashMap<Usize, Ptr>()
+    pirAifCollectRegions(decl.child2, ptr_null(), regionOf)
     let st = PirAifState {
         fid: fid,
         valVs: Vec<Int>.filled(f.valDef.length, -1),
@@ -1005,6 +1117,9 @@ private fn pirAifEmitFunc(program: PirProgram, f: PirFunc, decl: ASTNode, fid: I
         regScope: Vec<Int>.filled(f.regKind.length, root),
         regDepth: Vec<Int>.filled(f.regKind.length, 0),
         regCursor: Vec<Int>.filled(f.regKind.length, 0),
+        regionOf: regionOf,
+        regRegion: Vec<Ptr>.filled(f.regKind.length, ptr_null()),
+        regionScope: HashMap<Usize, Int>(),
         storeHead: storeHead,
         storeNext: storeNext,
         declByInit: declByInit,

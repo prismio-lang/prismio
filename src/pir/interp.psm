@@ -154,6 +154,13 @@ private fn pirExecute(program: PirProgram, shapes: PirShapes, heap: PirHeap, tab
                     step = x
                 }
             }
+            PirStep.CASE_VALUE => {
+                if (m.regs[base + node] == m.regs[base + m.codes[at].y[step]]) {
+                    step = step + 1
+                } else {
+                    step = x
+                }
+            }
             PirStep.CALL => {
                 if (pirRefreshElements(shapes, heap, m, program.funcs[func], base, node)) { break }
                 if (heap.ends > 0 and pirUsesEnded(program, shapes, heap, m, program.funcs[func], base, node)) {

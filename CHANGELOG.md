@@ -82,6 +82,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   faults in the opt-in emitter: `??` of a binding and a store through a `Slice` parameter both
   freed memory still in use, and `??` over a call writing back through `inout` lost track of its
   result. `test_602` and `test_603` pin them.
+- **PIR covers more of the language.** Functions using trait objects (`dyn`), `region` blocks,
+  closure captures, `match` on a non-constant value and `let _` of a `Void` call are now built into
+  PIR instead of being refused, so the ownership plan applies to them.
 - **Library-defined DSL guards and receiver closures.** A library can declare a tag with
   `@tag("Name")`. Tagged calls receive an implicit typed receiver and a static source key, and
   the library decides whether the body runs. Receiver closures use `fn(using Scope)` and `this`.

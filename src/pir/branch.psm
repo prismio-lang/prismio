@@ -438,6 +438,14 @@ private fn pirConstantPattern(pattern: ASTNode) -> String {
     return "".clone()
 }
 
+// Whether evaluating `ptr` only reads: names, literals, operators and conversions.
+private fn pirReadsOnly(ptr: Ptr) -> Bool {
+    if (nodeIsNull(ptr)) { return true }
+    let n = ptr_to_node(ptr)
+    if (n.kind == NodeKind.CALL_EXPR or n.kind == NodeKind.INDEX_EXPR) { return false }
+    return pirReadsOnly(n.child1) and pirReadsOnly(n.child2) and pirReadsOnly(n.child3)
+}
+
 // The names a variant pattern binds: reads of the payload fields, in the arm.
 private fn pirBinders(program: PirProgram, f: PirFunc, s: PirScope, arm: ASTNode, object: Int) {
     let pattern = ptr_to_node(arm.child1)
@@ -485,12 +493,32 @@ internal fn pirMatch(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode
         selector = pirReadNode(program, f, s, PirOp.FIELD, "$tag", operands, place, tagType, stmt)
     }
 
+    // A pattern that is not a constant -- a local, a named constant -- is a value the arm
+    // compares the selector with. Reading one has no effect, so it is read before the branch.
+    let mut computed: Vec<Int> = []
+    p = stmt.child2
+    while (nodeExists(p) and pirOk(s) and payload == false) {
+        let arm = ptr_to_node(p)
+        let mut value = -1
+        if (arm.s1.equals("_") == false and pirConstantPattern(ptr_to_node(arm.child1)).equals("")) {
+            let pattern = ptr_to_node(arm.child1)
+            if (pirReadsOnly(arm.child1)) { value = pirOperandExpr(program, f, s, pattern) }
+            if (value < 0 or f.valMode[value] != PirMode.COPY) {
+                pirRefuse(s, "match on a computed pattern")
+                return
+            }
+        }
+        computed.push(value)
+        p = arm.next
+    }
+
     let temporary = payload and local < 0 and f.valMode[scrutinee] == PirMode.OWN
     let mut passed: Vec<Int> = []
     if (temporary) { passed.push(scrutinee) }
     let heads: Vec<Ptr> = [stmt.child2, stmt.child1]
     let b = pirBranchOpen(program, f, s, selector, heads, false, passed, stmt)
 
+    let mut armIndex = 0
     p = stmt.child2
     while (nodeExists(p) and pirOk(s)) {
         let arm = ptr_to_node(p)
@@ -500,16 +528,16 @@ internal fn pirMatch(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode
                 label = arm.s2.clone()
             } else {
                 label = pirConstantPattern(ptr_to_node(arm.child1))
-                if (label.equals("")) {
-                    pirRefuse(s, "match on a computed pattern")
-                    return
-                }
+                if (label.equals("")) { label = "$value".clone() }
             }
         }
         let ports = pirArmBegin(program, f, s, b, label)
         if (payload and arm.s1.equals("_") == false and nodeExists(arm.child3)) {
             f.regValue[s.reg] = ptr_to_node(arm.child3).s1.clone()
         }
+        // `$value` names the value compared with, as `%N`.
+        if (label.equals("$value")) { f.regValue[s.reg] = computed[armIndex].toString() }
+        armIndex = armIndex + 1
         let mark = s.names.length
         if (payload and arm.s1.equals("_") == false) {
             let mut object = scrutinee

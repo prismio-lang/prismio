@@ -53,7 +53,9 @@ public enum PirOp {
     // result and releases every other candidate argument (eq witness).
     SETTLE,
     // §7.6: a field value whose lifetime is delegated to its holder object.
-    DELEGATE
+    DELEGATE,
+    // A trait object built over a value: a view of it (the pair lives in the frame).
+    DYN_MAKE
 }
 
 public enum PirMode { COPY, OWN, VIEW }

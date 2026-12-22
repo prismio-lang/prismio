@@ -26,6 +26,7 @@ private fn pirPartAllowedOp(op: PirOp) -> Bool {
         PirOp.ELEM => { return true }
         PirOp.LENGTH => { return true }
         PirOp.SLICE => { return true }
+        PirOp.DYN_MAKE => { return true }
         PirOp.UNARY => { return true }
         PirOp.BINARY => { return true }
         PirOp.IS_SOME => { return true }
@@ -87,7 +88,7 @@ private fn pirBindingPartLeaves(program: PirProgram, f: PirFunc, sigs: PirSignat
                     parts[res] = true
                     partWork.push(res)
                 }
-            } else if (op == PirOp.SLICE and f.resCount[node] > 0) {
+            } else if ((op == PirOp.SLICE or op == PirOp.DYN_MAKE) and f.resCount[node] > 0) {
                 let res = pirResultAt(f, node, 0)
                 if (parts[res] == false) {
                     parts[res] = true
@@ -139,7 +140,7 @@ private fn pirBindingPartLeaves(program: PirProgram, f: PirFunc, sigs: PirSignat
                 }
                 continue
             }
-            if (op == PirOp.FIELD or op == PirOp.ELEM or op == PirOp.SLICE
+            if (op == PirOp.FIELD or op == PirOp.ELEM or op == PirOp.SLICE or op == PirOp.DYN_MAKE
                     or op == PirOp.CAST or op == PirOp.WRAP or op == PirOp.UNWRAP or op == PirOp.EXPECT) {
                 if (f.resCount[node] > 0) {
                     let res = pirResultAt(f, node, 0)

@@ -31,6 +31,8 @@ public enum PirStep {
     JUMP,
     // Go to `x` unless register `node` holds literal `y`.
     CASE,
+    // Go to `x` unless registers `node` and `y` hold the same.
+    CASE_VALUE,
     RETURN,
     UNREACHED
 }
@@ -365,7 +367,11 @@ private fn pirLayBranch(program: PirProgram, shapes: PirShapes, tables: PirTable
         if (f.regParent[arm] != branch) { continue }
         let label = f.regLabel[arm].clone()
         let mut test = -1
-        if (label.equals("_") == false) {
+        if (label.equals("$value")) {
+            let compared = f.regValue[arm].parseIntOr(-1)
+            pirLayPure(f, code, compared)
+            test = pirEmit(code, PirStep.CASE_VALUE, selector, 0, compared)
+        } else if (label.equals("_") == false) {
             let mut value = 0 as I64
             if (f.regValue[arm].equals("") == false) {
                 // A payload variant's tag, written as sema wrote it into the tag field.

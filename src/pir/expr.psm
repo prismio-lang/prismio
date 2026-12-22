@@ -12,6 +12,8 @@ import common.source_files
 import common.lang_items
 import aif.contracts
 import sema.references
+import sema.decl_index
+import ast.vtables
 import pir.types
 import pir.graph
 import pir.state
@@ -45,8 +47,8 @@ internal fn pirExpr(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode)
         NodeKind.STRUCT_LITERAL_EXPR => { return pirStructLiteral(program, f, s, node) }
         NodeKind.SPAWN_EXPR => { pirRefuse(s, "spawn") }
         NodeKind.JOIN_EXPR => { pirRefuse(s, "join") }
-        NodeKind.DYN_MAKE => { pirRefuse(s, "dyn make") }
-        NodeKind.DYN_CALL => { pirRefuse(s, "dyn call") }
+        NodeKind.DYN_MAKE => { return pirDynMake(program, f, s, node) }
+        NodeKind.DYN_CALL => { return pirDynCall(program, f, s, node) }
         _ => { pirRefuse(s, "unsupported expression") }
     }
     return -1
@@ -257,6 +259,83 @@ private fn pirSlice(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode)
     return pirResult(f, slice, resultType, pirReadMode(program, resultType), "")
 }
 
+private fn pirDynMake(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode) -> Int {
+    let value = pirOperandExpr(program, f, s, ptr_to_node(node.child1))
+    let resultType = pirNodeType(program, s, node)
+    if (pirOk(s) == false) { return -1 }
+    let object = pirNodeNew(f, PirOp.DYN_MAKE, "", node)
+    pirOperand(f, object, value, PirUse.BORROW)
+    pirAppend(f, s.reg, object)
+    return pirResult(f, object, resultType, pirReadMode(program, resultType), "")
+}
+
+// A call through a trait object is a call of the method's dispatcher, which no summary
+// describes: it may write anything, it borrows what it is passed (or takes a `sink`, or
+// writes an `inout` back), and its result may view any of it.
+private fn pirDynCall(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode) -> Int {
+    let traitDecl = declFindTrait(ptr_to_node(program.module), vtableCallTrait(node))
+    let signature = ptr_to_node(chainAt(traitDecl.child1, node.i1))
+    let mut values: Vec<Int> = []
+    let mut uses: Vec<PirUse> = []
+    // For each argument that is a local: which local, else -1.
+    let mut named: Vec<Int> = []
+    let mut argPtr = node.child1
+    let mut paramPtr = signature.child1
+    while (nodeExists(argPtr) and nodeExists(paramPtr)) {
+        let param = ptr_to_node(paramPtr)
+        let arg = ptr_to_node(argPtr)
+        let mut local = -1
+        if (arg.kind == NodeKind.IDENTIFIER_EXPR) { local = pirLookup(s, arg.s1) }
+        let value = pirOperandExpr(program, f, s, arg)
+        if (pirOk(s) == false) { return -1 }
+        let mut use = PirUse.BORROW
+        if (param.s2.equals("inout")) {
+            use = PirUse.INOUT
+        } else if (param.s2.equals("sink") or (arg.kind == NodeKind.IDENTIFIER_EXPR and arg.i3 == 1)) {
+            use = pirConsumingUse(f, value)
+        }
+        values.push(value)
+        uses.push(use)
+        named.push(local)
+        // The receiver hangs on its own; the other arguments are a chain of their own.
+        argPtr = if (values.length == 1) { node.child2 } else { arg.next }
+        paramPtr = param.next
+    }
+    let resultType = pirNodeType(program, s, node)
+    if (pirOk(s) == false) { return -1 }
+    for i in 0..<values.length {
+        if (uses[i] != PirUse.INOUT or named[i] < 0) { continue }
+        for k in 0..<values.length {
+            if (k != i and named[k] == named[i]) {
+                pirRefuse(s, "aliased inout argument")
+                return -1
+            }
+        }
+    }
+
+    let call = pirNodeNew(f, PirOp.CALL, vtableDispatchName(vtableCallTrait(node), node.i1), node)
+    for i in 0..<values.length { pirOperand(f, call, values[i], uses[i]) }
+    f.nodeFlags[call] = f.nodeFlags[call] | PIR_UNKNOWN_BASE
+    pirAppend(f, s.reg, call)
+    pirStateClobber(f, s.state, call)
+
+    let mut result = -1
+    if (program.types.kind[resultType] != PirTypeKind.VOID) {
+        result = pirResult(f, call, resultType, pirReadMode(program, resultType), "")
+    }
+    for i in 0..<values.length {
+        let local = named[i]
+        if (uses[i] != PirUse.INOUT or local < 0) { continue }
+        let before = s.values[local]
+        let after = pirResult(f, call, s.declared[local], f.valMode[before], s.names[local])
+        f.valWitness[after] = f.valWitness[before]
+        f.valFrom[after] = i
+        s.values[local] = after
+        s.live[local] = true
+    }
+    return result
+}
+
 // The node that makes an object out of `values`, which it takes.
 private fn pirBuildObject(program: PirProgram, f: PirFunc, s: PirScope, op: PirOp, name: String, values: Vec<Int>, resultType: Int, at: ASTNode) -> Int {
     let node = pirNodeNew(f, op, name, at)
@@ -281,8 +360,16 @@ private fn pirArrayLiteral(program: PirProgram, f: PirFunc, s: PirScope, node: A
 }
 
 private fn pirStructLiteral(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode) -> Int {
-    let resultType = pirNodeType(program, s, node)
-    if (pirOk(s) == false) { return -1 }
+    // A literal sema never checks -- a closure's captures, a boxed value -- carries no type:
+    // it is the struct it names.
+    let mut resultType = pirTypeIntern(program.types, nodeGetType(node))
+    if (pirTypeIsValid(program.types, resultType) == false) {
+        resultType = pirTypeIntern(program.types, typeStruct(node.s1))
+    }
+    if (pirTypeIsValid(program.types, resultType) == false) {
+        pirRefuse(s, "untyped expression")
+        return -1
+    }
     let mut values: Vec<Int> = []
     let mut borrowed: Vec<Int> = []
     let mut name = node.s1.concat("{")

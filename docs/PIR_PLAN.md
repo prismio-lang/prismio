@@ -1471,8 +1471,16 @@ In order:
    `tests/`, the probes or the hosted benchmarks. So signatures as written in §10.1 reach little; what holds the
    releases back is the analysis's precision, mostly its tier.
 3. **P7, AIF on PIR** (`src/aif/pir_emit.psm`, default since 2026-12-22). Covers every PIR op and keeps one
-   location per global (`aifNameKey`); falls back to `aifBuildFunction` for refused functions (`spawn`, `dyn make`,
-   `region`, `async`). `src/aif/walk.psm` stays for those and for `--pir=off`.
+   location per global (`aifNameKey`); falls back to `aifBuildFunction` for refused functions. `src/aif/walk.psm`
+   stays for those and for `--pir=off`.
+
+   **Coverage (2026-12-22).** PIR now builds `dyn make` (a view of its value), `dyn call` (a call of the dispatcher
+   that may write anything and view any argument), `region` (a block to PIR; the emitter opens the arena's scope for
+   the nodes written in it), untyped struct literals (closure captures), `match` against a value that is not a
+   constant, and `let _` of a call that answers nothing. Reports are unchanged; `test_536` releases four more
+   blocks. Still refused, by functions across `tests/` and the hosted benchmarks: `async fn` 49, `spawn` 37,
+   address of a place 13, task scope 5, aliased `inout` argument 3, index read of a `DataView` 3. No P8 pass can
+   be deleted while any remains, or while `--pir=off` needs it.
 
    **P7 as made the default.** The bar was the same LLVM IR as the walk on every program of `tests/` (positive),
    `benchmarks/hosted/prismio/`, the PIR probes and `src/main.psm`, and the same `aif --manifest` report on every one of them, site numbers included (a literal is

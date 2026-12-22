@@ -409,7 +409,10 @@ internal fn pirStatement(program: PirProgram, f: PirFunc, s: PirScope, stmt: AST
             if (stmt.i3 == 1) {
                 pirRefuse(s, "task scope")
             } else {
-                pirRefuse(s, "region")
+                // An arena is the analysis's and codegen's business: to PIR it is a block.
+                let from = f.stores.old.length
+                pirBlock(program, f, s, ptr_to_node(stmt.child1))
+                for i in from..<f.stores.bare.length { f.stores.bare[i] = true }
             }
         }
         _ => { pirRefuse(s, "unsupported statement") }
@@ -439,8 +442,10 @@ private fn pirLet(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode) {
     let source = ptr_to_node(stmt.child2)
     let mut value = pirExpr(program, f, s, source)
     if (pirOk(s) == false) { return }
+    // A call that answers nothing (`let _ = greet()`): the name holds no value, as one
+    // declared without any.
     if (value < 0) {
-        pirRefuse(s, "operand with no value")
+        pirDeclare(s, stmt.s1, -1, declared, false)
         return
     }
     value = pirBind(program, f, s, value, declared, source)

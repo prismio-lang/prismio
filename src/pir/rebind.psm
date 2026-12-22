@@ -304,7 +304,7 @@ private fn pirReadViews(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, member
     let mut read: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
     for node in 0..<f.op.length {
         let op = f.op[node]
-        if (op != PirOp.FIELD and op != PirOp.ELEM and op != PirOp.SLICE) { continue }
+        if (op != PirOp.FIELD and op != PirOp.ELEM and op != PirOp.SLICE and op != PirOp.DYN_MAKE) { continue }
         if (f.opCount[node] == 0 or member[pirOperandAt(f, node, 0)] == false) { continue }
         for i in 0..<f.resCount[node] {
             let result = pirResultAt(f, node, i)

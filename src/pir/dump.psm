@@ -80,6 +80,7 @@ private fn pirOpText(op: PirOp) -> String {
         PirOp.ARRAY_ZERO => { return "array.zero" }
         PirOp.COPY => { return "copy" }
         PirOp.SLICE => { return "slice" }
+        PirOp.DYN_MAKE => { return "dyn_make" }
         PirOp.CALL => { return "call" }
         PirOp.BRANCH => { return "branch" }
         PirOp.LOOP => { return "loop" }
