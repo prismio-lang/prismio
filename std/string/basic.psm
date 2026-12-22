@@ -138,6 +138,15 @@ internal fn strCopyRangeInto(out: String, outStart: Int, source: String, sourceS
     }
 }
 
+// The length of a String about to be built. `Int` arithmetic wraps, so a size is
+// summed or multiplied in `I64` and narrowed here: a wrapped one under-allocates
+// and the copy that follows writes past the block. The message is a literal
+// because building one would come back through `concat`.
+internal fn strCheckedLength(total: I64) -> Int {
+    if (total > 2147483647) { panic("String length exceeds 2147483647 bytes") }
+    return total as Int
+}
+
 // `length` bytes from `start`. A range reaching past the end is clamped rather
 // than refused.
 internal fn strSubstring(s: String, start: Int, length: Int) -> String {
@@ -149,7 +158,8 @@ internal fn strSubstring(s: String, start: Int, length: Int) -> String {
         count = 0
     }
     if (count < 0) { count = 0 }
-    if (first + count > slen) { count = slen - first }
+    // Not `first + count > slen`, which wraps for a large `count`.
+    if (count > slen - first) { count = slen - first }
     // Twelve bytes or fewer and the result *is* the pair: no allocation, nothing
     // to release, and the copy is the twelve bytes themselves. This is the German
     // short form (see the layout note in runtime/llvm-api-backend.c), and this

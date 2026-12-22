@@ -41,8 +41,10 @@ private extern fn prismio_rt_is_terminal(fd: Int) -> Int
 
 // `\e[` + open + `m` + text + `\e[` + close + `m`.
 private fn termStyledLength(text: String, open: String, close: String) -> Int {
-    return __builtin_string_len(text) + __builtin_string_len(open)
-        + __builtin_string_len(close) + 6
+    let total = (__builtin_string_len(text) as I64)
+        + (__builtin_string_len(open) as I64) + (__builtin_string_len(close) as I64) + 6
+    if (total > 2147483647) { panic("String length exceeds 2147483647 bytes") }
+    return total as Int
 }
 
 private fn termPutSgr(out: String, at: Int, code: String) -> Int {

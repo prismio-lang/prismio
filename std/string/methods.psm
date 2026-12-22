@@ -73,9 +73,9 @@ impl String {
     public fn concat(self, other: String) -> String {
         let alen = __builtin_string_len(self)
         let blen = __builtin_string_len(other)
-        let total = alen + blen
+        let total = (alen as I64) + (blen as I64)
         if (total <= 12) { return __builtin_string_concat_inline2(self, other) }
-        let out = str_with_capacity(total)
+        let out = str_with_capacity(strCheckedLength(total))
         strCopyRangeInto(out, 0, self, 0, alen)
         strCopyRangeInto(out, alen, other, 0, blen)
         return out
@@ -85,9 +85,9 @@ impl String {
         let alen = __builtin_string_len(self)
         let blen = __builtin_string_len(b)
         let clen = __builtin_string_len(c)
-        let total = alen + blen + clen
+        let total = (alen as I64) + (blen as I64) + (clen as I64)
         if (total <= 12) { return __builtin_string_concat_inline3(self, b, c) }
-        let out = str_with_capacity(total)
+        let out = str_with_capacity(strCheckedLength(total))
         strCopyRangeInto(out, 0, self, 0, alen)
         strCopyRangeInto(out, alen, b, 0, blen)
         strCopyRangeInto(out, alen + blen, c, 0, clen)
@@ -99,9 +99,9 @@ impl String {
         let blen = __builtin_string_len(b)
         let clen = __builtin_string_len(c)
         let dlen = __builtin_string_len(d)
-        let total = alen + blen + clen + dlen
+        let total = (alen as I64) + (blen as I64) + (clen as I64) + (dlen as I64)
         if (total <= 12) { return __builtin_string_concat_inline4(self, b, c, d) }
-        let out = str_with_capacity(total)
+        let out = str_with_capacity(strCheckedLength(total))
         strCopyRangeInto(out, 0, self, 0, alen)
         strCopyRangeInto(out, alen, b, 0, blen)
         strCopyRangeInto(out, alen + blen, c, 0, clen)
@@ -115,9 +115,9 @@ impl String {
         let clen = __builtin_string_len(c)
         let dlen = __builtin_string_len(d)
         let elen = __builtin_string_len(e)
-        let total = alen + blen + clen + dlen + elen
+        let total = (alen as I64) + (blen as I64) + (clen as I64) + (dlen as I64) + (elen as I64)
         if (total <= 12) { return __builtin_string_concat_inline5(self, b, c, d, e) }
-        let out = str_with_capacity(total)
+        let out = str_with_capacity(strCheckedLength(total))
         strCopyRangeInto(out, 0, self, 0, alen)
         strCopyRangeInto(out, alen, b, 0, blen)
         strCopyRangeInto(out, alen + blen, c, 0, clen)
@@ -133,9 +133,9 @@ impl String {
         let dlen = __builtin_string_len(d)
         let elen = __builtin_string_len(e)
         let flen = __builtin_string_len(f)
-        let total = alen + blen + clen + dlen + elen + flen
+        let total = (alen as I64) + (blen as I64) + (clen as I64) + (dlen as I64) + (elen as I64) + (flen as I64)
         if (total <= 12) { return __builtin_string_concat_inline6(self, b, c, d, e, f) }
-        let out = str_with_capacity(total)
+        let out = str_with_capacity(strCheckedLength(total))
         strCopyRangeInto(out, 0, self, 0, alen)
         strCopyRangeInto(out, alen, b, 0, blen)
         strCopyRangeInto(out, alen + blen, c, 0, clen)
@@ -158,9 +158,9 @@ impl String {
         let dlen = __builtin_string_len(d)
         let elen = __builtin_string_len(e)
         let flen = __builtin_string_len(f)
-        let mut total = alen + blen + clen + dlen + elen + flen
-        for part in more { total = total + __builtin_string_len(part) }
-        let out = str_with_capacity(total)
+        let mut total = (alen as I64) + (blen as I64) + (clen as I64) + (dlen as I64) + (elen as I64) + (flen as I64)
+        for part in more { total = total + (__builtin_string_len(part) as I64) }
+        let out = str_with_capacity(strCheckedLength(total))
         strCopyRangeInto(out, 0, self, 0, alen)
         strCopyRangeInto(out, alen, b, 0, blen)
         strCopyRangeInto(out, alen + blen, c, 0, clen)

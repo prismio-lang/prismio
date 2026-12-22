@@ -38,7 +38,8 @@ internal fn strToUpper(s: String) -> String {
     if (strAsciiCaseInto(out, s, true)) { return out }
     let done = strCaseMapSameLengthInto(out, s, strCaseUpper())
     if (done == slen) { return out }
-    let mapped = str_with_capacity(done + strCaseMappedLength(s, done, strCaseUpper()))
+    let mapped = str_with_capacity(strCheckedLength(
+        (done as I64) + strCaseMappedLength(s, done, strCaseUpper())))
     strCopyRangeInto(mapped, 0, out, 0, done)
     strCaseMapInto(mapped, done, s, done, strCaseUpper())
     return mapped
@@ -50,7 +51,8 @@ internal fn strToLower(s: String) -> String {
     if (strAsciiCaseInto(out, s, false)) { return out }
     let done = strCaseMapSameLengthInto(out, s, strCaseLower())
     if (done == slen) { return out }
-    let mapped = str_with_capacity(done + strCaseMappedLength(s, done, strCaseLower()))
+    let mapped = str_with_capacity(strCheckedLength(
+        (done as I64) + strCaseMappedLength(s, done, strCaseLower())))
     strCopyRangeInto(mapped, 0, out, 0, done)
     strCaseMapInto(mapped, done, s, done, strCaseLower())
     return mapped
@@ -242,9 +244,9 @@ internal fn strPutScalar(out: String, at: Int, scalar: Int) -> Int {
 // The bytes `s` from byte `from` occupies once mapped, which is not the length
 // it had: `ı` (two bytes) uppercases to `I` (one), and `ΐ` (two) to three
 // scalars of six bytes.
-private fn strCaseMappedLength(s: String, from: Int, kind: Int) -> Int {
+private fn strCaseMappedLength(s: String, from: Int, kind: Int) -> I64 {
     let slen = __builtin_string_len(s)
-    let mut total = 0
+    let mut total: I64 = 0
     let mut i = from
     while (i < slen) {
         let scalar = strScalarAt(s, i)
@@ -253,7 +255,7 @@ private fn strCaseMappedLength(s: String, from: Int, kind: Int) -> Int {
             i = i + 1
         } else {
             let delta = strCaseDeltaAt(kind, s, i, scalar)
-            total = total + strCaseMappedWidth(kind, scalar, delta)
+            total = total + (strCaseMappedWidth(kind, scalar, delta) as I64)
             i = i + strScalarUtf8Length(scalar)
         }
     }

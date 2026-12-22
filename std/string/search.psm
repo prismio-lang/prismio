@@ -14,12 +14,13 @@ import std.string.utf8
 // in terms of this one, so the bounds reasoning lives in a single place.
 private fn strMatchesAtIn(s: String, needle: String, at: Int, slen: Int, nlen: Int) -> Bool {
     if (at < 0) { return false }
-    if (at + nlen > slen) { return false }
+    // Not `at + nlen > slen`, which wraps for a large `at` and passes.
+    if (at > slen - nlen) { return false }
     let mut i = 0
     while (i < nlen) {
         // The guard above licenses the unchecked byte builtin: it does no upper
         // bound check and is therefore only safe where the bound is already
-        // established. It is here -- `at + nlen <= slen`.
+        // established. It is here -- `at <= slen - nlen`.
         if (__builtin_string_byte_at(s, at + i) != __builtin_string_byte_at(needle, i)) { return false }
         i = i + 1
     }
@@ -410,7 +411,7 @@ internal fn strIndexOfFrom(s: String, needle: String, from: Int) -> Int {
         if (i <= slen) { return i }
         return -1
     }
-    if (i + nlen > slen) { return -1 }
+    if (i > slen - nlen) { return -1 }
     if (nlen == 1) {
         let hit = str_find_byte(s, i, __builtin_string_byte_at(needle, 0))
         if (hit <= slen - 1) { return hit }

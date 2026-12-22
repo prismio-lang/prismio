@@ -229,7 +229,14 @@ private fn strScalarOffset(s: String, index: Int) -> Int {
 
 internal fn strScalarSubstring(s: String, start: Int, count: Int) -> String {
     let first = strScalarOffset(s, start)
-    let last = strScalarOffset(s, start + count)
+    // A count of zero or less is empty, and `start + count` stops at the largest
+    // Int: wrapped, either one put `last` before `first`.
+    let mut stop = start
+    if (count > 0) {
+        if (start > 2147483647 - count) { stop = 2147483647 }
+        else { stop = start + count }
+    }
+    let last = strScalarOffset(s, stop)
 
     // **A copy, where `strSubstring` would hand back a view.**
     //

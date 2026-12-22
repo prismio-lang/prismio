@@ -207,6 +207,8 @@ private fn prismioStdIoEmit(fd: Int, value: String, terminator: Char) {
     // copy is the cheap half: over 300k lines to /dev/null, against the `printf("%s\n")` this
     // replaced, a copy and one write was 0.93x and two writes 1.80x.
     let width = __builtin_string_len(value)
+    // `width + 1` would wrap, and the copy below would write past the block.
+    if (width == 2147483647) { panic("String length exceeds 2147483647 bytes") }
     let out = str_with_capacity(width + 1)
     let mut at = 0
     while (at < width) {

@@ -29,8 +29,9 @@ import std.string.split
 fn builderPiece(piece: String, end: String) -> String {
     let n = __builtin_string_len(piece)
     let m = __builtin_string_len(end)
-    if (n + m <= 12) { return __builtin_string_concat_inline2(piece, end) }
-    let out = str_with_capacity(n + m)
+    let total = (n as I64) + (m as I64)
+    if (total <= 12) { return __builtin_string_concat_inline2(piece, end) }
+    let out = str_with_capacity(strCheckedLength(total))
     strCopyRangeInto(out, 0, piece, 0, n)
     strCopyRangeInto(out, n, end, 0, m)
     return out
@@ -47,13 +48,13 @@ impl StringBuilder {
     }
 
     public fn append(inout self, piece: String) {
-        self.size = self.size + __builtin_string_len(piece)
+        self.size = strCheckedLength((self.size as I64) + (__builtin_string_len(piece) as I64))
         self.parts.push(builderPiece(piece, ""))
     }
 
     // `piece` followed by a newline.
     public fn appendLine(inout self, piece: String) {
-        self.size = self.size + __builtin_string_len(piece) + 1
+        self.size = strCheckedLength((self.size as I64) + (__builtin_string_len(piece) as I64) + 1)
         self.parts.push(builderPiece(piece, "\n"))
     }
 

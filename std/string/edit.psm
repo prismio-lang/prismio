@@ -62,7 +62,7 @@ internal fn strRepeat(s: String, times: Int) -> String {
     let slen = __builtin_string_len(s)
     let mut n = times
     if (n < 0) { n = 0 }
-    let out = str_with_capacity(slen * n)
+    let out = str_with_capacity(strCheckedLength((slen as I64) * (n as I64)))
     let mut w = 0
     let mut k = 0
     while (k < n) {
@@ -90,9 +90,11 @@ internal fn strRepeat(s: String, times: Int) -> String {
 // `pad` is a `Char` and therefore one byte, so the padding itself is ASCII.
 internal fn strPadStart(s: String, width: Int, pad: Char) -> String {
     let slen = __builtin_string_len(s)
-    let mut padLen = width - strScalarCount(s)
-    if (padLen < 0) { padLen = 0 }
-    let out = str_with_capacity(slen + padLen)
+    // Compared before subtracting: `width - count` wraps for a very negative width.
+    let count = strScalarCount(s)
+    let mut padLen = 0
+    if (width > count) { padLen = width - count }
+    let out = str_with_capacity(strCheckedLength((slen as I64) + (padLen as I64)))
     let mut i = 0
     while (i < padLen) {
         __builtin_string_put_byte(out, i, pad)
@@ -104,9 +106,11 @@ internal fn strPadStart(s: String, width: Int, pad: Char) -> String {
 
 internal fn strPadEnd(s: String, width: Int, pad: Char) -> String {
     let slen = __builtin_string_len(s)
-    let mut padLen = width - strScalarCount(s)
-    if (padLen < 0) { padLen = 0 }
-    let out = str_with_capacity(slen + padLen)
+    // Compared before subtracting: `width - count` wraps for a very negative width.
+    let count = strScalarCount(s)
+    let mut padLen = 0
+    if (width > count) { padLen = width - count }
+    let out = str_with_capacity(strCheckedLength((slen as I64) + (padLen as I64)))
     strCopyRangeInto(out, 0, s, 0, slen)
     let mut j = slen
     while (j < slen + padLen) {
@@ -137,7 +141,7 @@ internal fn strReplaceFirst(s: String, old: String, new: String) -> String {
     let newLen = __builtin_string_len(new)
     let tailStart = at + oldLen
     let tailLen = slen - tailStart
-    let out = str_with_capacity(at + newLen + tailLen)
+    let out = str_with_capacity(strCheckedLength((at as I64) + (newLen as I64) + (tailLen as I64)))
     strCopyRangeInto(out, 0, s, 0, at)
     strCopyRangeInto(out, at, new, 0, newLen)
     strCopyRangeInto(out, at + newLen, s, tailStart, tailLen)
@@ -157,7 +161,8 @@ internal fn strReplaceAll(s: String, old: String, new: String) -> String {
 
     let newLen = __builtin_string_len(new)
     let count = strCountOf(s, old)
-    let out = str_with_capacity(slen + count * (newLen - oldLen))
+    let out = str_with_capacity(strCheckedLength(
+        (slen as I64) + (count as I64) * ((newLen - oldLen) as I64)))
     let mut readAt = 0
     let mut writeAt = 0
     let mut matchAt = strIndexOf(s, old)
@@ -200,7 +205,7 @@ internal fn strCapitalize(s: String) -> String {
             titled = titled + strScalarUtf8Length(mapped)
             part = part + 1
         }
-        let out = str_with_capacity(titled + slen - width)
+        let out = str_with_capacity(strCheckedLength((titled as I64) + ((slen - width) as I64)))
         let mut at = 0
         part = 0
         loop {
@@ -226,10 +231,11 @@ internal fn strCapitalize(s: String) -> String {
 // goes to the right, so `strPadCenter("ab", 5, '-')` is `-ab--`.
 internal fn strPadCenter(s: String, width: Int, pad: Char) -> String {
     let slen = __builtin_string_len(s)
-    let mut total = width - strScalarCount(s)
-    if (total < 0) { total = 0 }
+    let count = strScalarCount(s)
+    let mut total = 0
+    if (width > count) { total = width - count }
     let left = total / 2
-    let outLen = slen + total
+    let outLen = strCheckedLength((slen as I64) + (total as I64))
     let out = str_with_capacity(outLen)
     let mut i = 0
     while (i < left) {
@@ -272,7 +278,7 @@ internal fn strInsert(s: String, at: Int, other: String) -> String {
     let mut cut = at
     if (cut < 0) { cut = 0 }
     if (cut > slen) { cut = slen }
-    let out = str_with_capacity(slen + olen)
+    let out = str_with_capacity(strCheckedLength((slen as I64) + (olen as I64)))
     strCopyRangeInto(out, 0, s, 0, cut)
     strCopyRangeInto(out, cut, other, 0, olen)
     strCopyRangeInto(out, cut + olen, s, cut, slen - cut)
@@ -286,7 +292,7 @@ internal fn strRemoveRange(s: String, start: Int, length: Int) -> String {
     if (first > slen) { first = slen }
     let mut count = length
     if (count < 0) { count = 0 }
-    if (first + count > slen) { count = slen - first }
+    if (count > slen - first) { count = slen - first }
     let out = str_with_capacity(slen - count)
     strCopyRangeInto(out, 0, s, 0, first)
     strCopyRangeInto(out, first, s, first + count, slen - first - count)

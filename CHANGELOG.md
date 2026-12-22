@@ -91,6 +91,17 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **String size arithmetic no longer overflows into out-of-bounds memory access.** `Int` sums and
+  products of lengths wrapped. `repeat` under-allocated and wrote past the block (`"abc".repeat(1431655766)`
+  segfaulted), `substring`, `removeRange` and `scalarSubstring` returned lengths past the end of the
+  source for a large count, and `matchesAt` and `indexOf(needle, from)` passed their bounds test for a
+  large position. Ranges now clamp. A result longer than 2147483647 bytes panics with `String length
+  exceeds 2147483647 bytes`: `repeat`, the padding functions, `concat`, `join`, `replace`, `insert`,
+  `StringBuilder`, case conversion, normalization and terminal styling.
+- **`--debug` builds that use `std.bigint` link again.** The precompiled library called
+  `__aif_release_BigInt`, which a `--debug` build never defined. Such builds now define a release
+  helper for every struct.
+
 - **Checking a submodule directly under `src/` resolves imports from the project's `src/` root.**
   `resolveImportPath` in `src/driver/imports.psm` now falls back to walking up to the nearest
   `build.ums` and checking `<manifestDir>/src/` when a direct import misses, so `prismio check

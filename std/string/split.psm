@@ -122,14 +122,14 @@ internal fn strSplitWhitespace(s: String) -> Vec<String> {
 internal fn strJoin(parts: Vec<String>, sep: String) -> String {
     let n = list_len(parts)
     let seplen = __builtin_string_len(sep)
-    let mut total = 0
-    if (n > 0) { total = seplen * (n - 1) }
+    let mut total: I64 = 0
+    if (n > 0) { total = (seplen as I64) * ((n - 1) as I64) }
     let mut i = 0
     while (i < n) {
-        total = total + __builtin_string_len(list_get(parts, i))
+        total = total + (__builtin_string_len(list_get(parts, i)) as I64)
         i = i + 1
     }
-    let out = str_with_capacity(total)
+    let out = str_with_capacity(strCheckedLength(total))
     let mut w = 0
     let mut k = 0
     while (k < n) {

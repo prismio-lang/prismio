@@ -1583,6 +1583,18 @@ private fn generateStructDecl(structNode: ASTNode, module: ASTNode) {
     ir_struct_type_end()
 }
 
+// Whether this build declares and defines `__aif_release_T`.
+//
+// Under `--debug` every struct gets one. A `.plib` was compiled with the full
+// analysis and calls the helpers that analysis asked for, while this build
+// proves nothing and would ask for none -- an undefined symbol at link. Which
+// types a library names is not known here, so all are defined; with no field
+// disposition at this level each one frees the object alone.
+private fn structDefinesRelease(tname: String) -> Bool {
+    if (aifBudget == 0 and emittingLibrary() == false) { return true }
+    return aif_type_releases(tname) == 1 or pirPlanTypeHasDelegatedField(tname)
+}
+
 // Struct-field ownership. The generated release for a type.
 //
 // Named rather than numbered so the IR reads, and so two builds of the same
@@ -2631,7 +2643,7 @@ public fn generateModule(module: ASTNode) {
     while (nodeExists(relDeclPtr)) {
         let relStmt = ptr_to_node(relDeclPtr)
         if (relStmt.kind == NodeKind.STRUCT_DECL) {
-            if (aif_type_releases(relStmt.s1) == 1 or pirPlanTypeHasDelegatedField(relStmt.s1)) {
+            if (structDefinesRelease(relStmt.s1)) {
                 ir_declare_function_begin(releaseFnName(relStmt.s1), "void")
                 ir_declare_function_param("ptr")
                 ir_declare_function_end()
@@ -2649,8 +2661,7 @@ public fn generateModule(module: ASTNode) {
             // These helpers describe the concrete program's merged type graph,
             // so the importing program emits them once. Putting copies in each
             // PLIB would multiply-define helpers shared by two std modules.
-            if (emittingLibrary() == false
-                and (aif_type_releases(relStmt.s1) == 1 or pirPlanTypeHasDelegatedField(relStmt.s1))) {
+            if (emittingLibrary() == false and structDefinesRelease(relStmt.s1)) {
                 generateReleaseFn(relStmt)
             }
         }

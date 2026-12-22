@@ -1,0 +1,72 @@
+// expect-trap: repeat => String length exceeds 2147483647 bytes
+// expect-trap: pad-start => String length exceeds 2147483647 bytes
+// expect-trap: pad-end => String length exceeds 2147483647 bytes
+// expect-trap: pad-center => String length exceeds 2147483647 bytes
+// expect-trap: join => String length exceeds 2147483647 bytes
+// expect-trap: replace => String length exceeds 2147483647 bytes
+// String sizes and ranges at the ends of `Int`. `Int` arithmetic wraps, so a
+// summed or multiplied length used to under-allocate and write past the block,
+// and `first + count` went negative and left a range unclamped. A range clamps;
+// a result too long to have a length panics, before anything is allocated for it.
+
+import std.io
+import std.process
+
+fn check(ok: Bool, what: String) -> Int {
+    if (ok) { return 0 }
+    println("FAILED: ", what)
+    return 1
+}
+
+fn ranges() -> Int {
+    let max = 2147483647
+    let min = 0 - 2147483647 - 1
+    let s = "0123456789012345678901234567890123456789"
+    let tail = "56789012345678901234567890123456789"
+    let mut failed = 0
+
+    failed += check(s.substring(5, max) == tail, "substring to the end")
+    failed += check(s.substring(39, max) == "9", "substring of one byte")
+    failed += check(s.substring(5, min) == "", "substring, negative count")
+    failed += check(s.removeRange(5, max) == "01234", "removeRange to the end")
+    failed += check(s.removeRange(5, min) == s, "removeRange, negative count")
+
+    failed += check(s.scalarSubstring(5, max) == tail, "scalarSubstring to the end")
+    failed += check(s.scalarSubstring(5, 0 - 3) == "", "scalarSubstring, negative count")
+    failed += check(s.scalarSubstring(5, min) == "", "scalarSubstring, least count")
+    failed += check(s.scalarSubstring(0 - 2, 5) == "012", "scalarSubstring, negative start")
+    failed += check(s.scalarSubstring(min, max) == "", "scalarSubstring, least start")
+
+    failed += check("ab".padStart(min, '.') == "ab", "padStart, least width")
+    failed += check("ab".padEnd(min, '.') == "ab", "padEnd, least width")
+    failed += check("ab".padCenter(min, '.') == "ab", "padCenter, least width")
+
+    failed += check(s.matchesAt("01", max) == false, "matchesAt past the end")
+    failed += check(s.indexOf("01", max) == 0 - 1, "indexOf from past the end")
+    return failed
+}
+
+fn main() -> Int {
+    let mut which = ""
+    if (process.args.count > 1) { which = process.args[1] }
+    // Three two-byte characters: the padding fits in an Int and the bytes do not.
+    if (which == "pad-start") { println("ééé".padStart(2147483647, '.').length) }
+    if (which == "pad-end") { println("ééé".padEnd(2147483647, '.').length) }
+    if (which == "pad-center") { println("ééé".padCenter(2147483647, '.').length) }
+    // 2^32 + 2 bytes, which wrapped to 2.
+    if (which == "repeat") { println("abc".repeat(1431655766).length) }
+    if (which == "join") {
+        let separator = "x".repeat(1048576)
+        let mut parts: Vec<String> = []
+        for i in 0..<4097 { parts.push("") }
+        println(parts.join(separator).length)
+    }
+    if (which == "replace") {
+        let text = "a".repeat(50000)
+        let longer = "b".repeat(50000)
+        println(text.replace("a", longer).length)
+    }
+    if (ranges() != 0) { return 1 }
+    println("ok")
+    return 0
+}

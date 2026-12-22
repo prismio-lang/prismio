@@ -314,15 +314,23 @@ private fn unicodeWidthPrefix(s: String, columns: Int) -> Int {
     return taken
 }
 
+// `strCheckedLength` again, which `std.string` keeps to itself: a size summed in
+// `I64` and refused rather than wrapped.
+private fn unicodeCheckedLength(total: I64) -> Int {
+    if (total > 2147483647) { panic("String length exceeds 2147483647 bytes") }
+    return total as Int
+}
+
 // Padding to a column count rather than a character count.
 //
 // `std.string`'s `padStart` counts characters, which lines up every alphabet
 // whose characters are one column wide. These are for the ones that are not.
 internal fn strPadStartDisplay(s: String, columns: Int, pad: Char) -> String {
     let slen = __builtin_string_len(s)
-    let mut padLen = columns - strDisplayWidth(s)
-    if (padLen < 0) { padLen = 0 }
-    let out = str_with_capacity(slen + padLen)
+    let used = strDisplayWidth(s)
+    let mut padLen = 0
+    if (columns > used) { padLen = columns - used }
+    let out = str_with_capacity(unicodeCheckedLength((slen as I64) + (padLen as I64)))
     let mut i = 0
     while (i < padLen) {
         __builtin_string_put_byte(out, i, pad)
@@ -338,9 +346,10 @@ internal fn strPadStartDisplay(s: String, columns: Int, pad: Char) -> String {
 
 internal fn strPadEndDisplay(s: String, columns: Int, pad: Char) -> String {
     let slen = __builtin_string_len(s)
-    let mut padLen = columns - strDisplayWidth(s)
-    if (padLen < 0) { padLen = 0 }
-    let out = str_with_capacity(slen + padLen)
+    let used = strDisplayWidth(s)
+    let mut padLen = 0
+    if (columns > used) { padLen = columns - used }
+    let out = str_with_capacity(unicodeCheckedLength((slen as I64) + (padLen as I64)))
     let mut i = 0
     while (i < slen) {
         __builtin_string_put_byte(out, i, __builtin_string_byte_at(s, i))
@@ -436,13 +445,13 @@ private fn unicodeScalarByteLength(scalar: Int) -> Int {
 
 private fn unicodeEncodedLength(scalars: Vec<Int>) -> Int {
     let n = list_len(scalars)
-    let mut total = 0
+    let mut total: I64 = 0
     let mut i = 0
     while (i < n) {
-        total = total + unicodeScalarByteLength(list_get(scalars, i))
+        total = total + (unicodeScalarByteLength(list_get(scalars, i)) as I64)
         i = i + 1
     }
-    return total
+    return unicodeCheckedLength(total)
 }
 
 // **Fills a buffer the caller allocated, and that is not a style choice.**

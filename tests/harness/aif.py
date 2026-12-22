@@ -2477,7 +2477,7 @@ def run_aif_drop_emission_test():
         if m:
             current = m.group(1)
             counts.setdefault(current, {"free": 0, "pop": 0, "push": 0})
-        elif current and re.search(r"call void @rt_free\(", line):
+        elif current and re.search(r"call void @(rt_free|__aif_release_[^(]*)\(", line):
             counts[current]["free"] += 1
         elif current and re.search(r"call void @arena_pop\(", line):
             counts[current]["pop"] += 1
@@ -2486,6 +2486,7 @@ def run_aif_drop_emission_test():
 
     # fn -> (frees, arena pops). `escapes` returns its value, so 0 is not a floor
     # to relax; `explicit` calls drop(), so its 1 free is not a ceiling to relax.
+    # A `Wide` is released by its generated walk, so a call to that counts as one.
     want = {
         "plain__Void":         (0, 1),
         "nested__Void":        (0, 2),
