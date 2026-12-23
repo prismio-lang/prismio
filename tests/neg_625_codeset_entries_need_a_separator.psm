@@ -1,0 +1,3 @@
+// expect-error: expected `,` or a new line between `codeset` entries
+codeset Status: U16 { Ok = 200 Missing = 404 }
+fn main() -> Int { return 0 }

@@ -1,0 +1,49 @@
+// A comma or a line break separates the items of an enum, codeset, struct or
+// struct-variant body, and the two may be mixed.
+
+enum Colour {
+    Red
+    Green,
+    Blue
+}
+
+enum Shape {
+    Dot
+    Circle(Int)
+    Rect {
+        width: Int
+        height: Int
+    }
+}
+
+enum Short { A, B, C, }
+
+codeset Status: U16 {
+    Ok = 200
+    Missing = 404
+}
+
+struct Window {
+    title: Int = 7
+    struct Size {
+        w: Int
+        h: Int
+    }
+    size: Size
+}
+
+@test
+fn linesSeparateItems() {
+    assert(Colour.Blue as Int == 2)
+    assert(Short.C as Int == 2)
+    assert(Status.Missing as Int == 404)
+    let s = Shape.Rect { width: 2, height: 3 }
+    let mut area = 0
+    match s {
+        Shape.Rect { width, height } => area = width * height
+        _ => {}
+    }
+    assert(area == 6)
+    let w = Window { size: Window.Size { w: 1, h: 2 } }
+    assert(w.title + w.size.h == 9)
+}

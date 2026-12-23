@@ -90,7 +90,11 @@ impl Parser {
         while (self.checkVal(TokenType.SEPARATOR, "}") == false) {
             if (self.dead == 1) { break }
             nodeListPush(variants, self.parseEnumVariant(isCodeset))
-            self.matchVal(TokenType.SEPARATOR, ",")
+            if (isCodeset) {
+                self.endBodyItem("`codeset` entries", "")
+            } else {
+                self.endBodyItem("variants", "a variant's payload is written in parentheses: `Some(Int)`")
+            }
         }
         return variants.head
     }
@@ -151,7 +155,7 @@ impl Parser {
             nodeListPush(names, field)
             nodeListPush(types, self.parseTypeAnnotation())
             self.recordTags(tags, TagTarget.VARIANT_FIELD, field, tagKeyVariantField())
-            if (self.matchVal(TokenType.SEPARATOR, ",") == false) { break }
+            self.endBodyItem("fields", "")
         }
         variant.child1 = types.head
         variant.child3 = names.head

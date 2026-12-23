@@ -1,0 +1,4 @@
+// expect-error: expected `,` or a new line between variants
+// expect-error: a variant's payload is written in parentheses
+enum Value { Some Int }
+fn main() -> Int { return 0 }

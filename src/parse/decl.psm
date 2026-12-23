@@ -2525,7 +2525,7 @@ impl Parser {
                 let scoped = self.parseStructDeclIn(structNode.s1.concat("$$"))
                 self.recordTags(tags, TagTarget.STRUCT, scoped, tagKeyType())
                 self.hoistStruct(scoped)
-                self.matchVal(TokenType.SEPARATOR, ",")
+                self.endBodyItem("fields", "")
                 continue
             }
 
@@ -2563,7 +2563,7 @@ impl Parser {
             self.recordTags(tags, TagTarget.FIELD, field, tagKeyField())
             nodeListPush(fields, field)
 
-            self.matchVal(TokenType.SEPARATOR, ",")
+            self.endBodyItem("fields", "")
         }
 
         self.expectVal(TokenType.SEPARATOR, "}", "struct body")

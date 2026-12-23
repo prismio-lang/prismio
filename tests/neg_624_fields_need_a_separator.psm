@@ -1,0 +1,4 @@
+// expect-error: expected `,` or a new line between fields
+struct Point { x: Int y: Int }
+enum Message { Move { x: Int y: Int } }
+fn main() -> Int { return 0 }

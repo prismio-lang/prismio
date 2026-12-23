@@ -257,6 +257,19 @@ impl Parser {
         self.advance()
     }
 
+    // After an item of an `enum`, `codeset`, struct or struct-variant body: a comma,
+    // a line break, or the closing brace. Only a word or a tag can begin another item;
+    // anything else is left for the caller's own `expect` to name.
+    internal fn endBodyItem(self, what: String, hint: String) {
+        if (self.matchVal(TokenType.SEPARATOR, ",")) { return }
+        let tok = self.current()
+        if (self.dead == 1 or tok.line > self.lastLine) { return }
+        if (tok.type != TokenType.IDENTIFIER and tok.type != TokenType.KEYWORD and self.atTag() == false) { return }
+        diag_error_at_code(DIAG_PARSE_MISSING_SEPARATOR, tok.file, tok.line, tok.col, tok.len,
+                           "expected `,` or a new line between ".concat(what))
+        if (hint.length > 0) { diag_note(hint) }
+    }
+
     internal fn expectVal(self, t: TokenType, val: String, context: String) {
         if (self.checkVal(t, val) == false) {
             let tok = self.current()

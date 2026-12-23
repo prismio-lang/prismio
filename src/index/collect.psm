@@ -248,7 +248,7 @@ fn ixCollectStruct(inout ix: Ix, inout src: IxSources, node: ASTNode) {
 // A payload enum reaches here as the struct enumDesugarToStruct made of it: a `$tag` field and
 // `Variant$n` fields for each payload. A variant with no payload leaves no field at all, so the
 // variants are read from the text of the declaration: the word that begins each entry of the
-// braces.
+// braces. An entry ends at a comma or a line break.
 fn ixCollectPayloadEnum(inout ix: Ix, inout src: IxSources, node: ASTNode) {
     let id = ixDeclareNode(ix, src, "enum", node, 0 - 1, 0 - 1, "", "")
     if (id < 0) { return }
@@ -263,9 +263,18 @@ fn ixCollectPayloadEnum(inout ix: Ix, inout src: IxSources, node: ASTNode) {
     let close = ixMatching(src, slot, open)
     let mut depth = 0
     let mut expectVariant = true
+    let mut lastLine = 0
+    let mut valueFollows = false
     let mut at = open
     while (at <= close) {
         let kind = ixKindAt(src, slot, at)
+        if (kind != FmtKind.LINE_COMMENT and kind != FmtKind.BLOCK_COMMENT) {
+            // `A =` with its value on the next line has not ended.
+            let line = ixTokenLine(src, slot, at)
+            if (depth == 1 and line > lastLine and valueFollows == false) { expectVariant = true }
+            lastLine = line
+            valueFollows = ixTokenText(src, slot, at).equals("=")
+        }
         if (kind == FmtKind.LBRACE or kind == FmtKind.LPAREN or kind == FmtKind.LBRACKET) { depth = depth + 1 }
         if (kind == FmtKind.RBRACE or kind == FmtKind.RPAREN or kind == FmtKind.RBRACKET) { depth = depth - 1 }
         if (depth == 1 and kind == FmtKind.COMMA) { expectVariant = true }
@@ -282,7 +291,6 @@ fn ixCollectPayloadEnum(inout ix: Ix, inout src: IxSources, node: ASTNode) {
             ix.byMember.putFirst(ix.dName[id].concat(".", variant), vid)
             expectVariant = false
         }
-        if (kind == FmtKind.LINE_COMMENT or kind == FmtKind.BLOCK_COMMENT) { expectVariant = expectVariant }
         at = at + 1
     }
 }
