@@ -1315,14 +1315,25 @@ class Engine:
         'CONTINUE_STATEMENT', 'REGION_STATEMENT', 'VARIABLE_DECL'))
 
     def expr_has_join_of(self, e, name):
-        """Does this expression contain `join <name>`?
+        """Is `join <name>` evaluated whenever this expression is?
 
-        Stops at any statement kind, which keeps it from wandering out of the
-        expression into a nested block -- without that, `if (c) { join t }`
+        Stops at any statement kind but two, which keeps it from wandering out of
+        the expression into a nested block -- without that, `if (c) { join t }`
         would read as an unconditional join.
         """
-        if e is None or e['k'] in self.STATEMENT_KINDS:
+        if e is None:
             return False
+        # The condition of an `if` and the value a `match` looks at are always
+        # evaluated; no arm is sure to be.
+        if e['k'] in ('IF_STATEMENT', 'MATCH_STATEMENT'):
+            return bool(e['c1']) and self.expr_has_join_of(e['c1'][0], name)
+        if e['k'] in self.STATEMENT_KINDS:
+            return False
+        # A right-hand side that may not be evaluated joins nothing.
+        if e['k'] == 'BINARY_EXPR' and e['s1'] in ('and', 'or', '??'):
+            return bool(e['c1']) and self.expr_has_join_of(e['c1'][0], name)
+        if e['k'] == 'CALL_EXPR' and e['c1'] and e['c2'] and e['c1'][0]['s1'].startswith('option_coalesce'):
+            return self.expr_has_join_of(e['c2'][0], name)
         if e['k'] == 'JOIN_EXPR' and e['c1']:
             target = e['c1'][0]
             if target['k'] == 'IDENTIFIER_EXPR' and target['s1'] == name:
@@ -1337,6 +1348,7 @@ class Engine:
     DIRECT_JOIN_SLOT = {
         'VARIABLE_DECL': 'c2', 'EXPRESSION_STATEMENT': 'c1',
         'RETURN_STATEMENT': 'c1', 'ASSIGNMENT_STATEMENT': 'c2',
+        'IF_STATEMENT': 'c1', 'MATCH_STATEMENT': 'c1',
     }
 
     def stmt_direct_join(self, n, name):
@@ -1452,6 +1464,27 @@ class Engine:
             if init['k'] == 'SPAWN_EXPR':
                 init['i1'] = 1 if self.spawn_is_joined(stmts[i + 1:], n['s1']) else 0
 
+    def chain_jumps(self, nodes):
+        return any(n['k'] in ('RETURN_STATEMENT', 'BREAK_STATEMENT', 'CONTINUE_STATEMENT')
+                   or self.chain_jumps(n['c1'] + n['c2'] + n['c3']) for n in nodes)
+
+    def stamp_scope_spawns(self, stmts):
+        """A spawn written directly in a `scope` is joined before its arguments die
+        where nothing jumps out of the block and each argument is a literal or a
+        name the block does not declare. Mirrors aifStampScopeSpawns."""
+        if self.chain_jumps(stmts):
+            return
+        declared = {n['s1'] for n in stmts if n['k'] == 'VARIABLE_DECL'}
+        for n in stmts:
+            if n['k'] != 'EXPRESSION_STATEMENT' or not n['c1']:
+                continue
+            spawn = n['c1'][0]
+            if spawn['k'] != 'SPAWN_EXPR' or spawn.get('i2') == 3 or not spawn['c1']:
+                continue
+            if all(a['k'] == 'LITERAL_EXPR' or (a['k'] == 'IDENTIFIER_EXPR' and a['s1'] not in declared)
+                   for a in spawn['c1'][0]['c2']):
+                spawn['i1'] = 1
+
     # -- statement walk ------------------------------------------------------
 
     def walk(self, n, fn, scope):
@@ -1474,6 +1507,8 @@ class Engine:
         if k == 'REGION_STATEMENT':
             inner = self.m.scopes.new(scope, fn)
             self.stamp_joins(n['c1'])
+            if n.get('i3') == 1:
+                self.stamp_scope_spawns(self._body(n['c1']))
             for c in n['c1']:
                 self.walk(c, fn, inner)
             return

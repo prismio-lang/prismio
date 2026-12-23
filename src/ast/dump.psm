@@ -162,6 +162,8 @@ private fn dumpNode(ptr: Ptr) {
     print(",")
     jsonFieldInt("i2", n.i2)
     print(",")
+    jsonFieldInt("i3", n.i3)
+    print(",")
     jsonFieldInt("ln", n.line)
     print(",")
     jsonFieldInt("co", n.col)
