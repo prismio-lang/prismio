@@ -9,6 +9,16 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **`import __builtin` for library authors.** A target with `builtins = true` in its `build.ums`
+  lets its package's files write `import __builtin` and call the compiler's `__builtin_*`
+  functions, in projects that use the library too. It grants nothing else. `P1170` and `P1171`
+  refuse an import that is not allowed or not written that way.
+
+- **`stdlib = false`: a target with no standard library.** `import std.*` is then `P1172`, and the
+  target's own files may declare `@lang` items; a dependency may not. A library named `std` with
+  the setting is the standard library itself: `prismio build` in its folder checks every module
+  and writes nothing (`P1173`). `std/build.ums` now uses it.
+
 - **`@total` and `@trust`.** `@trust` on an `extern fn` lets a contract clause call it, on your word
   that it has no effects. `@total` requires `decreases` on a function's `while` and `loop`, and on the
   function if it calls itself directly. It proves nothing yet, and recursion through another
@@ -106,11 +116,12 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 - **Manifest-defined standard-library exports.** The toolchain ships a public module index
   resolved from `std/build.ums`, alongside separate `.plib` modules for lazy loading. Public
   folders use wildcard exports, and implementation modules under `std/internal/` stay private.
-  The internal UMS target is named `stdlib`, and existing `std.*` imports are preserved.
+  The library target and its package are named `std`, and existing `std.*` imports are preserved.
   From the checkout root, `prismio stdlib` refreshes the release toolchain and
   `prismio stdlib-check` validates and shows the exports.
 - **Standard-library intrinsic access follows verified source.** A module name supplied with
-  `--module` cannot grant access to the compiler's internal builtins.
+  `--module` cannot grant access to the compiler's internal builtins. The library calls them
+  only with `import __builtin`, as any package does.
 
 - **Local package dependencies.** `library(...)` targets produce portable `.plib` files. A
   `path(...)` dependency can name a local project or a prebuilt package, and shared transitive
@@ -133,6 +144,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   names for every identifier. Compiling the compiler takes 19% fewer instructions (152.9 G to 123.4 G)
   and 18% less peak memory (2.67 GB to 2.18 GB), with identical output.
 
+- **Command help comes from one command table.** The command line, `fmt` and project commands
+  share a declarative argument parser.
+
 - **Status lines show short paths on a terminal.** `Using ... toolchain:`, `Built`, `Fresh`,
   `Checked`, `Wrote`, `Running`, the `Compiling` progress line and the project compiler's
   promotion messages show a path relative to the current directory when it is inside it, `~/...`
@@ -145,6 +159,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   built-in tag syntax for declarations that implement features such as `==` and `??`.
 
 ### Fixed
+
+- **A `std/` checkout no longer shows errors in the editor** for builtins, `@lang` tags and
+  `std.internal`: `check --std-source` reads the folder as the standard library.
+- **The LLVM backend no longer fails or drops debug information at a fixed size** in very large
+  programs; its struct, function-address and debug tables now grow.
 
 - **Reassigning a local after handing it to `spawn`** released the old value while the task was still
   reading it: a crash for a `Vec` or a struct, a wrong answer for a `String`. The old value is now kept.
