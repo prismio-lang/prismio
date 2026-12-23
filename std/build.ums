@@ -10,6 +10,8 @@ project {
 targets {
     library("stdlib") {
         entry = "package.psm"
+        // Its files may `import __builtin` and call the compiler's builtins.
+        builtins = true
         exports = [
             "bigint",
             "cell",
