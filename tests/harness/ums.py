@@ -833,6 +833,165 @@ fn main() {
     return True
 
 
+def _package_records(data):
+    """A PRPKG1 archive as [[name, payload]], the layout runtime/build_driver.c writes."""
+    records, at = [], 7
+    while at + 12 <= len(data):
+        name_length, size = struct.unpack_from("<IQ", data, at)
+        at += 12
+        name = data[at:at + name_length]
+        at += name_length
+        records.append([name, data[at:at + size]])
+        at += size
+    return records
+
+
+def _package_bytes(records):
+    return b"PRPKG1\n" + b"".join(struct.pack("<IQ", len(name), len(payload)) + name + payload
+                                  for name, payload in records)
+
+
+def _package_hash(data):
+    """compiler_content_hash: the runtime's FNV-1a (its own offset basis), one per indexed component."""
+    value = 1469598103934665603
+    for byte in data:
+        value = ((value ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    return f"{value:016x}".encode()
+
+
+@harness_test("ums_package_errors", suite="ums", resources={"mem": 800}, timeout=300, reads=["build.ums"])
+def run_ums_package_errors_test():
+    """Every refusal of src/project/package_graph.psm that a project on disk can provoke.
+
+    The cycle and incompatible-artifact refusals are in ums_package_libraries. Not here: the two
+    that need a filesystem failure (fingerprint, stage) and "missing component metadata", which
+    no input reaches because splitting an empty string still yields one line.
+    """
+    with tempfile.TemporaryDirectory(prefix="prismio-package-errors-") as temporary:
+        root = Path(temporary)
+        errors = []
+
+        def project(directory, dependencies="", name=None, kind="library", prismio="0.4.0",
+                    version="1.0.0", source="public fn value() -> Int { return 1 }\n"):
+            path = root / directory
+            path.mkdir(parents=True, exist_ok=True)
+            name = name or path.name
+            (path / "build.ums").write_text(
+                f'project {{ name = "{name}" version = "{version}" prismio = "{prismio}" }}\n'
+                f'targets {{ {kind}("{name}") {{ entry = "main.psm" }} }}\n'
+                f'dependencies {{\n{dependencies}\n}}\n', encoding="utf-8")
+            (path / "main.psm").write_text(source, encoding="utf-8")
+            return path
+
+        def uses(dependencies):
+            return project("app", dependencies, kind="executable", source="fn main() {}\n")
+
+        def refused(case, diagnostic, dependencies, command=("check", "main.psm")):
+            app = uses(dependencies)
+            ran = subprocess.run([str(PRISMIO_EXE), *command], cwd=app, text=True, encoding="utf-8",
+                                 errors="replace", capture_output=True)
+            output = ran.stdout + ran.stderr
+            if ran.returncode == 0 or diagnostic not in output:
+                errors.append(f"{case}: expected {diagnostic!r}, exit {ran.returncode}\n{output}")
+
+        def on(name, path=None):
+            return f'    {name} = path("{path or "../" + name}")'
+
+        refused("name", "invalid package name 'my-lib'", on("my-lib"))
+        refused("missing", "package 'absent' does not exist", on("absent"))
+        (root / "notes.txt").write_text("not a package\n", encoding="utf-8")
+        refused("file", "must name a project directory or a package .plib", on("notes", "../notes.txt"))
+        (root / "junk.plib").write_bytes(b"junk")
+        refused("junk", "expected a portable package .plib for 'junk'", on("junk", "../junk.plib"))
+        (root / "bare").mkdir()
+        refused("manifest absent", "cannot find", on("bare"))
+        (project("broken") / "build.ums").write_text("project {\n", encoding="utf-8")
+        refused("manifest broken", "invalid dependency manifest", on("broken"))
+        project("renamed", name="other")
+        refused("renamed", "package 'renamed' does not match project.name", on("renamed"))
+        project("newer", prismio="99.0.0")
+        refused("newer", "package 'newer' requires Prismio 99.0.0", on("newer"))
+        project("program", kind="executable", source="fn main() {}\n")
+        refused("no library", "no library target for 'program'", on("program"))
+        project("remote", '    implementation("json", "1.2.0")')
+        refused("registry", "registry dependencies are unavailable: json", on("remote"))
+        project("helper")
+        clashing = project("clashing", on("helper"))
+        (clashing / "helper.psm").write_text("", encoding="utf-8")
+        refused("clash", "dependency 'helper' clashes with a module", on("clashing"))
+
+        # Two packages that each bring their own `common`, with different sources.
+        for side, answer in (("left", 1), ("right", 2)):
+            # Outside the depending package's directory, or it reads as a module clash.
+            project(f"{side}-deps/common", source=f"public fn answer() -> Int {{ return {answer} }}\n")
+            project(side, on("common", f"../{side}-deps/common"))
+        refused("two sources", "conflicting resolutions of 'common'", on("left") + "\n" + on("right"))
+        # Names are compared without case, so `Casing` and `casing` are one slot.
+        project("upper-deps/Casing")
+        project("lower-deps/casing")
+        project("upper", on("Casing", "../upper-deps/Casing"))
+        project("lower", on("casing", "../lower-deps/casing"))
+        refused("two cases", "conflicting resolutions of", on("upper") + "\n" + on("lower"))
+
+        for depth in range(66):
+            project(f"deep{depth}", on(f"deep{depth + 1}") if depth < 65 else "")
+        refused("depth", "package dependency depth exceeds 64", on("deep0"))
+
+        project("faulty", source='public fn value() -> Int { return "no" }\n')
+        refused("library fails", "could not build library 'faulty'", on("faulty"), ("build", "app"))
+
+        # A good artifact, then the same archive damaged one way at a time.
+        sealed = project("sealed")
+        built = subprocess.run([str(PRISMIO_EXE), "build", "sealed"], cwd=sealed, text=True,
+                               encoding="utf-8", errors="replace", capture_output=True)
+        artifact = sealed / ".prismio/build/debug/sealed.plib"
+        if built.returncode != 0 or not artifact.is_file():
+            errors.append(f"sealed did not build:\n{built.stdout}{built.stderr}")
+        else:
+            good = artifact.read_bytes()
+
+            def damaged(case, diagnostic, change, rehash=True):
+                records = dict(_package_records(good))
+                index, node = records[b"package"], records[b"node.sealed"]
+                component = dict(_package_records(node))
+                index, component = change(index, component)
+                changed = _package_bytes(component.items())
+                if rehash:
+                    index = index.replace(_package_hash(node), _package_hash(changed))
+                records[b"package"], records[b"node.sealed"] = index, changed
+                (root / "damaged.plib").write_bytes(_package_bytes(records.items()))
+                refused(case, diagnostic, on("sealed", "../damaged.plib"), ("build", "app"))
+
+            def meta(change):
+                def apply(index, component):
+                    lines = component[b"meta"].split(b"\n")
+                    component[b"meta"] = b"\n".join(change(lines))
+                    return index, component
+                return apply
+
+            def version(lines):
+                fields = lines[0].split(b"\t")
+                fields[1] = b"not-a-version"
+                return [b"\t".join(fields), *lines[1:]]
+
+            damaged("unlisted", "missing bundled component 'sealed'",
+                    lambda index, component: (index.replace(b"\nsealed\t", b"\nelsewhere\t"), component))
+            damaged("bad hash", "invalid compiled component 'sealed'",
+                    meta(lambda lines: [*lines, b""]), rehash=False)
+            damaged("bad version", "invalid metadata for 'sealed'", meta(version))
+            damaged("own dependency", "invalid or cyclic package dependency",
+                    meta(lambda lines: [lines[0], b"sealed", b""]))
+            damaged("no root", "cannot read the compiled component for 'sealed'",
+                    lambda index, component: (index, {k: v for k, v in component.items() if k != b"root"}))
+
+    for detail in errors:
+        print(detail)
+    if errors:
+        return False
+    print("local package libraries refuse bad names, paths, manifests, graphs and damaged artifacts")
+    return True
+
+
 @harness_test("ums_native_link", suite="ums", resources={"mem": 500}, timeout=300)
 def run_ums_native_link_test():
     """Native linkage declared by an executable target reaches the real link."""
