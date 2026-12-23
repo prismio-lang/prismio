@@ -107,6 +107,30 @@ Supported top-level blocks and declarations are:
   a third path argument still work. `testImplementation` applies to tests.
 - `commands { command("name") { ... } }`
 
+## Compiler builtins
+
+`builtins = true` on a target lets the package's files call the compiler's
+`__builtin_*` functions. Each file that does asks for them:
+
+```ums
+targets {
+    library("lowlevel") {
+        entry = "lowlevel.psm"
+        builtins = true
+    }
+}
+```
+
+```psm
+import __builtin
+
+public fn byteCount(s: String) -> Int { return __builtin_string_len(s) }
+```
+
+The permission is the package's: one target with the setting is enough, and it is
+read from the nearest `build.ums` at or above the importing file. Builtins have no
+compatibility promise. Programs should use `std.*`.
+
 ## Local package libraries
 
 A library target's entry exposes its `public` declarations under `import name`.

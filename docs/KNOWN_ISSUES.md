@@ -696,6 +696,13 @@ default sources (re-run 2026-11-28)**, in both collection models: `[owned]`, the
 `[as-is]`, the pre-Level-4 `--copyable-collections` model that stays as the second arm, with
 the PIR plan (the default) and with `--pir-off`. Two programs outside that set still disagree:
 
+### A scoped spawn (`test_290_scope_spawn`, a default source)
+
+Seen on 2026-12-23 at `fee982c6`: `aif_differential`, and so `prismio verify`, fails on it in both
+models, so "they agree on all 24 default sources" above no longer holds. `[owned]`: T2 3 against
+the oracle's 1, T4a 0 against 2, Transferred 2 against 0, CrossThread 0 against 2, `br-global` 0
+against 5. `[as-is]`: `br-global` only.
+
 ### A struct pushed into a Vec in a loop (`test_164_array_fields`)
 
 Recorded on 2026-10-07 as the oracle tiering it T3 (A=Shared) against the compiler's T1. **That

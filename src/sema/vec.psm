@@ -460,7 +460,8 @@ private fn semaRuntimeCallsIn(head: Ptr) {
             if (callee.kind == NodeKind.IDENTIFIER_EXPR and spelling.equals("") == false) {
                 semaErrorAt(callee, diagQuote(callee.s1).concat(" is internal to the standard library"))
                 diag_note("write `".concat(spelling, "`"))
-            } else if (callee.kind == NodeKind.IDENTIFIER_EXPR and callee.s1.startsWith("__builtin_")) {
+            } else if (callee.kind == NodeKind.IDENTIFIER_EXPR and callee.s1.startsWith("__builtin_")
+                    and fileImportsBuiltins(callee.file) == false) {
                 semaErrorAt(callee, diagQuote(callee.s1).concat(" is internal to the standard library"))
                 let wrapper = semaBuiltinSpelling(callee.s1)
                 if (wrapper.equals("")) {

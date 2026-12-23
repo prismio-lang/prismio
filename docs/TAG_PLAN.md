@@ -46,6 +46,9 @@ or the source snapshot staged by its packaging tool. It also accepts an
 exact copy of a selected toolchain's source for standalone inspection.
 Overlays keep their module identity and are checked as edited, unprivileged
 source. User packages and logical module labels do not grant this access.
+The one opt-in is narrower: a file that writes `import __builtin`, in a package with
+`builtins = true` in build.ums, may call `__builtin_*` (overlaid or not). It grants
+none of the other raw intrinsics, `@lang` or `std.internal`.
 
 ## Open now
 

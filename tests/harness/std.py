@@ -194,6 +194,10 @@ def run_stdlib_exports_and_intrinsics():
                       "--overlay", source, root / "app" / "overlay.psm")
         if overlay.returncode == 0 or "is internal to the standard library" not in overlay.stderr:
             problems.append(f"overlay inherited intrinsic access: {overlay.stderr}")
+        authoring = run("check", source, "--module", "std.numbers.entry", "--std-source",
+                        "--overlay", source, root / "app" / "overlay.psm")
+        if authoring.returncode != 0:
+            problems.append(f"--std-source refused a library buffer: {authoring.stderr}")
 
         public = run("library-modules")
         group = run("library-modules", "std.numbers")

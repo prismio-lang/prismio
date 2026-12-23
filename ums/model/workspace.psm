@@ -88,6 +88,40 @@ public fn umsLoadBuildModule(startDirectory: String) -> UmsBuildModule {
     }
 }
 
+// What `import __builtin` asks of the project a file belongs to. `problem` is ""
+// for a manifest that loaded, and `manifestPath` names it either way it answers.
+public struct UmsBuiltinPermission {
+    public manifestPath: String,
+    public allowed: Bool,
+    public problem: String
+}
+
+// Whether the nearest build.ums at or above `startDirectory` has a target with
+// `builtins = true`. One target is enough: the permission is the package's, since
+// a file checked on its own does not belong to any one target.
+public fn umsLoadBuiltinPermission(startDirectory: String) -> UmsBuiltinPermission {
+    let workspace = umsLoadProject(startDirectory, "debug")
+    if (workspace.valid == false) {
+        let first = workspace.diagnostics[0]
+        let mut place = first.path
+        if (first.line > 0) { place = place.concat(":", first.line.toString()) }
+        return UmsBuiltinPermission {
+            manifestPath: "".clone(),
+            allowed: false,
+            problem: place.concat(": ", first.message)
+        }
+    }
+    let mut allowed = false
+    for target in workspace.project.targets {
+        if (target.builtins) { allowed = true }
+    }
+    return UmsBuiltinPermission {
+        manifestPath: workspace.project.manifestPath.clone(),
+        allowed: allowed,
+        problem: "".clone()
+    }
+}
+
 private fn umsBootstrapPrefixLength(source: String) -> Int {
     let length = source.length
     let mut pos = 0

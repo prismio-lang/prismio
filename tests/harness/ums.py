@@ -2535,3 +2535,105 @@ def run_ums_dsl_library_test():
                 and run(consumer, "run", "--verify", "dsl_example",
                         required=("0 leaked, 0 violation(s)",),
                         lines=(("hi", 2), ("button", 1), ("DSL smoke test passed", 1))))
+
+
+@harness_test(suite="ums", resources={"mem": 500}, timeout=300)
+def run_builtin_import_test():
+    """`import __builtin` in a package with `builtins = true`: the importing file calls builtins,
+    also as an editor buffer; a file that does not import it, a package that does not enable it and
+    any other spelling of the import are refused."""
+    print(f"\n{BLUE}--- Running builtin_import ---{RESET}")
+    problems = []
+    manifest = ('project {{ name = "app" version = "0.1.0" prismio = "0.3.0" }}\n'
+                'targets {{ executable("app") {{ entry = "src/main.psm" {setting} }} }}\n')
+    helper = 'import __builtin\npublic fn two() -> Int { return __builtin_string_len("ab") }\n'
+    main = ('import __builtin\nimport std.io\nimport helper\n\n'
+            'fn main() { println(__builtin_string_len("abc") + helper.two()) }\n')
+    with tempfile.TemporaryDirectory(prefix="prismio-builtin-import-") as temp_dir:
+        project = Path(temp_dir) / "app"
+        (project / "src").mkdir(parents=True)
+        (project / "src" / "helper.psm").write_text(helper)
+        (project / "src" / "main.psm").write_text(main)
+        env = dict(os.environ, PRISMIO_INTERNAL_HOSTED="1")
+
+        def prismio(*args, setting="builtins = true"):
+            (project / "build.ums").write_text(manifest.format(setting=setting))
+            return subprocess.run([str(PRISMIO_EXE), *args], cwd=str(project), env=env,
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+        def expect(what, result, code):
+            said = result.stdout + result.stderr
+            if code is None and result.returncode != 0:
+                problems.append(f"{what}: {said[-600:]}")
+            elif code is not None and (result.returncode == 0 or code not in said):
+                problems.append(f"{what}: expected {code}: {said[-600:]}")
+
+        ran = prismio("run")
+        expect("enabled build", ran, None)
+        if "5" not in ran.stdout.split():
+            problems.append(f"enabled program printed {ran.stdout!r}")
+        expect("enabled, as an editor buffer",
+               prismio("check", "src/main.psm", "--overlay", "src/main.psm", "src/main.psm"), None)
+        expect("not enabled", prismio("check", "src/main.psm", setting=""), "P1170")
+        expect("not a boolean", prismio("build", setting="builtins = 1"), "UMS2115")
+
+        (project / "src" / "helper.psm").write_text(helper.replace("import __builtin\n", ""))
+        expect("a file without the import", prismio("check", "src/main.psm"), "P4001")
+
+        for spelling in ("__builtin.*", "__builtin as b", "__builtin.x"):
+            (project / "src" / "other.psm").write_text(f"import {spelling}\nfn main() {{}}\n")
+            expect(spelling, prismio("check", "src/other.psm"), "P1171")
+
+        (project / "src" / "__builtin.psm").write_text("public fn f() {}\n")
+        (project / "src" / "other.psm").write_text("import __builtin\nfn main() {}\n")
+        expect("a project module of the name", prismio("check", "src/other.psm"), "P1171")
+
+        # A library that enables builtins, used by a project that does not: from its sources,
+        # then from the built archive alone.
+        root = Path(temp_dir)
+        head = 'project {{ name = "{}" version = "0.1.0" prismio = "0.3.0" }}\n'
+        library = root / "liba"
+        (library / "liba").mkdir(parents=True)
+        (library / "build.ums").write_text(
+            head.format("liba") + 'targets { library("liba") { entry = "liba.psm" builtins = true } }\n')
+        (library / "liba.psm").write_text(
+            'import __builtin\nimport liba.helper\n\n'
+            'public fn size(s: String) -> Int { return __builtin_string_len(s) + helperSize() }\n'
+            'public fn sizeWith<T>(x: T, s: String) -> Int { return __builtin_string_len(s) }\n')
+        (library / "liba" / "helper.psm").write_text(
+            'import __builtin\npublic fn helperSize() -> Int { return __builtin_string_len("h") }\n')
+
+        def consume(name, dependency):
+            consumer = root / name
+            (consumer / "src").mkdir(parents=True)
+            (consumer / "build.ums").write_text(
+                head.format(name) + f'dependencies {{ liba = path("{dependency}") }}\n'
+                f'targets {{ executable("{name}") {{ entry = "src/main.psm" }} }}\n')
+            (consumer / "src" / "main.psm").write_text(
+                'import liba\nimport std.io\nfn main() { println(size("abc") + sizeWith(1, "ab")) }\n')
+            ran = subprocess.run([str(PRISMIO_EXE), "run"], cwd=str(consumer), env=env,
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
+            expect(f"a consumer of {dependency}", ran, None)
+            if "6" not in ran.stdout.split():
+                problems.append(f"a consumer of {dependency} printed {ran.stdout!r}")
+            return consumer
+
+        consumer = consume("appb", "../liba")
+        (consumer / "src" / "own.psm").write_text("import __builtin\nfn main() {}\n")
+        expect("the consumer's own file", subprocess.run(
+            [str(PRISMIO_EXE), "check", "src/own.psm"], cwd=str(consumer), env=env,
+            capture_output=True, text=True, encoding="utf-8", errors="replace"), "P1170")
+        built = subprocess.run([str(PRISMIO_EXE), "build", "liba"], cwd=str(library), env=env,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+        expect("building the library", built, None)
+        archives = list(library.glob(".prismio/**/liba.plib"))
+        if archives:
+            shutil.copy(archives[0], root / "liba.plib")
+            shutil.rmtree(library)
+            consume("appc", "../liba.plib")
+        else:
+            problems.append("the library build wrote no liba.plib")
+
+    for problem in problems:
+        print(f"{RED}FAIL{RESET} {problem}")
+    return not problems
