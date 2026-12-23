@@ -59,7 +59,8 @@ let vocabularyContextualContexts = [
 // `UInt` and `Int` also take a width, `Int<24>`. Every name here must resolve through
 // `typeIntFromName`; `prismio dump-tokens` refuses to print a table that does not.
 let vocabularyIntTypes = [
-    "Int", "UInt", "I8", "I16", "I32", "I64", "Isize", "U8", "U16", "U32", "U64", "Usize"
+    "Int", "UInt", "I8", "I16", "I32", "I64", "I128", "Isize", "U8", "U16", "U32", "U64",
+    "U128", "Usize"
 ]
 
 // The float family (ast/float_width.psm). `F64` is `Float`.

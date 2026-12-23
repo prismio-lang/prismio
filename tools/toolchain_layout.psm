@@ -17,6 +17,7 @@
 // PRISMIO_TOOLCHAIN_CACHE_TRACE=1 says for each artifact whether it was reused.
 
 import std.io
+import std.mem
 import std.fs
 import std.string
 import std.process
@@ -41,6 +42,7 @@ struct Layout {
     root: String,
     targets: Vec<String>,
     sysroots: Vec<String>,
+    builtins: Vec<String>,
     freestandingTargets: Vec<String>,
     // The stamp read from the last run, and the one this run is writing.
     recorded: String,
@@ -238,8 +240,13 @@ fn emitRuntime(self: Layout, clang: String, triple: String, directory: String) -
                 arguments.push("--target=".concat(triple))
                 let sysroot = sysrootOf(self, triple)
                 if (sysroot.equals("") == false) {
-                    arguments.push("-isysroot")
-                    arguments.push(sysroot)
+                    // wasi-libc is a sysroot with libraries; `-isysroot` names an Apple SDK.
+                    if (triple.startsWith("wasm")) {
+                        arguments.push("--sysroot=".concat(sysroot))
+                    } else {
+                        arguments.push("-isysroot")
+                        arguments.push(sysroot)
+                    }
                 }
             }
             for flag in "-O2 -fno-stack-check -fno-stack-protector -ffile-compilation-dir=. -Wno-deprecated-declarations -emit-llvm -c".split(" ") {
@@ -273,6 +280,52 @@ fn removeStaleRuntime(self: Layout, directory: String) {
     }
 }
 
+// An archive is bytes, so it goes through a buffer rather than a String.
+fn copyBytes(from: String, to: String) -> Bool {
+    let size = metadata(from) else { return false }
+    let input = File.open(from) else { return false }
+    let output = File.create(to) else { return false }
+    let mut buffer = Buffer(65536)
+    let mut left = size.size
+    while (left > 0) {
+        let count = input.read(buffer) ?? 0
+        if (count <= 0 or output.write(buffer, 0, count) == false) { return false }
+        left = left - (count as I64)
+    }
+    return output.close()
+}
+
+fn builtinsOf(self: Layout, triple: String) -> String {
+    for entry in self.builtins {
+        if (entry.startsWith(triple.concat("="))) {
+            return entry.substring(triple.length + 1, entry.length - triple.length - 1)
+        }
+    }
+    return "".clone()
+}
+
+// What a WASI program links beside its own object, carried in `lib/wasi/<triple>/` so that the
+// machine building one needs no SDK: wasi-libc's startup object and library, and compiler-rt's
+// builtins.
+fn copyWasiLibraries(self: Layout) -> Bool {
+    for triple in self.targets {
+        if (triple.startsWith("wasm") == false) { continue }
+        let sysroot = sysrootOf(self, triple)
+        let builtins = builtinsOf(self, triple)
+        if (sysroot.equals("") or builtins.equals("")) {
+            eprintln("toolchain-layout: ".concat(triple, " needs --sysroot and --builtins"))
+            return false
+        }
+        let directory = joinPath(joinPath(joinPath(self.out, "lib"), "wasi"), triple)
+        let libraries = joinPath(joinPath(sysroot, "lib"), triple)
+        if (makeDirectory(directory) == false) { return false }
+        if (copyBytes(joinPath(libraries, "crt1-command.o"), joinPath(directory, "crt1-command.o")) == false) { return false }
+        if (copyBytes(joinPath(libraries, "libc.a"), joinPath(directory, "libc.a")) == false) { return false }
+        if (copyBytes(builtins, joinPath(directory, "builtins.a")) == false) { return false }
+    }
+    return true
+}
+
 fn buildRuntime(self: Layout) -> Int {
     let lib = joinPath(self.out, "lib")
     let runtime = joinPath(lib, "runtime")
@@ -302,23 +355,20 @@ fn buildRuntime(self: Layout) -> Int {
         let value = runtimeHash(self) ?? ""
         if (writeFile(hashFile, value.trim()) == false) { return fail("cannot write ".concat(hashFile)) }
     }
+    if (copyWasiLibraries(self) == false) { return fail("could not copy the WASI libraries") }
     record(self, "runtime", key)
     return 0
 }
 
 // What `--freestanding` adds to a build, as source, because each is compiled for the program's own
-// triple and needs no C library: the failure core every package carries, and -- for a toolchain asked
-// for a bare-metal triple -- the weak C library core and the runtime, which is lang_runtime.c under
-// PRISMIO_FREESTANDING and so needs that file and its two headers beside it.
+// triple and needs no C library: the failure core, the weak C library core, wasm's allocator, and the
+// runtime, which is lang_runtime.c under PRISMIO_FREESTANDING and so needs that file and its two
+// headers beside it. Every package carries all of it: a wasm32 build works on any installed toolchain.
 fn copyFreestanding(self: Layout) -> Int {
     let core = joinPath(self.out, "lib/runtime/freestanding")
     if (makeDirectory(core) == false) { return fail("cannot create ".concat(core)) }
-    let mut files: Vec<String> = ["freestanding/panic.c"]
-    if (self.freestandingTargets.length > 0) {
-        for name in "freestanding/libc.c freestanding/runtime.c lang_runtime.c prismio_runtime.h prismio_freestanding.h".split(" ") {
-            files.push(name.clone())
-        }
-    }
+    let files: Vec<String> = ("freestanding/panic.c freestanding/libc.c freestanding/runtime.c "
+        .concat("freestanding/wasm.c lang_runtime.c prismio_runtime.h prismio_freestanding.h")).split(" ")
     let mut wanted: Vec<String> = []
     for file in files {
         let source = joinPath(joinPath(self.root, "runtime"), file)
@@ -489,7 +539,7 @@ fn buildStagedLibrary(self: Layout, sources: String, staged: String, modules: Ve
 fn parseArguments() -> Layout? {
     let layout = Layout {
         compiler: "".clone(), out: "".clone(), root: "".clone(),
-        targets: [], sysroots: [], freestandingTargets: [],
+        targets: [], sysroots: [], builtins: [], freestandingTargets: [],
         recorded: "".clone(), stamp: STAMP_HEADER.concat("\n"),
         bypass: (process.env("PRISMIO_TOOLCHAIN_CACHE") ?? "").equals("0"),
         trace: (process.env("PRISMIO_TOOLCHAIN_CACHE_TRACE") ?? "0").equals("0") == false,
@@ -509,6 +559,7 @@ fn parseArguments() -> Layout? {
         else if (option.equals("--out")) { layout.out = value.clone() }
         else if (option.equals("--target")) { layout.targets.push(value.clone()) }
         else if (option.equals("--sysroot")) { layout.sysroots.push(value.clone()) }
+        else if (option.equals("--builtins")) { layout.builtins.push(value.clone()) }
         else if (option.equals("--freestanding-target")) { layout.freestandingTargets.push(value.clone()) }
         else { return none }
         at = at + 2
@@ -520,7 +571,7 @@ fn parseArguments() -> Layout? {
 fn main() -> Int {
     let layout = parseArguments() else {
         return fail("usage: toolchain_layout --compiler <prismio> [--out <dir>] [--target <triple>]... "
-            .concat("[--sysroot <triple>=<path>]... [--freestanding-target <triple>]... [--check-stdlib]"))
+            .concat("[--sysroot <triple>=<path>]... [--builtins <triple>=<path>]... [--freestanding-target <triple>]... [--check-stdlib]"))
     }
     layout.root = realPath(currentDirectory()) ?? currentDirectory()
     if (directoryExists(joinPath(layout.root, "std")) == false

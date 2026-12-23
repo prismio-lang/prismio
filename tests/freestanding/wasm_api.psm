@@ -1,0 +1,94 @@
+// A WebAssembly module: `export fn` is what JavaScript calls, the program's own
+// `extern fn` is what JavaScript supplies, and `Vec`, `String` and `HashMap` run
+// on the allocator the toolchain ships for wasm. wasm_host.mjs drives it.
+
+import std.map
+
+extern fn hostLog(value: Int)
+extern fn hostText(text: String)
+extern fn hostScale(value: I64, flag: Bool, small: U8) -> I64
+// Defined by wasm_native.c, so it is linked, not imported.
+extern fn nativeDouble(value: Int) -> Int
+
+export fn greet() {
+    hostText("hello, ".concat("wasm"))
+}
+
+// Strings of twelve bytes or fewer, which a 64-bit target keeps in the pair and
+// wasm32 cannot: each way of making one, and the reads that test which it is.
+export fn shortStrings(n: Int) {
+    let text = "abcdefghijkl-mnop"
+    let cut = text.substring(2, 9)
+    hostText(cut.clone())
+    hostText(text.substring(0, 12))
+    hostText(n.toString())
+    let joined = cut.concat("-", n.toString())
+    hostText(joined.clone())
+    let mut parts: Vec<String> = "aaaaaaaa,bbbbbb,aaaaaaaa".split(",")
+    parts.sort()
+    for part in parts { hostText(part.clone()) }
+    hostLog(parts[0].compare(parts[2]))
+    let mut seen: HashMap<String, Int> = HashMap()
+    seen.insert(cut.clone(), 1)
+    if (seen.contains(text.substring(2, 9)) and cut == "cdefghijk") { hostLog(joined.length) }
+}
+
+export fn scale(value: I64) -> I64 { return hostScale(value, true, 200 as U8) }
+
+export fn half(value: Float) -> Float { return value / 2.0 }
+
+export fn native(value: Int) -> Int { return nativeDouble(value) }
+
+// A 64-bit `*` under `--overflow-checks` and the String hash both need a 128-bit
+// multiply, which wasm has no instruction for.
+export fn product(a: I64, b: I64) -> I64 { return a * b }
+
+// Every 128-bit helper wasm.c provides, on values the compiler cannot fold.
+export fn int128(a: I64, b: I64, shift: Int) {
+    let x = (a as I128) * (b as I128)
+    let d = (b as I128) - 7
+    let u = x as U128
+    hostText((x / d).toString())
+    hostText((x % d).toString())
+    hostText((u / (d as U128)).toString())
+    hostText((u % (d as U128)).toString())
+    hostText((x << shift).toString())
+    hostText((x >> shift).toString())
+    hostText((u >> shift).toString())
+    let f = x as Float
+    let g = u as Float
+    hostText((f as I128).toString())
+    hostText((g as U128).toString())
+    hostText(((x as F32) as I128).toString())
+}
+
+export fn collections(n: Int) -> Int {
+    let mut v: Vec<Int> = []
+    for i in 0..<n { v.push(n - i) }
+    v.sort()
+    let mut total = v[0]
+    for i in 0..<v.length { total = total + v[i] }
+    let mut m: HashMap<String, Int> = HashMap()
+    let prefix = "a key long enough to leave the inline form "
+    for i in 0..<n { m.insert(prefix.concat(i.toString()), i) }
+    if (m.contains(prefix.concat("7".clone()))) { total = total + 1000000 }
+    hostLog(prefix.length)
+    return total
+}
+
+// Every round's `Vec` and `String` must be reused by the next.
+export fn churn(rounds: Int) -> Int {
+    let mut total = 0
+    for r in 0..<rounds {
+        let mut v: Vec<Int> = []
+        for i in 0..<1000 { v.push(i) }
+        let s = "round ".concat(r.toString())
+        total = total + v[999] + s.length
+    }
+    return total
+}
+
+export fn at(i: Int) -> Int {
+    let v: Vec<Int> = [1, 2, 3]
+    return v[i]
+}

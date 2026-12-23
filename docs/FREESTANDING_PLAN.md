@@ -14,9 +14,10 @@ the compiler adds (`runtime/freestanding/panic.c`).
 "Kernel" means a standalone kernel written in Prismio that boots under QEMU, not
 compiling the Linux kernel, which requires a C compiler's extensions.
 
-The same blocker is `KNOWN_ISSUES.md`'s "WebAssembly is blocked": there is no C
-library for the target, so the runtime cannot be built for it. A freestanding
-runtime profile unblocks both.
+**WebAssembly uses this profile** (2026-12-22): `--freestanding --target wasm32-unknown-unknown` links a
+module with `runtime/freestanding/wasm.c` (allocator, 128-bit helpers), exports each `export fn` and imports
+the program's own `extern fn` from `env`. WASI and hosted `std` are not part of it
+(`--target wasm32-wasip3` is that, and is hosted).
 
 ## 1 · What the probe measured (2026-10-08)
 
@@ -283,8 +284,8 @@ with the boot code, serial output and panic path in Prismio. A 64-bit x86 kernel
       std.mem under QEMU (`kernel_mem_aarch64.psm`); a kernel that imports none of them links what it did
       before.
 - [ ] A spinlock spelling of the mutex seam, for a kernel that runs the runtime on several cores.
-- [ ] Float text (`toString` on a Float, `parseFloat`) in a freestanding program: the hosted runtime's
-      is `snprintf`/`strtod`. Today a kernel that calls one gets the linker's undefined-symbol error.
+- [x] Float text (`toString` on a Float, `parseFloat`): std/internal/format/float.psm does both, so neither
+      needs `snprintf` or `strtod`. Run on wasm32 on 2026-12-23.
 
 ### Step 7 · Cross targets and shipping — partly built
 

@@ -1452,11 +1452,16 @@ cannot be verified from a macOS host.
 **`--target` and `test_76_std_fs` on Windows** are not reproducible off a Windows runner and are
 open there.
 
-**WebAssembly is blocked, not in progress.** Prismio emits wasm32 IR, but there is no C library for
-`wasm32-unknown-unknown`, so the runtime cannot be built for it from this repository. A cross build
-with no shipped runtime archive stops, says the toolchain has no runtime for that target and names
-where it looked. The same "blocked" sentence is on the docs site
-(`../../website/apps/docs/content/roadmap.md`, a sibling repository), so the two move together.
+**`F128` does not link for WebAssembly**: its arithmetic has no helper functions there.
+
+**`wasm32-wasip3` is built but not shipped.** A toolchain packaged with `--target wasm32-wasip3 --sysroot
+... --builtins ...` builds programs that run under `wasmtime -W component-model-threading=y`. No release
+is packaged that way yet, and `wasm-component-ld` and `wasm-ld` come from the machine, not the
+toolchain (the system `wasm-ld` may be too old; LLVM 23's works). Starting a process fails, and there
+is no user database or disk statistics. `tests/harness/targets.py` (`wasi`) covers it where the SDK is
+installed.
+
+**A `Vec` cannot hold `I128` or `U128`** (nor any integer past 64 bits); wrap it in a struct.
 
 **The Windows ARM64 and Linux ARM64 archives are built and tested on virtual machines**, not CI, so
 they have had less use than macOS arm64, Linux x64 and Windows x64.

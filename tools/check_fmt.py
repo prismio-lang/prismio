@@ -111,6 +111,7 @@ POSITIONS = (
     (re.compile(rb"(@prismio_step_check\([^\n]*, i32 )\d+\)"), rb"\1L)"),
     (re.compile(rb"(@prismio_division_trap\([^\n]*, i32 )\d+\)"), rb"\1L)"),
     (re.compile(rb"(@prismio_panic\([^\n]*), i32 \d+, i32 \d+\)"), rb"\1, L, C)"),
+    (re.compile(rb"(@prismio_assert_failed\([^\n]*), i32 \d+, i32 \d+\)"), rb"\1, L, C)"),
 )
 
 

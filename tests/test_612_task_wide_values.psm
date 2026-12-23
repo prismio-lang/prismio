@@ -1,0 +1,57 @@
+// A task's argument or result that is wider than one slot: a `Float?` or an `I64?` is a
+// value and a flag. The adapter used to hand back the address of a local of its own, so
+// `join` read memory already given up. Each now crosses in a block the task owns.
+import std.io
+import std.string
+
+fn half(x: Float) -> Float? { return x / 2.0 }
+fn maybe(x: I64) -> I64? {
+    if (x > 0) { return x }
+    return none
+}
+fn orZero(x: Float?) -> Float {
+    if (x == none) { return 0.0 }
+    return expect(x)
+}
+fn both(a: I64?, b: Float?) -> I64? {
+    if (a == none or b == none) { return none }
+    return expect(a) + (expect(b) as I64)
+}
+async fn later(x: Float?) -> Float? { return x }
+
+// The future outlives the frame that built its argument.
+fn build(x: Float) -> Float {
+    let v: Float? = x * 10.0
+    let t = spawn orZero(v)
+    return join t
+}
+
+fn main() -> Int {
+    let a = spawn half(9.0)
+    let large: I64 = 9000000000000
+    let below: I64 = -1
+    let b = spawn maybe(large)
+    let c = spawn maybe(below)
+    let va = join a
+    let vb = join b
+    let vc = join c
+    println("half ", expect(va), " maybe ", expect(vb), " none ", vc == none)
+
+    let present: Float? = 2.5
+    let absent: Float? = none
+    let d = spawn orZero(present)
+    let e = spawn orZero(absent)
+    let f = spawn orZero(7.5)
+    println("args ", join d, " ", join e, " ", join f)
+
+    let n: I64? = 40
+    let m: Float? = 2.0
+    let g = spawn both(n, m)
+    let vg = join g
+    println("both ", expect(vg))
+
+    let i = join later(present)
+    println("later ", expect(i))
+    println("build ", build(1.5))
+    return 0
+}

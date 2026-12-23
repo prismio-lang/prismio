@@ -22,12 +22,17 @@
 // and `col` are 1-based; `col` is 0 where the failure site has none.
 //
 // Weak, with a default that stops the machine and says nothing, so that a program
-// which never fails does not have to define it. A kernel should define it.
+// which never fails does not have to define it. A kernel should define it. On wasm
+// the default traps instead: a spinning module hangs the page that called it.
 __attribute__((weak, noreturn)) void
 prismio_panic_hook(const char* kind, const char* detail, const char* file,
                    int line, int col) {
     (void)kind; (void)detail; (void)file; (void)line; (void)col;
+#if defined(__wasm__)
+    __builtin_trap();
+#else
     for (;;) {}
+#endif
 }
 
 // A checked `+`, `-` or `*` that wrapped (`--overflow-checks`).
@@ -95,7 +100,9 @@ __attribute__((weak, noreturn)) void list_index_fail(int index, int len) {
 // that uses `Vec`, `String` or std.mem defines all three -- in Prismio with
 // `export fn`, or in C -- and the defaults here stop the machine, so one that
 // never allocates defines none. None of them may return null: a kernel decides
-// what running out of memory means, here, once.
+// what running out of memory means, here, once. A wasm module has one heap it can
+// use, so its defaults are a real allocator, in wasm.c.
+#if !defined(__wasm__)
 __attribute__((weak)) void* prismio_alloc(unsigned long size) {
     (void)size;
     prismio_panic_hook("no allocator", "define prismio_alloc, prismio_realloc and prismio_free", "", 0, 0);
@@ -110,3 +117,4 @@ __attribute__((weak)) void prismio_free(void* p) {
     (void)p;
     prismio_panic_hook("no allocator", "define prismio_alloc, prismio_realloc and prismio_free", "", 0, 0);
 }
+#endif

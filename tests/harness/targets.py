@@ -375,6 +375,237 @@ def run_freestanding_test():
     return True
 
 
+WASI_PROGRAM = """import std.io
+import std.fs
+import std.process
+import std.string
+
+fn main() -> Int {
+    println("arguments: ", process.args.count - 1)
+    if (writeFile("notes.txt", "hello from Prismio") == false) { return 1 }
+    println(tryReadFile("notes.txt") ?? "(missing)")
+    let mut parts: Vec<String> = []
+    for i in 0..<50 { parts.push("part ".concat(i.toString())) }
+    println(parts[49], " of ", parts.length, " at ", 2.5)
+    let wide: I64 = 6000000000
+    println(wide * 3)
+    return 3
+}
+"""
+
+
+@harness_test(suite="targets", resources={"project_host": EXCLUSIVE, "cpu": 4, "mem": 1500}, timeout=900)
+def run_wasi_test():
+    """`--target wasm32-wasip3`, run in wasmtime against the native build.
+
+    A toolchain is packaged with wasi-libc and compiler-rt's builtins, and the
+    program it builds must print, write a file and exit exactly as the native one
+    does. Needs a WASI sysroot (`PRISMIO_WASI_SYSROOT`, `PRISMIO_WASI_BUILTINS`,
+    or Homebrew's `wasi-libc` and `wasi-runtimes`), `wasm-component-ld` and
+    `wasmtime`, none of which a Prismio install ships; without them the test says
+    so and passes.
+    """
+    print(f"\n{BLUE}--- Running wasi ---{RESET}")
+    brew = Path("/opt/homebrew/opt")
+    sysroot = Path(os.environ.get("PRISMIO_WASI_SYSROOT") or brew / "wasi-libc/share/wasi-sysroot")
+    builtins = Path(os.environ.get("PRISMIO_WASI_BUILTINS")
+                    or brew / "wasi-runtimes/share/wasi-runtimes/lib/wasm32-unknown-wasip3/libclang_rt.builtins.a")
+    wasm_ld = PROJECT_ROOT / "third_party/llvm/bin/wasm-ld"
+    wanted = {"wasmtime": shutil.which("wasmtime"), "wasm-component-ld": shutil.which("wasm-component-ld"),
+              "a WASI sysroot": sysroot.is_dir(), "the builtins library": builtins.is_file(),
+              "the pinned wasm-ld": wasm_ld.is_file()}
+    missing = ", ".join(name for name, found in wanted.items() if not found)
+    if missing:
+        print(f"{YELLOW}[SKIP] wasi: {missing} not found{RESET}")
+        return True
+
+    out_dir = scratch() / "wasi_out"
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir()
+    env = dict(os.environ, PRISMIO_INTERNAL_HOSTED="1")
+    dist = out_dir / "dist"
+    packaged = subprocess.run(
+        [sys.executable, str(PROJECT_ROOT / "tools/package.py"), "--compiler", str(Path(PRISMIO_EXE).resolve()),
+         "--out", str(dist), "--target", "wasm32-wasip3",
+         "--sysroot", f"wasm32-wasip3={sysroot}", "--builtins", f"wasm32-wasip3={builtins}"],
+        cwd=str(PROJECT_ROOT), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if packaged.returncode != 0:
+        print(f"{RED}[FAIL] wasi: packaging failed{RESET}\n{packaged.stdout[-2000:]}{packaged.stderr[-2000:]}")
+        return False
+    (dist / "bin/wasm-ld").symlink_to(wasm_ld)
+
+    (out_dir / "demo.psm").write_text(WASI_PROGRAM)
+    compiler = str(dist / "bin/prismio")
+    failures = []
+    results = []
+    for name, flags, runner in (("native", [], ["./native"]),
+                                ("wasi", ["--target", "wasm32-wasip3"],
+                                 [wanted["wasmtime"], "run", "-W", "component-model-threading=y",
+                                  "--dir", ".", "wasi"])):
+        built = subprocess.run([compiler, "build", "demo.psm", "-o", name, *flags], cwd=str(out_dir),
+                               env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if built.returncode != 0 or "warning:" in built.stderr:
+            failures.append(f"{name} did not build cleanly:\n{built.stdout}{built.stderr}")
+            continue
+        (out_dir / "notes.txt").unlink(missing_ok=True)
+        run = subprocess.run([*runner, "a", "b"], cwd=str(out_dir), capture_output=True, text=True,
+                             encoding="utf-8", errors="replace")
+        results.append((run.returncode, run.stdout))
+    if len(results) == 2 and results[0] != results[1]:
+        failures.append(f"native answered {results[0]!r}\nwasi answered {results[1]!r}")
+    if results and results[0][0] != 3:
+        failures.append(f"the native program exited {results[0][0]}, not 3")
+
+    # Every kind of value a task or a future carries: a slot there is wider than a pointer,
+    # and an optional with a 64-bit payload is wider than a slot.
+    for fixture in ("test_611_task_words", "test_612_task_wide_values"):
+        source = str(TEST_DIR / f"{fixture}.psm")
+        answers = []
+        for name, flags, runner in ((fixture, [], [f"./{fixture}"]),
+                                    (f"{fixture}.wasm", ["--target", "wasm32-wasip3"],
+                                     [wanted["wasmtime"], "run", "-W", "component-model-threading=y",
+                                      f"{fixture}.wasm"])):
+            built = subprocess.run([compiler, "build", source, "-o", str(out_dir / name), *flags],
+                                   cwd=str(out_dir), env=env, capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace")
+            if built.returncode != 0:
+                failures.append(f"{name} did not build:\n{built.stdout}{built.stderr}")
+                continue
+            run = subprocess.run(runner, cwd=str(out_dir), capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace")
+            answers.append((run.returncode, run.stdout))
+        if len(answers) == 2 and (answers[0] != answers[1] or answers[0][0] != 0):
+            failures.append(f"{fixture}: native answered {answers[0]!r}\nwasi answered {answers[1]!r}")
+
+    if failures:
+        print(f"{RED}[FAIL] wasi:{RESET}")
+        for failure in failures:
+            print(failure)
+        return False
+    print(f"{GREEN}[PASS] wasi: a wasm32-wasip3 program matches its native build in wasmtime{RESET}")
+    return True
+
+
+@harness_test(suite="targets", resources={"cpu": 2, "mem": 800}, timeout=900)
+def run_wasm_test():
+    """`--freestanding --target wasm32-unknown-unknown`, run in Node.
+
+    The module's exports and imports are checked by name, then its answers:
+    scalars and `I64` across the boundary, a `String` handed to JavaScript, a
+    `--native` C definition winning over an import, the standard collections on
+    the shipped allocator, memory staying put across 5,000 rounds of allocation,
+    and a bad index and an overflow trapping rather than spinning.
+
+    Needs `wasm-ld` and `node`, neither of which a Prismio install ships; without
+    them the test says so and passes.
+    """
+    print(f"\n{BLUE}--- Running wasm ---{RESET}")
+    node = shutil.which("node")
+    lld = shutil.which("wasm-ld")
+    if not node or not lld:
+        missing = ", ".join(n for n, p in (("node", node), ("wasm-ld", lld)) if not p)
+        print(f"{YELLOW}[SKIP] wasm: {missing} not found{RESET}")
+        return True
+
+    fixtures = TEST_DIR / "freestanding"
+    out_dir = scratch() / "wasm_out"
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir()
+    env = dict(os.environ, PRISMIO_INTERNAL_HOSTED="1")
+    failures = []
+    expected = """imports env.hostLog env.hostScale env.hostText
+exports at churn collections greet half int128 memory native product scale shortStrings
+text hello, wasm
+text cdefghijk
+text abcdefghijkl
+text 1234567
+text cdefghijk-1234567
+text aaaaaaaa
+text aaaaaaaa
+text bbbbbb
+log -1
+log 17
+scale 1001
+half 1.5
+native 42
+product -6000000071000000209
+log 43
+collections 1005051
+text -9000000000000000052
+text -37037603703704125
+text 266628719686618634346
+text 627304544052920095
+text -70711923262043747352945733514880352256
+text -75291816856089228
+text 2230551192357604724
+text -11111111011111111717415488720046391296
+text 329171255909827335217676428667963572224
+text -11111110896723058319876184696208490496
+churn 10060 5043890 true
+at 2
+strings released true
+index trapped
+overflow trapped
+"""
+
+    def check(label, wasm, want, mode=()):
+        run = subprocess.run([node, str(fixtures / "wasm_host.mjs"), str(wasm), *mode],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        if run.returncode != 0 or run.stdout != want:
+            failures.append(f"{label}: exit {run.returncode}; got\n{run.stdout}{run.stderr[-800:]}wanted\n{want}")
+
+    single = out_dir / "api.wasm"
+    built = subprocess.run(
+        [str(PRISMIO_EXE), "build", str(fixtures / "wasm_api.psm"), "--freestanding",
+         "--target", "wasm32-unknown-unknown", "--overflow-checks",
+         "--native", str(fixtures / "wasm_native.c"), "-o", str(single)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=str(TEST_DIR.parent))
+    if built.returncode != 0:
+        failures.append("the wasm module did not build:\n" + built.stdout + built.stderr)
+    else:
+        check("single file", single, expected)
+
+    plain = out_dir / "vec.wasm"
+    built = subprocess.run(
+        [str(PRISMIO_EXE), "build", str(fixtures / "wasm_vec.psm"), "--freestanding",
+         "--target", "wasm32-unknown-unknown", "-o", str(plain)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    if built.returncode != 0:
+        failures.append("a Vec with no import did not link for wasm:\n" + built.stdout + built.stderr)
+    else:
+        check("no import", plain, "log 4950\nsum 4950 memory sum\n", ("vec",))
+
+    # The same module declared in a manifest, in the debug profile a first build uses.
+    project = out_dir / "project"
+    project.mkdir()
+    shutil.copy(fixtures / "wasm_api.psm", project / "api.psm")
+    shutil.copy(fixtures / "wasm_native.c", project / "native.c")
+    (project / "build.ums").write_text(
+        'project {\n    name = "api"\n    version = "0.1.0"\n    prismio = "0.1.0"\n}\n\n'
+        'targets {\n    executable("api") {\n        entry = "api.psm"\n'
+        '        freestanding = true\n        triple = "wasm32-unknown-unknown"\n'
+        '        native {\n            source("native.c")\n        }\n'
+        '    }\n}\n', encoding="utf-8")
+    managed = subprocess.run(
+        [str(PRISMIO_EXE), "build"], capture_output=True, text=True, encoding="utf-8",
+        errors="replace", env=env, cwd=str(project))
+    module = project / ".prismio" / "build" / "debug" / "api"
+    if managed.returncode != 0 or not module.is_file():
+        failures.append("a wasm target in build.ums did not build:\n" + managed.stdout + managed.stderr)
+    else:
+        check("build.ums", module, expected)
+
+    shutil.rmtree(out_dir, ignore_errors=True)
+    if failures:
+        print(f"{RED}[FAIL] wasm:{RESET}")
+        for failure in failures:
+            print(failure)
+        return False
+    print(f"{GREEN}[PASS] wasm: exports, imports, collections, reused memory, traps; "
+          f"single file and build.ums, run in Node{RESET}")
+    return True
+
+
 @harness_test(suite="targets", resources={"cpu": 4, "mem": 1500, "qemu": EXCLUSIVE}, timeout=900)
 def run_freestanding_bench_test():
     """The freestanding benchmark suite builds, boots and agrees with itself.

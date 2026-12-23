@@ -459,6 +459,63 @@ internal fn scalarSpillToSlot(storeType: String, value: String) -> String {
     return "%".concat(slot)
 }
 
+// What one task slot is in LLVM: an argument of `prismio_task_spawn` and the result of
+// `prismio_task_join_p`. It is the pointer on a 64-bit target, which holds every value a
+// task carries. Where a pointer is four bytes a Float or an I64 does not fit one, so the
+// slot is 64 bits there (`prismio_task_word` in runtime/prismio_runtime.h).
+internal fn taskWordType() -> String {
+    if (irPtrIntType().equals("i32")) { return "i64" }
+    return "ptr"
+}
+
+internal fn taskWordOfPointer(value: String) -> String {
+    if (taskWordType().equals("ptr")) { return value }
+    return ir_get_temp_name(ir_ptr_to_int(value, "i64"))
+}
+
+internal fn pointerOfTaskWord(word: String) -> String {
+    if (taskWordType().equals("ptr")) { return word }
+    return ir_get_temp_name(ir_int_to_ptr("i64", word))
+}
+
+// scalarToSlot for a task slot, which a 64-bit value fills whole on every target. A
+// String is its pointer, through `str_own`, as in a container slot.
+internal fn valueToTaskWord(storeType: String, value: String) -> String {
+    if (taskWordType().equals("ptr")) { return scalarToSlot(storeType, value) }
+    if (floatBitsOfKey(storeType) == 64) {
+        return ir_get_temp_name(ir_bitcast(storeType, value, "i64"))
+    }
+    if (optCarrierKey(storeType).equals("i64")) {
+        return ir_get_temp_name(ir_opt_pack(storeType, value, "i64"))
+    }
+    if (scalarBitsOf(storeType) == 64) { return value }
+    return taskWordOfPointer(scalarToSlot(storeType, value))
+}
+
+// The other direction. A String arrives as a bare pointer: the caller gives it a length.
+internal fn taskWordToValue(storeType: String, word: String) -> String {
+    if (taskWordType().equals("ptr")) { return slotToScalar(storeType, word) }
+    if (floatBitsOfKey(storeType) == 64) {
+        return ir_get_temp_name(ir_bitcast("i64", word, storeType))
+    }
+    if (optCarrierKey(storeType).equals("i64")) {
+        return ir_get_temp_name(ir_opt_unpack("i64", word, storeType))
+    }
+    if (scalarBitsOf(storeType) == 64) { return word }
+    return slotToScalar(storeType, pointerOfTaskWord(word))
+}
+
+// A `Float?` or an `I64?` in or out of a task: a value and a flag, more than a slot holds.
+// It crosses as the address of a copy in a block the task owns, which
+// `prismio_task_release` frees; taskWordToValue and `join` load it from there. The
+// address of a local would be read after the frame that had it was gone.
+internal fn boxForTask(storeType: String, value: String) -> String {
+    let slot = scalarSpillToSlot(storeType, value)
+    ir_call_begin()
+    ir_call_arg("ptr", slot)
+    return ir_get_temp_name(ir_call_end("ptr", "prismio_task_box"))
+}
+
 internal fn scalarToSlot(storeType: String, value: String) -> String {
     if (storeType.equals("ptr")) { return value }
     let carrier = optCarrierKey(storeType)

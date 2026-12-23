@@ -1,0 +1,32 @@
+// `I128` and `U128` are the names of the 128-bit integers, and `Int<128>` and
+// `UInt<128>` are the same two types: one key, one overload, no cast between them.
+
+import std.process
+
+fn takesNamed(a: I128, b: U128) -> String {
+    return a.toString().concat(" ", b.toString())
+}
+
+fn wide(a: Int<128>, b: UInt<128>) -> String { return takesNamed(a, b) }
+
+@test
+fn namesAndWidthsAreOneType() {
+    let a: I128 = -170141183460469231731687303715884105728
+    let b: U128 = 340282366920938463463374607431768211455
+    assert(wide(a, b) == "-170141183460469231731687303715884105728 340282366920938463463374607431768211455", "text")
+}
+
+@test
+fn arithmetic() {
+    let seed = process.args.count as I128
+    let x: I128 = seed * 123456789012345678901234567890
+    assert((x * 7 / 7) == x, "multiply then divide")
+    assert((x % 1000007) == 123456789012345678901234567890 * seed % 1000007, "remainder")
+    assert((-x / 7) == -(x / 7), "signed divide")
+    let u = x as U128
+    assert(((u << 20) >> 20) == u, "shift")
+    let f = u as Float
+    assert(f >= 123456789012345677000000000000.0, "to float")
+    assert((f as U128) > (u - (1 as U128 << 45)), "from float")
+    assert("${x}" == x.toString(), "interpolation")
+}

@@ -104,6 +104,8 @@ def lay_out_toolchain(compiler: Path, installed: Path, out: Path, args) -> None:
         command += ["--target", triple]
     for entry in args.sysroot:
         command += ["--sysroot", entry]
+    for entry in args.builtins:
+        command += ["--builtins", entry]
     for triple in args.freestanding_target:
         command += ["--freestanding-target", triple]
     # Everything is rebuilt: a package is never assembled from another run's cache.
@@ -124,6 +126,8 @@ def main() -> int:
                         help="also package the runtime and stdlib for this triple")
     parser.add_argument("--sysroot", action="append", default=[], metavar="TRIPLE=PATH",
                         help="where this machine keeps the C headers for a --target")
+    parser.add_argument("--builtins", action="append", default=[], metavar="TRIPLE=PATH",
+                        help="compiler-rt's builtins library, for a wasm32-wasip* --target")
     parser.add_argument("--freestanding-target", action="append", default=[], metavar="TRIPLE",
                         help="package the freestanding subset of the stdlib, and the failure "
                              "core, for this bare-metal triple; needs no sysroot")
