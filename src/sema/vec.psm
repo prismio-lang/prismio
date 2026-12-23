@@ -439,12 +439,10 @@ private fn semaRuntimeCallsInDecls(head: Ptr) {
     let mut p = head
     while (nodeExists(p)) {
         let decl = ptr_to_node(p)
-        if (fileHasIntrinsics(decl.file) == false) {
-            if (decl.kind == NodeKind.FUNCTION or decl.kind == NodeKind.VARIABLE_DECL) {
-                semaRuntimeCallsIn(decl.child2)
-            } else if (decl.kind == NodeKind.TRAIT_DECL) {
-                semaRuntimeCallsInDecls(decl.child1)
-            }
+        if (decl.kind == NodeKind.FUNCTION or decl.kind == NodeKind.VARIABLE_DECL) {
+            semaRuntimeCallsIn(decl.child2)
+        } else if (decl.kind == NodeKind.TRAIT_DECL) {
+            semaRuntimeCallsInDecls(decl.child1)
         }
         p = decl.next
     }
@@ -457,10 +455,14 @@ private fn semaRuntimeCallsIn(head: Ptr) {
         if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)) {
             let callee = ptr_to_node(n.child1)
             let spelling = semaRuntimeCallSpelling(callee.s1)
-            if (callee.kind == NodeKind.IDENTIFIER_EXPR and spelling.equals("") == false) {
+            // The library calls runtime names freely, and a builtin only with `import __builtin`,
+            // as any package does.
+            if (callee.kind == NodeKind.IDENTIFIER_EXPR and spelling.equals("") == false
+                    and fileHasIntrinsics(callee.file) == false) {
                 semaErrorAt(callee, diagQuote(callee.s1).concat(" is internal to the standard library"))
                 diag_note("write `".concat(spelling, "`"))
-            } else if (callee.kind == NodeKind.IDENTIFIER_EXPR and callee.s1.startsWith("__builtin_")) {
+            } else if (callee.kind == NodeKind.IDENTIFIER_EXPR and callee.s1.startsWith("__builtin_")
+                    and fileImportsBuiltins(callee.file) == false) {
                 semaErrorAt(callee, diagQuote(callee.s1).concat(" is internal to the standard library"))
                 let wrapper = semaBuiltinSpelling(callee.s1)
                 if (wrapper.equals("")) {

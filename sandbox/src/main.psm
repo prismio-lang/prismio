@@ -1,6 +1,7 @@
 import std.io
 import std.math
 import std.mem
+import std.platform
 
 // ReLU activation
 fn ReLU(x: F64) -> F64 {
@@ -8,9 +9,5 @@ fn ReLU(x: F64) -> F64 {
 }
 
 fn main() {
-    // Training data: y = x^2
-    let x = 40   // x has type String (move-only)
-    let i = &x            // MOVED into i
-    println(i)                  // ERROR P4001: use of moved value `x`
-
+   let x = ReLU(45.0)
 }

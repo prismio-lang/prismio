@@ -1,6 +1,7 @@
 // Splitting a String into pieces and joining pieces back.
 
 module prelude part freestanding(runtime)
+import __builtin
 import std.string.basic
 import std.string.search
 

@@ -578,7 +578,14 @@ private fn mergeNamedModule(merged: ASTNode, site: ASTNode, moduleName: String,
     diag_set_file_module(file, moduleName)
     if (fromLibrary) {
         markFileFromLibraryRoot(file)
-        if (sourceOverlayRead(importPath) == false) { markFileHasIntrinsics(file) }
+        if (stdSource or libraryMode == libraryTree or sourceOverlayRead(importPath) == false) {
+            markFileHasIntrinsics(file)
+        }
+    }
+    if (libraryMode == libraryNone) {
+        // The building target's own files: of no package, or of the library being built.
+        let owner = packageFileOwner(file)
+        if (owner.equals("") or owner.equals(packageSource())) { markFileMayDeclareLang(file) }
     }
     let parsed = parseSource(content, file)
     importTierRecord(key, file)
@@ -645,6 +652,54 @@ private fn mergeBuildModule(merged: ASTNode, site: ASTNode, baseDir: String,
     }
     diag_set_file_module(file, "build")
     return mergeModuleImports(merged, parseSource(loaded.source, file), baseDir, seen)
+}
+
+// `import __builtin`: not a module with a file. It lets the importing file call the
+// compiler's `__builtin_*` functions, which its package has to have asked for with
+// `builtins = true`. The permission comes from the manifest, not from where the file
+// is or whether an editor buffer stands in for it.
+private fn resolveBuiltinImport(stmt: ASTNode, baseDir: String) {
+    if (stmt.s1.equals("__builtin") == false or stmt.i1 == 1 or stmt.s2.equals("") == false) {
+        diag_error_at_code(DIAG_DRIVER_BUILTIN_IMPORT_INVALID, stmt.file, stmt.line, stmt.col, stmt.len,
+            "`__builtin` is imported whole: write `import __builtin`")
+        diag_note("builtins are called by their own names, such as `__builtin_string_len`")
+        diag_note_dropped_everything()
+        return
+    }
+    if (probeFile(joinImportPath(baseDir, "__builtin")) or
+        modulesIn(joinImportDir(baseDir, "__builtin")).length > 0) {
+        diag_error_at_code(DIAG_DRIVER_BUILTIN_IMPORT_INVALID, stmt.file, stmt.line, stmt.col, stmt.len,
+            "`__builtin` is reserved for the compiler's builtins, and this project has a module of that name")
+        diag_note("rename that module")
+        diag_note_dropped_everything()
+        return
+    }
+    // A dependency is read from its component, inside the consumer's build directory, where
+    // walking up would find the consumer's manifest. Its own was asked when the component was
+    // compiled from its sources, which is the only way to make one.
+    let owner = packageFileOwner(stmt.file)
+    let dependency = owner.equals("") == false and owner.equals(packageSource()) == false
+    // A packaged library module was asked when it was packaged. Library source being written is
+    // asked here, so a manifest without `builtins = true` shows where it is edited.
+    let writing = stdSource or libraryMode == libraryTree
+    if ((fileFromLibraryRoot(stmt.file) and writing == false) or dependency) {
+        markFileImportsBuiltins(stmt.file)
+        return
+    }
+    let permission = umsLoadBuiltinPermission(directoryOf(absolutePath(diag_file_path(stmt.file))))
+    if (permission.allowed) {
+        depsNote("source", permission.manifestPath)
+        markFileImportsBuiltins(stmt.file)
+        return
+    }
+    diag_error_at_code(DIAG_DRIVER_BUILTIN_NOT_ENABLED, stmt.file, stmt.line, stmt.col, stmt.len,
+        "`import __builtin` needs a package that enables builtins")
+    if (permission.problem.equals("")) {
+        diag_note("add `builtins = true` to a target in ".concat(permission.manifestPath))
+    } else {
+        diag_note("no usable build.ums was found: ".concat(permission.problem))
+    }
+    diag_note_dropped_everything()
 }
 
 // `import pkg.*` -- every module directly inside `pkg`, in the order
@@ -760,6 +815,17 @@ private fn mergeCompanions(merged: ASTNode, baseDir: String, visited: String) ->
         }
     }
     return seen
+}
+
+// `stdlib = false`: there is no `std` to import.
+private fn refuseDisabledStd(stmt: ASTNode) -> Bool {
+    if (libraryMode != libraryNone or (stmt.s1.equals("std") == false and stmt.s1.startsWith("std.") == false
+            and stmt.s2.equals("std") == false and stmt.s2.startsWith("std.") == false)) { return false }
+    diag_error_at_code(DIAG_DRIVER_STDLIB_DISABLED, stmt.file, stmt.line, stmt.col, stmt.len,
+        "this target has no standard library")
+    diag_note("its build.ums says `stdlib = false`; remove the import or the setting")
+    diag_note_dropped_everything()
+    return true
 }
 
 private fn refusePrivateStdImport(stmt: ASTNode) -> Bool {
@@ -1159,6 +1225,9 @@ private fn mergeModuleImports(merged: ASTNode, module: ASTNode, baseDir: String,
         let explicitImport = stmt.kind == NodeKind.IMPORT_STATEMENT and stmt.s1.startsWith("$lang.") == false
         if (stmt.kind == NodeKind.IMPORT_STATEMENT and resolveLangImport(stmt) == false) {
             // Reported; nothing to merge.
+        } else if (stmt.kind == NodeKind.IMPORT_STATEMENT
+                and (stmt.s1.equals("__builtin") or stmt.s1.startsWith("__builtin."))) {
+            resolveBuiltinImport(stmt, baseDir)
         } else if (stmt.kind == NodeKind.IMPORT_STATEMENT) {
             followRename(stmt)
             let local = packageLocalModule(stmt.file, stmt.s1, stmt.i1 == 1)
@@ -1168,7 +1237,7 @@ private fn mergeModuleImports(merged: ASTNode, module: ASTNode, baseDir: String,
                 }
                 stmt.s1 = local
             }
-            if ((explicitImport and refusePrivateStdImport(stmt)) or refusePartImport(stmt)) {
+            if (refuseDisabledStd(stmt) or (explicitImport and refusePrivateStdImport(stmt)) or refusePartImport(stmt)) {
                 // Reported; nothing to merge.
             } else if (stmt.i1 == 1) {
                 seen = mergePackageImport(merged, stmt, baseDir, seen)
@@ -1380,14 +1449,90 @@ private fn insideLibrary(root: String, path: String) -> Bool {
 }
 
 private let mut entryLibrary = ""
+private let mut stdSource = false
+
+// `check --std-source`: the tree the `--module std.*` entry belongs to is the standard library
+// being written. It is read as the library, editor buffers included. For `check` only, which
+// builds nothing; without it an edited file of a checkout is an ordinary, unprivileged one.
+public fn useStdSource() {
+    stdSource = true
+}
+
+// The standard library of the compile in hand, from the `stdlib` setting of the manifest the
+// entry belongs to: the one beside the compiler; none; or the tree being compiled, when the
+// project is the library.
+private const libraryToolchain = 0
+private const libraryNone = 1
+private const libraryTree = 2
+private let mut libraryMode = libraryToolchain
+private let mut libraryTreeRoot = ""
+// -1: ask the manifest. A target being built says which, whatever its siblings say.
+private let mut targetStdlib = -1
+
+public fn setTargetStdlib(enabled: Bool) {
+    if (enabled) { targetStdlib = 1 } else { targetStdlib = 0 }
+}
+
+// A dependency is compiled on its own, as any library: the building target's `stdlib` setting is
+// not its own, and it may not declare `@lang` items. Where the target has no library, the
+// dependency's `std` imports are refused when it is read into the target.
+private let mut dependencyCompile = false
+
+public fn setDependencyCompile(value: Bool) {
+    dependencyCompile = value
+}
+
+// Part of what a compiled component was made from.
+public fn targetStdlibKey() -> String {
+    return targetStdlib.toString()
+}
+
+private fn chooseLibrary(file: Int) {
+    libraryMode = libraryToolchain
+    libraryTreeRoot = "".clone()
+    if (targetStdlib == 1 or dependencyCompile) { return }
+    let path = absolutePath(diag_file_path(file))
+    let setting = umsLoadStdlibSetting(directoryOf(path))
+    if (setting.root.equals("") == false) { depsNote("source", joinPath(setting.root, "build.ums")) }
+    if (targetStdlib == -1 and setting.disabled == false) { return }
+    if (setting.providesStd and insideLibrary(setting.root, path)) {
+        libraryMode = libraryTree
+        libraryTreeRoot = setting.root.clone()
+    } else {
+        libraryMode = libraryNone
+    }
+}
+
+// The entry of a compile whose library is the tree being compiled: it is that library's module,
+// named by its path when nothing else named it.
+private fn registerTreeEntry(file: Int) {
+    let path = absolutePath(diag_file_path(file)).replaceAll("\\", "/")
+    let root = absolutePath(libraryTreeRoot).replaceAll("\\", "/")
+    if (entryModule().equals("") and path.startsWith(root.concat("/")) and path.endsWith(".psm")) {
+        let relative = path.substring(root.length + 1, path.length - root.length - 5)
+        setEntryModuleName("std.".concat(relative.replace("/", ".")))
+    }
+    entryLibrary = libraryTreeRoot.clone()
+    diag_set_file_module(file, entryModule())
+    markFileFromLibraryRoot(file)
+    markFileHasIntrinsics(file)
+}
 
 private fn activeLibraryRoot() -> String {
     if (entryLibrary.equals("") == false) { return entryLibrary.clone() }
+    if (libraryMode == libraryTree) { return libraryTreeRoot.clone() }
+    if (libraryMode == libraryNone) { return "".clone() }
     return libraryRoot()
 }
 
 public fn registerEntryModule(file: Int, module: String) {
     entryLibrary = ""
+    chooseLibrary(file)
+    if (libraryMode == libraryTree) {
+        registerTreeEntry(file)
+        return
+    }
+    if (libraryMode == libraryNone) { markFileMayDeclareLang(file) }
     if (module.equals("")) { return }
     diag_set_file_module(file, module)
     if (module.startsWith("std.") == false) { return }
@@ -1407,9 +1552,14 @@ public fn registerEntryModule(file: Int, module: String) {
             and matchesInstalledLibrarySource(installed, relative, module, diag_file_content(file))) {
         entryLibrary = installed.clone()
     }
+    if (entryLibrary.equals("") and stdSource) {
+        let mut root = absolutePath(path)
+        for _ in 0..<relative.split("/").length { root = directoryOf(root) }
+        if (overlayKey(joinPath(root, relative)).equals(overlayKey(path))) { entryLibrary = root }
+    }
     if (entryLibrary.equals("")) { return }
     markFileFromLibraryRoot(file)
-    if (sourceOverlayRead(path) == false) { markFileHasIntrinsics(file) }
+    if (stdSource or sourceOverlayRead(path) == false) { markFileHasIntrinsics(file) }
 }
 
 // Reading a checked-in or extracted copy is useful for editors and codegen

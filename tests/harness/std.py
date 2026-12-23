@@ -135,11 +135,12 @@ def run_stdlib_exports_and_intrinsics():
     files = {
         "std/build.ums": (
             'project { name = "stdlib" version = "0.4.0" prismio = "0.4.0" }\n'
-            'targets { library("stdlib") { entry = "package.psm" exports = ["numbers.entry"] } }\n'
+            'targets { library("stdlib") { entry = "package.psm" exports = ["numbers.entry"] builtins = true } }\n'
         ),
         "std/package.psm": "// The test package entry.\n",
         "std/numbers/entry.psm": (
             "module part freestanding\n"
+            "import __builtin\n"
             "import std.internal.helpers\n"
             "public fn maximum(a: Int, b: Int) -> Int { return __builtin_max(a, b) + extra() }\n"
         ),
@@ -160,6 +161,8 @@ def run_stdlib_exports_and_intrinsics():
         ),
         "app/application.psm": "fn size() -> Int { return __builtin_max(1, 2) }\n",
         "app/overlay.psm": "module part freestanding\npublic fn maximum(a: Int, b: Int) -> Int { return __builtin_max(a, b) }\n",
+        "app/authoring.psm": ("module part freestanding\nimport __builtin\n"
+                              "public fn maximum(a: Int, b: Int) -> Int { return __builtin_max(a, b) }\n"),
     }
     problems = []
     with tempfile.TemporaryDirectory(prefix="prismio-stdlib-exports-") as directory:
@@ -194,6 +197,14 @@ def run_stdlib_exports_and_intrinsics():
                       "--overlay", source, root / "app" / "overlay.psm")
         if overlay.returncode == 0 or "is internal to the standard library" not in overlay.stderr:
             problems.append(f"overlay inherited intrinsic access: {overlay.stderr}")
+        authoring = run("check", source, "--module", "std.numbers.entry", "--std-source",
+                        "--overlay", source, root / "app" / "authoring.psm")
+        if authoring.returncode != 0:
+            problems.append(f"--std-source refused a library buffer: {authoring.stderr}")
+        unimported = run("check", source, "--module", "std.numbers.entry", "--std-source",
+                         "--overlay", source, root / "app" / "overlay.psm")
+        if unimported.returncode == 0 or "is internal to the standard library" not in unimported.stderr:
+            problems.append(f"library source called a builtin without the import: {unimported.stderr}")
 
         public = run("library-modules")
         group = run("library-modules", "std.numbers")

@@ -1,6 +1,7 @@
 // New Strings from old ones: trimming, padding, repeating, replacing, inserting and removing.
 
 module prelude part freestanding(runtime)
+import __builtin
 import std.core.option
 import std.internal.unicode.case
 import std.string.basic

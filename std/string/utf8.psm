@@ -1,6 +1,7 @@
 // Reading a String as UTF-8: scalars, boundaries and validity.
 
 module prelude part freestanding(runtime)
+import __builtin
 import std.string.basic
 
 // ---------------------------------------------------------------------------

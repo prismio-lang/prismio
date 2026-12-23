@@ -11,6 +11,9 @@
 // Meant for freestanding programs (`--freestanding`), where a kernel talks to the
 // hardware directly; an ordinary process is not allowed to execute either.
 module part freestanding
+
+import __builtin
+
 @lang("port_access")
 public fn portInU8(port: U16) -> U8 { return __builtin_port_in_u8(port) }
 @lang("port_access")

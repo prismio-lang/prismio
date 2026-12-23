@@ -70,6 +70,8 @@ impl Analysis {
         if (program.module.equals("") == false) {
             arguments.push("--module")
             arguments.push(program.module.clone())
+            // Only a checkout's std/ file has a module name (projects.psm).
+            arguments.push("--std-source")
         }
 
         for i in 0..<docs.count() {

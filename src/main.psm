@@ -280,6 +280,9 @@ private fn cliCheck() -> Int {
         } else if (optionId.equals("expect-headers")) {
             expectHeaders = true
             parser.advance()
+        } else if (optionId.equals("std-source")) {
+            useStdSource()
+            parser.advance()
         } else if (optionId.equals("partial")) {
             partial = true
             parser.advance()

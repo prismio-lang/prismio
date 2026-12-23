@@ -31,6 +31,7 @@ import project.package_graph.prismioRequirementMet
 import project.commands
 import project.commands
 import project.parallel_build
+import driver.imports
 import std.fs
 import build.BUILD_VERSION
 import common.native
@@ -83,6 +84,8 @@ public fn checkUmsSource(path: String, overlays: Vec<String>, module: String, in
             let target = workspace.target(i)
             if (source.equals("") or (realPath(target.sourcePath) ?? "").equals(source) == false) { continue }
             if (configureUmsTargetLink(workspace.project.root, target) != 0) { return 1 }
+            // The library itself is no package of its own: its modules are `std.*`.
+            if (umsIsStandardLibrary(target)) { break }
             let packages = beginPackageSession(workspace, target, umsProfileOptions(workspace), false)
             if (packages.ok == false) {
                 diag_finish()
@@ -299,6 +302,7 @@ internal fn configureUmsTargetLink(root: String, target: UmsTarget) -> Int {
     // the next one: a project may build a kernel and a host tool in one process, and
     // the triple, the feature string and the red zone belong to the target that
     // declared them. A target with no triple is the host.
+    setTargetStdlib(target.stdlib)
     compiler_set_freestanding(0)
     ir_set_freestanding(0)
     ir_set_no_red_zone(0)
@@ -361,7 +365,53 @@ public fn buildUmsTarget(workspace: UmsWorkspace, target: UmsTarget) -> Int {
     return buildUmsTargetOptions(workspace, target, umsProfileOptions(workspace))
 }
 
+private fn umsIsStandardLibrary(target: UmsTarget) -> Bool {
+    return target.kind == UmsTargetKind.LIBRARY and target.stdlib == false and target.name.equals("std")
+}
+
+// Every module below `directory`, as paths. `package.psm` is the manifest's entry, not a module.
+private fn standardLibraryModules(directory: String, inout modules: Vec<String>) {
+    for entry in listDirectory(directory) {
+        if (entry.startsWith(".")) { continue }
+        let path = joinPath(directory, entry)
+        if (directoryExists(path)) {
+            standardLibraryModules(path, modules)
+        } else if (entry.endsWith(".psm") and entry.equals("package.psm") == false) {
+            modules.push(path.clone())
+        }
+    }
+}
+
+// `prismio build` of the standard library checks it, one module at a time as `check` reads one,
+// and writes nothing: the toolchain's own build packages it.
+private fn checkStandardLibrary(workspace: UmsWorkspace, target: UmsTarget) -> Int {
+    let mut modules: Vec<String> = []
+    standardLibraryModules(workspace.project.root, modules)
+    let compiler = executablePath()
+    let mut failed = 0
+    for module in modules {
+        let mut command = Process()
+        command.program = compiler.clone()
+        command.arguments.push("check".clone())
+        command.arguments.push(module.clone())
+        command.arguments.push("--partial".clone())
+        if (command.run() != 0) { failed = failed + 1 }
+    }
+    if (failed > 0) {
+        diag_error_code(DIAG_PROJECT_STDLIB_CHECK_FAILED, "the standard library has errors in ".concat(
+            failed.toString(), " of ", modules.length.toString(), " modules"))
+        return 1
+    }
+    diag_result("Checked ", "Checked", "".concat(modules.length.toString(), " standard library modules"), "")
+    return 0
+}
+
 private fn buildUmsTargetOptions(workspace: UmsWorkspace, target: UmsTarget, options: CompileOptions) -> Int {
+    if (umsIsStandardLibrary(target)) {
+        let checked = checkStandardLibrary(workspace, target)
+        if (checked != 0) { return checked }
+        return runUmsAfterSteps(workspace, target, target.outputPath)
+    }
     if (configureUmsTargetLink(workspace.project.root, target) != 0) {
         return 1
     }

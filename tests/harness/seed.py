@@ -103,6 +103,42 @@ assert out.read_bytes() == b"; packed\n"
 (work / "other.ll").write_bytes(b"; plain\n")
 bootstrap.write_seed(repo, str(work / "other.ll"), out)
 assert out.read_bytes() == b"; plain\n"
+
+# A GitHub release, stubbed. The link must not be asked for before the file is uploaded, and
+# a link that is slow to appear is waited for.
+import contextlib, io, json, shutil
+url = "https://github.com/o/r/releases/download/seeds/"
+pin = store.load_pin(repo)
+pin.mirrors = [url]
+real_pull, calls = store.pull, []
+
+
+def publish_to(assets, missing):
+    """The state publish reports when the link answers 404 `missing` times."""
+    del calls[:]
+    left = [missing]
+
+    def gh(*arguments):
+        calls.append(arguments[1])
+        out = json.dumps({"assets": [{"name": n} for n in assets], "isDraft": False})
+        return type("Ran", (), {"returncode": 0, "stdout": out, "stderr": ""})()
+
+    def pull(pin, mirror, into, progress=None):
+        calls.append("get")
+        if left[0]:
+            left[0] -= 1
+            raise store.StoreError("404")
+
+    store._gh, store.pull, store.time.sleep = gh, pull, lambda seconds: None
+    shutil.which = lambda name: name
+    with contextlib.redirect_stdout(io.StringIO()):
+        return store.publish(pin)[0][1]
+
+
+assert publish_to([], 3) == "uploaded" and calls == ["view", "upload"] + ["get"] * 4, calls
+assert publish_to([], 99) == "pending" and calls.count("upload") == 1, calls
+assert publish_to([pin.asset], 0) == "served" and "upload" not in calls, calls
+store.pull = real_pull
 print("units ok")
 '''
 

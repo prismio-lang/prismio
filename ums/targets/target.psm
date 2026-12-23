@@ -121,6 +121,11 @@ public struct UmsTarget {
     public features: String,
     public codeModel: String,
     public noRedZone: Bool,
+    // The package's own files may `import __builtin` and call compiler builtins.
+    public builtins: Bool,
+    // False for a target that has no standard library: the installed one is not loaded. A library
+    // target named `std` with it off is the standard library itself, compiled from this folder.
+    public stdlib: Bool,
     // Empty means all platforms; otherwise the target is only built on matching hosts.
     public platforms: Vec<UmsPlatform>,
     public links: Vec<UmsLinkInput>,
@@ -148,6 +153,8 @@ public fn umsTarget(kind: UmsTargetKind, name: String, entry: String,
         features: "".clone(),
         codeModel: "".clone(),
         noRedZone: false,
+        builtins: false,
+        stdlib: true,
         platforms: [],
         links: [],
         natives: [],

@@ -113,6 +113,8 @@ fn manifestEntries(scope: String) -> Vec<String> {
         found.push("runtime\tkey\tinstalled or none\truntime = $0")
         found.push("exportDynamic\tkey\tExport the program's symbols\texportDynamic = $0")
         found.push("freestanding\tkey\tNo operating system\tfreestanding = $0")
+        found.push("builtins\tkey\tAllow import __builtin\tbuiltins = $0")
+        found.push("stdlib\tkey\tFalse builds with no standard library\tstdlib = $0")
         found.push("triple\tkey\tThe target triple\ttriple = \"$0\"")
         found.push("features\tkey\tTarget features\tfeatures = \"$0\"")
         found.push("codeModel\tkey\tsmall, kernel, medium or large\tcodeModel = $0")
@@ -188,7 +190,7 @@ fn manifestValues(key: String) -> Vec<String> {
         found.push("minSize")
         found.push("balanced")
         found.push("performance")
-    } else if (key.equals("exportDynamic") or key.equals("freestanding") or key.equals("noRedZone")
+    } else if (key.equals("exportDynamic") or key.equals("freestanding") or key.equals("noRedZone") or key.equals("builtins") or key.equals("stdlib")
                or key.equals("debugInfo") or key.equals("overflowChecks") or key.equals("strictFloat")) {
         found.push("true")
         found.push("false")

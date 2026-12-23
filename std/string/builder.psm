@@ -1,6 +1,7 @@
 // `StringBuilder`.
 
 module prelude part freestanding(runtime)
+import __builtin
 import std.string.basic
 import std.string.split
 

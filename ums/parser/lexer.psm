@@ -3,7 +3,6 @@ import ums.parser.token
 import ums.model.diagnostic
 import std.string
 
-
 struct UmsLexer {
     source: String,
     path: String,

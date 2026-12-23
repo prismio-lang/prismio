@@ -36,14 +36,11 @@ from pathlib import Path
 import stage0_store
 from executable import resolve_executable
 from source_toolchain import source_toolchain
-from stage0_store import StoreError
+from stage0_store import StoreError, mark, paint
 
 REPO = Path(__file__).resolve().parent.parent
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
-GREEN = "" if WINDOWS else "\033[32m"
-RED = "" if WINDOWS else "\033[31m"
-RESET = "" if WINDOWS else "\033[0m"
 
 # What the seed is built from. A change here that is not committed is not in `built_from`.
 INPUTS = ("src", "std", "runtime", "build.ums")
@@ -77,7 +74,9 @@ def this_host() -> str:
 
 
 def git(repo: Path, *arguments) -> str:
-    found = subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True,
+    # Without the file-system monitor: a daemon that has stopped answering hangs `status`.
+    found = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(repo), *arguments],
+                           capture_output=True,
                            text=True, encoding="utf-8", errors="replace")
     if found.returncode != 0:
         raise CutError(f"git {' '.join(arguments)} failed: {found.stderr.strip()}")
@@ -207,39 +206,48 @@ def cut(repo: Path, compiler_path: str) -> None:
     path = stage0_store.write_pin(repo, pin)
     shutil.rmtree(work, ignore_errors=True)
     packed = stage0_store.cache_root() / pin.asset
-    print(f"{GREEN}Cut seed {digest[:16]} ({size:,} bytes, {packed.stat().st_size:,} compressed) "
-          f"and pinned it in {path.relative_to(repo).as_posix()}{RESET}")
+    print(f"\n{mark('ok')} Cut seed {digest[:16]} ({size:,} bytes, {packed.stat().st_size:,} compressed) "
+          f"and pinned it in {path.relative_to(repo).as_posix()}")
     print("publish with: prismio seed publish")
 
 
 def publish(repo: Path) -> None:
     pin = stage0_store.load_pin(repo)
     results = stage0_store.publish(pin)
-    for mirror, state, detail in results:
-        print(f"  {state:<8} {mirror}\n           {detail}")
     served = sum(state in ("served", "uploaded") for _, state, _ in results)
-    if any(state == "failed" for _, state, _ in results) or not served:
-        raise CutError(f"{served} of {len(results)} mirrors serve seed {pin.digest[:16]}")
-    print(f"{GREEN}{served} of {len(results)} mirrors serve seed {pin.digest[:16]}{RESET}")
+    total = f"{served} of {len(results)} mirrors serve seed {pin.digest[:16]}"
+    if any(state in ("failed", "pending") for _, state, _ in results) or not served:
+        print()
+        raise CutError(total)
+    print(f"\n{mark('ok')} {total}")
     if served < len(results):
         print("The gate's stage0_published check wants every mirror in the pin to serve it.")
+    elif git(repo, "status", "--porcelain", "--", stage0_store.PIN.as_posix()).strip():
+        print(f"  next: git commit {stage0_store.PIN.as_posix()}")
 
 
 def status(repo: Path) -> None:
     pin = stage0_store.load_pin(repo)
     found = stage0_store.cached(pin)
-    print(f"pin         {stage0_store.PIN.as_posix()}")
-    print(f"seed        sha256:{pin.digest} ({pin.size:,} bytes)")
-    print(f"built from  {pin.built_from}  (cut {pin.cut or 'on an unrecorded day'}"
-          f"{', on ' + pin.host if pin.host else ''})")
-    print(f"cache       {found if found else 'not cached in ' + str(stage0_store.cache_root())}")
-    for mirror in pin.mirrors:
-        ok, reason = stage0_store.serves(pin, mirror)
-        print(f"{'serves it' if ok else 'MISSING':<11} {mirror}")
-        if not ok:
-            print(f"            {reason}")
+
+    def row(label: str, value: str) -> None:
+        print(f"{paint(f'{label:<12}', 'dim')}{value}", flush=True)
+
+    row("pin", stage0_store.PIN.as_posix())
+    row("seed", f"sha256:{pin.digest} ({pin.size:,} bytes)")
+    row("built from", f"{pin.built_from}  (cut {pin.cut or 'on an unrecorded day'}"
+                      f"{', on ' + pin.host if pin.host else ''})")
+    row("cache", str(found) if found else f"not cached in {stage0_store.cache_root()}")
     missing = stage0_store.r2_missing()
-    print(f"R2 upload   {'needs ' + ', '.join(missing) if missing else 'credentials are set'}")
+    row("R2 upload", f"needs {', '.join(missing)}" if missing else "credentials are set")
+    print()
+    for mirror in pin.mirrors:
+        line = stage0_store.Line(stage0_store.mirror_name(mirror)[0])
+        ok, reason = stage0_store.serves(pin, mirror, line.progress("checking"))
+        line.done("ok" if ok else "bad", "serves it" if ok else "MISSING",
+                  stage0_store.mirror_name(mirror)[1])
+        if not ok:
+            print(f"             {reason}")
 
 
 def verify(repo: Path) -> None:
@@ -274,7 +282,7 @@ def verify(repo: Path) -> None:
 
     if body(again) != body(pinned.read_bytes()):
         raise CutError(f"{pin.built_from[:12]} does not reproduce seed {pin.digest[:16]}")
-    print(f"{GREEN}Verified: {pin.built_from[:12]} reproduces seed {pin.digest[:16]}{RESET}")
+    print(f"{mark('ok')} Verified: {pin.built_from[:12]} reproduces seed {pin.digest[:16]}")
 
 
 def main() -> None:
@@ -301,8 +309,12 @@ def main() -> None:
         else:
             print(stage0_store.fetch(stage0_store.load_pin(repo)))
     except (CutError, StoreError) as err:
-        print(f"{RED}FAILED: {err}{RESET}", file=sys.stderr)
+        print(f"{paint('FAILED:', 'red', sys.stderr)} {err}", file=sys.stderr)
         sys.exit(1)
+    except KeyboardInterrupt:
+        print("\ninterrupted: nothing is overwritten, so the command is safe to run again",
+              file=sys.stderr)
+        sys.exit(130)
 
 
 if __name__ == "__main__":

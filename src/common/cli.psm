@@ -308,6 +308,12 @@ private fn cliOptionSpecs() -> Vec<CliOptionSpec> {
         sourceArity: 0, valueArity: 0, developer: false
     })
     specs.push(CliOptionSpec {
+        id: "std-source", name: "--std-source", syntax: "--std-source",
+        description: "Check a standard-library source tree as the library; with --module std.*",
+        contexts: "|check|", form: CliOptionForm.EXACT,
+        sourceArity: 0, valueArity: 0, developer: true
+    })
+    specs.push(CliOptionSpec {
         id: "partial", name: "--partial", syntax: "--partial",
         description: "Type-check parsed code and suppress errors caused by incomplete text",
         contexts: "|check|", form: CliOptionForm.EXACT,

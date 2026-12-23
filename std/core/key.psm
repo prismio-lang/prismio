@@ -17,6 +17,7 @@
 // constant is correct and slow, which is the right failure mode for a trait a
 // user implements by hand.
 module prelude freestanding(runtime)
+import __builtin
 import std.string
 
 @lang("key")

@@ -43,6 +43,7 @@ import ast.types
 import common.text
 import common.diagnostics
 import common.source_files
+import std.map
 import std.string
 import common.lang_items
 
@@ -131,7 +132,6 @@ struct NowrapWalk {
 // argument's position, and its interval where the facts bound it (lo > hi where
 // they did not), read where the call is made, after every argument ran.
 struct NowrapCallSites {
-    internal watched: Vec<String>,
     internal seen: Vec<String>,
     internal symbols: Vec<String>,
     internal indices: Vec<Int>,
@@ -140,18 +140,16 @@ struct NowrapCallSites {
 }
 
 internal fn nowrapCallSitesNew() -> NowrapCallSites {
-    return NowrapCallSites { watched: [], seen: [], symbols: [], indices: [], los: [], his: [] }
+    return NowrapCallSites { seen: [], symbols: [], indices: [], los: [], his: [] }
 }
 
-impl NowrapCallSites {
-    private fn watches(self, symbol: String) -> Bool {
-        for i in 0..<self.watched.length {
-            let known: String = self.watched[i]
-            if (known.equals(symbol)) { return true }
-        }
-        return false
-    }
-}
+// The symbols whose calls a recording walk keeps (ir/param_ranges.psm). Shared by every
+// walk: a copy per caller was quadratic in the program's size.
+private let mut nowrapWatched: HashMap<String, Int>
+
+internal fn nowrapWatchReset() { nowrapWatched = HashMap<String, Int>() }
+
+internal fn nowrapWatch(symbol: String) { nowrapWatched.set(symbol, 1) }
 
 // The pass whose marks the function's body carries, or 0. Run before the body is
 // generated, so that every copy of every loop in it sees the same marks. `entry`
@@ -179,10 +177,6 @@ internal fn nowrapRecordCalls(func: ASTNode, entry: NowrapFacts, sites: NowrapCa
     // and with no interval, it takes the range away from what it calls.
     let pinned = semaRefsAnyTaken() and semaRefsTakesAddress(func.child2)
     let mut own = nowrapCallSitesNew()
-    for i in 0..<sites.watched.length {
-        let symbol: String = sites.watched[i]
-        own.watched.push(symbol.clone())
-    }
     let w = nowrapWalkNew(func, own)
     w.pinned = pinned
     nowrapBlock(w, entry.copy(), func.child2)
@@ -1335,9 +1329,9 @@ private fn nowrapExpr(w: NowrapWalk, f: NowrapFacts, exprPtr: Ptr) {
 // Any other form -- a method call, a coalesce -- goes unrecorded, and an unrecorded call
 // is one ir/param_ranges.psm counts against the function.
 private fn nowrapRecordCall(w: NowrapWalk, f: NowrapFacts, e: ASTNode) {
-    if (w.mode != NOWRAP_RECORD or w.quiet or w.calls.watched.length == 0) { return }
+    if (w.mode != NOWRAP_RECORD or w.quiet or nowrapWatched.isEmpty) { return }
     if (nodeIsNull(e.child1) or ptr_to_node(e.child1).kind != NodeKind.IDENTIFIER_EXPR) { return }
-    if (w.calls.watches(e.s2) == false) { return }
+    if (nowrapWatched.contains(e.s2) == false) { return }
     w.calls.seen.push(e.s2.clone())
     let mut index = 0
     let mut p = e.child2

@@ -197,9 +197,17 @@ def run_check_overlay_test():
     code, as_module = check(std_map, "--diagnostic-format=json", "--module", "std.map.hash")
     if code != 0 or as_module:
         problems.append(f"std/map/hash.psm as std.map.hash is not clean: {as_module[:2]}")
-    code, as_program = check(std_map, "--diagnostic-format=json")
+    # std/build.ums says it is the library, so a file of it needs no `--module` to be read as one.
+    code, by_manifest = check(std_map, "--diagnostic-format=json")
+    if code != 0 or by_manifest:
+        problems.append(f"std/map/hash.psm is not clean on its own: {by_manifest[:2]}")
+    # The same text outside that folder is an ordinary program.
+    with tempfile.TemporaryDirectory(prefix="prismio-std-copy-") as directory:
+        copy = Path(directory) / "hash.psm"
+        copy.write_text(std_map.read_text(encoding="utf-8"), encoding="utf-8")
+        code, as_program = check(copy, "--diagnostic-format=json")
     if code == 0:
-        problems.append("std/map/hash.psm checked as a program of its own reached the standard library's internals")
+        problems.append("a copy of std/map/hash.psm reached the standard library's internals")
 
     if problems:
         print(f"{RED}[FAIL] check overlay{RESET}")
@@ -420,7 +428,7 @@ def run_token_tables_test():
         # learns one: a word here that the plugin does highlight is itself reported. (`codeset`,
         # `typelist`, `workload`, `setup` and `measure` were here until the plugin learned them.)
         plugin_plain = {"C", "Fn", "always", "never"}
-        plugin_gaps = {"using"}
+        plugin_gaps = set()
         for name, expected in (
             ("KEYWORDS", keywords),
             ("CONTEXTUAL_KEYWORDS", contextual - plugin_plain - plugin_gaps),

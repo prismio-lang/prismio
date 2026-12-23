@@ -46,7 +46,8 @@ def powershell_download(url: str, dest: Path) -> bool:
     return result.returncode == 0 and dest.is_file()
 
 
-def download(url: str, dest: Path, sha256: str = "", *, attempts: int = 8, stream=None) -> None:
+def download(url: str, dest: Path, sha256: str = "", *, attempts: int = 8, stream=None,
+             progress=None) -> None:
     """Fetch `url` to `dest`, resuming a partial file, and verify it against `sha256` if given.
 
     **A stall is a failure, not a wait.** The first attempt at this on a laptop
@@ -54,12 +55,14 @@ def download(url: str, dest: Path, sha256: str = "", *, attempts: int = 8, strea
     without a read timeout nothing ever returns. Each read waits at most 60 s,
     and a timed-out or dropped transfer resumes from the bytes already on disk.
 
-    Progress is written to `stream` (stdout by default). Raises DownloadError.
+    Progress is written to `stream` (stdout by default). With `progress`, nothing is written and
+    it is called with (bytes so far, total) instead. Raises DownloadError.
     """
     stream = stream or sys.stdout
 
     def log(message: str, end: str = "\n") -> None:
-        print(message, end=end, file=stream, flush=True)
+        if progress is None:
+            print(message, end=end, file=stream, flush=True)
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     if sha256 and dest.is_file() and sha256_of(dest) == sha256:
@@ -87,6 +90,8 @@ def download(url: str, dest: Path, sha256: str = "", *, attempts: int = 8, strea
                             break
                         out.write(chunk)
                         read += len(chunk)
+                        if progress and length:
+                            progress(read, total)
                         if length:
                             log(f"\r  {read * 100 // total:3d}%  {read >> 20} / {total >> 20} MiB",
                                 end="")

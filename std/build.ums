@@ -2,14 +2,19 @@
 // source modules recursively. Keep private helpers under internal/.
 // A file marked module part contributes to its containing public module.
 project {
-    name = "stdlib"
+    name = "std"
     version = "0.4.0"
-    prismio = "0.3.0"
+    prismio = "0.4.0"
 }
 
 targets {
-    library("stdlib") {
+    library("std") {
         entry = "package.psm"
+        // Its files may `import __builtin` and call the compiler's builtins.
+        builtins = true
+        // This library is the standard library: its `std.*` imports read this folder, and
+        // `prismio build` here checks every module.
+        stdlib = false
         exports = [
             "bigint",
             "cell",

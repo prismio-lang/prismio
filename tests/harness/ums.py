@@ -833,6 +833,165 @@ fn main() {
     return True
 
 
+def _package_records(data):
+    """A PRPKG1 archive as [[name, payload]], the layout runtime/build_driver.c writes."""
+    records, at = [], 7
+    while at + 12 <= len(data):
+        name_length, size = struct.unpack_from("<IQ", data, at)
+        at += 12
+        name = data[at:at + name_length]
+        at += name_length
+        records.append([name, data[at:at + size]])
+        at += size
+    return records
+
+
+def _package_bytes(records):
+    return b"PRPKG1\n" + b"".join(struct.pack("<IQ", len(name), len(payload)) + name + payload
+                                  for name, payload in records)
+
+
+def _package_hash(data):
+    """compiler_content_hash: the runtime's FNV-1a (its own offset basis), one per indexed component."""
+    value = 1469598103934665603
+    for byte in data:
+        value = ((value ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    return f"{value:016x}".encode()
+
+
+@harness_test("ums_package_errors", suite="ums", resources={"mem": 800}, timeout=300, reads=["build.ums"])
+def run_ums_package_errors_test():
+    """Every refusal of src/project/package_graph.psm that a project on disk can provoke.
+
+    The cycle and incompatible-artifact refusals are in ums_package_libraries. Not here: the two
+    that need a filesystem failure (fingerprint, stage) and "missing component metadata", which
+    no input reaches because splitting an empty string still yields one line.
+    """
+    with tempfile.TemporaryDirectory(prefix="prismio-package-errors-") as temporary:
+        root = Path(temporary)
+        errors = []
+
+        def project(directory, dependencies="", name=None, kind="library", prismio="0.4.0",
+                    version="1.0.0", source="public fn value() -> Int { return 1 }\n"):
+            path = root / directory
+            path.mkdir(parents=True, exist_ok=True)
+            name = name or path.name
+            (path / "build.ums").write_text(
+                f'project {{ name = "{name}" version = "{version}" prismio = "{prismio}" }}\n'
+                f'targets {{ {kind}("{name}") {{ entry = "main.psm" }} }}\n'
+                f'dependencies {{\n{dependencies}\n}}\n', encoding="utf-8")
+            (path / "main.psm").write_text(source, encoding="utf-8")
+            return path
+
+        def uses(dependencies):
+            return project("app", dependencies, kind="executable", source="fn main() {}\n")
+
+        def refused(case, diagnostic, dependencies, command=("check", "main.psm")):
+            app = uses(dependencies)
+            ran = subprocess.run([str(PRISMIO_EXE), *command], cwd=app, text=True, encoding="utf-8",
+                                 errors="replace", capture_output=True)
+            output = ran.stdout + ran.stderr
+            if ran.returncode == 0 or diagnostic not in output:
+                errors.append(f"{case}: expected {diagnostic!r}, exit {ran.returncode}\n{output}")
+
+        def on(name, path=None):
+            return f'    {name} = path("{path or "../" + name}")'
+
+        refused("name", "invalid package name 'my-lib'", on("my-lib"))
+        refused("missing", "package 'absent' does not exist", on("absent"))
+        (root / "notes.txt").write_text("not a package\n", encoding="utf-8")
+        refused("file", "must name a project directory or a package .plib", on("notes", "../notes.txt"))
+        (root / "junk.plib").write_bytes(b"junk")
+        refused("junk", "expected a portable package .plib for 'junk'", on("junk", "../junk.plib"))
+        (root / "bare").mkdir()
+        refused("manifest absent", "cannot find", on("bare"))
+        (project("broken") / "build.ums").write_text("project {\n", encoding="utf-8")
+        refused("manifest broken", "invalid dependency manifest", on("broken"))
+        project("renamed", name="other")
+        refused("renamed", "package 'renamed' does not match project.name", on("renamed"))
+        project("newer", prismio="99.0.0")
+        refused("newer", "package 'newer' requires Prismio 99.0.0", on("newer"))
+        project("program", kind="executable", source="fn main() {}\n")
+        refused("no library", "no library target for 'program'", on("program"))
+        project("remote", '    implementation("json", "1.2.0")')
+        refused("registry", "registry dependencies are unavailable: json", on("remote"))
+        project("helper")
+        clashing = project("clashing", on("helper"))
+        (clashing / "helper.psm").write_text("", encoding="utf-8")
+        refused("clash", "dependency 'helper' clashes with a module", on("clashing"))
+
+        # Two packages that each bring their own `common`, with different sources.
+        for side, answer in (("left", 1), ("right", 2)):
+            # Outside the depending package's directory, or it reads as a module clash.
+            project(f"{side}-deps/common", source=f"public fn answer() -> Int {{ return {answer} }}\n")
+            project(side, on("common", f"../{side}-deps/common"))
+        refused("two sources", "conflicting resolutions of 'common'", on("left") + "\n" + on("right"))
+        # Names are compared without case, so `Casing` and `casing` are one slot.
+        project("upper-deps/Casing")
+        project("lower-deps/casing")
+        project("upper", on("Casing", "../upper-deps/Casing"))
+        project("lower", on("casing", "../lower-deps/casing"))
+        refused("two cases", "conflicting resolutions of", on("upper") + "\n" + on("lower"))
+
+        for depth in range(66):
+            project(f"deep{depth}", on(f"deep{depth + 1}") if depth < 65 else "")
+        refused("depth", "package dependency depth exceeds 64", on("deep0"))
+
+        project("faulty", source='public fn value() -> Int { return "no" }\n')
+        refused("library fails", "could not build library 'faulty'", on("faulty"), ("build", "app"))
+
+        # A good artifact, then the same archive damaged one way at a time.
+        sealed = project("sealed")
+        built = subprocess.run([str(PRISMIO_EXE), "build", "sealed"], cwd=sealed, text=True,
+                               encoding="utf-8", errors="replace", capture_output=True)
+        artifact = sealed / ".prismio/build/debug/sealed.plib"
+        if built.returncode != 0 or not artifact.is_file():
+            errors.append(f"sealed did not build:\n{built.stdout}{built.stderr}")
+        else:
+            good = artifact.read_bytes()
+
+            def damaged(case, diagnostic, change, rehash=True):
+                records = dict(_package_records(good))
+                index, node = records[b"package"], records[b"node.sealed"]
+                component = dict(_package_records(node))
+                index, component = change(index, component)
+                changed = _package_bytes(component.items())
+                if rehash:
+                    index = index.replace(_package_hash(node), _package_hash(changed))
+                records[b"package"], records[b"node.sealed"] = index, changed
+                (root / "damaged.plib").write_bytes(_package_bytes(records.items()))
+                refused(case, diagnostic, on("sealed", "../damaged.plib"), ("build", "app"))
+
+            def meta(change):
+                def apply(index, component):
+                    lines = component[b"meta"].split(b"\n")
+                    component[b"meta"] = b"\n".join(change(lines))
+                    return index, component
+                return apply
+
+            def version(lines):
+                fields = lines[0].split(b"\t")
+                fields[1] = b"not-a-version"
+                return [b"\t".join(fields), *lines[1:]]
+
+            damaged("unlisted", "missing bundled component 'sealed'",
+                    lambda index, component: (index.replace(b"\nsealed\t", b"\nelsewhere\t"), component))
+            damaged("bad hash", "invalid compiled component 'sealed'",
+                    meta(lambda lines: [*lines, b""]), rehash=False)
+            damaged("bad version", "invalid metadata for 'sealed'", meta(version))
+            damaged("own dependency", "invalid or cyclic package dependency",
+                    meta(lambda lines: [lines[0], b"sealed", b""]))
+            damaged("no root", "cannot read the compiled component for 'sealed'",
+                    lambda index, component: (index, {k: v for k, v in component.items() if k != b"root"}))
+
+    for detail in errors:
+        print(detail)
+    if errors:
+        return False
+    print("local package libraries refuse bad names, paths, manifests, graphs and damaged artifacts")
+    return True
+
+
 @harness_test("ums_native_link", suite="ums", resources={"mem": 500}, timeout=300)
 def run_ums_native_link_test():
     """Native linkage declared by an executable target reaches the real link."""
@@ -2376,3 +2535,194 @@ def run_ums_dsl_library_test():
                 and run(consumer, "run", "--verify", "dsl_example",
                         required=("0 leaked, 0 violation(s)",),
                         lines=(("hi", 2), ("button", 1), ("DSL smoke test passed", 1))))
+
+
+@harness_test(suite="ums", resources={"mem": 500}, timeout=300)
+def run_builtin_import_test():
+    """`import __builtin` in a package with `builtins = true`: the importing file calls builtins,
+    also as an editor buffer; a file that does not import it, a package that does not enable it and
+    any other spelling of the import are refused."""
+    print(f"\n{BLUE}--- Running builtin_import ---{RESET}")
+    problems = []
+    manifest = ('project {{ name = "app" version = "0.1.0" prismio = "0.3.0" }}\n'
+                'targets {{ executable("app") {{ entry = "src/main.psm" {setting} }} }}\n')
+    helper = 'import __builtin\npublic fn two() -> Int { return __builtin_string_len("ab") }\n'
+    main = ('import __builtin\nimport std.io\nimport helper\n\n'
+            'fn main() { println(__builtin_string_len("abc") + helper.two()) }\n')
+    with tempfile.TemporaryDirectory(prefix="prismio-builtin-import-") as temp_dir:
+        project = Path(temp_dir) / "app"
+        (project / "src").mkdir(parents=True)
+        (project / "src" / "helper.psm").write_text(helper)
+        (project / "src" / "main.psm").write_text(main)
+        env = dict(os.environ, PRISMIO_INTERNAL_HOSTED="1")
+
+        def prismio(*args, setting="builtins = true"):
+            (project / "build.ums").write_text(manifest.format(setting=setting))
+            return subprocess.run([str(PRISMIO_EXE), *args], cwd=str(project), env=env,
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+        def expect(what, result, code):
+            said = result.stdout + result.stderr
+            if code is None and result.returncode != 0:
+                problems.append(f"{what}: {said[-600:]}")
+            elif code is not None and (result.returncode == 0 or code not in said):
+                problems.append(f"{what}: expected {code}: {said[-600:]}")
+
+        ran = prismio("run")
+        expect("enabled build", ran, None)
+        if "5" not in ran.stdout.split():
+            problems.append(f"enabled program printed {ran.stdout!r}")
+        expect("enabled, as an editor buffer",
+               prismio("check", "src/main.psm", "--overlay", "src/main.psm", "src/main.psm"), None)
+        expect("not enabled", prismio("check", "src/main.psm", setting=""), "P1170")
+        expect("not a boolean", prismio("build", setting="builtins = 1"), "UMS2115")
+
+        (project / "src" / "helper.psm").write_text(helper.replace("import __builtin\n", ""))
+        expect("a file without the import", prismio("check", "src/main.psm"), "P4001")
+
+        for spelling in ("__builtin.*", "__builtin as b", "__builtin.x"):
+            (project / "src" / "other.psm").write_text(f"import {spelling}\nfn main() {{}}\n")
+            expect(spelling, prismio("check", "src/other.psm"), "P1171")
+
+        (project / "src" / "__builtin.psm").write_text("public fn f() {}\n")
+        (project / "src" / "other.psm").write_text("import __builtin\nfn main() {}\n")
+        expect("a project module of the name", prismio("check", "src/other.psm"), "P1171")
+
+        # A library that enables builtins, used by a project that does not: from its sources,
+        # then from the built archive alone.
+        root = Path(temp_dir)
+        head = 'project {{ name = "{}" version = "0.1.0" prismio = "0.3.0" }}\n'
+        library = root / "liba"
+        (library / "liba").mkdir(parents=True)
+        (library / "build.ums").write_text(
+            head.format("liba") + 'targets { library("liba") { entry = "liba.psm" builtins = true } }\n')
+        (library / "liba.psm").write_text(
+            'import __builtin\nimport liba.helper\n\n'
+            'public fn size(s: String) -> Int { return __builtin_string_len(s) + helperSize() }\n'
+            'public fn sizeWith<T>(x: T, s: String) -> Int { return __builtin_string_len(s) }\n')
+        (library / "liba" / "helper.psm").write_text(
+            'import __builtin\npublic fn helperSize() -> Int { return __builtin_string_len("h") }\n')
+
+        def consume(name, dependency):
+            consumer = root / name
+            (consumer / "src").mkdir(parents=True)
+            (consumer / "build.ums").write_text(
+                head.format(name) + f'dependencies {{ liba = path("{dependency}") }}\n'
+                f'targets {{ executable("{name}") {{ entry = "src/main.psm" }} }}\n')
+            (consumer / "src" / "main.psm").write_text(
+                'import liba\nimport std.io\nfn main() { println(size("abc") + sizeWith(1, "ab")) }\n')
+            ran = subprocess.run([str(PRISMIO_EXE), "run"], cwd=str(consumer), env=env,
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
+            expect(f"a consumer of {dependency}", ran, None)
+            if "6" not in ran.stdout.split():
+                problems.append(f"a consumer of {dependency} printed {ran.stdout!r}")
+            return consumer
+
+        consumer = consume("appb", "../liba")
+        (consumer / "src" / "own.psm").write_text("import __builtin\nfn main() {}\n")
+        expect("the consumer's own file", subprocess.run(
+            [str(PRISMIO_EXE), "check", "src/own.psm"], cwd=str(consumer), env=env,
+            capture_output=True, text=True, encoding="utf-8", errors="replace"), "P1170")
+        built = subprocess.run([str(PRISMIO_EXE), "build", "liba"], cwd=str(library), env=env,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+        expect("building the library", built, None)
+        archives = list(library.glob(".prismio/**/liba.plib"))
+        if archives:
+            shutil.copy(archives[0], root / "liba.plib")
+            shutil.rmtree(library)
+            consume("appc", "../liba.plib")
+        else:
+            problems.append("the library build wrote no liba.plib")
+
+    for problem in problems:
+        print(f"{RED}FAIL{RESET} {problem}")
+    return not problems
+
+
+@harness_test(suite="ums", resources={"mem": 1000}, timeout=600)
+def run_stdlib_setting_test():
+    """`stdlib = false`: no standard library, and the project named `std` is the library itself."""
+    problems = []
+    env = dict(os.environ, PRISMIO_INTERNAL_HOSTED="1")
+
+    def prismio(directory, *arguments):
+        return subprocess.run([str(PRISMIO_EXE), *arguments], cwd=str(directory), env=env,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+    def expect(what, ran, code):
+        output = ran.stdout + ran.stderr
+        if code is None and ran.returncode != 0:
+            problems.append(f"{what}: failed\n{output[-1500:]}")
+        if code is not None and (ran.returncode == 0 or code not in output):
+            problems.append(f"{what}: wanted {code}, got status {ran.returncode}\n{output[-1500:]}")
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        root = Path(temp_dir)
+        bare = root / "bare"
+        (bare / "src").mkdir(parents=True)
+        (bare / "build.ums").write_text(
+            'project { name = "k" version = "0.1.0" prismio = "0.3.0" }\n'
+            'targets {\n    executable("bare") { entry = "src/main.psm" stdlib = false }\n'
+            '    executable("hosted") { entry = "src/app.psm" }\n}\n')
+        (bare / "src" / "app.psm").write_text('import std.io\nfn main() {\n    println("hi")\n}\n')
+        main = bare / "src" / "main.psm"
+        main.write_text("fn main() -> Int {\n    let v = [1, 2]\n    return v.length - 2\n}\n")
+        expect("a program with no library", prismio(bare, "build", "bare"), None)
+        expect("its sibling, which has one", prismio(bare, "build", "hosted"), None)
+        main.write_text("import std.io\nfn main() {}\n")
+        expect("an import of std", prismio(bare, "build", "bare"), "P1172")
+        main.write_text('fn main() {\n    println("hi")\n}\n')
+        expect("a library function", prismio(bare, "build", "bare"), "P4001")
+        main.write_text('@lang("ord")\ntrait Ord { fn less(self, other: Self) -> Bool }\nfn main() {}\n')
+        expect("its own lang item", prismio(bare, "build", "bare"), None)
+        # Turning the setting off rebuilds a target that was already built.
+        main.write_text('import std.io\nfn main() {}\n')
+        manifest = (bare / "build.ums").read_text()
+        (bare / "build.ums").write_text(manifest.replace(" stdlib = false", ""))
+        expect("with the library", prismio(bare, "build", "bare"), None)
+        (bare / "build.ums").write_text(manifest)
+        expect("without it again", prismio(bare, "build", "bare"), "P1172")
+
+        lang = '@lang("ord")\ntrait Ord { fn less(self, other: Self) -> Bool }\npublic fn two() -> Int { return 2 }\n'
+        head = 'project {{ name = "{}" version = "0.1.0" prismio = "0.3.0" }}\n'
+        own = root / "lib"
+        (own / "lib").mkdir(parents=True)
+        (own / "build.ums").write_text(head.format("lib") + 'targets { library("lib") { entry = "lib.psm" stdlib = false } }\n')
+        (own / "lib.psm").write_text('import lib.extra\npublic fn one() -> Int { return two() - 1 }\n')
+        (own / "lib" / "extra.psm").write_text(lang)
+        expect("a library's own second file", prismio(own, "build"), None)
+
+        dep = root / "dep"
+        dep.mkdir()
+        (dep / "build.ums").write_text(head.format("dep") + 'targets { library("dep") { entry = "dep.psm" } }\n')
+        (dep / "dep.psm").write_text(lang)
+        app = root / "app"
+        (app / "src").mkdir(parents=True)
+        (app / "build.ums").write_text(head.format("app") + 'dependencies { dep = path("../dep") }\n'
+                                       'targets { executable("app") { entry = "src/main.psm" stdlib = false } }\n')
+        (app / "src" / "main.psm").write_text("import dep\nfn main() -> Int { return two() - 2 }\n")
+        expect("a dependency's lang item", prismio(app, "build"), "P3026")
+
+        std = root / "std"
+        shutil.copytree(PROJECT_ROOT / "std", std, ignore=shutil.ignore_patterns(".prismio"))
+        manifest = (std / "build.ums").read_text()
+        # The checkout's manifest may still be in the form the pinned seed reads.
+        if "stdlib = false" not in manifest:
+            manifest = (manifest.replace('name = "stdlib"', 'name = "std"')
+                        .replace('library("stdlib") {', 'library("std") {\n        stdlib = false'))
+        if "builtins = true" not in manifest:
+            manifest = manifest.replace("stdlib = false", "stdlib = false\n        builtins = true")
+        (std / "build.ums").write_text(manifest)
+        expect("building std", prismio(std, "build"), None)
+
+        mem = (std / "mem.psm").read_text()
+        (std / "mem.psm").write_text(mem.replace("\nimport __builtin\n", "\n"))
+        expect("a std file without the import", prismio(std, "build"), "P1173")
+        (std / "mem.psm").write_text(mem)
+        (std / "build.ums").write_text(manifest.replace("builtins = true", ""))
+        expect("std without builtins = true", prismio(std, "build"), "P1170")
+        expect("packaging std without it", prismio(std, "--internal-stdlib-index", str(std)), "P1166")
+
+    for problem in problems:
+        print(f"{RED}FAIL{RESET} {problem}")
+    return not problems

@@ -283,7 +283,11 @@ impl UmsProjectModel {
                 }
             }
             if (target.kind == UmsTargetKind.LIBRARY) {
-                if (target.name.equals(self.metadata.name) == false or umsPackageName(target.name) == false) {
+                // `std` is refused as a package name, except for the standard library itself: the library
+                // that has no other one, `stdlib = false`.
+                let standard = target.name.equals("std") and target.stdlib == false
+                if (target.name.equals(self.metadata.name) == false
+                        or (umsPackageName(target.name) == false and standard == false)) {
                     umsDiagnosticAdd(diagnostics, "UMS2313", self.manifestPath,
                         target.line, target.col, target.len,
                         "the library target must have the same bare identifier as project.name")

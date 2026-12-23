@@ -93,7 +93,7 @@ private fn prepareProjectPackages(workspace: UmsWorkspace, target: UmsTarget, op
         own = graph.resolvePackage(workspace.project.metadata.name, workspace.project.root, "|", 0)
         if (own < 0) { return false }
     }
-    if (graph.compilePackages(options) == false) { return false }
+    if (graph.compilePackages(options, workspace.project.metadata.name) == false) { return false }
     if (publish) {
         if (target.kind == UmsTargetKind.LIBRARY and exportPackageLibrary(graph, own, target.outputPath) == false) { return false }
         if (compiler_prepare_output_path(joinPath(graph.directory, "index")) != 0) { return false }

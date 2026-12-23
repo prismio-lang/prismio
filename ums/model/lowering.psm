@@ -350,7 +350,8 @@ impl UmsProjectModel {
                     target.exportDynamic = property.value.text.equals("true")
                 }
             } else if (property.kind == UmsAstStatementKind.ASSIGNMENT and
-                       (property.name.equals("freestanding") or property.name.equals("noRedZone"))) {
+                       (property.name.equals("freestanding") or property.name.equals("noRedZone")
+                        or property.name.equals("builtins") or property.name.equals("stdlib"))) {
                 // Booleans, each declared once. `declared` is the set of freestanding
                 // properties seen, so a repeat is one error and not a silent override.
                 if (declared.contains("|".concat(property.name, "|"))) {
@@ -363,8 +364,12 @@ impl UmsProjectModel {
                     declared = declared.concat("|", property.name, "|")
                     if (property.name.equals("freestanding")) {
                         target.freestanding = property.value.text.equals("true")
-                    } else {
+                    } else if (property.name.equals("noRedZone")) {
                         target.noRedZone = property.value.text.equals("true")
+                    } else if (property.name.equals("stdlib")) {
+                        target.stdlib = property.value.text.equals("true")
+                    } else {
+                        target.builtins = property.value.text.equals("true")
                     }
                 }
             } else if (property.kind == UmsAstStatementKind.ASSIGNMENT and
@@ -428,7 +433,7 @@ impl UmsProjectModel {
                        property.name.equals("entry") == false) {
                 self.lowerError(diagnostics, property, "UMS2101",
                     "unknown target property '".concat(property.name,
-                                                       "'; expected entry, exports, runtime, exportDynamic, freestanding, triple, features, codeModel, noRedZone, platforms, native, link or after"))
+                                                       "'; expected entry, exports, runtime, exportDynamic, freestanding, triple, features, codeModel, noRedZone, builtins, stdlib, platforms, native, link or after"))
             } else if (self.lowerString(diagnostics, property, "target entry")) {
                 if (entry.length > 0) {
                     self.lowerError(diagnostics, property, "UMS2102",

@@ -189,7 +189,7 @@ private fn recordLangTag(tags: Ptr, target: TagTarget, node: ASTNode) {
             "`@lang` marks a function, a struct, an enum or a trait")
         return
     }
-    if (fileHasIntrinsics(tag.file) == false) {
+    if (fileHasIntrinsics(tag.file) == false and fileMayDeclareLang(tag.file) == false) {
         let message = "`@lang` tags are reserved for toolchain library source"
         if (member) {
             diag_error_at_code(DIAG_PARSE_MEMBER_LANG_MARKER_RESERVED, tag.file, tag.line, tag.col, tag.len, message)
