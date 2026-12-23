@@ -578,7 +578,14 @@ private fn mergeNamedModule(merged: ASTNode, site: ASTNode, moduleName: String,
     diag_set_file_module(file, moduleName)
     if (fromLibrary) {
         markFileFromLibraryRoot(file)
-        if (stdSource or sourceOverlayRead(importPath) == false) { markFileHasIntrinsics(file) }
+        if (stdSource or libraryMode == libraryTree or sourceOverlayRead(importPath) == false) {
+            markFileHasIntrinsics(file)
+        }
+    }
+    if (libraryMode == libraryNone) {
+        // The building target's own files: of no package, or of the library being built.
+        let owner = packageFileOwner(file)
+        if (owner.equals("") or owner.equals(packageSource())) { markFileMayDeclareLang(file) }
     }
     let parsed = parseSource(content, file)
     importTierRecord(key, file)
@@ -672,7 +679,10 @@ private fn resolveBuiltinImport(stmt: ASTNode, baseDir: String) {
     // compiled from its sources, which is the only way to make one.
     let owner = packageFileOwner(stmt.file)
     let dependency = owner.equals("") == false and owner.equals(packageSource()) == false
-    if (fileFromLibraryRoot(stmt.file) or dependency) {
+    // A packaged library module was asked when it was packaged. Library source being written is
+    // asked here, so a manifest without `builtins = true` shows where it is edited.
+    let writing = stdSource or libraryMode == libraryTree
+    if ((fileFromLibraryRoot(stmt.file) and writing == false) or dependency) {
         markFileImportsBuiltins(stmt.file)
         return
     }
@@ -805,6 +815,17 @@ private fn mergeCompanions(merged: ASTNode, baseDir: String, visited: String) ->
         }
     }
     return seen
+}
+
+// `stdlib = false`: there is no `std` to import.
+private fn refuseDisabledStd(stmt: ASTNode) -> Bool {
+    if (libraryMode != libraryNone or (stmt.s1.equals("std") == false and stmt.s1.startsWith("std.") == false
+            and stmt.s2.equals("std") == false and stmt.s2.startsWith("std.") == false)) { return false }
+    diag_error_at_code(DIAG_DRIVER_STDLIB_DISABLED, stmt.file, stmt.line, stmt.col, stmt.len,
+        "this target has no standard library")
+    diag_note("its build.ums says `stdlib = false`; remove the import or the setting")
+    diag_note_dropped_everything()
+    return true
 }
 
 private fn refusePrivateStdImport(stmt: ASTNode) -> Bool {
@@ -1216,7 +1237,7 @@ private fn mergeModuleImports(merged: ASTNode, module: ASTNode, baseDir: String,
                 }
                 stmt.s1 = local
             }
-            if ((explicitImport and refusePrivateStdImport(stmt)) or refusePartImport(stmt)) {
+            if (refuseDisabledStd(stmt) or (explicitImport and refusePrivateStdImport(stmt)) or refusePartImport(stmt)) {
                 // Reported; nothing to merge.
             } else if (stmt.i1 == 1) {
                 seen = mergePackageImport(merged, stmt, baseDir, seen)
@@ -1437,13 +1458,81 @@ public fn useStdSource() {
     stdSource = true
 }
 
+// The standard library of the compile in hand, from the `stdlib` setting of the manifest the
+// entry belongs to: the one beside the compiler; none; or the tree being compiled, when the
+// project is the library.
+private const libraryToolchain = 0
+private const libraryNone = 1
+private const libraryTree = 2
+private let mut libraryMode = libraryToolchain
+private let mut libraryTreeRoot = ""
+// -1: ask the manifest. A target being built says which, whatever its siblings say.
+private let mut targetStdlib = -1
+
+public fn setTargetStdlib(enabled: Bool) {
+    if (enabled) { targetStdlib = 1 } else { targetStdlib = 0 }
+}
+
+// A dependency is compiled on its own, as any library: the building target's `stdlib` setting is
+// not its own, and it may not declare `@lang` items. Where the target has no library, the
+// dependency's `std` imports are refused when it is read into the target.
+private let mut dependencyCompile = false
+
+public fn setDependencyCompile(value: Bool) {
+    dependencyCompile = value
+}
+
+// Part of what a compiled component was made from.
+public fn targetStdlibKey() -> String {
+    return targetStdlib.toString()
+}
+
+private fn chooseLibrary(file: Int) {
+    libraryMode = libraryToolchain
+    libraryTreeRoot = "".clone()
+    if (targetStdlib == 1 or dependencyCompile) { return }
+    let path = absolutePath(diag_file_path(file))
+    let setting = umsLoadStdlibSetting(directoryOf(path))
+    if (setting.root.equals("") == false) { depsNote("source", joinPath(setting.root, "build.ums")) }
+    if (targetStdlib == -1 and setting.disabled == false) { return }
+    if (setting.providesStd and insideLibrary(setting.root, path)) {
+        libraryMode = libraryTree
+        libraryTreeRoot = setting.root.clone()
+    } else {
+        libraryMode = libraryNone
+    }
+}
+
+// The entry of a compile whose library is the tree being compiled: it is that library's module,
+// named by its path when nothing else named it.
+private fn registerTreeEntry(file: Int) {
+    let path = absolutePath(diag_file_path(file)).replaceAll("\\", "/")
+    let root = absolutePath(libraryTreeRoot).replaceAll("\\", "/")
+    if (entryModule().equals("") and path.startsWith(root.concat("/")) and path.endsWith(".psm")) {
+        let relative = path.substring(root.length + 1, path.length - root.length - 5)
+        setEntryModuleName("std.".concat(relative.replace("/", ".")))
+    }
+    entryLibrary = libraryTreeRoot.clone()
+    diag_set_file_module(file, entryModule())
+    markFileFromLibraryRoot(file)
+    markFileHasIntrinsics(file)
+}
+
 private fn activeLibraryRoot() -> String {
     if (entryLibrary.equals("") == false) { return entryLibrary.clone() }
+    if (libraryMode == libraryTree) { return libraryTreeRoot.clone() }
+    if (libraryMode == libraryNone) { return "".clone() }
     return libraryRoot()
 }
 
 public fn registerEntryModule(file: Int, module: String) {
     entryLibrary = ""
+    chooseLibrary(file)
+    if (libraryMode == libraryTree) {
+        registerTreeEntry(file)
+        return
+    }
+    if (libraryMode == libraryNone) { markFileMayDeclareLang(file) }
     if (module.equals("")) { return }
     diag_set_file_module(file, module)
     if (module.startsWith("std.") == false) { return }

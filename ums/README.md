@@ -107,6 +107,15 @@ Supported top-level blocks and declarations are:
   a third path argument still work. `testImplementation` applies to tests.
 - `commands { command("name") { ... } }`
 
+## The standard library
+
+`stdlib = false` on a target builds it with no standard library: `import std.*` is refused
+(P1172), and the target's own files may declare the `@lang` items the language asks for.
+
+A library named `std` with `stdlib = false` is the standard library itself. Its `std.*` imports
+read this folder, and `prismio build` checks every module and writes nothing; the toolchain's
+build packages it.
+
 ## Compiler builtins
 
 `builtins = true` on a target lets the package's files call the compiler's

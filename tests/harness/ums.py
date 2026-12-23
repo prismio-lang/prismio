@@ -2637,3 +2637,92 @@ def run_builtin_import_test():
     for problem in problems:
         print(f"{RED}FAIL{RESET} {problem}")
     return not problems
+
+
+@harness_test(suite="ums", resources={"mem": 1000}, timeout=600)
+def run_stdlib_setting_test():
+    """`stdlib = false`: no standard library, and the project named `std` is the library itself."""
+    problems = []
+    env = dict(os.environ, PRISMIO_INTERNAL_HOSTED="1")
+
+    def prismio(directory, *arguments):
+        return subprocess.run([str(PRISMIO_EXE), *arguments], cwd=str(directory), env=env,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+    def expect(what, ran, code):
+        output = ran.stdout + ran.stderr
+        if code is None and ran.returncode != 0:
+            problems.append(f"{what}: failed\n{output[-1500:]}")
+        if code is not None and (ran.returncode == 0 or code not in output):
+            problems.append(f"{what}: wanted {code}, got status {ran.returncode}\n{output[-1500:]}")
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        root = Path(temp_dir)
+        bare = root / "bare"
+        (bare / "src").mkdir(parents=True)
+        (bare / "build.ums").write_text(
+            'project { name = "k" version = "0.1.0" prismio = "0.3.0" }\n'
+            'targets {\n    executable("bare") { entry = "src/main.psm" stdlib = false }\n'
+            '    executable("hosted") { entry = "src/app.psm" }\n}\n')
+        (bare / "src" / "app.psm").write_text('import std.io\nfn main() {\n    println("hi")\n}\n')
+        main = bare / "src" / "main.psm"
+        main.write_text("fn main() -> Int {\n    let v = [1, 2]\n    return v.length - 2\n}\n")
+        expect("a program with no library", prismio(bare, "build", "bare"), None)
+        expect("its sibling, which has one", prismio(bare, "build", "hosted"), None)
+        main.write_text("import std.io\nfn main() {}\n")
+        expect("an import of std", prismio(bare, "build", "bare"), "P1172")
+        main.write_text('fn main() {\n    println("hi")\n}\n')
+        expect("a library function", prismio(bare, "build", "bare"), "P4001")
+        main.write_text('@lang("ord")\ntrait Ord { fn less(self, other: Self) -> Bool }\nfn main() {}\n')
+        expect("its own lang item", prismio(bare, "build", "bare"), None)
+        # Turning the setting off rebuilds a target that was already built.
+        main.write_text('import std.io\nfn main() {}\n')
+        manifest = (bare / "build.ums").read_text()
+        (bare / "build.ums").write_text(manifest.replace(" stdlib = false", ""))
+        expect("with the library", prismio(bare, "build", "bare"), None)
+        (bare / "build.ums").write_text(manifest)
+        expect("without it again", prismio(bare, "build", "bare"), "P1172")
+
+        lang = '@lang("ord")\ntrait Ord { fn less(self, other: Self) -> Bool }\npublic fn two() -> Int { return 2 }\n'
+        head = 'project {{ name = "{}" version = "0.1.0" prismio = "0.3.0" }}\n'
+        own = root / "lib"
+        (own / "lib").mkdir(parents=True)
+        (own / "build.ums").write_text(head.format("lib") + 'targets { library("lib") { entry = "lib.psm" stdlib = false } }\n')
+        (own / "lib.psm").write_text('import lib.extra\npublic fn one() -> Int { return two() - 1 }\n')
+        (own / "lib" / "extra.psm").write_text(lang)
+        expect("a library's own second file", prismio(own, "build"), None)
+
+        dep = root / "dep"
+        dep.mkdir()
+        (dep / "build.ums").write_text(head.format("dep") + 'targets { library("dep") { entry = "dep.psm" } }\n')
+        (dep / "dep.psm").write_text(lang)
+        app = root / "app"
+        (app / "src").mkdir(parents=True)
+        (app / "build.ums").write_text(head.format("app") + 'dependencies { dep = path("../dep") }\n'
+                                       'targets { executable("app") { entry = "src/main.psm" stdlib = false } }\n')
+        (app / "src" / "main.psm").write_text("import dep\nfn main() -> Int { return two() - 2 }\n")
+        expect("a dependency's lang item", prismio(app, "build"), "P3026")
+
+        std = root / "std"
+        shutil.copytree(PROJECT_ROOT / "std", std, ignore=shutil.ignore_patterns(".prismio"))
+        manifest = (std / "build.ums").read_text()
+        # The checkout's manifest may still be in the form the pinned seed reads.
+        if "stdlib = false" not in manifest:
+            manifest = (manifest.replace('name = "stdlib"', 'name = "std"')
+                        .replace('library("stdlib") {', 'library("std") {\n        stdlib = false'))
+        if "builtins = true" not in manifest:
+            manifest = manifest.replace("stdlib = false", "stdlib = false\n        builtins = true")
+        (std / "build.ums").write_text(manifest)
+        expect("building std", prismio(std, "build"), None)
+
+        mem = (std / "mem.psm").read_text()
+        (std / "mem.psm").write_text(mem.replace("\nimport __builtin\n", "\n"))
+        expect("a std file without the import", prismio(std, "build"), "P1173")
+        (std / "mem.psm").write_text(mem)
+        (std / "build.ums").write_text(manifest.replace("builtins = true", ""))
+        expect("std without builtins = true", prismio(std, "build"), "P1170")
+        expect("packaging std without it", prismio(std, "--internal-stdlib-index", str(std)), "P1166")
+
+    for problem in problems:
+        print(f"{RED}FAIL{RESET} {problem}")
+    return not problems

@@ -1,4 +1,5 @@
 // Resolves source manifests and portable artifacts to one postordered graph.
+import driver.imports
 import std.fs
 import std.string
 import std.core.option
@@ -248,10 +249,15 @@ impl PackageGraph {
         setPackageBindings(self.bindingNames(bindings))
     }
 
-    public fn compilePackages(self, options: CompileOptions) -> Bool {
+    public fn compilePackages(self, options: CompileOptions, rootName: String) -> Bool {
         for i in 0..<self.nodes.length {
             let node = self.nodes[i]
-            if (node.entry.equals("") == false and self.buildPackageComponent(i, options) == false) { return false }
+            if (node.entry.equals("") == false) {
+                setDependencyCompile(node.name.equals(rootName) == false)
+                let built = self.buildPackageComponent(i, options)
+                setDependencyCompile(false)
+                if (built == false) { return false }
+            }
             if (unpackPackageComponent(node) == false) {
                 packageError("cannot read the compiled component for '".concat(node.name, "' from ", node.origin))
                 return false
@@ -263,7 +269,7 @@ impl PackageGraph {
     private fn buildPackageComponent(self, index: Int, options: CompileOptions) -> Bool {
         let node = self.nodes[index]
         let key = compiler_text_hash(node.key.concat("|", self.compatibility, "|", options.optLevel.toString(),
-            "|", options.debugInfo.toString()))
+            "|", options.debugInfo.toString(), "|", targetStdlibKey()))
         let cached = joinPath(self.cache, node.name.concat("-", key))
         if (compiler_package_text(cached, "meta").equals(key) and
             compiler_package_extract(cached, "component", node.component) == 0 and

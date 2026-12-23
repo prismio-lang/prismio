@@ -30,6 +30,7 @@ private let mut fileHeaders: Vec<Int>
 private let mut fileLibrary: Vec<Bool>
 private let mut fileIntrinsics: Vec<Bool>
 private let mut fileBuiltinImports: Vec<Bool>
+private let mut fileLangDeclares: Vec<Bool>
 private let mut filePathBlocks: Vec<Usize>
 private let mut fileModuleBlocks: Vec<Usize>
 private let mut registryOpened = false
@@ -47,6 +48,7 @@ private fn registryOpen() {
     fileLibrary = []
     fileIntrinsics = []
     fileBuiltinImports = []
+    fileLangDeclares = []
     filePathBlocks = []
     fileModuleBlocks = []
     registryOpened = true
@@ -74,6 +76,7 @@ public fn diag_add_file(path: String, content: String) -> Int {
     fileLibrary.push(false)
     fileIntrinsics.push(false)
     fileBuiltinImports.push(false)
+    fileLangDeclares.push(false)
     filePathBlocks.push(cTextCopy(path))
     fileModuleBlocks.push(0)
     return filePaths.length - 1
@@ -175,6 +178,18 @@ public fn markFileImportsBuiltins(file: Int) {
 public fn fileImportsBuiltins(file: Int) -> Bool {
     registryOpen()
     return inRegistry(file) and fileBuiltinImports[file]
+}
+
+// A file of a program that has no standard library may declare the `@lang` items the language
+// asks for: nothing else would. It grants nothing else that intrinsics do.
+public fn markFileMayDeclareLang(file: Int) {
+    registryOpen()
+    if (inRegistry(file)) { fileLangDeclares[file] = true }
+}
+
+public fn fileMayDeclareLang(file: Int) -> Bool {
+    registryOpen()
+    return inRegistry(file) and fileLangDeclares[file]
 }
 
 // What a file's `module` header says about it (ast/module_header.psm names the bits), recorded by the parser
