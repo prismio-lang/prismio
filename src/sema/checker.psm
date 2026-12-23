@@ -22,6 +22,7 @@ import sema.decl_index
 import sema.borrow_fields
 import sema.stored_borrows
 import sema.handed_back
+import sema.handed_moves
 import sema.tags
 import sema.fn_types
 import sema.contracts
@@ -7622,7 +7623,11 @@ public fn analyzeModule(module: ASTNode) {
     semaFinishFnTypes(module)
     contractsJudgeAll(module)
     // Over a module with no errors: what is wrong already has its own words.
-    if (diag_error_count() == 0) { semaCheckHandedBack(module) }
+    if (diag_error_count() == 0) {
+        let handed = semaHandedSummaries(module)
+        semaCheckHandedBack(module, handed)
+        if (diag_error_count() == 0) { semaCheckHandedMoves(module, handed) }
+    }
 }
 
 // LAYOUT 3. A workload is checked exactly as a `fn() { … }` body is, and it has

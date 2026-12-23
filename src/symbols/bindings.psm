@@ -463,6 +463,12 @@ public fn ir_drop_slot(floor: Int, i: Int) -> String {
     return ""
 }
 
+public fn ir_drop_name(floor: Int, i: Int) -> String {
+    let at = dropIndex(floor, i)
+    if (at >= 0) { return irNameText(bindName[at]) }
+    return ""
+}
+
 public fn ir_drop_type(floor: Int, i: Int) -> String {
     let at = dropIndex(floor, i)
     if (at >= 0) { return irNameText(bindType[at]) }

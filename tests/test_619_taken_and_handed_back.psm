@@ -1,0 +1,113 @@
+// A function that takes a value and answers it leaves the result as the one owner. The binding the
+// value came from was released as well. `releasedOnce` is asked after a function's locals have
+// gone: a block released twice is handed out twice. In a file of its own, because what else a
+// function is given decides who releases its result.
+import std.string
+
+struct Node { id: Int, name: String }
+
+fn text(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+fn maybe(n: Int) -> String? {
+    if n > 0 { return text(n) }
+    return none
+}
+fn node(n: Int) -> Node { return Node { id: n, name: text(n) } }
+fn same(a: String) -> String { return a }
+fn pass(sink a: String) -> String { return a }
+fn passNode(sink a: Node) -> Node { return a }
+fn some(sink a: String, k: Bool) -> String { return if k { a } else { text(9) } }
+
+fn isText(t: String, n: Int) -> Bool {
+    let filler = text(900)
+    return t.equals(text(n)) and filler.equals(text(900))
+}
+
+fn releasedOnce() -> Bool {
+    let a = text(700)
+    let b = text(800)
+    let c = text(900)
+    return a.equals(text(700)) and b.equals(text(800)) and c.equals(text(900))
+}
+
+fn nodesReleasedOnce() -> Bool {
+    let mut v: Vec<Node> = []
+    v.push(node(7))
+    v.push(node(8))
+    return v[0].id == 7 and v[1].id == 8
+}
+
+fn takenAndBound() -> Bool {
+    let s = text(1)
+    let r = pass(s)
+    return isText(r, 1)
+}
+
+fn takenTwice() -> Bool {
+    let s = text(1)
+    let r = pass(pass(same(s)))
+    return isText(r, 1)
+}
+
+fn takenFromOptional() -> Bool {
+    let got = maybe(1)
+    let r = pass(expect(got))
+    return isText(r, 1)
+}
+
+fn takenAndIgnored() {
+    let s = text(1)
+    pass(s)
+}
+
+fn takenInside() -> Bool {
+    let s = text(1)
+    if s.length > 0 {
+        let r = pass(s)
+        return isText(r, 1)
+    }
+    return false
+}
+
+fn structTakenInside() -> Bool {
+    let n = node(1)
+    let mut read = false
+    if n.id > 0 {
+        let r = passNode(n)
+        read = isText(r.name, 1)
+    }
+    return read
+}
+
+fn takenOnOnePath(k: Bool) -> Bool {
+    let s = text(1)
+    let r = some(s, k)
+    return isText(r, if k { 1 } else { 9 })
+}
+
+@test
+fn bound() { assert(takenAndBound() and releasedOnce()) }
+
+@test
+fn throughTwoCalls() { assert(takenTwice() and releasedOnce()) }
+
+@test
+fn outOfAnOptional() { assert(takenFromOptional() and releasedOnce()) }
+
+@test
+fn ignored() {
+    takenAndIgnored()
+    assert(releasedOnce())
+}
+
+@test
+fn inAnInnerBlock() { assert(takenInside() and releasedOnce()) }
+
+// The second release of a struct shows under `--verify` and AddressSanitizer, not here.
+@test
+fn aStructInAnInnerBlock() { assert(structTakenInside() and nodesReleasedOnce()) }
+
+@test
+fn onOnePath() {
+    assert(takenOnOnePath(true) and releasedOnce(), "handed back")
+    assert(takenOnOnePath(false) and releasedOnce(), "released")
+}

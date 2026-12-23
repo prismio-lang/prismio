@@ -1,6 +1,7 @@
 // Lowering expressions to values.
 
 import symbols.bindings
+import sema.ownership
 import sema.references
 import symbols.type_registry
 import symbols.declarations
@@ -19,6 +20,7 @@ import common.mem_builtins
 import std.string
 import aif.model
 import ir.numeric
+import ir.shared_slots
 import ast.float_width
 import aifcore.arenas
 import aifcore.call_results
@@ -1991,6 +1993,63 @@ private fn callIsPrismioFn(funcName: String) -> Bool {
         if (decl.kind == NodeKind.FUNCTION) { return true }
     }
     return false
+}
+
+// A `sink` argument the callee may have handed back is the result's now (ir/shared_slots.psm).
+private fn generateHandedBackSinks(call: ASTNode, funcName: String, symbol: String, result: String,
+                                   storage: String) {
+    if (isFatStringKey(storage) == false and storage.equals("ptr") == false) { return }
+    let mut param = resolvedCallParams(call, funcName)
+    let mut argument = call.child2
+    while (nodeExists(param) and nodeExists(argument)) {
+        let value = ptr_to_node(argument)
+        if (ptr_to_node(param).s2.equals("sink") and nodeHasType(value)
+                and aif_fn_may_return_param(symbol) != 0
+                and aif_owns_call_result_at_node(node_to_ptr(call)) != AIF_ELEM_NONE) {
+            if (sharedSlotsEmpty(value, result, storage)) { irExplicitDropNulls = true }
+        }
+        param = ptr_to_node(param).next
+        argument = value.next
+    }
+}
+
+// Whether a `sink` parameter is given a String read out of a field or an element, whose holder
+// still releases that text.
+private fn irGivesHeldText(param: ASTNode, value: ASTNode) -> Bool {
+    if (param.s2.equals("sink") == false or nodeHasType(value) == false
+            or nodeGetType(value).kind != TypeKind.STRING) {
+        return false
+    }
+    return value.kind == NodeKind.MEMBER_ACCESS_EXPR or value.kind == NodeKind.INDEX_EXPR
+        or semaIsElementRead(value)
+}
+
+// Whether `call` may hand that text back. The result is released too, so it has to be a copy.
+private fn irHandsTextBack(call: ASTNode, symbol: String) -> Bool {
+    return nodeHasType(call) and nodeGetType(call).kind == TypeKind.STRING
+        and aif_fn_may_return_param(symbol) != 0
+        and aif_owns_call_result_at_node(node_to_ptr(call)) != AIF_ELEM_NONE
+}
+
+// `result`, or a copy of it where the call handed back `text`.
+private fn generateHandedTextCopy(result: String, text: String) -> String {
+    let storage = "struct:prismio.str"
+    let name = "handed.".concat(irElemSpillCounter.toString())
+    irElemSpillCounter = irElemSpillCounter + 1
+    ir_set_var_type(name, storage)
+    let slot = ir_get_var_slot(name)
+    ir_alloca(storage, slot)
+    ir_store(storage, result, slot)
+    let came = ir_get_temp_name(ir_extract_value(storage, result, 0))
+    let gave = ir_get_temp_name(ir_extract_value(storage, text, 0))
+    let copyLabel = ir_get_label()
+    let doneLabel = ir_get_label()
+    ir_cond_br_numbered(ir_get_temp_name(ir_icmp_eq("ptr", came, gave)), copyLabel, doneLabel)
+    ir_label_numbered(copyLabel)
+    ir_store(storage, generateStringCopy(result), slot)
+    ir_br_numbered(doneLabel)
+    ir_label_numbered(doneLabel)
+    return ir_get_temp_name(ir_load(storage, slot))
 }
 
 // The parameter chain of the exact overload selected by semantic analysis.
@@ -5875,6 +5934,10 @@ private fn generateCallCoreBuiltin(expr: ASTNode, funcName: String) -> String {
                     }
                 }
                 irExplicitDropNulls = true
+            } else if (isFatStringKey(storageType(getExprType(argNode)))) {
+                if (sharedSlotsEmpty(argNode, value, storageType(getExprType(argNode)))) {
+                    irExplicitDropNulls = true
+                }
             }
         }
         return ""
@@ -6950,6 +7013,11 @@ internal fn irAssignedString(name: String, value: ASTNode, read: String) -> Stri
 internal fn irDetachedString(value: ASTNode, read: String) -> String {
     if (nodeHasType(value) == false or nodeGetType(value).kind != TypeKind.STRING) { return read }
     if (irStringMayBeOthers(value) == false and irHandedBackString(value).equals("")) { return read }
+    return generateStringCopy(read)
+}
+
+// A copy of a String's text that nothing else owns.
+private fn generateStringCopy(read: String) -> String {
     let data = ir_get_temp_name(ir_str_data(read))
     let word = ir_get_temp_name(ir_extract_value("struct:prismio.str", read, 1))
     ir_call_begin()
@@ -7257,6 +7325,7 @@ private fn generateCall(expr: ASTNode) -> String {
     // The pointer a pointer-path send handed the channel, which is the message
     // it releases if the channel was closed (generateUndeliveredRelease).
     let mut sentMessage = ""
+    let mut handedTexts: Vec<String> = []
     let mut argPtr = expr.child2
     let mut argIndex = 0
     let mut param = resolvedCallParams(expr, funcName)
@@ -7367,6 +7436,15 @@ private fn generateCall(expr: ASTNode) -> String {
             ownedTempKinds.push(ownedTempKind)
             ownedTempTypes.push(ownedTempType)
             ownedTempArgs.push(argIndex)
+        }
+        if (nodeExists(param) and irGivesHeldText(ptr_to_node(param), argNode)) {
+            if (irHandsTextBack(expr, calledSymbol)) {
+                handedTexts.push(argVal.clone())
+            } else if (aif_fn_may_return_param(calledSymbol) == 0
+                    and aif_call_arg_escapes(node_to_ptr(expr), argIndex) == 1) {
+                // Stored by the callee, which a struct literal would have copied.
+                argVal = generateStringCopy(argVal.clone())
+            }
         }
         // Crossing into C: a String is `{ptr, i64}` here and `const char*`
         // there, so the pointer half goes and the length stays. The buffer is
@@ -7760,7 +7838,7 @@ private fn generateCall(expr: ASTNode) -> String {
     if (arenaPlaced) { ir_arena_hint_begin() }
     let mut tempId = ir_call_end(retType, callName)
     if (arenaPlaced) { ir_arena_hint_end() }
-    let result = ir_get_temp_name(tempId)
+    let mut result = ir_get_temp_name(tempId)
     if (retType.equals("ptr")) {
         irReleaseHeldArguments(holds, result)
         if (settleCall and settleVals.length >= 2) {
@@ -7769,6 +7847,8 @@ private fn generateCall(expr: ASTNode) -> String {
     } else {
         irReleaseHeldArguments(holds, "null")
     }
+    generateHandedBackSinks(expr, funcName, callName, result, storageType(retType))
+    for i in 0..<handedTexts.length { result = generateHandedTextCopy(result, handedTexts[i]) }
 
     // After the call and before anything reads `result`, which is the whole
     // of the ordering requirement: the callee borrowed these for the call's

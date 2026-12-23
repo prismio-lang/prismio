@@ -131,7 +131,7 @@ internal fn semaCheckDropOperand(node: ASTNode) {
 }
 
 // `list_get(v, i)`: a Vec element read, which is what `v[i]` lowers to.
-internal fn semaIsElementRead(node: ASTNode) -> Bool {
+public fn semaIsElementRead(node: ASTNode) -> Bool {
     if (node.kind != NodeKind.CALL_EXPR or nodeIsNull(node.child1) or nodeIsNull(node.child2)) {
         return false
     }

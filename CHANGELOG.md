@@ -182,6 +182,20 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Giving away what a call or `expect` hands back moves the original.** `gone(id(s))`, where `id`
+  returns its argument, or `let a = expect(got)` then `drop(a)`, left `s` and `got` readable after
+  they were freed. A later use is now `use of moved value`, as after `gone(s)`, whether or not `gone`
+  frees what it takes: `(id(s), 1)` moves `s` too. It holds for a `sink` parameter, `drop`, `spawn` and a
+  channel's `send`. A borrowed or global value, or an element or field, that a call hands back cannot
+  be given away: pass a copy such as `.clone()`.
+- **A field or element given to a function that frees it is refused.** `gone(c.name)` and `gone(v[0])`
+  freed it under its holder. A function that only reads or stores it still takes it, as `(c.name, 1)`
+  does.
+- **A `String` released twice.** `let a = s` then `drop(a)`, and a function that returns its own `sink`
+  parameter (`let r = pass(s)`), released it again where `s` went out of scope. So did a struct, when
+  the result was bound in an inner block.
+- **A `String` field or element in a tuple was released twice.** `(c.name, 1)`, and any function that
+  stores what its `sink` parameter was given, now copies the text, as a struct literal does.
 - A function that sent its `sink` parameter on a `Channel`, directly or through another function,
   had it freed by its caller as well, so `receive` read freed memory.
 - `join f(x)` of an `async fn` with a parameter failed to link. A `String` or `Vec` passed this

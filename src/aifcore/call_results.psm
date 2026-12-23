@@ -809,6 +809,18 @@ public fn aif_binding_reaches(symbol: String, name: String, other: String) -> In
     return 0
 }
 
+// The same, for a slot codegen has to test: no for a `name` the analysis never saw, which is a binding codegen made,
+// and yes for such an `other`, which is a rename (`let a = s`) the value kept its first name through.
+public fn aif_binding_may_share(symbol: String, name: String, other: String) -> Int {
+    let fnId = aif_fn_lookup(symbol)
+    if (fnId < 0) { return 0 }
+    flowBuild()
+    if (bindingKeys(fnId, name).length == 0) { return 0 }
+    if (bindingKeys(fnId, other).length == 0) { return 1 }
+    if (bindingFlowReaches(fnId, name, other)) { return 1 }
+    return 0
+}
+
 // Every key the function has for `name`, one per declaration (aif_var_note_scope).
 private fn bindingKeys(fnId: Int, name: String) -> Vec<Int> {
     let mut keys: Vec<Int> = []

@@ -1,0 +1,288 @@
+// What a call or `expect` hands back is the value it was given, so giving that to something that
+// takes it moves the original. Each of these compiled and read freed memory, or freed it twice.
+import std.task.runtime
+
+struct Conn { name: String, port: Int }
+struct Rows { items: Vec<Int> }
+struct Point { x: Int, y: Int }
+enum Word { Said(String), Nothing }
+
+trait Eater { fn eat(self, sink a: String) }
+struct Mouth { teeth: Int }
+impl Eater for Mouth { fn eat(self, sink a: String) { drop(a) } }
+
+let mut shared: String
+
+fn text(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+fn maybe(n: Int) -> String? {
+    if n > 0 { return text(n) }
+    return none
+}
+
+fn same(a: String) -> String { return a }
+fn sameRows(a: Rows) -> Rows { return a }
+fn samePoint(a: Point) -> Point { return a }
+fn either(a: String, b: String, first: Bool) -> String { return if first { a } else { b } }
+fn first(v: Vec<String>) -> String { return v[0] }
+fn nameOf(c: Conn) -> String { return c.name }
+fn rowOf(v: Vec<Vec<Int>>) -> Vec<Int> { return v[0] }
+
+fn gone(sink a: String) { drop(a) }
+fn goneRows(sink a: Rows) { drop(a) }
+fn goneItems(sink a: Vec<Int>) { drop(a) }
+fn gonePoint(sink a: Point) { drop(a) }
+fn passedOn(sink a: String) { gone(a) }
+fn renamed(sink a: String) {
+    let b = a
+    drop(b)
+}
+fn reads(sink a: String) -> Int { return a.length }
+fn diesInside(sink a: Vec<Int>) -> Int {
+    let rows = Rows { items: a }
+    return rows.items.length
+}
+fn handsBack(sink a: Vec<Int>) -> Vec<Int> { return a }
+fn sends(sink a: String) {
+    let c = Channel<String>(1)
+    c.send(a)
+    c.close()
+    c.free()
+}
+
+async fn serve(sink a: String) { await pause(1) }
+
+// --- the original is moved ---
+
+@expect("P4001", message: "use of moved value `s`")
+fn throughACall() -> Int {
+    let s = text(1)
+    gone(same(s))
+    return s.length
+}
+
+@expect("P4001", message: "use of moved value `s`")
+fn whereTheCalleeOnlyReads() -> Int {
+    let s = text(1)
+    let n = reads(same(s))
+    return n + s.length
+}
+
+@expect("P4001", message: "use of moved value `s`")
+fn throughTwoCalls() -> Int {
+    let s = text(1)
+    gone(same(same(s)))
+    return s.length
+}
+
+@expect("P4001", message: "use of moved value `b`")
+fn oneOfTwo() -> Int {
+    let a = text(1)
+    let b = text(2)
+    gone(either(a, b, false))
+    return b.length
+}
+
+@expect("P4001", message: "use of moved value `s`")
+fn throughAName() -> Int {
+    let s = text(1)
+    let a = same(s)
+    gone(a)
+    return s.length
+}
+
+@expect("P4001", message: "use of moved value `a`")
+fn theOtherName() -> Int {
+    let s = text(1)
+    let a = same(s)
+    gone(s)
+    return a.length
+}
+
+@expect("P4001", message: "use of moved value `s`")
+fn dropped() -> Int {
+    let s = text(1)
+    let a = same(s)
+    drop(a)
+    return s.length
+}
+
+@expect("P4001", message: "use of moved value `rows`")
+fn aStruct() -> Int {
+    let rows = Rows { items: [1, 2] }
+    goneRows(sameRows(rows))
+    return rows.items.length
+}
+
+@expect("P4001", message: "use of moved value `p`")
+fn plainData() -> Int {
+    let p = Point { x: 1, y: 2 }
+    gonePoint(samePoint(p))
+    return p.x
+}
+
+@expect("P4001", message: "use of moved value `got`")
+fn anOptional() -> Bool {
+    let got = maybe(1)
+    gone(expect(got))
+    return got != none
+}
+
+@expect("P4001", message: "use of moved value `got`")
+fn aNarrowedOptional() -> Int {
+    let got = maybe(1)
+    if got != none {
+        gone(got)
+        return got.length
+    }
+    return 0
+}
+
+@expect("P4001", message: "use of moved value `got`")
+fn anOptionalOrAnother() -> Bool {
+    let got = maybe(1)
+    gone(got ?? "none")
+    return got != none
+}
+
+@expect("P4001", message: "use of moved value `s`")
+fn twiceInOneCall() {
+    let s = text(1)
+    let t = (same(s), same(s))
+    assert(t.0.length > 0)
+}
+
+@expect("P4001", message: "use of moved value `s`")
+fn onOnePath(c: Bool) -> Int {
+    let s = text(1)
+    if c { gone(same(s)) }
+    return s.length
+}
+
+@expect("P4001", message: "`s` is moved inside a loop, so the move would repeat on the next iteration")
+fn inALoop() {
+    let s = text(1)
+    for i in 0..<3 { gone(same(s)) }
+}
+
+@expect("P4001", message: "`got` is moved inside a loop, so the move would repeat on the next iteration")
+fn inALoopThatContinues() {
+    let got = maybe(1)
+    let mut i = 0
+    while i < 3 {
+        i = i + 1
+        if i == 2 { continue }
+        gone(expect(got))
+    }
+}
+
+@expect("P4001", message: "use of moved value `s`")
+fn sent() -> Int {
+    let s = text(1)
+    let c = Channel<String>(1)
+    c.send(same(s))
+    c.close()
+    return s.length
+}
+
+@expect("P4001", message: "use of moved value `s`")
+fn spawned() -> Int {
+    let s = text(1)
+    let t = spawn gone(same(s))
+    join t
+    return s.length
+}
+
+@expect("P4001", message: "use of moved value `got`")
+fn onARuntime(runtime: Runtime) -> Bool {
+    let got = maybe(1)
+    let a = expect(got)
+    scope(runtime) { spawn serve(a) }
+    return got != none
+}
+
+// --- it cannot be moved out of what holds it ---
+
+@expect("P4001", message: "cannot move out of borrowed value `s`")
+fn borrowed(s: String) { gone(same(s)) }
+
+@expect("P4001", message: "cannot move out of borrowed value `got`")
+fn borrowedOptional(got: String?) { gone(expect(got)) }
+
+@expect("P4001", message: "cannot move out of borrowed value `s`")
+fn throughATraitObject(m: dyn Eater, s: String) { m.eat(same(s)) }
+
+@expect("P4001", message: "cannot move a global's value: other functions use it")
+fn aGlobal() { gone(same(shared)) }
+
+@expect("P4001", message: "the call hands back a part of a value, which that value still releases")
+fn anElement() {
+    let v: Vec<String> = [text(1)]
+    gone(first(v))
+}
+
+@expect("P4001", message: "the call hands back a part of a value, which that value still releases")
+fn aField() {
+    let c = Conn { name: text(1), port: 1 }
+    gone(nameOf(c))
+}
+
+@expect("P4001", message: "the call hands back a part of a value, which that value still releases")
+fn aRow() {
+    let v: Vec<Vec<Int>> = [[1, 2]]
+    goneItems(rowOf(v))
+}
+
+@expect("P4001", message: "the call hands back a part of a value, which that value still releases")
+fn aPayload() {
+    let w = Word.Said(text(1))
+    match w {
+        Word.Said(s) => { gone(same(s)) }
+        Word.Nothing => {}
+    }
+}
+
+// --- a part written directly, where the function ends it ---
+
+@expect("P4001", message: "this call ends it, and its holder releases it again")
+fn fieldDropped() {
+    let c = Conn { name: text(1), port: 1 }
+    gone(c.name)
+}
+
+@expect("P4001", message: "this call ends it, and its holder releases it again")
+fn elementDropped() {
+    let v: Vec<String> = [text(1)]
+    gone(v[0])
+}
+
+@expect("P4001", message: "this call ends it, and its holder releases it again")
+fn fieldPassedOn() {
+    let c = Conn { name: text(1), port: 1 }
+    passedOn(c.name)
+}
+
+@expect("P4001", message: "this call ends it, and its holder releases it again")
+fn fieldRenamed() {
+    let c = Conn { name: text(1), port: 1 }
+    renamed(c.name)
+}
+
+@expect("P4001", message: "this call ends it, and its holder releases it again")
+fn fieldSent() {
+    let c = Conn { name: text(1), port: 1 }
+    sends(c.name)
+}
+
+@expect("P4001", message: "this call ends it, and its holder releases it again")
+fn fieldDiesInside() -> Int {
+    let rows = Rows { items: [1, 2] }
+    return diesInside(rows.items)
+}
+
+@expect("P4001", message: "this call ends it, and its holder releases it again")
+fn fieldHandedBack() -> Int {
+    let rows = Rows { items: [1, 2] }
+    return handsBack(rows.items)[0]
+}
+
+fn main() -> Int { return 0 }

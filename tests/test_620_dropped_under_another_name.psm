@@ -1,0 +1,83 @@
+// `drop` of a value under another name than its first leaves nothing for the first to release: it was
+// released again where its scope ended. `releasedOnce` is asked after a function's locals have
+// gone: a block released twice is handed out twice.
+import std.string
+
+fn text(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+fn maybe(n: Int) -> String? {
+    if n > 0 { return text(n) }
+    return none
+}
+fn same(a: String) -> String { return a }
+
+fn releasedOnce() -> Bool {
+    let a = text(700)
+    let b = text(800)
+    let c = text(900)
+    return a.equals(text(700)) and b.equals(text(800)) and c.equals(text(900))
+}
+
+fn dropHandedBack() {
+    let s = text(1)
+    let a = same(s)
+    drop(a)
+}
+
+fn dropRenamed() {
+    let s = text(1)
+    let a = s
+    drop(a)
+}
+
+fn dropExpected() {
+    let got = maybe(1)
+    let a = expect(got)
+    drop(a)
+}
+
+fn dropInside() {
+    let s = text(1)
+    if s.length > 0 {
+        let a = same(s)
+        drop(a)
+    }
+}
+
+// A short text is held in the String itself, so two that begin alike look alike without being one.
+@test
+fn aShortTextLikeItIsLeft() {
+    let s = "ab".concat("cd")
+    let t = "ab".concat("cd")
+    let a = s
+    drop(a)
+    assert(t.equals("abcd"))
+    let u = "user-".concat("id-1")
+    let v = "user-".concat("id-2")
+    let b = u
+    drop(b)
+    assert(v.equals("user-id-2"))
+}
+
+@test
+fn droppedAfterACall() {
+    dropHandedBack()
+    assert(releasedOnce())
+}
+
+@test
+fn droppedAfterARename() {
+    dropRenamed()
+    assert(releasedOnce())
+}
+
+@test
+fn droppedAfterExpect() {
+    dropExpected()
+    assert(releasedOnce())
+}
+
+@test
+fn droppedInAnInnerBlock() {
+    dropInside()
+    assert(releasedOnce())
+}

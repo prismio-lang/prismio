@@ -1,0 +1,534 @@
+// A value handed back by a call, or taken out of an optional with `expect`, is still the one
+// it was. So giving it to something that takes it moves the original:
+//
+//     fn id(a: String) -> String { return a }
+//     gone(id(s))                   // moves `s`, as `gone(s)` does
+//     let a = expect(got)
+//     drop(a)                       // moves `got`
+//
+// and a later use of any name for that value is refused. What cannot be moved out of its
+// holder is refused at the call: a borrowed or global value, and a part (a field or an element)
+// that a call hands back. A part written directly, as in `gone(c.name)`, is refused only where
+// the function releases it (`handed_back.psm` says which do), so that `(c.name, 1)` is not.
+//
+// What takes a value: a `sink` parameter, `drop`, `spawn` and a channel's `send`. A `match`
+// binder given to one is not judged here, and neither is what `handed_back.psm` does not follow.
+//
+// Each function is walked in the order it runs, keeping what every name holds and which names
+// have been moved. Both are joined where paths meet, and a loop is walked until neither grows.
+// This pass only reports: what it accepts compiles as it did.
+
+import std.string
+import std.sys
+import ast.nodes
+import ast.types
+import common.diagnostics
+import symbols.declarations
+import sema.flow
+import sema.handed_back
+
+private const HANDED_WHOLE = 0
+private const HANDED_MOVED = 1
+// Moved by an earlier turn of the loop being walked, and by nothing before it.
+private const HANDED_REPEATS = 2
+
+// The first root given to a value made in the function being walked. Each place that makes one has
+// two: this turn's value, and one below it what earlier turns made there. The roots above are
+// `handed_back.psm`'s.
+private const HANDED_MADE = -1000
+
+// What each name in scope holds and whether it was moved, on the paths that reach here.
+private struct HandedState {
+    held: Vec<Vec<HandedWay>>,
+    moved: Vec<Int>,
+    live: Bool
+}
+
+private struct HandedLoop {
+    label: String,
+    names: Int,
+    leaving: HandedState,
+    again: HandedState
+}
+
+private struct HandedWalk {
+    frame: HandedFrame,
+    moved: Vec<Int>,
+    live: Bool,
+    // The slots of `match` binders.
+    binders: Vec<Int>,
+    loops: Vec<HandedLoop>,
+    // Where each value was made, a root for each, so that walking a loop again gives the same.
+    made: HashMap<U64, Int>,
+    quiet: Bool
+}
+
+internal fn semaCheckHandedMoves(module: ASTNode, sums: HandedSummaries) {
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let decl = ptr_to_node(p)
+        if (decl.kind == NodeKind.FUNCTION and nodeExists(decl.child2)
+                and astAny(decl.child2, |n: ASTNode| handedTakes(sums, n))) {
+            let walk = handedWalk(p)
+            walk.statements(module, sums, decl.child2)
+        }
+        p = decl.next
+    }
+}
+
+// Whether `n` may take a value, which few functions do.
+private fn handedTakes(sums: HandedSummaries, n: ASTNode) -> Bool {
+    if (n.kind == NodeKind.SPAWN_EXPR or n.kind == NodeKind.DYN_CALL) { return true }
+    if (n.kind != NodeKind.CALL_EXPR or nodeIsNull(n.child1)) { return false }
+    let name = ptr_to_node(n.child1).s1
+    return name.equals("drop") or name.equals("chan_send")
+        or nodeExists(sums.sinks.getOr(n.s2, ptr_null()))
+}
+
+// Whether a call ends the argument it takes at `index`: the function releases it, or hands it back
+// to be released with the result. A String that comes back is copied (generateHandedBackSinks).
+private fn handedEnds(sums: HandedSummaries, summary: Int, index: Int, value: ASTNode) -> Bool {
+    if (summary < 0) { return false }
+    if (sums.released[summary].contains(index)) { return true }
+    return nodeHasType(value) and nodeGetType(value).kind != TypeKind.STRING
+        and sums.answered[summary].contains(index)
+}
+
+private fn handedWalk(fnPtr: Ptr) -> HandedWalk {
+    let walk = HandedWalk { frame: handedFrame(fnPtr, true), moved: [], live: true, binders: [], loops: [],
+                            made: HashMap<U64, Int>(), quiet: false }
+    for i in 0..<walk.frame.names.length { walk.moved.push(HANDED_WHOLE) }
+    return walk
+}
+
+private fn handedNoState() -> HandedState { return HandedState { held: [], moved: [], live: false } }
+
+private fn handedCopyWays(ways: Vec<HandedWay>) -> Vec<HandedWay> {
+    let mut out: Vec<HandedWay> = []
+    for i in 0..<ways.length { handedAdd(out, ways[i]) }
+    return out
+}
+
+impl HandedState {
+    // Joins the first `names` names of `other` into this. Answers whether anything grew. With
+    // `turn`, `other` is the end of a loop's body, and what it moved was moved by the loop.
+    private fn join(self, other: HandedState, names: Int, turn: Bool) -> Bool {
+        if (other.live == false) { return false }
+        if (self.live == false) {
+            self.live = true
+            self.held.truncate(0)
+            self.moved.truncate(0)
+            for i in 0..<names {
+                self.held.push(handedCopyWays(other.held[i]))
+                self.moved.push(other.moved[i])
+            }
+            return true
+        }
+        let mut grew = false
+        for i in 0..<names {
+            for w in 0..<other.held[i].length {
+                if (handedAdd(self.held[i], other.held[i][w])) { grew = true }
+            }
+            let mut moved = other.moved[i]
+            if (turn and moved == HANDED_MOVED) { moved = HANDED_REPEATS }
+            if (moved != HANDED_WHOLE and self.moved[i] == HANDED_WHOLE) {
+                self.moved[i] = moved
+                grew = true
+            } else if (moved == HANDED_MOVED and self.moved[i] == HANDED_REPEATS) {
+                self.moved[i] = moved
+                grew = true
+            }
+        }
+        return grew
+    }
+}
+
+impl HandedWalk {
+    // --- state -----------------------------------------------------------------------------
+
+    private fn save(self, names: Int) -> HandedState {
+        let state = HandedState { held: [], moved: [], live: self.live }
+        for i in 0..<names {
+            state.held.push(handedCopyWays(self.frame.held[i]))
+            state.moved.push(self.moved[i])
+        }
+        return state
+    }
+
+    // `names` is how many names are in scope where `state` was joined, dead or not.
+    private fn restore(self, state: HandedState, names: Int) {
+        self.leave(names)
+        self.live = state.live
+        if (state.live == false) { return }
+        for i in 0..<names {
+            self.frame.held[i] = handedCopyWays(state.held[i])
+            self.moved[i] = state.moved[i]
+        }
+    }
+
+    private fn leave(self, names: Int) {
+        self.frame.names.truncate(names)
+        self.frame.held.truncate(names)
+        self.moved.truncate(names)
+        while (self.binders.length > 0 and self.binders[self.binders.length - 1] >= names) { self.binders.pop() }
+    }
+
+    private fn declare(self, name: String, ways: Vec<HandedWay>, at: ASTNode) {
+        self.frame.names.push(name.clone())
+        self.frame.held.push(self.orMade(ways, at))
+        self.moved.push(HANDED_WHOLE)
+    }
+
+    // `ways`, or a value of its own made at `at` when it reaches nothing.
+    private fn orMade(self, ways: Vec<HandedWay>, at: ASTNode) -> Vec<HandedWay> {
+        let mut out = handedCopyWays(ways)
+        if (out.length > 0) { return out }
+        let key = addressOf(node_to_ptr(at)) as U64
+        let mut root = self.made.getOr(key, 0)
+        if (root == 0) {
+            root = HANDED_MADE - self.made.count * 2
+            self.made.set(key, root)
+        } else {
+            self.age(root)
+        }
+        out.push(HandedWay { root: root, field: false, element: false, part: false, called: false })
+        return out
+    }
+
+    // The value `root` stands for is about to be made again, by the next turn of a loop. A name that
+    // kept the last one holds another value than the new one from here on.
+    private fn age(self, root: Int) {
+        for at in 0..<self.frame.held.length {
+            let mut ways: Vec<HandedWay> = []
+            for w in 0..<self.frame.held[at].length {
+                let way = self.frame.held[at][w]
+                let mut to = way.root
+                if (to == root) { to = root - 1 }
+                handedAdd(ways, HandedWay { root: to, field: way.field, element: way.element, part: way.part,
+                                            called: way.called })
+            }
+            self.frame.held[at] = ways
+        }
+    }
+
+    // --- statements ------------------------------------------------------------------------
+
+    private fn statements(self, module: ASTNode, sums: HandedSummaries, first: Ptr) {
+        let mut p = first
+        while (nodeExists(p) and self.live) {
+            let n = ptr_to_node(p)
+            self.statement(module, sums, n)
+            p = n.next
+        }
+    }
+
+    private fn statement(self, module: ASTNode, sums: HandedSummaries, n: ASTNode) {
+        let names = self.moved.length
+        match (n.kind) {
+            NodeKind.BLOCK => {
+                self.statements(module, sums, n.child1)
+                self.leave(names)
+            }
+            NodeKind.REGION_STATEMENT => {
+                self.expressions(module, sums, n.child2)
+                self.statements(module, sums, n.child1)
+            }
+            NodeKind.VARIABLE_DECL => { self.variable(module, sums, n) }
+            NodeKind.ASSIGNMENT_STATEMENT => { self.assignment(module, sums, n) }
+            NodeKind.IF_STATEMENT => {
+                self.expressions(module, sums, n.child1)
+                let before = self.save(names)
+                self.statements(module, sums, n.child2)
+                let after = self.save(names)
+                self.restore(before, names)
+                self.statements(module, sums, n.child3)
+                after.join(self.save(names), names, false)
+                self.restore(after, names)
+            }
+            NodeKind.MATCH_STATEMENT => { self.arms(module, sums, n) }
+            NodeKind.WHILE_STATEMENT => { self.repeat(module, sums, n) }
+            NodeKind.LOOP_STATEMENT => { self.repeat(module, sums, n) }
+            NodeKind.FOR_STATEMENT => {
+                self.expressions(module, sums, n.child1)
+                self.expressions(module, sums, n.child2)
+                self.repeat(module, sums, n)
+            }
+            NodeKind.BREAK_STATEMENT => { self.jump(n.s1, true) }
+            NodeKind.CONTINUE_STATEMENT => { self.jump(n.s1, false) }
+            NodeKind.RETURN_STATEMENT => {
+                self.expressions(module, sums, n.child1)
+                self.live = false
+            }
+            _ => {
+                self.expressions(module, sums, n.child1)
+                if (semaStmtDiverges(n)) { self.live = false }
+            }
+        }
+    }
+
+    private fn variable(self, module: ASTNode, sums: HandedSummaries, n: ASTNode) {
+        let mut ways: Vec<HandedWay> = []
+        if (nodeExists(n.child2)) {
+            let value = ptr_to_node(n.child2)
+            self.expression(module, sums, value)
+            ways = self.frame.waysOf(sums, value)
+        }
+        self.declare(n.s1, ways, n)
+    }
+
+    private fn assignment(self, module: ASTNode, sums: HandedSummaries, n: ASTNode) {
+        if (nodeIsNull(n.child1) or nodeIsNull(n.child2)) { return }
+        let target = ptr_to_node(n.child1)
+        let value = ptr_to_node(n.child2)
+        self.expression(module, sums, value)
+        if (target.kind != NodeKind.IDENTIFIER_EXPR) {
+            self.expression(module, sums, target)
+            return
+        }
+        let at = self.frame.slot(target.s1)
+        // What an `inout` parameter is given is the caller's from then on.
+        if (at < self.frame.params) { return }
+        self.frame.held[at] = self.orMade(self.frame.waysOf(sums, value), n)
+        self.moved[at] = HANDED_WHOLE
+    }
+
+    private fn arms(self, module: ASTNode, sums: HandedSummaries, n: ASTNode) {
+        let names = self.moved.length
+        self.expressions(module, sums, n.child1)
+        let mut payload: Vec<HandedWay> = []
+        if (nodeExists(n.child1)) { payload = handedField(self.frame.waysOf(sums, ptr_to_node(n.child1))) }
+        let before = self.save(names)
+        let after = handedNoState()
+        let mut a = n.child2
+        while (nodeExists(a)) {
+            let arm = ptr_to_node(a)
+            self.restore(before, names)
+            self.bindPattern(arm.child1, payload)
+            self.expressions(module, sums, arm.child3)
+            self.statements(module, sums, arm.child2)
+            after.join(self.save(names), names, false)
+            a = arm.next
+        }
+        // `i3` is 1 where the arms cover every value.
+        if (n.i3 != 1) { after.join(before, names, false) }
+        self.restore(after, names)
+    }
+
+    private fn bindPattern(self, pattern: Ptr, payload: Vec<HandedWay>) {
+        let mut p = pattern
+        while (nodeExists(p)) {
+            let n = ptr_to_node(p)
+            if (n.kind == NodeKind.CALL_EXPR) {
+                let mut b = n.child2
+                while (nodeExists(b)) {
+                    let binder = ptr_to_node(b)
+                    if (binder.kind == NodeKind.IDENTIFIER_EXPR) {
+                        self.binders.push(self.moved.length)
+                        self.declare(binder.s1, payload, binder)
+                    }
+                    b = binder.next
+                }
+                self.bindPattern(n.child2, payload)
+            }
+            p = n.next
+        }
+    }
+
+    // --- loops -----------------------------------------------------------------------------
+
+    private fn jump(self, label: String, leaving: Bool) {
+        let mut i = self.loops.length - 1
+        while (i >= 0 and label.length > 0 and self.loops[i].label.equals(label) == false) { i = i - 1 }
+        if (i >= 0) {
+            let state = self.save(self.loops[i].names)
+            if (leaving) {
+                self.loops[i].leaving.join(state, self.loops[i].names, false)
+            } else {
+                self.loops[i].again.join(state, self.loops[i].names, false)
+            }
+        }
+        self.live = false
+    }
+
+    // Walks the loop without reporting until another turn adds nothing, then once more to report.
+    private fn repeat(self, module: ASTNode, sums: HandedSummaries, n: ASTNode) {
+        let names = self.moved.length
+        let before = self.save(names)
+        let head = self.save(names)
+        let wasQuiet = self.quiet
+        self.quiet = true
+        loop {
+            self.restore(head, names)
+            let turn = self.turn(module, sums, n)
+            if (head.join(turn.again, names, true) == false) { break }
+        }
+        self.quiet = wasQuiet
+        self.restore(head, names)
+        let last = self.turn(module, sums, n)
+        for i in 0..<names {
+            if (last.leaving.live and last.leaving.moved[i] == HANDED_REPEATS and before.moved[i] != HANDED_REPEATS) {
+                last.leaving.moved[i] = HANDED_MOVED
+            }
+        }
+        self.restore(last.leaving, names)
+    }
+
+    // One turn: what holds where the loop is left, and where its next turn starts.
+    private fn turn(self, module: ASTNode, sums: HandedSummaries, n: ASTNode) -> HandedLoop {
+        let names = self.moved.length
+        let body = ptr_to_node(loopBodyOf(n))
+        self.loops.push(HandedLoop { label: body.s1.clone(), names: names, leaving: handedNoState(),
+                                     again: handedNoState() })
+        let at = self.loops.length - 1
+        if (n.kind == NodeKind.WHILE_STATEMENT) { self.expressions(module, sums, n.child1) }
+        if (n.kind != NodeKind.LOOP_STATEMENT) {
+            self.loops[at].leaving.join(self.save(names), names, false)
+        }
+        if (n.kind == NodeKind.FOR_STATEMENT) { self.declare(n.s1, [], n) }
+        self.statement(module, sums, body)
+        self.loops[at].again.join(self.save(names), names, false)
+        self.leave(names)
+        let done = HandedLoop { label: "", names: names, leaving: handedNoState(), again: handedNoState() }
+        done.leaving.join(self.loops[at].leaving, names, false)
+        done.again.join(self.loops[at].again, names, false)
+        self.loops.truncate(at)
+        return done
+    }
+
+    // --- expressions -----------------------------------------------------------------------
+
+    private fn expressions(self, module: ASTNode, sums: HandedSummaries, first: Ptr) {
+        let mut p = first
+        while (nodeExists(p)) {
+            self.expression(module, sums, ptr_to_node(p))
+            p = ptr_to_node(p).next
+        }
+    }
+
+    private fn expression(self, module: ASTNode, sums: HandedSummaries, n: ASTNode) {
+        if (n.kind == NodeKind.IDENTIFIER_EXPR) {
+            self.used(n)
+            return
+        }
+        if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)) {
+            self.call(module, sums, n, false)
+            return
+        }
+        if (n.kind == NodeKind.SPAWN_EXPR and nodeExists(n.child1) and ptr_to_node(n.child1).kind == NodeKind.CALL_EXPR) {
+            self.call(module, sums, ptr_to_node(n.child1), true)
+            return
+        }
+        self.expressions(module, sums, n.child1)
+        if (n.kind == NodeKind.DYN_CALL) {
+            let mut param = handedDynParams(module, n)
+            let mut given = n.child2
+            while (nodeExists(given)) {
+                self.expression(module, sums, ptr_to_node(given))
+                if (nodeExists(param)) {
+                    if (ptr_to_node(param).s2.equals("sink")) { self.take(module, sums, ptr_to_node(given), true) }
+                    param = ptr_to_node(param).next
+                }
+                given = ptr_to_node(given).next
+            }
+            return
+        }
+        self.expressions(module, sums, n.child2)
+        self.expressions(module, sums, n.child3)
+    }
+
+    // Each argument is taken before the next is read, so `f(id(s), s)` reads what was moved. A
+    // task takes all of them (`spawned`), and releases what the function it runs does.
+    private fn call(self, module: ASTNode, sums: HandedSummaries, n: ASTNode, spawned: Bool) {
+        let callee = ptr_to_node(n.child1)
+        if (callee.kind != NodeKind.IDENTIFIER_EXPR) { self.expression(module, sums, callee) }
+        // `drop` of anything but a name is refused as such (P4132).
+        let dropping = callee.s1.equals("drop") and nodeExists(n.child2)
+            and ptr_to_node(n.child2).kind == NodeKind.IDENTIFIER_EXPR
+        let sending = callee.s1.equals("chan_send")
+        let taker = sums.sinks.getOr(n.s2, ptr_null())
+        let summary = sums.index.getOr(n.s2, -1)
+        let mut param = ptr_null()
+        if (nodeExists(taker)) { param = ptr_to_node(taker).child1 }
+        let mut index = 0
+        let mut given = n.child2
+        while (nodeExists(given)) {
+            let value = ptr_to_node(given)
+            self.expression(module, sums, value)
+            if (dropping or (sending and index == 1)) {
+                self.take(module, sums, value, true)
+            } else if (spawned or (nodeExists(param) and ptr_to_node(param).s2.equals("sink"))) {
+                self.take(module, sums, value, handedEnds(sums, summary, index, value))
+            }
+            if (nodeExists(param)) { param = ptr_to_node(param).next }
+            index = index + 1
+            given = value.next
+        }
+    }
+
+    private fn used(self, n: ASTNode) {
+        let at = self.frame.slot(n.s1)
+        if (at < 0 or self.moved[at] == HANDED_WHOLE or self.quiet) { return }
+        if (self.moved[at] == HANDED_REPEATS) {
+            semaErrorAt(n, diagQuote(n.s1).concat(" is moved inside a loop, so the move would repeat on the next iteration"))
+        } else {
+            semaErrorAt(n, "use of moved value ".concat(diagQuote(n.s1)))
+        }
+        diag_note("a call or `expect` that hands a value back hands back the same value, so giving that away moved this; give away a copy such as `.clone()` to keep it")
+        // Once for each move.
+        self.moved[at] = HANDED_WHOLE
+    }
+
+    // `value` was given to something that takes it, which `releases` it or may only keep it.
+    private fn take(self, module: ASTNode, sums: HandedSummaries, value: ASTNode, releases: Bool) {
+        if (nodeHasType(value) == false or handedMoves(module, nodeGetType(value)) == false) { return }
+        if (sums.refused.contains(addressOf(node_to_ptr(value)) as U64)) { return }
+        let ways = self.frame.waysOf(sums, value)
+        let mut named = -1
+        if (value.kind == NodeKind.IDENTIFIER_EXPR) {
+            named = self.frame.slot(value.s1)
+            // A global given by name is the checker's to judge.
+            if (named < 0) { return }
+        }
+        for i in 0..<ways.length {
+            if (self.refused(value, ways[i], named, releases)) { return }
+        }
+        for i in 0..<ways.length {
+            if (handedIsWhole(ways[i])) { self.move(ways[i].root) }
+        }
+    }
+
+    // Every name for the value `root` stands for is moved with it.
+    private fn move(self, root: Int) {
+        for at in 0..<self.moved.length {
+            for w in 0..<self.frame.held[at].length {
+                let way = self.frame.held[at][w]
+                if (way.root == root and handedIsWhole(way)) { self.moved[at] = HANDED_MOVED }
+            }
+        }
+    }
+
+    // Reports a value that whatever holds it still releases.
+    private fn refused(self, value: ASTNode, way: HandedWay, named: Int, releases: Bool) -> Bool {
+        if (handedIsWhole(way)) {
+            if (handedIsOwn(way.root) or (named >= 0 and named < self.frame.params)) { return false }
+            if (self.quiet) { return true }
+            if (way.root == HANDED_GLOBAL) {
+                semaErrorAt(value, "cannot move a global's value: other functions use it")
+            } else {
+                semaErrorAt(value, "cannot move out of borrowed value ".concat(diagQuote(self.frame.names[way.root])))
+            }
+            diag_note("give away a copy such as `.clone()`")
+            return true
+        }
+        if (named >= 0 and self.binders.contains(named)) { return false }
+        if (way.called == false and releases == false) { return false }
+        if (self.quiet) { return true }
+        if (way.called) {
+            semaErrorAt(value, "cannot move this out of what holds it: the call hands back a part of a value, which that value still releases")
+        } else {
+            semaErrorAt(value, "cannot move this out of what holds it: this call ends it, and its holder releases it again")
+        }
+        diag_note("give away a copy such as `.clone()`")
+        return true
+    }
+}

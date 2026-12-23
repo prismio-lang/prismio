@@ -75,6 +75,10 @@ FIXTURES = [
     ("test_562_element_field_kept.psm", False),
     ("test_549_borrow_writes_park.psm", False),
     ("test_551_string_outlives_owner.psm", False),
+    ("test_618_handed_back_given_away.psm", False),
+    ("test_619_taken_and_handed_back.psm", False),
+    ("test_620_dropped_under_another_name.psm", False),
+    ("test_621_text_stored_by_its_taker.psm", False),
 ]
 
 

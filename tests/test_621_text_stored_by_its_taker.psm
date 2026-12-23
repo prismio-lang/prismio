@@ -1,0 +1,58 @@
+// A String field or element given to a function that stores it is copied, as a struct literal copies
+// it. A tuple is such a call. The holder and the new struct each released the one text.
+// `releasedOnce` is asked after a function's locals have gone: a block released twice is handed
+// out twice.
+import std.string
+
+struct Conn { name: String, port: Int }
+struct Kept { k: String }
+
+fn text(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+fn conn(n: Int) -> Conn { return Conn { name: text(n), port: n } }
+fn keep(sink a: String) -> Kept { return Kept { k: a } }
+
+fn releasedOnce() -> Bool {
+    let a = text(700)
+    let b = text(800)
+    let c = text(900)
+    return a.equals(text(700)) and b.equals(text(800)) and c.equals(text(900))
+}
+
+fn fieldInATuple() -> Bool {
+    let c = conn(1)
+    let t = (c.name, c.port)
+    return t.0.equals(text(1)) and c.name.equals(text(1)) and t.1 == 1
+}
+
+fn elementInATuple() -> Bool {
+    let v: Vec<String> = [text(1)]
+    let t = (v[0], 1)
+    return t.0.equals(text(1)) and v[0].equals(text(1))
+}
+
+fn fieldKept() -> Bool {
+    let c = conn(1)
+    let k = keep(c.name)
+    return k.k.equals(text(1)) and c.name.equals(text(1))
+}
+
+fn outlivesItsHolder() -> Kept {
+    let c = conn(1)
+    return keep(c.name)
+}
+
+@test
+fn aFieldInATuple() { assert(fieldInATuple() and releasedOnce()) }
+
+@test
+fn anElementInATuple() { assert(elementInATuple() and releasedOnce()) }
+
+@test
+fn aFieldKept() { assert(fieldKept() and releasedOnce()) }
+
+@test
+fn aFieldThatOutlivesItsHolder() {
+    let k = outlivesItsHolder()
+    let filler = text(900)
+    assert(k.k.equals(text(1)) and filler.equals(text(900)))
+}

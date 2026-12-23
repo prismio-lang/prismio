@@ -66,6 +66,28 @@ named function hands it back (`src/sema/handed_back.psm`). That pass does not fo
 a trait object, a function with no body in the program, or a value put into a container and read back out of it. Such a
 store still gives one allocation two owners.
 
+### What a `sink` parameter ends can still be read in three shapes
+
+2026-12-23. Giving away what a call or `expect` hands back moves the original (`src/sema/handed_moves.psm`). These
+compile and read freed memory, with `gone(sink a: String) { drop(a) }`; `--verify` sees none of them. Each needs a new
+refusal.
+
+- A `match` binder: `match e { E.B(s) => { gone(s) } E.A => {} }`, then `e` matched again.
+- One value lent and given in one call: `two(s, s)` for `fn two(b: String, sink a: String)` that drops `a` and reads `b`.
+- A field named before its holder is moved: `let n = c.name`, then `goneConn(c)`, then `n`.
+
+Not followed at all: a call through a function value, a function with no body in the program, and a value put into a
+container and read back out.
+
+### A Vec or struct put in a second holder can be released by both
+
+2026-12-23, the same on 0.4.0 before `handed_moves.psm`; AddressSanitizer reports each at scope end, and `--verify`
+only the second. The first holder has to be a local of this function.
+
+- A field into another struct of its own type: `let d = D { items: [1, 2] }`, then `let t = D { items: d.items }`, or
+  the same through a function that takes it as `sink`. Into a different type it is released once.
+- A struct element of a `Vec` into a tuple: `let t = (v[0], 1)` for a `Vec<C>` where `C` owns a `String`.
+
 ### An element of a `Vec` of optional structs keeps what was read
 
 2026-12-07. SPEC §8.4 makes a reference to an element the `Vec` and the index. An element of a `Vec<N?>` is not: a
@@ -1343,14 +1365,6 @@ The plan for channels and tasks is `CHANNELS_PLAN.md`.
 is released at the scope exit only when the join is proved (the E-SPAWN-J proof the task handle
 uses); otherwise it leaks, which is the conservative direction
 (`RESULTS-spawn-owned-argument.md`).
-
-**Use after free: `sink` does not move what a call hands back.** *Run 2026-12-23 on the unreleased
-0.4.0; 0.3.0 not checked.* With `fn id(a: String) -> String { return a }`, after `gone(id(s))` (where `gone`
-drops its `sink` parameter) `s` can still be named and reads freed memory. The same through
-`first(v)` returning an element, or with `gone(expect(got))` on an optional `got` that is read
-again. `--verify` does not see it: nothing is released twice. Sema
-moves only the operand written at the call. A `spawn` on a `Runtime` refuses such an argument
-(`sema/handed_back`, followed only through functions with a body here).
 
 **`expect(c.receive())` written as one expression leaks the value.** *Run 2026-12-23.* Binding the
 optional first (`let got = c.receive()`, then `expect(got)`) releases it.

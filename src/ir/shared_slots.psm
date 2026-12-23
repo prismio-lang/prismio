@@ -1,0 +1,77 @@
+// Two bindings may own one value: a function that hands back its own `sink` parameter returns
+// what the caller's binding still names, and `drop(a)` ends what `a` was handed back from. Both
+// bindings are on the drop list, so the slot that lost the value is emptied when it does, and
+// the release at its scope's end finds nothing there.
+//
+// Which slot that is can depend on the path (`fn some(sink a: String, k: Bool)` returns `a` or
+// another), so the test is of the pointers, at run time. Only a binding whose value the analysis
+// says may arrive there is tested, which leaves every other program's code as it was.
+//
+// Pointer slots of one scope need none of this for a call's result: the scope-end releases
+// compare them already (generateScopeDrops).
+
+import std.string
+import ast.nodes
+import ast.types
+import aifcore.call_results
+import ir.bridge
+import ir.context
+import ir.types
+import symbols.bindings
+
+// The bits of a String's length word that say it owns no block: inline, a view or borrowed
+// (`str_own` in runtime/lang_runtime.c tests the same ones).
+private const SHARED_NOT_OWNED = "23622320128"
+
+// Every binding named in `value` was given up, and `released` is what may have been in it: a
+// String, or what a `ptr` slot holds. Answers whether a slot was emptied whose release has to be
+// told so (irExplicitDropNulls).
+internal fn sharedSlotsEmpty(value: ASTNode, released: String, storage: String) -> Bool {
+    if (nodeIsNull(irFunctionDecl)) { return false }
+    let function = functionSymbolName(ptr_to_node(irFunctionDecl))
+    let outer = ir_drop_count(ir_scope_drop_floor())
+    let mut check = false
+    for i in 0..<ir_drop_count(0) {
+        let slotStorage = storageType(ir_drop_type(0, i))
+        let isString = isFatStringKey(slotStorage)
+        if (isString == false and slotStorage.equals("ptr") == false) { continue }
+        // The scope-end releases compare the pointer slots of one scope themselves.
+        if (slotStorage.equals("ptr") and storage.equals("ptr") and i < outer) { continue }
+        if (sharedSlotReaches(function, ir_drop_name(0, i), value) == false) { continue }
+        let slot = ir_drop_slot(0, i)
+        let current = ir_get_temp_name(ir_load(slotStorage, slot))
+        let held = sharedSlotData(current, slotStorage)
+        let mut same = ir_get_temp_name(ir_icmp_eq("ptr", held, sharedSlotData(released, storage)))
+        if (isString) { same = sharedSlotOwned(same, current) }
+        if (isFatStringKey(storage)) { same = sharedSlotOwned(same, released) }
+        let kept = ir_get_temp_name(ir_select("ptr", same, "null", held))
+        if (isString) {
+            // Its length stays, which nothing reads: the binding was moved.
+            ir_store(slotStorage, ir_get_temp_name(ir_insert_value(slotStorage, current, kept, "ptr", 0)), slot)
+        } else {
+            ir_store(slotStorage, kept, slot)
+            if (ir_drop_kind(0, i) != IR_DROP_OBJECT) { check = true }
+        }
+    }
+    return check
+}
+
+// The block a value names. A `String?` is that pointer alone.
+private fn sharedSlotData(value: String, storage: String) -> String {
+    if (isFatStringKey(storage) == false) { return value.clone() }
+    return ir_get_temp_name(ir_extract_value(storage, value, 0))
+}
+
+// `same`, where the String `value` also owns a block. The first word of a short one is its text, so two
+// that begin alike are equal there without being one value.
+private fn sharedSlotOwned(same: String, value: String) -> String {
+    let word = ir_get_temp_name(ir_extract_value("struct:prismio.str", value, 1))
+    let class = ir_get_temp_name(ir_and("i64", word, SHARED_NOT_OWNED))
+    return ir_get_temp_name(ir_and("i1", same, ir_get_temp_name(ir_icmp_eq("i64", class, "0"))))
+}
+
+private fn sharedSlotReaches(function: String, name: String, value: ASTNode) -> Bool {
+    return astAny(node_to_ptr(value), |n: ASTNode| n.kind == NodeKind.IDENTIFIER_EXPR
+        and ir_has_var_type(n.s1) == 1
+        and (n.s1.equals(name) or aif_binding_may_share(function, name, n.s1) == 1))
+}

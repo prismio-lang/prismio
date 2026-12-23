@@ -1,0 +1,165 @@
+// What a call or `expect` hands back may be given away when nothing uses the original again, and
+// is then released once. neg_618 has what is refused, and test_619 and test_620 what was released
+// twice. Each case allocates before it asserts, because `--verify` does not see a read of a freed
+// block.
+import std.string
+
+struct Conn { name: String, port: Int }
+enum Word { Said(String), Nothing }
+
+fn text(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+fn maybe(n: Int) -> String? {
+    if n > 0 { return text(n) }
+    return none
+}
+fn same(a: String) -> String { return a }
+fn first(v: Vec<String>) -> String { return v[0] }
+fn nameOf(c: Conn) -> String { return c.name }
+fn copyOf(a: String) -> String { return a.clone() }
+
+fn gone(sink a: String) -> Int {
+    let n = a.length
+    drop(a)
+    return n
+}
+fn reads(sink a: String) -> Int { return a.length }
+fn pass(sink a: String) -> String { return a }
+fn some(sink a: String, k: Bool) -> String { return if k { a } else { text(9) } }
+
+fn isText(t: String, n: Int) -> Bool {
+    let filler = text(900)
+    return t.equals(text(n)) and filler.equals(text(900))
+}
+
+@test
+fn theOriginalIsNotUsedAgain() {
+    let s = text(1)
+    assert(gone(same(s)) == 35)
+    let got = maybe(2)
+    assert(gone(expect(got)) == 35)
+    let kept = maybe(3)
+    let a = expect(kept)
+    assert(gone(a) == 35)
+    let other = maybe(4)
+    if other != none { assert(gone(other) == 35) }
+    assert(gone(maybe(0) ?? "none") == 4)
+}
+
+@test
+fn aCopyLeavesTheOriginal() {
+    let s = text(1)
+    gone(same(s).clone())
+    gone(copyOf(s))
+    assert(isText(s, 1))
+    let v: Vec<String> = [text(2)]
+    gone(first(v).clone())
+    assert(isText(v[0], 2))
+}
+
+// A field or an element that only passes through is still its holder's.
+@test
+fn aPartThatIsOnlyReadOrStored() {
+    let c = Conn { name: text(1), port: 1 }
+    assert(reads(c.name) == 35)
+    let pair = (c.name, c.port)
+    let back = pass(c.name)
+    assert(isText(pair.0, 1) and isText(back, 1) and isText(c.name, 1))
+    let v: Vec<String> = [text(2)]
+    assert(reads(v[0]) == 35)
+    let again = pass(v[0])
+    assert(isText(again, 2) and isText(v[0], 2))
+    let picked = some(c.name, true)
+    assert(isText(picked, 1) and isText(c.name, 1))
+    assert(nameOf(c).length == 35)
+}
+
+@test
+fn eachPathMovesOnce() {
+    for i in 0..<4 {
+        let s = text(i)
+        if i % 2 == 0 {
+            gone(same(s))
+        } else {
+            assert(isText(s, i))
+            gone(same(s))
+        }
+    }
+    let t = text(5)
+    for i in 0..<3 {
+        if i == 1 {
+            gone(same(t))
+            break
+        }
+        assert(isText(t, 5))
+    }
+}
+
+fn leavesEarly(c: Bool) -> Int {
+    let s = text(1)
+    if c {
+        return gone(same(s))
+    }
+    return s.length
+}
+
+@test
+fn aPathThatLeavesKeepsItsMove() {
+    assert(leavesEarly(true) == 35 and leavesEarly(false) == 35)
+}
+
+@test
+fn aNewValueIsWhole() {
+    let mut got = maybe(3)
+    let mut left = 3
+    let mut total = 0
+    while got != none {
+        total = total + gone(expect(got))
+        left = left - 1
+        got = maybe(left)
+    }
+    assert(total == 105)
+    let mut s = text(1)
+    for i in 0..<3 {
+        gone(same(s))
+        s = text(i)
+    }
+    assert(isText(s, 2))
+    let mut p = text(4)
+    for i in 0..<3 { p = pass(p) }
+    assert(isText(p, 4))
+}
+
+@test
+fn aValueKeptFromAnEarlierTurn() {
+    let mut best = text(0)
+    for i in 0..<3 {
+        let c = text(i)
+        if i == 1 { best = c } else { drop(c) }
+    }
+    assert(isText(best, 1))
+    let mut kept = text(0)
+    for i in 0..<3 {
+        let c = text(i)
+        if i == 1 { kept = same(c) } else { gone(same(c)) }
+    }
+    assert(isText(kept, 1))
+}
+
+@test
+fn anInnerNameIsAnother() {
+    let s = text(1)
+    if s.length > 0 {
+        let s = text(2)
+        gone(same(s))
+    }
+    assert(isText(s, 1))
+}
+
+@test
+fn aBinderGivenAway() {
+    let w = Word.Said(text(1))
+    match w {
+        Word.Said(s) => { assert(gone(s) == 35) }
+        Word.Nothing => {}
+    }
+}
