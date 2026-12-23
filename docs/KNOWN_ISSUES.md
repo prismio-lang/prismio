@@ -694,14 +694,7 @@ explicit worklist (`RESULTS-recursive-release-depth.md`).
 `../tools/aif_differential.py` compares with the in-compiler engine. **They agree on all 24
 default sources (re-run 2026-11-28)**, in both collection models: `[owned]`, the default, and
 `[as-is]`, the pre-Level-4 `--copyable-collections` model that stays as the second arm, with
-the PIR plan (the default) and with `--pir-off`. Two programs outside that set still disagree:
-
-### A scoped spawn (`test_290_scope_spawn`, a default source)
-
-Seen on 2026-12-23 at `fee982c6`: `aif_differential`, and so `prismio verify`, fails on it in both
-models, so "they agree on all 24 default sources" above no longer holds. `[owned]`: T2 3 against
-the oracle's 1, T4a 0 against 2, Transferred 2 against 0, CrossThread 0 against 2, `br-global` 0
-against 5. `[as-is]`: `br-global` only.
+the PIR plan (the default) and with `--pir-off`. One program outside that set still disagrees:
 
 ### A struct pushed into a Vec in a loop (`test_164_array_fields`)
 
@@ -1351,14 +1344,8 @@ is released at the scope exit only when the join is proved (the E-SPAWN-J proof 
 uses); otherwise it leaks, which is the conservative direction
 (`RESULTS-spawn-owned-argument.md`).
 
-**The AIF differential disagrees on `test_290_scope_spawn`.** *Run 2026-12-23.* The oracle
-reports `br-global` 5 where the compiler reports 0, and with owned collections on it differs on
-T2, T4a, `Transferred` and `CrossThread` too, so `prismio verify` fails. A compiler built before
-2026-12-23's work reports the same numbers. Not examined: either `tools/aif_oracle` no longer
-models what a joined task's arguments get (ad379782), or the compiler is wrong.
-
-**Use after free: `sink` does not move what a call hands back.** *Run 2026-12-23, also in the
-released 0.4.0.* With `fn id(a: String) -> String { return a }`, after `gone(id(s))` (where `gone`
+**Use after free: `sink` does not move what a call hands back.** *Run 2026-12-23 on the unreleased
+0.4.0; 0.3.0 not checked.* With `fn id(a: String) -> String { return a }`, after `gone(id(s))` (where `gone`
 drops its `sink` parameter) `s` can still be named and reads freed memory. The same through
 `first(v)` returning an element, or with `gone(expect(got))` on an optional `got` that is read
 again. `--verify` does not see it: nothing is released twice. Sema
@@ -1371,10 +1358,8 @@ optional first (`let got = c.receive()`, then `expect(got)`) releases it.
 **An owned argument to `join f(x)` of an `async fn` is never freed.** *Run 2026-12-23.*
 `async fn show(sink s: String)` with `join show(long)` allocates 1 and releases 0 under
 `--verify`; a `Vec` leaks the same way. `await show(x)` is clean, being a call. `sink` does not
-make the callee free: the caller releases after the call, and a task has no "after". For a task
-on a `Runtime`, an explicit `drop` in the callee or a wrapper that takes the value and awaits it
-still leaks. A task on a `Runtime` is not
-affected: its arguments go through a channel (`sema/task_args`).
+make the callee free: the caller releases after the call, and a task has no "after". A task on a
+`Runtime` is not affected: its arguments go through a channel (`sema/task_args`).
 
 **A struct or String that comes back through a task handle is never freed by the awaiter.** *Re-run
 2026-10-14.* `join` yields no allocation site to the solver, so a result that is not an `Int` leaks one

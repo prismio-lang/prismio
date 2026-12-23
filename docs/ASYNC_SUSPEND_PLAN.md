@@ -198,7 +198,7 @@ A handler holding buffers across an `await` pays for them on top of the frame.
 threads, the split and partitioned pipeline that large programs take, `run --jit`,
 WebAssembly, Linux and Windows.
 
-## 9 · Stage 1 so far (2026-12-23, in the tree, uncommitted)
+## 9 · Stage 1 so far (2026-12-23)
 
 **Works:** `std.task.runtime` (`Runtime()`, `pause(milliseconds)`), `scope(runtime) { spawn f(x) }`,
 `await` of an `async fn` that pauses (nested, with `String` results), `join` of one from plain
@@ -210,9 +210,11 @@ still inside the scope body.
 coroutine body and leaves the rest of the module alone. The scheduler is in
 `runtime/program_support.c`.
 
-**Refused for now:** `spawn` in `scope(runtime)` takes an `async fn` of numbers and `Bool`s that
-returns nothing and gives no handle; no blocks or futures there; no `scope(runtime)` inside an
-`async fn`; more than one thread; Windows.
+**Refused for now:** `spawn` in `scope(runtime)` takes an `async fn` that returns nothing and gives
+no handle, with at most three arguments: numbers, `Bool`s, scalar optionals, and owned values
+through `sink` parameters (a `String`, `Vec`, struct or enum with a payload). Not yet other
+optionals, arrays, function values, `Channel`s, methods, or generic or overloaded functions. No
+blocks or futures there; no `scope(runtime)` inside an `async fn`; more than one thread; Windows.
 
 **One worker for every `Runtime()`.** Creating a second one does not give it a thread of its
 own, `slot` is not read, and dropping a `Runtime` stops nothing. Section 1's isolation between
@@ -235,16 +237,13 @@ current release too.
 `run --jit`, `-g`, the split pipeline and four codegen partitions were run by hand on 610. 100,000 tasks sleeping 1 s finished in 1.36 s
 with 12 MB peak. All 475 programs of `tests/` and the hosted benchmarks that build outside the
 checkout emit the same IR as before (two that need a `build.ums` did not build for either).
-**Not checked:** `prismio gate`, Linux, WebAssembly, the LSP with `scope(runtime)`.
+**Not checked:** `prismio gate`, Linux, Windows, `scope(runtime)` on WebAssembly (where a task word
+can be wider than a pointer), the LSP with `scope(runtime)`.
 
-**Owned arguments: tried 2026-12-23, not in the tree.** Allowing a `sink` parameter in the sema
-check is enough to run such tasks, with no crash or violation in the ledger, but the argument is
-never freed (see KNOWN_ISSUES). **A shape that releases it, found 2026-12-23:** send the value on a channel of one at the spawn
-site, receive it in a generated wrapper through a named optional, and `await` the call there. 25
-of 25 blocks released over strings, a `Vec`, structs, two owned arguments, `drop` and an early
-return, with no change to the analysis. Built that way in `sema/task_args.psm`, with `handOff` in `std.task.runtime`, after fixing the
-use-after-free it was blocked on (a callee that sends its `sink` parameter). A million tasks each
-given a string take about 0.5 s with memory flat.
+**Owned arguments** (`sema/task_args.psm`): the value is sent on a channel of one at the spawn site
+(`prismio_task_hand_off` in `std.task.runtime`), a generated wrapper receives it through a named
+optional and `await`s the call. A million tasks each given a string take about 0.5 s with memory
+flat.
 
 **The `Runtime` thread must register with the allocator** (`prismio_memory_threads_enable` before
 it starts, `prismio_memory_thread_enter` on it). The first commit of stage 1 did neither, so the
