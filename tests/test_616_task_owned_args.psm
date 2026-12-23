@@ -1,0 +1,111 @@
+// A task on a Runtime owns what is not a number or a `Bool`: each shape is handed over, used
+// and freed once. The strings are long enough to be allocated.
+// test: cache=never
+import std.io
+import std.task.runtime
+
+struct C { name: String, id: Int }
+struct N { x: Int, y: Int }
+struct Peer { name: String, id: Int }
+enum Tagged { No, Yes(String, Int) }
+const PORT = 80
+enum Kind { Plain, Fancy }
+enum Body { Empty, Text(String) }
+
+fn L(n: Int) -> String { return "a long string that cannot be stored inline ".concat(n.toString()) }
+fn vec() -> Vec<String> {
+    let mut v = Vec<String>()
+    v.push(L(2))
+    return v
+}
+
+async fn ts(sink a: String) {
+    await pause(2)
+    assert(a.contains("cannot be stored inline"))
+}
+async fn tv(sink a: Vec<String>) { assert(a[0].endsWith(" 2")) }
+async fn tc(sink a: C) {
+    await pause(3)
+    assert(a.name.endsWith(" 5") or a.name.endsWith(" 6"))
+}
+async fn tn(sink a: N) { assert(a.x + a.y == 3) }
+async fn two(sink a: String, n: Int, sink b: String) {
+    await pause(1)
+    assert(a.endsWith(" 7") and b.endsWith(" 8") and n == 1)
+}
+async fn dr(sink a: String) {
+    assert(a.endsWith(" 9"))
+    drop(a)
+}
+async fn early(sink a: String, n: Int) {
+    if (n > 0) { return }
+    assert(a.endsWith(" 11"))
+}
+async fn kind(k: Kind, sink a: String, size: Int = 4) {
+    assert(k == Kind.Fancy and a.endsWith(" 16") and size == 4)
+}
+async fn body(sink b: Body) { await pause(1) }
+// Parameters spelled like the names the generated task uses.
+async fn task_a0(sink task_h0: String, sink task_v0: String) {
+    assert(task_h0.endsWith(" 17") and task_v0.endsWith(" 18"))
+}
+fn fresh(a: String) -> String { return a }
+impl Peer {
+    // Only reads what it is given, so a field may be passed to it.
+    fn open(host: String, port: Int) -> Peer { return Peer { name: host.concat("?"), id: port } }
+}
+async fn peer(sink p: Peer) { assert(p.name.contains("inline") and p.id > 0) }
+async fn tagged(sink t: Tagged) { await pause(1) }
+async fn onward(c: Int, sink a: String) { await ts(a) }
+
+fn start(runtime: Runtime, sink own: String, n: Int) {
+    scope(runtime) {
+        let held = L(1)
+        spawn ts(held)
+        spawn ts(own)
+        spawn ts(L(3))
+        spawn ts("a long literal that cannot be stored inline either")
+        spawn ts("plus ".concat(L(4)))
+        spawn tv(vec())
+        spawn tc(C { name: L(5), id: 1 })
+        let c = C { name: L(6), id: 2 }
+        spawn tc(c)
+        spawn tn(N { x: 1, y: 2 })
+        spawn two(L(7), 1, L(8))
+        spawn dr(L(9))
+        spawn early(L(10), 1)
+        spawn early(L(11), 0)
+        spawn onward(1, L(12))
+        spawn kind(a = L(16), k = Kind.Fancy)
+        spawn body(Body.Text(L(19)))
+        spawn task_a0(L(17), L(18))
+        spawn ts(fresh(L(20)))
+        let other = Peer { name: L(21), id: 7 }
+        spawn peer(Peer { name: L(22), id: other.id })
+        spawn peer(Peer { name: L(23), id: PORT })
+        spawn peer(Peer.open(other.name, PORT))
+        spawn tagged(Tagged.Yes(L(24), other.id))
+        assert(other.name.endsWith(" 21"))
+        if (n > 100) { spawn ts(L(13)) }
+        for i in 1..3 { spawn ts(L(20 + i)) }
+    }
+}
+
+// Nothing here waits, so the tasks run and free on their thread while this one is still
+// allocating. A thousand at a time is what it takes to show two threads sharing one free list.
+async fn quick(sink a: String) { assert(a.contains("cannot be stored inline")) }
+
+fn crowd(runtime: Runtime) {
+    for round in 0..<50 {
+        scope(runtime) {
+            for i in 0..<1000 { spawn quick(L(i)) }
+        }
+    }
+}
+
+fn main() {
+    let runtime = Runtime()
+    start(runtime, L(14), 0)
+    start(runtime, L(15), 200)
+    crowd(runtime)
+}

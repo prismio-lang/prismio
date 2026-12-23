@@ -23,6 +23,7 @@ import sema.borrow_fields
 import sema.ownership
 import sema.stored_borrows
 import sema.fn_types
+import sema.task_args
 
 private const HANDED_LOCAL = -1
 private const HANDED_GLOBAL = -2
@@ -88,7 +89,9 @@ internal fn semaCheckHandedBack(module: ASTNode) {
         }
         p = decl.next
     }
-    if (handedSolve(module, sums) == false) { return }
+    // A task's arguments are judged whether or not any function hands a parameter back.
+    let handsBack = handedSolve(module, sums)
+    if (handsBack == false and semaTaskArgsAny() == false) { return }
 
     p = module.child1
     while (nodeExists(p)) {
@@ -117,7 +120,12 @@ private fn handedAnswersOwned(module: ASTNode, decl: ASTNode) -> Bool {
         return false
     }
     let result = ptr_to_node(decl.child3)
-    return nodeHasType(result) and semaStoredOwnsMemory(module, nodeGetType(result))
+    return nodeHasType(result) and handedCounts(module, nodeGetType(result))
+}
+
+// What a summary is worth having for: what a store owns, and a `String`, which a task does.
+private fn handedCounts(module: ASTNode, t: TypeInfo) -> Bool {
+    return t.kind == TypeKind.STRING or semaStoredOwnsMemory(module, t)
 }
 
 // Reads every function until no summary grows. A function is read again only when one it
@@ -398,6 +406,10 @@ impl HandedFrame {
         }
         if (n.kind != NodeKind.CALL_EXPR or nodeIsNull(n.child1) or nodeIsNull(n.child2)) { return }
         let name = ptr_to_node(n.child1).s1
+        if (name.startsWith(semaTaskHandOffName())) {
+            self.givenToTask(module, sums, ptr_to_node(n.child2), false)
+            return
+        }
         if (name.equals("list_push") or name.equals("list_set") or name.equals("list_insert")) {
             let mut last = ptr_to_node(n.child2)
             while (nodeExists(last.next)) { last = ptr_to_node(last.next) }
@@ -412,6 +424,38 @@ impl HandedFrame {
             if (ptr_to_node(param).s2.equals("sink")) { self.stored(module, sums, ptr_to_node(argument), false) }
             param = ptr_to_node(param).next
             argument = ptr_to_node(argument).next
+        }
+    }
+
+    // A task frees what it is given, so it may not be given what something else still holds:
+    // a field or an element, a borrowed or global value, or what a call hands back. `part`
+    // says that `value` is written inside a struct literal, where nothing moves it.
+    private fn givenToTask(self, module: ASTNode, sums: HandedSummaries, value: ASTNode, part: Bool) {
+        if (value.kind == NodeKind.STRUCT_LITERAL_EXPR) {
+            let mut f = value.child1
+            while (nodeExists(f)) {
+                let field = ptr_to_node(f)
+                if (nodeExists(field.child1)) {
+                    self.givenToTask(module, sums, ptr_to_node(field.child1), true)
+                }
+                f = field.next
+            }
+            return
+        }
+        if (nodeHasType(value) == false or handedCounts(module, nodeGetType(value)) == false) { return }
+        let ways = self.waysOf(sums, value)
+        for i in 0..<ways.length {
+            let w = ways[i]
+            if (w.called) {
+                semaErrorAt(value, "a task takes a value nothing else holds, and this call hands back one that is still held")
+                diag_note("give the task a copy, or the value itself")
+                return
+            }
+            if (w.field or w.element or w.part or (part and w.root != HANDED_LOCAL)) {
+                semaErrorAt(value, "a task takes a value nothing else holds, and this one is still held")
+                diag_note("give the task a copy, or the value itself")
+                return
+            }
         }
     }
 

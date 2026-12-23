@@ -17,7 +17,7 @@ fn returnsValue(runtime: Runtime) {
     scope(runtime) { spawn answer() }
 }
 
-@expect("P4001", message: "a task on a `Runtime` takes only numbers and `Bool`s yet, not String")
+@expect("P4001", message: "a task owns what it is given: the parameter for this String has to be `sink`")
 fn takesString(runtime: Runtime) {
     scope(runtime) { spawn greet("a") }
 }

@@ -10,6 +10,9 @@
 //     scope(runtime) {
 //         spawn tick(10)
 //     }                              // every task in it has finished here
+//
+// A task takes numbers and `Bool`s as they are. Anything else goes to a `sink` parameter and is
+// the task's from the `spawn` on.
 
 private extern fn prismio_aio_runtime_new(threads: Int) -> Int
 private extern fn prismio_aio_sleep(milliseconds: I64)
@@ -22,6 +25,14 @@ public struct Runtime {
 // One thread for now: more stops the program.
 public fn Runtime(threads: Int = 1) -> Runtime {
     return Runtime { slot: prismio_aio_runtime_new(threads), threads: threads }
+}
+
+// Puts a value a task is to own where the task can take it. The compiler writes this call for
+// a `sink` argument of a `spawn`.
+public fn prismio_task_hand_off<T>(sink value: T) -> Channel<T> {
+    let handed = Channel<T>(1)
+    handed.send(value)
+    return handed
 }
 
 // Waits this long. In a task it gives the thread to other tasks; reached with `join`

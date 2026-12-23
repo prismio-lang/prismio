@@ -1,0 +1,97 @@
+// What a task on a `Runtime` may not be given: something it would free while its owner lives on.
+import std.task.runtime
+
+struct C { name: String }
+struct H { name: String? }
+enum E { A, B(String) }
+
+fn id(a: String) -> String { return a }
+fn first(v: Vec<String>) -> String { return v[0] }
+
+async fn text(sink a: String) { await pause(1) }
+async fn channel(sink c: Channel<C>) { }
+async fn holder(sink c: C) { }
+async fn variant(sink e: E) { }
+async fn maybe(sink a: String?) { }
+async fn closure(sink f: fn(Int) -> Int) { }
+
+@expect("P4001", message: "use of moved value `s`")
+fn usedAfter(runtime: Runtime) {
+    let s = "a".concat(1.toString())
+    scope(runtime) { spawn text(s) }
+    let n = s.length
+}
+
+@expect("P4001", message: "cannot move out of borrowed value `s`")
+fn borrowed(runtime: Runtime, s: String) {
+    scope(runtime) { spawn text(s) }
+}
+
+@expect("P4001", message: "a task takes a value it can own: a local, or a new value")
+fn field(runtime: Runtime) {
+    let c = C { name: "a" }
+    scope(runtime) { spawn text(c.name) }
+}
+
+@expect("P4001", message: "a task takes a value it can own: a local, or a new value")
+fn element(runtime: Runtime) {
+    let v: Vec<String> = ["a"]
+    scope(runtime) { spawn text(v[0]) }
+}
+
+@expect("P4001", message: "`s` is moved inside a loop, so the move would repeat on the next iteration")
+fn repeated(runtime: Runtime) {
+    let s = "a".concat(1.toString())
+    scope(runtime) {
+        for i in 1..3 { spawn text(s) }
+    }
+}
+
+@expect("P4001", message: "a task cannot be given a `Channel` yet: a blocking `receive` would stop every task")
+fn channels(runtime: Runtime) {
+    let c = Channel<C>(1)
+    scope(runtime) { spawn channel(c) }
+}
+
+@expect("P4001", message: "a task takes a value nothing else holds, and this call hands back one that is still held")
+fn handedBack(runtime: Runtime) {
+    let s = "a".concat(1.toString())
+    scope(runtime) { spawn text(id(s)) }
+}
+
+@expect("P4001", message: "a task takes a value nothing else holds, and this call hands back one that is still held")
+fn handedElement(runtime: Runtime) {
+    let v: Vec<String> = ["a"]
+    scope(runtime) { spawn text(first(v)) }
+}
+
+@expect("P4001", message: "a task takes a value nothing else holds, and this one is still held")
+fn partOfStruct(runtime: Runtime) {
+    let c = C { name: "a" }
+    scope(runtime) { spawn holder(C { name: c.name }) }
+}
+
+@expect("P4001", message: "a task takes a value nothing else holds, and this one is still held")
+fn partOfVariant(runtime: Runtime) {
+    let c = C { name: "a" }
+    scope(runtime) { spawn variant(E.B(c.name)) }
+}
+
+@expect("P4001", message: "a task cannot be given a `String?` yet; put it in a struct")
+fn optional(runtime: Runtime) {
+    scope(runtime) { spawn maybe(none) }
+}
+
+@expect("P4001", message: "a task takes a value nothing else holds, and this one is still held")
+fn inOptionalField(runtime: Runtime) {
+    let h = H { name: "a" }
+    scope(runtime) { spawn text(expect(h.name)) }
+}
+
+@expect("P4001", message: "a task cannot be given a `fn(Int) -> Int` yet; put it in a struct")
+fn function(runtime: Runtime) {
+    let g: fn(Int) -> Int = |x: Int| x + 1
+    scope(runtime) { spawn closure(g) }
+}
+
+fn main() {}

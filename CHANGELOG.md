@@ -11,8 +11,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 - **Tasks that pause, first part.** `import std.task.runtime`: `let runtime = Runtime()`, then
   `scope(runtime) { spawn f(x) }` runs `async fn`s as tasks on one thread, and `await pause(ms)`
-  gives the thread to the others. A task takes numbers and `Bool`s and returns nothing for now;
-  no sockets yet, and not on Windows.
+  gives the thread to the others. A task owns its `sink` arguments (a `String`, `Vec`, struct or enum with a payload; not yet an
+  optional, an array, a function or a `Channel`), returns nothing for now, and takes at most three;
+  a million tasks that each own a string run in 0.51 s in 2.4 MB; no sockets yet, and not on
+  Windows.
 
 - **`import __builtin` for library authors.** A target with `builtins = true` in its `build.ums`
   lets its package's files write `import __builtin` and call the compiler's `__builtin_*`
@@ -165,7 +167,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
-- `join f(x)` of an `async fn` with a number or `Bool` parameter failed to link.
+- A function that sent its `sink` parameter on a `Channel`, directly or through another function,
+  had it freed by its caller as well, so `receive` read freed memory.
+- `join f(x)` of an `async fn` with a parameter failed to link. A `String` or `Vec` passed this
+  way is not freed yet.
 
 - **A `std/` checkout no longer shows errors in the editor** for builtins, `@lang` tags and
   `std.internal`: `check --std-source` reads the folder as the standard library.

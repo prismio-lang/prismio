@@ -2546,6 +2546,11 @@ private fn semaSpawnExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         return typeInvalid()
     }
 
+    if (semaRuntimeScope and expr.i2 == 0 and semaTaskArgs(module, call) == false) {
+        nodeSetType(expr, typeInvalid())
+        return typeInvalid()
+    }
+
     // An `async fn` named here is being run on a task, not wrapped in a future that
     // might never run. CALL_EXPR.i3 = 7 says so to semaCallExpr, which answers with
     // the plain call (and 8 once it has seen the callee is async).
@@ -4240,19 +4245,21 @@ private fn semaRuntimeScopeHeader(module: ASTNode, stmt: ASTNode) {
     semaExpr(module, member)
 }
 
-// What `spawn` may hand a Runtime so far: an `async fn` of numbers and `Bool`s that
-// returns nothing.
+// What `spawn` may hand a Runtime so far: an `async fn` that returns nothing. Its numbers and
+// `Bool`s are passed as they are; anything else went through sema.task_args.
 private fn semaRuntimeSpawnCheck(call: ASTNode, retT: TypeInfo) {
     if (call.i3 != 8) { semaErrorAt(call, "a task on a `Runtime` has to be an `async fn`") }
     if (typeIsValid(retT) and retT.kind != TypeKind.VOID) {
         semaErrorAt(call, "a task on a `Runtime` cannot return a value yet")
     }
+    if (semaTaskIsBody(call)) { return }
     let mut argPtr = call.child2
     while (nodeExists(argPtr)) {
         let argNode = ptr_to_node(argPtr)
         let argT = nodeGetType(argNode)
-        if (typeIsValid(argT) and typeIsNumeric(argT) == false and argT.kind != TypeKind.BOOL) {
-            semaErrorAt(argNode, "a task on a `Runtime` takes only numbers and `Bool`s yet, not ".concat(typeDisplay(argT)))
+        if (typeIsValid(argT) and typeIsScalarOptionalInner(argT) == false) {
+            semaErrorAt(argNode, "a task on a `Runtime` cannot take this ".concat(typeDisplay(argT), " yet"))
+            diag_note("call a plain `async fn` by name: not a method, and not overloaded or generic")
         }
         argPtr = argNode.next
     }
@@ -7503,6 +7510,7 @@ public fn analyzeModule(module: ASTNode) {
     fnLiterals = []
     semaSlicesModuleReset()
     semaOwnershipReset()
+    semaTaskArgsReset()
     semaSetFunctionsRegistered(false)
     semaSynthesiseFnTypes(module, module.child1)
 

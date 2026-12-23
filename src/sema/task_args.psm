@@ -1,0 +1,246 @@
+// What a task on a `Runtime` owns (docs/ASYNC_SUSPEND_PLAN.md). A task outlives the `spawn`, so
+// a value that is not a number or a `Bool` is handed to it: it goes on a channel of one at the
+// spawn (`prismio_task_hand_off`, std.task.runtime), and a generated task takes it off, awaits the function and
+// lets it go. That is a send and a receive, so every ownership rule it needs already exists.
+//
+//     spawn serve(conn, 3)   becomes   spawn Task$serve(prismio_task_hand_off(conn), 3)
+//
+//     async fn Task$serve(sink task_a0: Channel<Connection>, task_a1: Int) {
+//         let task_h0 = task_a0.receive()
+//         task_a0.close()
+//         task_a0.free()
+//         if (task_h0 != none) {
+//             let task_v0 = expect(task_h0)
+//             await serve(task_v0, task_a1)
+//         }
+//     }
+//
+// The rewrite happens before the call is checked, so moving a borrowed value or using one after
+// the spawn is refused by the rules that function's `sink` parameter already has. A call that
+// hands back what its caller still holds is refused by sema.handed_back.
+
+import symbols.bindings
+import symbols.declarations
+import ast.nodes
+import ast.fn_attrs
+import ast.types
+import common.diagnostics
+import driver.imports
+import sema.named_args
+import sema.fn_types
+import std.string
+
+// The generated tasks of this module, by name.
+private let mut taskBodies: Vec<String>
+
+internal fn semaTaskArgsReset() { taskBodies = [] }
+
+// Whether this module has a generated task, and so arguments sema.handed_back has to judge.
+internal fn semaTaskArgsAny() -> Bool { return taskBodies.length > 0 }
+
+internal fn semaTaskHandOffName() -> String { return "prismio_task_hand_off" }
+
+// One per target and per spawning file, so that the task sees what the `spawn` sees.
+private fn semaTaskBodyName(target: String, file: Int) -> String {
+    return "Task".concat(monoSeparator(), target, monoSeparator(), file.toString())
+}
+
+internal fn semaTaskIsBody(call: ASTNode) -> Bool {
+    if (nodeIsNull(call.child1)) { return false }
+    let callee = ptr_to_node(call.child1)
+    return callee.kind == NodeKind.IDENTIFIER_EXPR
+        and callee.s1.startsWith("Task".concat(monoSeparator()))
+}
+
+// The one function `name` names, or none where it is a local, overloaded or unknown.
+private fn semaTaskTarget(name: String) -> Ptr {
+    if (ir_has_var_type(name) == 1) { return ptr_null() }
+    let mut found = ptr_null()
+    for i in 0..<ir_decl_count(name) {
+        let decl = ir_decl_at(name, i)
+        if (ptr_to_node(decl).kind == NodeKind.FUNCTION) {
+            if (nodeExists(found)) { return ptr_null() }
+            found = decl
+        }
+    }
+    return found
+}
+
+// A task frees what it is given, so it takes a value nothing else releases: a new one or a
+// local. A field or an element stays owned by what holds it. This reads how the argument is
+// written; what its parts and calls hold is judged with types, in sema.handed_back.
+private fn semaTaskArgOwnable(arg: ASTNode) -> Bool {
+    if (arg.kind == NodeKind.LITERAL_EXPR or arg.kind == NodeKind.CALL_EXPR
+            or arg.kind == NodeKind.BINARY_EXPR or arg.kind == NodeKind.STRUCT_LITERAL_EXPR) {
+        return true
+    }
+    if (arg.kind == NodeKind.IDENTIFIER_EXPR and ir_var_is_global(arg.s1) == 0
+            and semaOwnershipIsPayload(arg.s1) == false) {
+        return true
+    }
+    semaErrorAt(arg, "a task takes a value it can own: a local, or a new value")
+    if (arg.kind == NodeKind.ARRAY_LITERAL_EXPR) {
+        diag_note("bind the list to a local first")
+    } else {
+        diag_note("a field, an element, a global or a `match` binder stays owned by what holds it")
+    }
+    return false
+}
+
+// Turns `arg` into a hand off of itself where it stands, so that it keeps its place in the list.
+private fn semaTaskHandOff(arg: ASTNode) {
+    let inner = monoCopyOne(node_to_ptr(arg))
+    let callee = createNode(NodeKind.IDENTIFIER_EXPR)
+    callee.s1 = semaTaskHandOffName()
+    nodeSpanFrom(callee, arg)
+    arg.kind = NodeKind.CALL_EXPR
+    arg.s1 = ""
+    arg.s2 = ""
+    arg.i1 = 0
+    arg.i2 = 0
+    arg.i3 = 0
+    arg.child1 = node_to_ptr(callee)
+    arg.child2 = node_to_ptr(inner)
+    arg.child3 = ptr_null()
+}
+
+// The generated names cannot be the target's, whatever it is called.
+private fn semaTaskSource(target: String, owned: Vec<Bool>) -> String {
+    let mut prefix = "task_"
+    if (target.startsWith(prefix)) { prefix = "own_" }
+    let mut params = ""
+    let mut takes = ""
+    let mut args = ""
+    let mut closes = ""
+    for i in 0..<owned.length {
+        let at = i.toString()
+        let name = prefix.concat("a", at)
+        if (i > 0) {
+            params = params.concat(", ")
+            args = args.concat(", ")
+        }
+        if (owned[i]) {
+            let handed = prefix.concat("h", at)
+            let taken = prefix.concat("v", at)
+            params = params.concat("sink ", name, ": Int")
+            takes = takes.concat("let ", handed, " = ", name, ".receive()\n")
+            takes = takes.concat(name, ".close()\n", name, ".free()\n")
+            takes = takes.concat("if (", handed, " != none) {\nlet ", taken)
+            takes = takes.concat(" = expect(", handed, ")\n")
+            args = args.concat(taken)
+            closes = closes.concat("}\n")
+        } else {
+            params = params.concat(name, ": Int")
+            args = args.concat(name)
+        }
+    }
+    return "async fn body(".concat(params, ") {\n", takes, "await ", target, "(", args, ")\n",
+                                   closes, "}\n")
+}
+
+// The generated task for `target`, added to the module the first time it is asked for. The
+// source above writes `Int` for every parameter type; the real ones replace it here.
+private fn semaTaskBody(module: ASTNode, at: ASTNode, target: String, decl: ASTNode,
+                        owned: Vec<Bool>) {
+    let name = semaTaskBodyName(target, at.file)
+    if (taskBodies.contains(name)) { return }
+    taskBodies.push(name.clone())
+
+    let parsed = parseSource(semaTaskSource(target, owned), at.file)
+    let body = ptr_to_node(parsed.child1)
+    body.s1 = name
+    nodeSpanFrom(body, at)
+
+    let mut paramPtr = decl.child1
+    let mut bodyParam = body.child1
+    for i in 0..<owned.length {
+        let param = ptr_to_node(paramPtr)
+        let made = ptr_to_node(bodyParam)
+        let annotation = monoCopyOne(param.child1)
+        if (owned[i]) {
+            let channel = createNode(NodeKind.TYPE_ANNOTATION)
+            channel.s1 = "Channel"
+            channel.i2 = 1
+            channel.child1 = node_to_ptr(annotation)
+            nodeSpanFrom(channel, at)
+            made.child1 = node_to_ptr(channel)
+        } else {
+            made.child1 = node_to_ptr(annotation)
+        }
+        paramPtr = param.next
+        bodyParam = made.next
+    }
+
+    // Attributes are kept by source position, which has just moved.
+    nodeSetFnAttrs(body, fnAttrBitAsync(), 0, "")
+
+    monoAppendDeclaration(module, body)
+    indexTopLevel(body)
+    body.s2 = semaFunctionSymbol(module, body)
+    semaPredeclareFunction(module, body)
+}
+
+// Rewrites a spawn on a Runtime whose function takes anything it has to own. Anything this
+// cannot read as such a call is left for the ordinary checks to refuse. False once it has
+// reported why the spawn cannot be done.
+internal fn semaTaskArgs(module: ASTNode, call: ASTNode) -> Bool {
+    if (nodeIsNull(call.child1)) { return true }
+    let callee = ptr_to_node(call.child1)
+    if (callee.kind != NodeKind.IDENTIFIER_EXPR) { return true }
+    let target = callee.s1.clone()
+    let found = semaTaskTarget(target)
+    if (nodeIsNull(found)) { return true }
+    let decl = ptr_to_node(found)
+    if (nodeIsAsync(decl) == false or nodeExists(decl.genericInfo)) { return true }
+    // Named arguments and defaults become positions here; the call is then left as it reads.
+    if (semaBindCallArguments(module, call) == false) { return false }
+
+    let mut owned: Vec<Bool> = []
+    let mut any = false
+    let mut paramPtr = decl.child1
+    let mut argPtr = call.child2
+    while (nodeExists(paramPtr) and nodeExists(argPtr)) {
+        let param = ptr_to_node(paramPtr)
+        let arg = ptr_to_node(argPtr)
+        if (nodeIsNull(param.child1)) { return true }
+        let t = semaAnnotationType(module, ptr_to_node(param.child1))
+        if (typeIsValid(t) == false) { return false }
+        // Numbers, `Bool`s and enums without payloads are the values themselves.
+        let owns = typeIsScalarOptionalInner(t) == false
+        if (owns) {
+            any = true
+            if (typeIsChannel(t)) {
+                semaErrorAt(arg, "a task cannot be given a `Channel` yet: a blocking `receive` would stop every task")
+                return false
+            }
+            if (typeCanBeOptional(t) == false or fnTypeIsName(t.name)) {
+                semaErrorAt(arg, "a task cannot be given a `".concat(typeDisplay(t),
+                        "` yet; put it in a struct"))
+                return false
+            }
+            if (param.s2.equals("sink") == false) {
+                semaErrorAt(arg, "a task owns what it is given: the parameter for this "
+                        .concat(typeDisplay(t), " has to be `sink`"))
+                return false
+            }
+            if (semaTaskArgOwnable(arg) == false) { return false }
+        }
+        owned.push(owns)
+        paramPtr = param.next
+        argPtr = arg.next
+    }
+    // A count that does not match is the ordinary call's to report.
+    if (any == false or nodeExists(paramPtr) or nodeExists(argPtr)) { return true }
+
+    semaTaskBody(module, call, target, decl, owned)
+
+    argPtr = call.child2
+    for i in 0..<owned.length {
+        let arg = ptr_to_node(argPtr)
+        let next = arg.next
+        if (owned[i]) { semaTaskHandOff(arg) }
+        argPtr = next
+    }
+    callee.s1 = semaTaskBodyName(target, call.file)
+    return true
+}

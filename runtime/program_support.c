@@ -3075,6 +3075,7 @@ static void *aio_pop_timer(void) {
 static void *aio_worker(void *unused) {
     (void)unused;
     aio_on_worker = 1;
+    prismio_memory_thread_enter();
     pthread_mutex_lock(&aio_lock);
     for (;;) {
         long long now = aio_timer_count ? aio_now() : 0;
@@ -3121,6 +3122,10 @@ int prismio_aio_runtime_new(int threads) {
     pthread_mutex_lock(&aio_lock);
     if (!aio_started) {
         pthread_t thread;
+        /* Before the thread can run, as for a `spawn`: the allocator and stdin take
+         * their locked paths only once told there is a second thread. */
+        prismio_memory_threads_enable();
+        io_stdin_threaded = 1;
         if (pthread_create(&thread, NULL, aio_worker, NULL) != 0) {
             fputs("runtime error: could not start the Runtime's thread\n", stderr);
             exit(1);

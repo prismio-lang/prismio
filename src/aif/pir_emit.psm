@@ -324,7 +324,9 @@ private fn pirAifEmitCall(program: PirProgram, f: PirFunc, st: PirAifState,
                 aif_con_escape_global(av)
             } else if (contract == AIF_FFI_CONSUME) {
                 aif_con_no_stack(av)
-                if (plain.equals("chan_send") == false) { aif_con_transferred(av) }
+                // It records the send instead, which stops at the parameter: a caller
+                // of this function must not free what it sent.
+                if (plain.equals("chan_send")) { aif_con_sent(av) } else { aif_con_transferred(av) }
                 aif_con_escape_caller(av)
             } else {
                 aif_con_borrow(av)

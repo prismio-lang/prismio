@@ -1,0 +1,26 @@
+// A `String` made in one task and handed back across an `await` is freed once. The text is long
+// enough to be allocated: a short `String` is stored inline and would prove nothing.
+// expect-output: test_614_task_string_results.out
+// test: cache=never
+import std.io
+import std.task.runtime
+
+async fn label(id: Int) -> String {
+    await pause(1)
+    return "a long string that cannot be stored inline ".concat(id.toString())
+}
+
+async fn task(id: Int) {
+    let name = await label(id)
+    await pause((id * 20) as I64)
+    println(name)
+    let other = await label(id + 10)
+    println(other)
+}
+
+fn main() {
+    let runtime = Runtime()
+    scope(runtime) {
+        for i in 1..2 { spawn task(i) }
+    }
+}

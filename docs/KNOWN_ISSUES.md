@@ -1351,6 +1351,31 @@ is released at the scope exit only when the join is proved (the E-SPAWN-J proof 
 uses); otherwise it leaks, which is the conservative direction
 (`RESULTS-spawn-owned-argument.md`).
 
+**The AIF differential disagrees on `test_290_scope_spawn`.** *Run 2026-12-23.* The oracle
+reports `br-global` 5 where the compiler reports 0, and with owned collections on it differs on
+T2, T4a, `Transferred` and `CrossThread` too, so `prismio verify` fails. A compiler built before
+2026-12-23's work reports the same numbers. Not examined: either `tools/aif_oracle` no longer
+models what a joined task's arguments get (ad379782), or the compiler is wrong.
+
+**Use after free: `sink` does not move what a call hands back.** *Run 2026-12-23, also in the
+released 0.4.0.* With `fn id(a: String) -> String { return a }`, after `gone(id(s))` (where `gone`
+drops its `sink` parameter) `s` can still be named and reads freed memory. The same through
+`first(v)` returning an element, or with `gone(expect(got))` on an optional `got` that is read
+again. `--verify` does not see it: nothing is released twice. Sema
+moves only the operand written at the call. A `spawn` on a `Runtime` refuses such an argument
+(`sema/handed_back`, followed only through functions with a body here).
+
+**`expect(c.receive())` written as one expression leaks the value.** *Run 2026-12-23.* Binding the
+optional first (`let got = c.receive()`, then `expect(got)`) releases it.
+
+**An owned argument to `join f(x)` of an `async fn` is never freed.** *Run 2026-12-23.*
+`async fn show(sink s: String)` with `join show(long)` allocates 1 and releases 0 under
+`--verify`; a `Vec` leaks the same way. `await show(x)` is clean, being a call. `sink` does not
+make the callee free: the caller releases after the call, and a task has no "after". For a task
+on a `Runtime`, an explicit `drop` in the callee or a wrapper that takes the value and awaits it
+still leaks. A task on a `Runtime` is not
+affected: its arguments go through a channel (`sema/task_args`).
+
 **A struct or String that comes back through a task handle is never freed by the awaiter.** *Re-run
 2026-10-14.* `join` yields no allocation site to the solver, so a result that is not an `Int` leaks one
 block per await. `await f(x)` of an `async fn` call is not affected, because it is the call.

@@ -495,14 +495,15 @@ private fn paramMayReturn(k: Int) -> Bool {
     return k >= 0 and k < flowKeys and paramReturns[k] != 0
 }
 
-// A parameter whose value the callee drops, as itself or through a local it moved it into, holds
-// that value as a container would: the caller must not release the argument too. Followed back
-// through locals only, so dropping a local that was never a parameter marks nothing.
+// A parameter whose value the callee drops or sends on a channel, as itself or through a local it
+// moved it into, holds that value as a container would: the caller must not release the argument
+// too. Followed back through locals only, so doing it to a local that was never a parameter marks
+// nothing.
 private fn dropHolders() {
     flowGeneration = flowGeneration + 1
     let mut work: Vec<Int> = []
     for ci in 0..<conCount {
-        if (conKind[ci] != AIF_CON_DROPPED) { continue }
+        if (conKind[ci] != AIF_CON_DROPPED and conKind[ci] != AIF_CON_SENT) { continue }
         let vs = conA[ci]
         if (vs < 0 or vs >= flowVsets) { continue }
         for i in 0..<vsItems[vs].length {

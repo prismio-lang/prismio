@@ -1,0 +1,47 @@
+// A function that sends its `sink` parameter on a channel has handed it over: its caller must not
+// free it too. The strings are long enough to be allocated, so a second free is visible.
+// expect-output: test_615_sent_sink_param.out
+import std.io
+struct B { s: String }
+fn L(n: Int) -> String { return "a long string that cannot be stored inline ".concat(n.toString()) }
+fn g(c: Channel<String>, sink v: String) { c.send(v) }
+fn f(c: Channel<String>, sink v: String) { g(c, v) }
+fn vec() -> Vec<String> {
+    let mut v = Vec<String>()
+    v.push(L(5))
+    return v
+}
+fn pv(c: Channel<Vec<String>>, sink v: Vec<String>) { c.send(v) }
+fn mk(n: Int) -> B { return B { s: L(n) } }
+fn pb(c: Channel<B>, sink b: B) { c.send(b) }
+fn main() {
+    let c = Channel<String>(4)
+    f(c, L(1))
+    let held = L(2)
+    f(c, held)
+    let kept = L(3)
+    println(kept)
+    println(L(4))
+    for i in 0..<2 {
+        let got = c.receive()
+        if (got != none) { println(expect(got)) }
+    }
+    c.close()
+    f(c, L(9))
+    c.free()
+    let cv = Channel<Vec<String>>(1)
+    pv(cv, vec())
+    let gv = cv.receive()
+    if (gv != none) { let v = expect(gv)
+        println(v[0]) }
+    cv.close()
+    cv.free()
+    let cb = Channel<B>(1)
+    pb(cb, mk(6))
+    let gb = cb.receive()
+    if (gb != none) { let b = expect(gb)
+        println(b.s) }
+    cb.close()
+    cb.free()
+    println(mk(7).s)
+}

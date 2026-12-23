@@ -236,3 +236,16 @@ current release too.
 with 12 MB peak. All 475 programs of `tests/` and the hosted benchmarks that build outside the
 checkout emit the same IR as before (two that need a `build.ums` did not build for either).
 **Not checked:** `prismio gate`, Linux, WebAssembly, the LSP with `scope(runtime)`.
+
+**Owned arguments: tried 2026-12-23, not in the tree.** Allowing a `sink` parameter in the sema
+check is enough to run such tasks, with no crash or violation in the ledger, but the argument is
+never freed (see KNOWN_ISSUES). **A shape that releases it, found 2026-12-23:** send the value on a channel of one at the spawn
+site, receive it in a generated wrapper through a named optional, and `await` the call there. 25
+of 25 blocks released over strings, a `Vec`, structs, two owned arguments, `drop` and an early
+return, with no change to the analysis. Built that way in `sema/task_args.psm`, with `handOff` in `std.task.runtime`, after fixing the
+use-after-free it was blocked on (a callee that sends its `sink` parameter). A million tasks each
+given a string take about 0.5 s with memory flat.
+
+**The `Runtime` thread must register with the allocator** (`prismio_memory_threads_enable` before
+it starts, `prismio_memory_thread_enter` on it). The first commit of stage 1 did neither, so the
+two threads shared one unlocked free list and a program that allocated in both could crash.
