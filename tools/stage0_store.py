@@ -60,6 +60,72 @@ def say(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
+# ----- the terminal --------------------------------------------------------------------
+
+_COLOURS = {"green": "32", "red": "31", "yellow": "33", "dim": "2", "bold": "1"}
+
+
+def fancy(stream) -> bool:
+    """Whether `stream` is a terminal that takes colour and a line rewritten in place."""
+    return (os.name != "nt" and not os.environ.get("NO_COLOR")
+            and os.environ.get("TERM") != "dumb" and stream.isatty())
+
+
+def paint(text: str, colour: str, stream=None) -> str:
+    return f"\033[{_COLOURS[colour]}m{text}\033[0m" if fancy(stream or sys.stdout) else text
+
+
+def mark(kind: str, stream=None) -> str:
+    """A tick, cross or dash in colour; plain ASCII where the console cannot encode them."""
+    stream = stream or sys.stdout
+    symbol, colour, plain = {"ok": ("\u2713", "green", "+"), "bad": ("\u2717", "red", "x"),
+                             "warn": ("\u2022", "yellow", "-")}[kind]
+    try:
+        symbol.encode(stream.encoding or "ascii")
+    except (UnicodeError, LookupError):
+        symbol = plain
+    return paint(symbol, colour, stream)
+
+
+class Line:
+    """One row of output, showing what it is doing until it has its result.
+
+    On a terminal the row is rewritten in place. Anywhere else only the result is written."""
+
+    def __init__(self, label: str, stream=None):
+        self.label, self.stream = label, stream or sys.stdout
+
+    def update(self, text: str) -> None:
+        if fancy(self.stream):
+            self.stream.write(f"\r\033[2K    {self.label:<8} {paint(text, 'dim', self.stream)}")
+            self.stream.flush()
+
+    def clear(self) -> None:
+        if fancy(self.stream):
+            self.stream.write("\r\033[2K")
+            self.stream.flush()
+
+    def done(self, kind: str, state: str, detail: str = "") -> None:
+        self.clear()
+        print(f"  {mark(kind, self.stream)} {self.label:<8} {state:<10} "
+              f"{paint(detail, 'dim', self.stream)}".rstrip(), file=self.stream, flush=True)
+
+    def progress(self, what: str):
+        return lambda have, total: self.update(f"{what} {have * 100 // total:3d}%  "
+                                               f"{have / 1e6:.1f} / {total / 1e6:.1f} MB")
+
+
+def mirror_name(mirror: str) -> tuple:
+    """(short label, where) of a mirror."""
+    release = GITHUB_RELEASE.match(mirror.rstrip("/") + "/")
+    if release:
+        return "GitHub", f"{release.group(1)}, release `{release.group(2)}`"
+    parts = urllib.parse.urlsplit(mirror)
+    if parts.hostname == R2_PUBLIC_HOST:
+        return "R2", parts.netloc + parts.path
+    return (parts.scheme or "mirror"), mirror
+
+
 # ----- the pin -------------------------------------------------------------------------
 
 class Pin:
@@ -189,7 +255,7 @@ def store(data: bytes) -> tuple:
 
 # ----- mirrors -------------------------------------------------------------------------
 
-def pull(pin: Pin, mirror: str, into: Path) -> Path:
+def pull(pin: Pin, mirror: str, into: Path, progress=None) -> Path:
     """Download from one mirror and unpack into `into`; the checked `.ll`.
 
     The compressed file is kept beside it only when it passed."""
@@ -198,7 +264,8 @@ def pull(pin: Pin, mirror: str, into: Path) -> Path:
     try:
         packed = scratch / pin.asset
         try:
-            download(pin.url(mirror), packed, attempts=2, stream=sys.stderr)
+            download(pin.url(mirror), packed, attempts=2, stream=sys.stderr,
+                     progress=progress or (lambda have, total: None))
         except DownloadError as err:
             raise StoreError(str(err))
         found = unpack(packed, pin, into)
@@ -208,11 +275,11 @@ def pull(pin: Pin, mirror: str, into: Path) -> Path:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def serves(pin: Pin, mirror: str) -> tuple:
+def serves(pin: Pin, mirror: str, progress=None) -> tuple:
     """(whether `mirror` serves the pinned seed right now, why not). Nothing is cached."""
     with tempfile.TemporaryDirectory(prefix="prismio-seed-check-") as scratch:
         try:
-            pull(pin, mirror, Path(scratch))
+            pull(pin, mirror, Path(scratch), progress)
         except (StoreError, OSError) as err:
             return False, str(err)
     return True, ""
@@ -225,9 +292,13 @@ def fetch(pin: Pin) -> Path:
         return found
     reasons = []
     for mirror in pin.mirrors:
+        line = Line(mirror_name(mirror)[0], sys.stderr)
         try:
-            return pull(pin, mirror, cache_root())
+            found = pull(pin, mirror, cache_root(), line.progress("downloading the seed"))
+            line.done("ok", "downloaded", f"seed {pin.digest[:16]}")
+            return found
         except (StoreError, OSError) as err:
+            line.clear()
             say(f"  {mirror}: {err}")
             reasons.append(f"  {mirror}: {err}")
     raise StoreError(f"no mirror serves seed {pin.digest[:16]}:\n" + "\n".join(reasons))
@@ -288,22 +359,42 @@ def _r2_request(method: str, key: str, body: bytes = b"", extra=None) -> int:
         raise StoreError(f"R2 {method} {key}: {err}")
 
 
-def _read_back(pin: Pin, mirror: str) -> None:
-    reason = ""
-    for attempt in range(4):
-        ok, reason = serves(pin, mirror)
-        if ok:
-            return
-        if attempt < 3:
-            time.sleep(5 * (attempt + 1))
-    raise StoreError(f"uploaded, but reading it back failed: {reason}")
+# Seconds between the reads of a fresh upload. A release asset can answer 404 for a while.
+READ_BACK_WAITS = (2, 3, 5, 8, 13, 21, 30)
 
 
-def _refuse_other_content(pin: Pin, mirror: str) -> bool:
+class NotYetServed(StoreError):
+    """Uploaded, and the public link does not give it back yet."""
+
+
+def _read_back(pin: Pin, mirror: str, line: "Line") -> None:
+    """Download what `mirror` serves and check it is the pin, waiting for the link to appear."""
+    waited = 0
+    for wait in (*READ_BACK_WAITS, None):
+        with tempfile.TemporaryDirectory(prefix="prismio-seed-check-") as scratch:
+            try:
+                pull(pin, mirror, Path(scratch), line.progress("verifying"))
+                return
+            except WrongContent as err:
+                raise StoreError(f"serves another file under this name, which {err}. "
+                                 "Nothing is overwritten.")
+            except (StoreError, OSError) as err:
+                reason = str(err)
+        if wait is None:
+            break
+        for left in range(wait, 0, -1):
+            line.update(f"waiting for the download link ({waited}s)")
+            time.sleep(1)
+            waited += 1
+    raise NotYetServed(f"the file is uploaded, but {reason} after {waited}s. Run "
+                       "`prismio seed publish` again shortly: nothing is uploaded twice.")
+
+
+def _refuse_other_content(pin: Pin, mirror: str, line: "Line") -> bool:
     """True when `mirror` already serves the pin; an error when it serves something else."""
     with tempfile.TemporaryDirectory(prefix="prismio-seed-check-") as scratch:
         try:
-            pull(pin, mirror, Path(scratch))
+            pull(pin, mirror, Path(scratch), line.progress("checking"))
             return True
         except WrongContent as err:
             raise StoreError(f"already serves another file under this name, which {err}. "
@@ -312,26 +403,49 @@ def _refuse_other_content(pin: Pin, mirror: str) -> bool:
             return False
 
 
-def publish_one(pin: Pin, mirror: str, packed: Path) -> tuple:
+def _gh(*arguments) -> "subprocess.CompletedProcess":
+    return subprocess.run(["gh", *arguments], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace")
+
+
+def _release_holds(repository: str, tag: str, name: str) -> bool:
+    """Whether the release lists the asset. Asked of the API, never of the download link: a
+    link asked for before its file exists can go on answering 404 after the upload."""
+    found = _gh("release", "view", tag, "--repo", repository, "--json", "assets,isDraft")
+    if found.returncode != 0:
+        raise StoreError(f"cannot read release `{tag}` of {repository}: "
+                         f"{(found.stderr or found.stdout).strip()}")
+    release = json.loads(found.stdout)
+    if release["isDraft"]:
+        raise StoreError(f"release `{tag}` of {repository} is a draft, so nobody can download "
+                         "from it: publish the release first")
+    return any(asset["name"] == name for asset in release["assets"])
+
+
+def publish_one(pin: Pin, mirror: str, packed: Path, line: "Line") -> tuple:
     """Upload to one mirror and read it back: ("served" | "uploaded" | "skipped", detail)."""
     parts = urllib.parse.urlsplit(mirror)
     release = GITHUB_RELEASE.match(mirror.rstrip("/") + "/")
+    line.update("checking")
     if parts.scheme == "file":
-        if _refuse_other_content(pin, mirror):
-            return "served", "already there"
+        if _refuse_other_content(pin, mirror, line):
+            return "served", "already there, checked"
         directory = Path(urllib.request.url2pathname(parts.path))
         directory.mkdir(parents=True, exist_ok=True)
         temporary = _temporary(directory)
         shutil.copyfile(packed, temporary)
         os.replace(temporary, directory / pin.asset)
     elif release:
-        if _refuse_other_content(pin, mirror):
-            return "served", "already there"
         repository, tag = release.groups()
         if not shutil.which("gh"):
+            if _refuse_other_content(pin, mirror, line):
+                return "served", "already there, checked"
             return "skipped", "the GitHub CLI (gh) is not installed"
-        found = subprocess.run(["gh", "release", "upload", tag, str(packed), "--repo", repository],
-                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if _release_holds(repository, tag, pin.asset):
+            _read_back(pin, mirror, line)
+            return "served", "already there, checked"
+        line.update("uploading")
+        found = _gh("release", "upload", tag, str(packed), "--repo", repository)
         if found.returncode != 0:
             raise StoreError(f"gh release upload to {repository} `{tag}` failed: "
                              f"{(found.stderr or found.stdout).strip()}")
@@ -342,20 +456,19 @@ def publish_one(pin: Pin, mirror: str, packed: Path) -> tuple:
         key = parts.path.strip("/") + "/" + pin.asset if parts.path.strip("/") else pin.asset
         # Asked of the bucket, not of the public name: the edge would remember a 404.
         if _r2_request("HEAD", key) != 404:
-            ok, reason = serves(pin, mirror)
-            if not ok:
-                raise StoreError(f"the bucket has {key} but the mirror does not serve it: {reason}")
-            return "served", "already there"
+            _read_back(pin, mirror, line)
+            return "served", "already there, checked"
+        line.update("uploading")
         _r2_request("PUT", key, packed.read_bytes(),
                     {"content-type": "application/x-xz", "if-none-match": "*"})
     else:
         return "skipped", "no way to upload to this kind of mirror"
-    _read_back(pin, mirror)
+    _read_back(pin, mirror, line)
     return "uploaded", "read back and checked"
 
 
 def publish(pin: Pin) -> list:
-    """Upload the cached pin to every mirror: (mirror, state, detail) per mirror."""
+    """Upload the cached pin to every mirror, one row each: (mirror, state, detail) per mirror."""
     source = cached(pin)
     if not source:
         raise StoreError("the pinned seed is not in this machine's cache; publish from the "
@@ -369,11 +482,23 @@ def publish(pin: Pin) -> list:
                 pack(source.read_bytes(), packed)
     else:
         pack(source.read_bytes(), packed)
+    print(f"{paint('Publishing', 'bold')} seed {pin.digest[:16]}  "
+          f"{paint(f'({packed.stat().st_size / 1e6:.1f} MB compressed)', 'dim')}\n", flush=True)
     results = []
     for mirror in pin.mirrors:
+        label, where = mirror_name(mirror)
+        line = Line(label)
         try:
-            state, detail = publish_one(pin, mirror, packed)
-        except (StoreError, OSError) as err:
+            state, detail = publish_one(pin, mirror, packed, line)
+        except NotYetServed as err:
+            state, detail = "pending", str(err)
+        except (StoreError, OSError, ValueError, KeyError) as err:
             state, detail = "failed", str(err)
+        kind = {"served": "ok", "uploaded": "ok", "failed": "bad"}.get(state, "warn")
+        line.done(kind, state, where if kind == "ok" else "")
+        if kind != "ok":
+            print(f"             {detail}")
+        else:
+            print(f"             {paint(detail, 'dim')}")
         results.append((mirror, state, detail))
     return results
