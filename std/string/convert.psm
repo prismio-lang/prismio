@@ -1,6 +1,7 @@
 // Numbers and Bools to text and back, in every width and radix.
 
 module prelude part freestanding(runtime)
+import __builtin
 import std.core.option
 import std.internal.format.float
 import std.string.basic

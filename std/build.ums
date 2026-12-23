@@ -4,7 +4,7 @@
 project {
     name = "stdlib"
     version = "0.4.0"
-    prismio = "0.3.0"
+    prismio = "0.4.0"
 }
 
 targets {

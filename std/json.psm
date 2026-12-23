@@ -27,6 +27,7 @@
 // Strictly RFC 8259: no comments, no trailing commas, no raw control characters in a string,
 // no leading zeros. Nesting deeper than 256 is refused rather than recursed into.
 
+import __builtin
 import std.io.output
 import std.core.option
 import std.string

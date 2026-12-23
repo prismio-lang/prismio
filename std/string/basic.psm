@@ -87,6 +87,8 @@
 
 module prelude part freestanding(runtime)
 
+import __builtin
+
 // ---------------------------------------------------------------------------
 // Primitives
 //

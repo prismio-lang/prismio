@@ -1,6 +1,7 @@
 // Finding things in a String: matching, `indexOf` and its relatives, and the queries built on them.
 
 module prelude part freestanding(runtime)
+import __builtin
 import std.core.option
 import std.string.basic
 import std.string.casing

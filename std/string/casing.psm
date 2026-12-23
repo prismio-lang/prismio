@@ -1,6 +1,7 @@
 // Unicode case mapping: `toUpper`, `toLower` and case-insensitive comparison.
 
 module prelude part freestanding(runtime)
+import __builtin
 import std.internal.unicode.case
 import std.string.basic
 import std.string.utf8

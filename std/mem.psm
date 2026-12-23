@@ -40,6 +40,9 @@
 // store (src/common/mem_builtins.psm). Big-endian is `__builtin_swap_bytes`, one
 // `rev`; a Float is its bits through `__builtin_float_bits`.
 module freestanding(runtime)
+
+import __builtin
+
 from std.core import {eq}
 from std import {string}
 

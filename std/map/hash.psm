@@ -104,6 +104,7 @@
 // phase. `keyMixInt` folds the high half into the low half and stops, and
 // `mapRehash` below is what makes that safe.
 module prelude part freestanding(runtime)
+import __builtin
 import std.core.key
 import std.core.copy
 import std.core.default

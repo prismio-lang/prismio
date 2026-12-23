@@ -25,6 +25,7 @@
 
 module part
 
+import __builtin
 import std.internal.format.float
 
 internal extern fn str_with_capacity(length: Int) -> String produce(rt_free)

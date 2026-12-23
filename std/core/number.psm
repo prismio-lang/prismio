@@ -25,6 +25,7 @@
 
 module freestanding(runtime)
 
+import __builtin
 import std.string
 import std.core.vec
 import std.internal.format.float

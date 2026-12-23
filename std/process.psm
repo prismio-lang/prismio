@@ -13,6 +13,7 @@
 // a program wants its own bytes. The one way to change an argument is
 // `process.args.overwrite`, which checks before it writes.
 
+import __builtin
 import std.core.option
 import std.string
 import std.core.vec

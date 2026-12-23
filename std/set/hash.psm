@@ -22,6 +22,7 @@
 // insertion and released with the table. Changing the probe in one table is a
 // change to the other; tests/test_369_hash_set.psm runs both through the same shapes.
 module part freestanding(runtime)
+import __builtin
 import std.core.key
 import std.core.copy
 import std.core.option

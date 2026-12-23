@@ -1,6 +1,7 @@
 // The methods of `String`, `Char`, and the scalar types' text conversions.
 
 module prelude part freestanding(runtime)
+import __builtin
 import std.core.option
 import std.string.basic
 import std.string.search
