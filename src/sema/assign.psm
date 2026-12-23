@@ -462,7 +462,10 @@ private fn flowStatement(context: FlowContext, state: FlowState, stmt: ASTNode, 
             let body = ptr_to_node(stmt.child1)
             flowLoopBody(context, state, body, body.s1, true)
         }
-        NodeKind.REGION_STATEMENT => { flowBlock(context, state, ptr_to_node(stmt.child1)) }
+        NodeKind.REGION_STATEMENT => {
+            if (nodeExists(stmt.child2)) { flowReads(state, ptr_to_node(stmt.child2)) }
+            flowBlock(context, state, ptr_to_node(stmt.child1))
+        }
         NodeKind.BLOCK => { flowBlock(context, state, stmt) }
         _ => { flowReads(state, stmt) }
     }

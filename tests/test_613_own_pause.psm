@@ -1,0 +1,12 @@
+// A program's own `pause` is an ordinary function, also inside an `async fn`.
+// expect-output: test_613_own_pause.out
+import std.io
+
+fn pause(n: Int) { println("mine ".concat(n.toString())) }
+
+async fn run() {
+    pause(3)
+    println("after")
+}
+
+fn main() { join run() }

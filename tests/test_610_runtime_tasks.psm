@@ -1,0 +1,67 @@
+// Tasks on a Runtime: pausing gives the thread away, an awaited `async fn` hands its
+// result back, and a scope is finished on every way out.
+// test: cache=never
+// expect-output: test_610_runtime_tasks.out
+import std.io
+import std.task.runtime
+
+struct Node { id: Int, name: String }
+
+async fn name(id: Int) -> String {
+    await pause(1)
+    return "name-".concat(id.toString())
+}
+
+async fn inner(id: Int) -> String {
+    let n = await name(id)
+    await pause(20 - id as I64)
+    return n.concat("!")
+}
+
+async fn show(id: Int) {
+    let mut all = Vec<String>()
+    for k in 1..3 { all.push(await inner(id * 4 + k)) }
+    println(all[0].concat(" ").concat(all[2]))
+}
+
+// A child that allocates and then pauses: its caller must not hold an arena across it.
+async fn child(seed: Int) -> Int {
+    let mut a = Vec<Node>()
+    for j in 1..8 { a.push(Node { id: seed + j, name: "node-".concat(j.toString()) }) }
+    await pause(1)
+    return a[0].id + a.length
+}
+
+async fn sum(seed: Int) {
+    let mut total = 0
+    for k in 1..50 { total += await child(seed + k) }
+    println(total.toString())
+}
+
+async fn wait(milliseconds: I64) {
+    await pause(milliseconds)
+}
+
+fn early(runtime: Runtime) -> Int {
+    scope(runtime) {
+        spawn show(0)
+        return 7
+    }
+    return 0
+}
+
+fn main() {
+    let runtime = Runtime()
+    scope(runtime) {
+        spawn show(1)
+        spawn show(2)
+        join pause(150)
+        println("the body ran on after its tasks finished")
+    }
+    scope(runtime) { spawn sum(1) }
+    println(early(runtime).toString())
+    scope(runtime) {
+        for i in 1..20000 { spawn wait(20) }
+    }
+    println("20000 tasks finished")
+}

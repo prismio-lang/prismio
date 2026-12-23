@@ -2967,3 +2967,248 @@ int proc_cpu_count(void) {
 #endif
     return n < 1 ? 1 : n;
 }
+
+/* Coroutine tasks (docs/ASYNC_SUSPEND_PLAN.md, stage 1). One worker thread runs the tasks of every `scope(runtime)`. The compiler turns a
+ * function that can suspend into an LLVM coroutine (runtime/llvm-api-backend.c);
+ * the frame is opaque here and is resumed and destroyed through the two functions
+ * the compiler emits, passed in with each call. Stage 1: one worker, POSIX only. */
+#ifndef _WIN32
+#include <errno.h>
+#include <pthread.h>
+#include <time.h>
+
+typedef void (*PrismioCoroFn)(void *);
+typedef struct { long long pending; } PrismioAioScope;
+typedef struct { void *frame; PrismioAioScope *scope; } PrismioAioDone;
+typedef struct { long long deadline; void *frame; } PrismioAioTimer;
+
+static pthread_mutex_t aio_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t aio_work = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t aio_finished = PTHREAD_COND_INITIALIZER;
+static int aio_started;
+static PrismioCoroFn aio_resume, aio_destroy;
+static void **aio_ready;
+static size_t aio_ready_head, aio_ready_count, aio_ready_cap;
+static PrismioAioTimer *aio_timers;
+static size_t aio_timer_count, aio_timer_cap;
+/* Touched by the worker alone: tasks that reached their end during a resume. */
+static PrismioAioDone *aio_done;
+static size_t aio_done_count, aio_done_cap;
+
+/* Set while plain code drives a suspending function to completion on its own thread. */
+typedef struct { void *frame; long long deadline; } PrismioAioSync;
+static _Thread_local PrismioAioSync *aio_sync;
+static _Thread_local int aio_on_worker;
+
+/* A scope opened by code a task called would wait for tasks on the thread that has
+ * to run them. */
+static void aio_refuse_on_worker(void) {
+    if (!aio_on_worker) return;
+    fputs("runtime error: `scope(runtime)` cannot be opened from inside a task yet\n", stderr);
+    exit(1);
+}
+
+static long long aio_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+static void aio_nanosleep(long long nanos) {
+    if (nanos <= 0) return;
+    struct timespec ts = { (time_t)(nanos / 1000000000LL), (long)(nanos % 1000000000LL) };
+    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
+}
+
+static void *aio_grow(void *block, size_t *cap, size_t item) {
+    size_t next = *cap ? *cap * 2 : 64;
+    void *grown = tmp_realloc(block, next * item);
+    if (!grown) { fputs("runtime error: out of memory for tasks\n", stderr); exit(1); }
+    *cap = next;
+    return grown;
+}
+
+static void aio_push_ready(void *frame) {
+    if (aio_ready_count == aio_ready_cap) {
+        size_t next = aio_ready_cap ? aio_ready_cap * 2 : 64;
+        void **grown = malloc(next * sizeof(*grown));
+        if (!grown) { fputs("runtime error: out of memory for tasks\n", stderr); exit(1); }
+        for (size_t i = 0; i < aio_ready_count; i++)
+            grown[i] = aio_ready[(aio_ready_head + i) % aio_ready_cap];
+        tmp_free(aio_ready);
+        aio_ready = grown;
+        aio_ready_cap = next;
+        aio_ready_head = 0;
+    }
+    aio_ready[(aio_ready_head + aio_ready_count++) % aio_ready_cap] = frame;
+}
+
+/* A binary min-heap on the deadline. */
+static void aio_push_timer(long long deadline, void *frame) {
+    if (aio_timer_count == aio_timer_cap)
+        aio_timers = aio_grow(aio_timers, &aio_timer_cap, sizeof(*aio_timers));
+    size_t i = aio_timer_count++;
+    while (i > 0 && aio_timers[(i - 1) / 2].deadline > deadline) {
+        aio_timers[i] = aio_timers[(i - 1) / 2];
+        i = (i - 1) / 2;
+    }
+    aio_timers[i] = (PrismioAioTimer){ deadline, frame };
+}
+
+static void *aio_pop_timer(void) {
+    void *frame = aio_timers[0].frame;
+    PrismioAioTimer last = aio_timers[--aio_timer_count];
+    size_t i = 0;
+    for (;;) {
+        size_t child = 2 * i + 1;
+        if (child >= aio_timer_count) break;
+        if (child + 1 < aio_timer_count && aio_timers[child + 1].deadline < aio_timers[child].deadline)
+            child++;
+        if (last.deadline <= aio_timers[child].deadline) break;
+        aio_timers[i] = aio_timers[child];
+        i = child;
+    }
+    if (aio_timer_count) aio_timers[i] = last;
+    return frame;
+}
+
+static void *aio_worker(void *unused) {
+    (void)unused;
+    aio_on_worker = 1;
+    pthread_mutex_lock(&aio_lock);
+    for (;;) {
+        long long now = aio_timer_count ? aio_now() : 0;
+        while (aio_timer_count && aio_timers[0].deadline <= now) aio_push_ready(aio_pop_timer());
+        if (aio_ready_count) {
+            void *frame = aio_ready[aio_ready_head];
+            aio_ready_head = (aio_ready_head + 1) % aio_ready_cap;
+            aio_ready_count--;
+            pthread_mutex_unlock(&aio_lock);
+            aio_resume(frame);
+            for (size_t i = 0; i < aio_done_count; i++) aio_destroy(aio_done[i].frame);
+            pthread_mutex_lock(&aio_lock);
+            for (size_t i = 0; i < aio_done_count; i++) {
+                if (--aio_done[i].scope->pending == 0) pthread_cond_broadcast(&aio_finished);
+            }
+            aio_done_count = 0;
+            continue;
+        }
+        if (!aio_timer_count) {
+            pthread_cond_wait(&aio_work, &aio_lock);
+            continue;
+        }
+        long long wait = aio_timers[0].deadline - now;
+#if defined(__APPLE__)
+        struct timespec ts = { (time_t)(wait / 1000000000LL), (long)(wait % 1000000000LL) };
+        pthread_cond_timedwait_relative_np(&aio_work, &aio_lock, &ts);
+#else
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        long long at = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec + wait;
+        ts.tv_sec = (time_t)(at / 1000000000LL);
+        ts.tv_nsec = (long)(at % 1000000000LL);
+        pthread_cond_timedwait(&aio_work, &aio_lock, &ts);
+#endif
+    }
+    return NULL;
+}
+
+int prismio_aio_runtime_new(int threads) {
+    if (threads != 1) {
+        fputs("runtime error: a Runtime has one thread until more are supported\n", stderr);
+        exit(1);
+    }
+    pthread_mutex_lock(&aio_lock);
+    if (!aio_started) {
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, aio_worker, NULL) != 0) {
+            fputs("runtime error: could not start the Runtime's thread\n", stderr);
+            exit(1);
+        }
+        pthread_detach(thread);
+        aio_started = 1;
+    }
+    pthread_mutex_unlock(&aio_lock);
+    return 1;
+}
+
+void *prismio_aio_scope_new(void) {
+    aio_refuse_on_worker();
+    PrismioAioScope *scope = calloc(1, sizeof(*scope));
+    if (!scope) { fputs("runtime error: out of memory for tasks\n", stderr); exit(1); }
+    return scope;
+}
+
+void prismio_aio_spawn(void *scope, void *frame, PrismioCoroFn resume, PrismioCoroFn destroy) {
+    pthread_mutex_lock(&aio_lock);
+    aio_resume = resume;
+    aio_destroy = destroy;
+    ((PrismioAioScope *)scope)->pending++;
+    aio_push_ready(frame);
+    pthread_cond_signal(&aio_work);
+    pthread_mutex_unlock(&aio_lock);
+}
+
+/* Called by a spawned task as it reaches its end; the frame is destroyed once it has
+ * suspended for the last time. */
+void prismio_aio_task_done(void *scope, void *frame) {
+    if (aio_done_count == aio_done_cap)
+        aio_done = aio_grow(aio_done, &aio_done_cap, sizeof(*aio_done));
+    aio_done[aio_done_count++] = (PrismioAioDone){ frame, scope };
+}
+
+void prismio_aio_scope_wait(void *scope) {
+    PrismioAioScope *s = scope;
+    pthread_mutex_lock(&aio_lock);
+    while (s->pending > 0) pthread_cond_wait(&aio_finished, &aio_lock);
+    pthread_mutex_unlock(&aio_lock);
+    tmp_free(s);
+}
+
+/* `pause` in plain code blocks the thread. */
+void prismio_aio_sleep(long long millis) {
+    aio_nanosleep(millis * 1000000LL);
+}
+
+/* `pause` in a coroutine: the frame suspends right after this call. */
+void prismio_aio_suspend_sleep(void *frame, long long millis) {
+    long long deadline = aio_now() + millis * 1000000LL;
+    if (aio_sync) {
+        aio_sync->frame = frame;
+        aio_sync->deadline = deadline;
+        return;
+    }
+    pthread_mutex_lock(&aio_lock);
+    aio_push_timer(deadline, frame);
+    pthread_mutex_unlock(&aio_lock);
+}
+
+void prismio_aio_run_sync(void *root, PrismioCoroFn resume) {
+    PrismioAioSync here = { NULL, 0 };
+    PrismioAioSync *outer = aio_sync;
+    aio_sync = &here;
+    void *next = root;
+    while (next) {
+        here.frame = NULL;
+        resume(next);
+        next = here.frame;
+        if (next) aio_nanosleep(here.deadline - aio_now());
+    }
+    aio_sync = outer;
+}
+#else
+static void aio_unsupported(void) {
+    fputs("runtime error: tasks on a Runtime are not supported on Windows yet\n", stderr);
+    exit(1);
+}
+int prismio_aio_runtime_new(int threads) { (void)threads; aio_unsupported(); return 0; }
+void *prismio_aio_scope_new(void) { aio_unsupported(); return 0; }
+void prismio_aio_spawn(void *s, void *f, void (*r)(void *), void (*d)(void *)) {
+    (void)s; (void)f; (void)r; (void)d; aio_unsupported();
+}
+void prismio_aio_task_done(void *s, void *f) { (void)s; (void)f; aio_unsupported(); }
+void prismio_aio_scope_wait(void *s) { (void)s; aio_unsupported(); }
+void prismio_aio_sleep(long long millis) { Sleep(millis > 0 ? (DWORD)millis : 0); }
+void prismio_aio_suspend_sleep(void *f, long long m) { (void)f; (void)m; aio_unsupported(); }
+void prismio_aio_run_sync(void *r, void (*fn)(void *)) { (void)r; (void)fn; aio_unsupported(); }
+#endif

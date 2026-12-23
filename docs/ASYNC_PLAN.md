@@ -122,7 +122,7 @@ either order. A `spawn { }` used as a statement releases its own reference at on
 
 ## 4 · Later
 
-Items 1 and 2 have a proposed design in [ASYNC_SUSPEND_PLAN.md](ASYNC_SUSPEND_PLAN.md).
+Items 1 and 2 have a proposed design, in [ASYNC_SUSPEND_PLAN.md](ASYNC_SUSPEND_PLAN.md).
 
 1. **A worker pool** under `prismio_task_begin`, so that `spawn` is a queue push and
    `prismio_scope_end` helps run tasks while it waits. Nothing in the language changes.

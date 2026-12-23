@@ -1078,7 +1078,8 @@ private fn generateExpressionStatement(stmt: ASTNode) {
         // `spawn { ... }` as a statement: nothing holds the handle, and the scope it
         // registered with holds its own reference to the task. Letting go of this one
         // now is what lets the scope free the task when it ends.
-        if (e.kind == NodeKind.SPAWN_EXPR and e.i2 != 3 and irTaskScopeInnermost().equals("") == false) {
+        if (e.kind == NodeKind.SPAWN_EXPR and e.i2 != 3 and irTaskScopeInnermost().equals("") == false
+                and irTaskScopeOnRuntime(irTaskScopeInnermost()) == false) {
             generateTaskRelease(value)
         }
     }
@@ -1637,9 +1638,15 @@ private fn generateRegion(stmt: ASTNode) {
 // binding is dead), so nothing the scope's own bindings release is reachable from a
 // running task, and the join may come last.
 private fn generateTaskScope(stmt: ASTNode) {
+    let mut opener = "prismio_scope_new"
+    let mut prefix = "taskscope."
+    if (nodeExists(stmt.child2)) {
+        opener = "prismio_aio_scope_new"
+        prefix = "aioscope."
+    }
     ir_call_begin()
-    let scopeHandle = ir_get_temp_name(ir_call_end("ptr", "prismio_scope_new"))
-    let name = "taskscope.".concat(irTaskScopeCounter.toString())
+    let scopeHandle = ir_get_temp_name(ir_call_end("ptr", opener))
+    let name = prefix.concat(irTaskScopeCounter.toString())
     irTaskScopeCounter = irTaskScopeCounter + 1
     ir_set_var_type(name, "ptr")
     let slot = ir_get_var_slot(name)
@@ -1660,7 +1667,13 @@ private fn generateTaskScope(stmt: ASTNode) {
 private fn generateTaskScopeEnd(slot: String) {
     ir_call_begin()
     ir_call_arg("ptr", ir_get_temp_name(ir_load("ptr", slot)))
-    ir_call_end("void", "prismio_scope_end")
+    let mut closer = "prismio_scope_end"
+    if (irTaskScopeOnRuntime(slot)) { closer = "prismio_aio_scope_wait" }
+    ir_call_end("void", closer)
+}
+
+internal fn irTaskScopeOnRuntime(slot: String) -> Bool {
+    return slot.startsWith("aioscope.")
 }
 
 // The slot of the `scope` entered at this region level, or "" when the level is an

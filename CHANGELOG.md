@@ -9,6 +9,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **Tasks that pause, first part.** `import std.task.runtime`: `let runtime = Runtime()`, then
+  `scope(runtime) { spawn f(x) }` runs `async fn`s as tasks on one thread, and `await pause(ms)`
+  gives the thread to the others. A task takes numbers and `Bool`s and returns nothing for now;
+  no sockets yet, and not on Windows.
+
 - **`import __builtin` for library authors.** A target with `builtins = true` in its `build.ums`
   lets its package's files write `import __builtin` and call the compiler's `__builtin_*`
   functions, in projects that use the library too. It grants nothing else. `P1170` and `P1171`
@@ -159,6 +164,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   built-in tag syntax for declarations that implement features such as `==` and `??`.
 
 ### Fixed
+
+- `join f(x)` of an `async fn` with a number or `Bool` parameter failed to link.
 
 - **A `std/` checkout no longer shows errors in the editor** for builtins, `@lang` tags and
   `std.internal`: `check --std-source` reads the folder as the standard library.

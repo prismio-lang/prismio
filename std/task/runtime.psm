@@ -1,0 +1,31 @@
+// Tasks that give their thread back while they wait (docs/ASYNC_SUSPEND_PLAN.md).
+//
+//     import std.task.runtime
+//
+//     async fn tick(milliseconds: I64) {
+//         await pause(milliseconds)
+//     }
+//
+//     let runtime = Runtime()
+//     scope(runtime) {
+//         spawn tick(10)
+//     }                              // every task in it has finished here
+
+private extern fn prismio_aio_runtime_new(threads: Int) -> Int
+private extern fn prismio_aio_sleep(milliseconds: I64)
+
+public struct Runtime {
+    public slot: Int
+    public threads: Int
+}
+
+// One thread for now: more stops the program.
+public fn Runtime(threads: Int = 1) -> Runtime {
+    return Runtime { slot: prismio_aio_runtime_new(threads), threads: threads }
+}
+
+// Waits this long. In a task it gives the thread to other tasks; reached with `join`
+// from plain code it blocks the thread. The compiler recognises it by name.
+public async fn pause(milliseconds: I64) {
+    prismio_aio_sleep(milliseconds)
+}

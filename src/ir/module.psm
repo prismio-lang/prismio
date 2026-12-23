@@ -381,6 +381,8 @@ private fn generateFunction(func: ASTNode) {
     }
 
     ir_function_body_start()
+    // The backend makes a coroutine of the ones that can suspend.
+    if (nodeIsAsync(func)) { ir_function_attribute("prismio.async") }
     // A single source callsite cannot duplicate this body, and a callsite in a
     // loop is exactly where exposing the body to the caller lets LICM and the
     // loop pipeline see invariants across the call boundary. The mark is a
@@ -1053,7 +1055,8 @@ internal fn collectStringsExpr(expr: ASTNode) {
             expr.s2 = strName
         }
     }
-    if (expr.kind == NodeKind.UNARY_EXPR or expr.kind == NodeKind.CAST_EXPR) {
+    if (expr.kind == NodeKind.UNARY_EXPR or expr.kind == NodeKind.CAST_EXPR
+            or expr.kind == NodeKind.JOIN_EXPR) {
         if (nodeExists(expr.child1)) {
             collectStringsExpr(ptr_to_node(expr.child1))
         }
@@ -2844,6 +2847,10 @@ public fn generateModule(module: ASTNode) {
                 retType = "i32"
             }
             ir_set_fn_return_type(functionSymbolName(stmt), retType)
+            // The one suspension a coroutine has, told apart from a program's own `pause`.
+            if (stmt.s1.equals("pause") and diag_file_module(stmt.file).equals("std.task.runtime")) {
+                ir_coro_pause(functionSymbolName(stmt))
+            }
             if (stmt.s1.equals(globalsInitName())) { irGlobalsInit = functionSymbolName(stmt) }
             if (shouldEmitFunctionFromSource(stmt)) {
                 collectStringsFunction(stmt)
@@ -2867,6 +2874,11 @@ public fn generateModule(module: ASTNode) {
         if (stmt2.kind == NodeKind.FUNCTION and willEmitFunctionBody(stmt2, irProfileMode or irTestMode)) {
             generateFunction(stmt2)
             if (stmt2.i3 == 1) { generateTaskThunk(stmt2) }
+        } else if (stmt2.kind == NodeKind.FUNCTION and stmt2.i3 == 1 and nodeIsAsync(stmt2)) {
+            // An `async fn` from a precompiled package, run through a future here: the
+            // package was built without knowing that, so the thunk is this module's own.
+            generateTaskThunk(stmt2)
+            ir_function_attribute("prismio.internal")
         }
 
         // W3's other half. Definitions, so they must come after the declaration

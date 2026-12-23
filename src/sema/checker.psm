@@ -99,6 +99,9 @@ let mut semaAsyncContext = 0
 // function. A `spawn { }` needs one; a lifted block is a function of its own and
 // starts again from zero.
 let mut semaScopeDepth = 0
+// Whether the innermost `scope` is a `scope(runtime)`, whose spawns are tasks on the
+// Runtime's thread rather than threads of their own.
+let mut semaRuntimeScope = false
 
 internal fn semaTypeErrorAt(node: ASTNode, context: String, expected: TypeInfo, actual: TypeInfo) {
     semaErrorAt(node, context.concat(": expected ",
@@ -2531,6 +2534,9 @@ private fn semaHasInoutParam(fnNode: ASTNode) -> Bool {
     //                   rewrites into a SPAWN_EXPR with i2 = 1: the same task, not
     //                   started until something awaits or spawns it.
 private fn semaSpawnExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
+    if (semaRuntimeScope and (expr.i2 == 2 or expr.i2 == 3)) {
+        semaErrorAt(expr, "in a `scope(runtime)`, write `spawn f(args)`; blocks and futures cannot be tasks yet")
+    }
     if (expr.i2 == 2) { return semaSpawnBlock(module, expr) }
     if (expr.i2 == 3) { return semaSpawnFuture(module, expr) }
 
@@ -2553,6 +2559,13 @@ private fn semaSpawnExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     }
 
     // `Task<R>`, where R is what the spawned function returns. The handle
+    // A task on a Runtime answers no handle yet, so using one is a type error.
+    if (semaRuntimeScope and expr.i2 == 0) {
+        semaRuntimeSpawnCheck(call, retT)
+        nodeSetType(expr, typeVoid())
+        return typeVoid()
+    }
+
     // is still one opaque word; what the type adds is that `join` knows
     // what comes out of it, so a task's result is checked rather than
     // assumed to be an Int.
@@ -2716,12 +2729,15 @@ private fn semaSpawnBlock(module: ASTNode, expr: ASTNode) -> TypeInfo {
     probe.child1 = ptr_null()
     probe.child2 = node_to_ptr(body)
     let savedAsync = semaAsyncContext
+    let savedRuntimeScope = semaRuntimeScope
+    semaRuntimeScope = false
     let savedScope = semaScopeDepth
     semaAsyncContext = 1
     semaScopeDepth = 0
     let bodyT = semaClosureBodyType(module, probe)
     semaAsyncContext = savedAsync
     semaScopeDepth = savedScope
+    semaRuntimeScope = savedRuntimeScope
 
     capturePtr = captures.head
     while (nodeExists(capturePtr)) {
@@ -4197,9 +4213,49 @@ private fn semaLoopStatement(module: ASTNode, stmt: ASTNode, expectedReturn: Typ
 private fn semaRegionStatement(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInfo) {
     // `scope { }` is the same statement with i3 = 1. What it adds is a count of how
     // many of them enclose a `spawn { }`, which is allowed only inside one.
-    if (stmt.i3 == 1) { semaScopeDepth = semaScopeDepth + 1 }
+    let outerRuntimeScope = semaRuntimeScope
+    if (stmt.i3 == 1) {
+        semaScopeDepth = semaScopeDepth + 1
+        semaRuntimeScope = nodeExists(stmt.child2)
+        if (semaRuntimeScope) { semaRuntimeScopeHeader(module, stmt) }
+    }
     semaBlock(module, ptr_to_node(stmt.child1), expectedReturn)
     if (stmt.i3 == 1) { semaScopeDepth = semaScopeDepth - 1 }
+    semaRuntimeScope = outerRuntimeScope
+}
+
+private fn semaRuntimeScopeHeader(module: ASTNode, stmt: ASTNode) {
+    let member = ptr_to_node(stmt.child2)
+    if (semaAsyncContext != 0) {
+        semaErrorAt(member, "`scope(runtime)` cannot be written in an `async fn` yet")
+    }
+    let runtime = ptr_to_node(member.child1)
+    let runtimeT = semaExpr(module, runtime)
+    if (typeIsValid(runtimeT) == false) { return }
+    if (typeDisplay(runtimeT).equals("Runtime") == false) {
+        semaErrorAt(runtime, "`scope(...)` takes a `Runtime`, found ".concat(typeDisplay(runtimeT)))
+        diag_note("`import std.task.runtime`, then `let runtime = Runtime()`")
+        return
+    }
+    semaExpr(module, member)
+}
+
+// What `spawn` may hand a Runtime so far: an `async fn` of numbers and `Bool`s that
+// returns nothing.
+private fn semaRuntimeSpawnCheck(call: ASTNode, retT: TypeInfo) {
+    if (call.i3 != 8) { semaErrorAt(call, "a task on a `Runtime` has to be an `async fn`") }
+    if (typeIsValid(retT) and retT.kind != TypeKind.VOID) {
+        semaErrorAt(call, "a task on a `Runtime` cannot return a value yet")
+    }
+    let mut argPtr = call.child2
+    while (nodeExists(argPtr)) {
+        let argNode = ptr_to_node(argPtr)
+        let argT = nodeGetType(argNode)
+        if (typeIsValid(argT) and typeIsNumeric(argT) == false and argT.kind != TypeKind.BOOL) {
+            semaErrorAt(argNode, "a task on a `Runtime` takes only numbers and `Bool`s yet, not ".concat(typeDisplay(argT)))
+        }
+        argPtr = argNode.next
+    }
 }
 
 private fn semaForStatement(module: ASTNode, stmt: ASTNode, expectedReturn: TypeInfo) {

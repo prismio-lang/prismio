@@ -563,3 +563,40 @@ def run_identifier_security_test():
         return False
     print(f"{GREEN}[PASS] P2003 and P2004 warn, at the right place, and the build succeeds{RESET}")
     return True
+
+
+@harness_test("await_in_region_refused", suite="diagnostics", reads=[])
+def run_await_in_region_test():
+    """An arena open across an `await` is refused by the backend, so no `neg_` fixture can say it.
+
+    The arena belongs to the thread: another task running in between would pop it.
+    """
+    print(f"\n{BLUE}--- Running await_in_region_refused ---{RESET}")
+    source = scratch() / "await_in_region.psm"
+    source.write_text("""import std.task.runtime
+
+struct Node { id: Int }
+
+async fn task() {
+    region r {
+        let mut a = Vec<Node>()
+        a.push(Node { id: 1 })
+        await pause(1)
+        a.push(Node { id: 2 })
+    }
+}
+
+fn main() {
+    let runtime = Runtime()
+    scope(runtime) { spawn task() }
+}
+""", encoding="utf-8")
+    result = run_command([str(PRISMIO_EXE), "build", str(source),
+                          "-o", str(scratch() / "await_in_region.ll")])
+    output = result.stdout + result.stderr
+    if result.returncode != 0 and "would hold an arena across an `await`" in output:
+        print(f"{GREEN}[PASS] the arena across the `await` was refused{RESET}")
+        return True
+    print(f"{RED}[FAIL] expected the arena refusal{RESET}")
+    print(output)
+    return False

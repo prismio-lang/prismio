@@ -39,6 +39,7 @@ public extern fn ir_function_param_extend(kind: String borrow)
 public extern fn ir_function_return_extend(kind: String borrow)
 public extern fn ir_function_body_start()
 public extern fn ir_function_attribute(name: String borrow)
+public extern fn ir_coro_pause(symbol: String borrow)
 public extern fn ir_function_end()
 
 // Call Builder

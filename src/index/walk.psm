@@ -1145,6 +1145,10 @@ fn ixWalkStatement(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node: AS
             if (nodeExists(node.child1)) { ixWalkExpr(ix, src, w, ptr_to_node(node.child1), "read") }
         }
         NodeKind.REGION_STATEMENT => {
+            // `scope(runtime)`: the name is a read; the `.slot` around it is not written.
+            if (nodeExists(node.child2)) {
+                ixWalkExpr(ix, src, w, ptr_to_node(ptr_to_node(node.child2).child1), "read")
+            }
             if (nodeExists(node.child1)) { ixWalkExpr(ix, src, w, ptr_to_node(node.child1), "read") }
         }
         NodeKind.FOR_STATEMENT => { ixWalkFor(ix, src, w, node) }

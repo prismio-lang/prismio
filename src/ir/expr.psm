@@ -5143,6 +5143,16 @@ private fn generateSpawn(expr: ASTNode) -> String {
     let mut scopeSlot = ""
     if (lazy == false) { scopeSlot = irTaskScopeInnermost() }
 
+    // A task on a Runtime is an ordinary call followed by a marker; the backend
+    // turns the pair into "create the coroutine, queue it" (llvm-api-backend.c).
+    if (lazy == false and irTaskScopeOnRuntime(scopeSlot)) {
+        generateExpression(call)
+        ir_call_begin()
+        ir_call_arg("ptr", ir_get_temp_name(ir_load("ptr", scopeSlot)))
+        ir_call_end("void", "prismio_aio_spawn_here")
+        return ""
+    }
+
     ir_call_begin()
     if (scopeSlot.equals("") == false) {
         ir_call_arg("ptr", ir_get_temp_name(ir_load("ptr", scopeSlot)))

@@ -1,0 +1,36 @@
+// What `scope(runtime)` does not take yet.
+import std.task.runtime
+
+fn plain() {}
+
+async fn answer() -> Int { return 1 }
+
+async fn greet(name: String) {}
+
+@expect("P4001", message: "a task on a `Runtime` has to be an `async fn`")
+fn notAsync(runtime: Runtime) {
+    scope(runtime) { spawn plain() }
+}
+
+@expect("P4001", message: "a task on a `Runtime` cannot return a value yet")
+fn returnsValue(runtime: Runtime) {
+    scope(runtime) { spawn answer() }
+}
+
+@expect("P4001", message: "a task on a `Runtime` takes only numbers and `Bool`s yet, not String")
+fn takesString(runtime: Runtime) {
+    scope(runtime) { spawn greet("a") }
+}
+
+@expect("P4001", message: "`scope(...)` takes a `Runtime`, found Int")
+fn notARuntime() {
+    let n = 1
+    scope(n) { }
+}
+
+@expect("P4001", message: "`scope(runtime)` cannot be written in an `async fn` yet")
+async fn nested(runtime: Runtime) {
+    scope(runtime) { }
+}
+
+fn main() {}
