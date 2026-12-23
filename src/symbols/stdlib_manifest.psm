@@ -9,11 +9,15 @@ import common.diag_codes
 
 public const STDLIB_INDEX_HEADER = "prismio-stdlib-index 1"
 
+private fn invalidManifest(path: String) {
+    diag_error_code(DIAG_DRIVER_STDLIB_MANIFEST_INVALID, "invalid standard-library manifest ".concat(diagQuote(path)))
+}
+
 public fn stdlibIndexFromManifest(root: String) -> String {
     let path = joinPath(root, "build.ums")
     let workspace = umsLoadText(readFile(path), path, root, "")
     if (workspace.valid == false) {
-        diag_error_code(DIAG_DRIVER_STDLIB_MANIFEST_INVALID, "invalid standard-library manifest ".concat(diagQuote(path)))
+        invalidManifest(path)
         for problem in workspace.diagnostics {
             diag_note(problem.path.concat(":", problem.line.toString(), ": ", problem.message))
         }
@@ -27,7 +31,7 @@ public fn stdlibIndexFromManifest(root: String) -> String {
                 if (umsLibraryExportDirectory(entry)) { continue }
                 let source = readFile(joinPath(root, entry.replace(".", "/").concat(".psm")))
                 if (source.contains("\nimport __builtin")) {
-                    diag_error_code(DIAG_DRIVER_STDLIB_MANIFEST_INVALID, "invalid standard-library manifest ".concat(diagQuote(path)))
+                    invalidManifest(path)
                     diag_note("`".concat(entry, "` imports `__builtin`: add `builtins = true` to the library target"))
                     return ""
                 }

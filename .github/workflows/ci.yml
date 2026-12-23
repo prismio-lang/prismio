@@ -74,6 +74,11 @@ jobs:
       - name: Provision LLVM
         run: python tools/setup_llvm.py
 
+      # wasi-libc, compiler-rt's builtins and wasm-component-ld, each a pinned release:
+      # what a toolchain carries for wasm32-wasip3, and what the `wasi` test packages.
+      - name: Provision WASI
+        run: python tools/setup_wasi.py
+
       # The build itself never reads PATH for LLVM any more -- the bootstraps
       # and the build driver take clang from third_party/llvm-paths.json -- but
       # a test that shells out to `llvm-dis` or `clang` by name should get the
@@ -132,7 +137,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          python tools/package.py --compiler "build/gen2" --out dist/Prismio
+          python tools/package.py --compiler "build/gen2" --out dist/Prismio --wasi third_party/wasi
 
       # The `verify` profile (tools/testkit/profiles.py) on the package: every test, against a
       # *copy* of the toolchain -- the cache tests count what a build recompiles, and that cannot

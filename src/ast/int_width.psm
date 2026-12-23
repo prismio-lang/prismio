@@ -1,8 +1,8 @@
 // Arbitrary-width integers: `Int<N>` and `UInt<N>` for any N from 1 to 2^23.
 //
 // A width that has a named spelling keeps it, so `Int<8>` *is* `I8`, `Int<32>` is
-// `Int` and `UInt<64>` is `U64`: one type, one key, no cast between the two
-// spellings. Every other width is named `Int$24` or `UInt$24`. `$` cannot occur in
+// `Int`, `UInt<64>` is `U64` and `Int<128>` is `I128`: one type, one key, no cast
+// between the two spellings. Every other width is named `Int$24` or `UInt$24`. `$` cannot occur in
 // a source identifier, so the name cannot collide with a program's own type, and
 // typeDisplay already reads `Int$24` back as `Int<24>` -- the spelling a program
 // wrote -- by the rule that renders `HashMap$String$Int`.
@@ -24,17 +24,22 @@ public fn intWidthName(bits: Int, unsigned: Bool) -> String {
         if (bits == 16) { return "U16" }
         if (bits == 32) { return "U32" }
         if (bits == 64) { return "U64" }
+        if (bits == 128) { return "U128" }
         return "UInt$".concat(bits.toString())
     }
     if (bits == 8) { return "I8" }
     if (bits == 16) { return "I16" }
     if (bits == 32) { return "Int" }
     if (bits == 64) { return "I64" }
+    if (bits == 128) { return "I128" }
     return "Int$".concat(bits.toString())
 }
 
-// The width a `Int$N` / `UInt$N` name carries, and 0 for any other name.
+// The width a `Int$N` / `UInt$N` name carries, or 128 for `I128` / `U128`, and 0 for
+// any other name. The narrower named types have their own entries in every table
+// that asks; the two 128-bit ones are handled as widths.
 public fn intWidthOfName(name: String) -> Int {
+    if (name.equals("I128") or name.equals("U128")) { return 128 }
     let mut from = 0
     if (name.startsWith("Int$")) { from = 4 }
     else if (name.startsWith("UInt$")) { from = 5 }

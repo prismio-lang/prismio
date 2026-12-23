@@ -58,7 +58,7 @@ A failed probe shows only that the spelling tried was refused: re-run it before 
 |---|---|---|---|
 | E2 | A linter for programs (`prismio gate`'s lint is the compiler's own) | roadmap | P2 |
 | E3 | Local project paths and direct package `.plib` dependencies in v0.4.0. Registry and exact-version resolution in v0.5.0 | [UMS_PLAN.md §5.1–5.2](UMS_PLAN.md#51-local-libraries-and-dependencies), [REGISTRY_PLAN.md](REGISTRY_PLAN.md) | P2 |
-| E4 | WebAssembly past IR (blocked on a libc) | roadmap | P2 |
+| E4 | WebAssembly: freestanding modules built (2026-12-22); `wasm32-wasip3` with hosted `std` built (2026-12-23), not yet shipped | roadmap | P2 |
 | E5 | An `unsafe` block; borrow-checking for `&` pointers. `&x`, `sizeOf` and `offsetOf` exist (`std/sys/raw.psm`) | `low-level.md`; KNOWN_ISSUES *Language surface* | P2 |
 
 ### Docs that are wrong

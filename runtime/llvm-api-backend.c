@@ -1034,12 +1034,27 @@ int ir_target_section_name_valid(const char *name) {
 #endif
 }
 
+// **A two-part wasm triple has to be normalized before LLVM reads it.** Given
+// `wasm32-wasip3`, LLVM takes `wasip3` for the vendor and finds no OS, so the
+// code generator does not know it is compiling for WASI: under 0.3 it kept the
+// stack pointer in a global, where wasi-libc keeps it per thread. clang
+// normalizes what it is given. Only wasm: every other triple is passed as before.
+static void set_module_triple(LLVMModuleRef m, const char *triple) {
+    if (strncmp(triple, "wasm", 4) != 0) {
+        LLVMSetTarget(m, triple);
+        return;
+    }
+    char *normalized = LLVMNormalizeTargetTriple(triple);
+    LLVMSetTarget(m, normalized);
+    LLVMDisposeMessage(normalized);
+}
+
 // Stamps a named target onto the module being built, which is what makes -g and
 // clang agree about it: pin_data_layout() below leaves an existing layout alone,
 // so a cross build's member offsets come from the target rather than the host.
 void ir_module_set_target(const char *triple, const char *layout) {
     if (!g_module) backend_fail("ir_module_set_target with no module", triple);
-    if (triple && *triple) LLVMSetTarget(g_module, triple);
+    if (triple && *triple) set_module_triple(g_module, triple);
     if (layout && *layout) LLVMSetDataLayout(g_module, layout);
 }
 
@@ -1471,6 +1486,29 @@ static LLVMValueRef materialize_function(void) {
 // answer rather than a missed optimisation.
 void ir_declare_function_fresh(void) { g_pending_ret_noalias = 1; }
 
+static int module_targets_wasm(void) {
+    const char *triple = g_module ? LLVMGetTarget(g_module) : NULL;
+    if (!triple || !*triple) triple = ir_target_triple();
+    return strncmp(triple, "wasm", 4) == 0;
+}
+
+static void add_wasm_name_attr(LLVMValueRef fn, const char *key, const char *value) {
+    LLVMAddAttributeAtIndex(fn, LLVMAttributeFunctionIndex,
+        LLVMCreateStringAttribute(g_ctx, key, (unsigned)strlen(key), value, (unsigned)strlen(value)));
+}
+
+// The program's own `extern fn` in a wasm module: something the host may supply,
+// as `env.<name>`. wasm-ld leaves it an import only if nothing it links defines it,
+// so a `--native` C definition still wins, and a runtime symbol that is missing --
+// which is never marked -- stays a link error.
+void ir_declare_function_host_import(void) {
+    if (!module_targets_wasm()) return;
+    LLVMValueRef fn = LLVMGetNamedFunction(g_module, g_pending_fn_name);
+    if (!fn) return;
+    add_wasm_name_attr(fn, "wasm-import-module", "env");
+    add_wasm_name_attr(fn, "wasm-import-name", g_pending_fn_name);
+}
+
 void ir_declare_function_end(void) {
     LLVMValueRef fn = materialize_function();
     tag_alloc_fn(fn, g_pending_fn_name);
@@ -1572,6 +1610,9 @@ void ir_function_align(int bytes) {
 // keeps the function alive through globaldce and through internalisation.
 void ir_function_export(const char *name) {
     if (!g_function) return;
+    // What the JavaScript host calls it by. wasm-ld exports a function carrying
+    // this and nothing else, so no `--export` list has to be kept.
+    if (module_targets_wasm()) add_wasm_name_attr(g_function, "wasm-export-name", name);
     const char *own = LLVMGetValueName(g_function);
     if (own && strcmp(own, name) == 0) return;
     LLVMAddAlias2(g_module, LLVMGlobalGetValueType(g_function), 0, g_function, name);
@@ -6477,6 +6518,8 @@ const char *ir_console_write_symbol(void) {
 // narrows the result back, and neither cast can lose a byte.
 const char *ir_console_write_word(void) {
     const char *sym = ir_console_write_symbol();
+    // `size_t` is 32-bit on wasm32, and a wrong signature there does not link.
+    if (ir_target_is_explicit() && strncmp(ir_target_triple(), "wasm32", 6) == 0) return "i32";
     return strcmp(sym, "_write") == 0 || strcmp(sym, "rt_seed_console_write") == 0
         ? "i32" : "i64";
 }
@@ -6521,6 +6564,53 @@ int ir_errno_constant(const char *which) {
         backend_fail("unknown errno constant", which);
     }
     return intern_value(LLVMConstInt(i32, (unsigned long long)value, 0));
+}
+
+static LLVMValueRef get_or_declare_alloc_fn(const char *name, LLVMTypeRef type);
+
+// The String a short producer answers, from the `n` bytes (at most twelve,
+// zero-padded) it left in `buf`, with `at8` pointing at the last four.
+//
+// **The inline form exists only where a pointer is eight bytes.** It keeps bytes
+// 0..7 in the pair's pointer field, so a 32-bit target -- wasm32, i686 -- lost
+// bytes 4..7 of every short string. There the same producers answer an ordinary
+// owned heap string; every reader tests the tag, so nothing else changes.
+static int str_short_pair(LLVMValueRef buf, LLVMValueRef at8, LLVMValueRef n) {
+    LLVMTypeRef i32 = LLVMInt32TypeInContext(g_ctx);
+    LLVMTypeRef i64 = LLVMInt64TypeInContext(g_ctx);
+    LLVMTypeRef ptr = LLVMPointerTypeInContext(g_ctx, 0);
+    LLVMValueRef data, word;
+
+    if (LLVMPointerSizeForAS(LLVMGetModuleDataLayout(g_module), 0) < 8) {
+        LLVMTypeRef size_ty = type_from_key(g_ptr_int);
+        LLVMTypeRef alloc_ty = LLVMFunctionType(ptr, &size_ty, 1, 0);
+        LLVMValueRef alloc = get_or_declare_alloc_fn(g_alloc_fn, alloc_ty);
+        LLVMValueRef size = LLVMBuildAdd(g_builder, n, LLVMConstInt(size_ty, 1, 0), "");
+        data = LLVMBuildCall2(g_builder, alloc_ty, alloc, &size, 1, "");
+        word = LLVMBuildZExt(g_builder, n, i64, "");
+        LLVMBuildMemCpy(g_builder, data, 1, buf, 1, word);
+        LLVMBuildStore(g_builder, LLVMConstInt(LLVMInt8TypeInContext(g_ctx), 0, 0),
+                       byte_gep(data, n));
+    } else {
+        // data[0..7] become the pair's first field, read as an address only by the
+        // long form -- an inline pair's field 0 is never dereferenced, because
+        // str_data_ptr selects the scratch copy instead.
+        LLVMValueRef w0 = LLVMBuildLoad2(g_builder, i64, buf, "");
+        LLVMValueRef w1hi = LLVMBuildLoad2(g_builder, i32, at8, "");
+        LLVMValueRef tagged_len = LLVMBuildOr(
+            g_builder, LLVMBuildZExt(g_builder, n, i64, ""),
+            LLVMConstInt(i64, PRISMIO_STR_INLINE_TAG, 0), "");
+        word = LLVMBuildOr(
+            g_builder, tagged_len,
+            LLVMBuildShl(g_builder, LLVMBuildZExt(g_builder, w1hi, i64, ""),
+                         LLVMConstInt(i64, 32, 0), ""), "");
+        data = LLVMBuildIntToPtr(g_builder, w0, ptr, "");
+    }
+
+    LLVMValueRef pair = LLVMGetUndef(named_struct("prismio.str"));
+    pair = LLVMBuildInsertValue(g_builder, pair, data, 0, "");
+    pair = LLVMBuildInsertValue(g_builder, pair, word, 1, "");
+    return intern_value(pair);
 }
 
 // Build the short form: `count` bytes at `base + start`, held in the pair.
@@ -6642,22 +6732,7 @@ int ir_str_inline(const char *base, const char *start, const char *count) {
     // data[0..7] become the pair's first field, read as an address only by the
     // long form -- an inline pair's field 0 is never dereferenced, because
     // str_data_ptr selects the scratch copy instead.
-    LLVMValueRef w0 = LLVMBuildLoad2(g_builder, i64, buf, "");
-    LLVMValueRef w1hi = LLVMBuildLoad2(g_builder, i32, at8, "");
-    LLVMValueRef tagged_len = LLVMBuildOr(
-        g_builder, LLVMBuildZExt(g_builder, n, i64, ""),
-        LLVMConstInt(i64, PRISMIO_STR_INLINE_TAG, 0), "");
-    LLVMValueRef word = LLVMBuildOr(
-        g_builder, tagged_len,
-        LLVMBuildShl(g_builder, LLVMBuildZExt(g_builder, w1hi, i64, ""),
-                     LLVMConstInt(i64, 32, 0), ""), "");
-
-    LLVMTypeRef sty = named_struct("prismio.str");
-    LLVMValueRef pair = LLVMGetUndef(sty);
-    pair = LLVMBuildInsertValue(g_builder, pair,
-                                LLVMBuildIntToPtr(g_builder, w0, ptr, ""), 0, "");
-    pair = LLVMBuildInsertValue(g_builder, pair, word, 1, "");
-    return intern_value(pair);
+    return str_short_pair(buf, at8, n);
 }
 
 // Join two to six strings directly into the short representation.
@@ -6691,22 +6766,7 @@ static int ir_str_inline_concat_n(const char **values, unsigned count) {
         offset = LLVMBuildAdd(g_builder, offset, length, "");
     }
 
-    LLVMValueRef w0 = LLVMBuildLoad2(g_builder, i64, buf, "");
-    LLVMValueRef w1hi = LLVMBuildLoad2(g_builder, i32, at8, "");
-    LLVMValueRef tagged_len = LLVMBuildOr(
-        g_builder, LLVMBuildZExt(g_builder, offset, i64, ""),
-        LLVMConstInt(i64, PRISMIO_STR_INLINE_TAG, 0), "");
-    LLVMValueRef word = LLVMBuildOr(
-        g_builder, tagged_len,
-        LLVMBuildShl(g_builder, LLVMBuildZExt(g_builder, w1hi, i64, ""),
-                     LLVMConstInt(i64, 32, 0), ""), "");
-
-    LLVMTypeRef sty = named_struct("prismio.str");
-    LLVMValueRef pair = LLVMGetUndef(sty);
-    pair = LLVMBuildInsertValue(g_builder, pair,
-                                LLVMBuildIntToPtr(g_builder, w0, ptr, ""), 0, "");
-    pair = LLVMBuildInsertValue(g_builder, pair, word, 1, "");
-    return intern_value(pair);
+    return str_short_pair(buf, at8, offset);
 }
 
 int ir_str_inline_concat2(const char *a, const char *b) {
@@ -6758,22 +6818,7 @@ int ir_str_from_int(const char *value) {
     LLVMValueRef n = LLVMBuildCall2(g_builder, helper_ty, helper, args, 2, "");
 
     LLVMValueRef at8 = byte_gep(buf, LLVMConstInt(i32, 8, 0));
-    LLVMValueRef w0 = LLVMBuildLoad2(g_builder, i64, buf, "");
-    LLVMValueRef w1hi = LLVMBuildLoad2(g_builder, i32, at8, "");
-    LLVMValueRef tagged_len = LLVMBuildOr(
-        g_builder, LLVMBuildZExt(g_builder, n, i64, ""),
-        LLVMConstInt(i64, PRISMIO_STR_INLINE_TAG, 0), "");
-    LLVMValueRef word = LLVMBuildOr(
-        g_builder, tagged_len,
-        LLVMBuildShl(g_builder, LLVMBuildZExt(g_builder, w1hi, i64, ""),
-                     LLVMConstInt(i64, 32, 0), ""), "");
-
-    LLVMTypeRef sty = named_struct("prismio.str");
-    LLVMValueRef pair = LLVMGetUndef(sty);
-    pair = LLVMBuildInsertValue(g_builder, pair,
-                                LLVMBuildIntToPtr(g_builder, w0, ptr, ""), 0, "");
-    pair = LLVMBuildInsertValue(g_builder, pair, word, 1, "");
-    return intern_value(pair);
+    return str_short_pair(buf, at8, n);
 }
 
 int ir_const_str(const char *global_name, int length) {
@@ -9180,6 +9225,7 @@ int ir_link_modules(const char *dest_ir, const char *src_ir, const char *out_pat
     // functions carry none, so the inliner answers "conflicting attributes" for every one of them.
     // The target is the final compile's to choose, as it is for the runtime modules above.
     clear_packaging_target_attributes(sm);
+    if (strncmp(LLVMGetTarget(dm), "wasm", 4) == 0) LLVMSetTarget(sm, LLVMGetTarget(dm));
     if (LLVMLinkModules2(dm, sm) != 0) {
         fprintf(stderr, "ERROR: could not merge the curated runtime module\n");
         failed = 1;  // sm is consumed even on failure
@@ -9586,6 +9632,9 @@ static int link_library_modules_whole(LLVMContextRef ctx, LLVMModuleRef dm,
         }
 
         prepare_library_module(ctx, dm, sm, link_modes[i]);
+        // clang spells `wasm32-wasip3` with the vendor filled in, and the two
+        // name one target: without this every module merged warns about it.
+        if (strncmp(LLVMGetTarget(dm), "wasm", 4) == 0) LLVMSetTarget(sm, LLVMGetTarget(dm));
         if (LLVMLinkModules2(dm, sm) != 0) {
             fprintf(stderr, "ERROR: could not link Prismio %s module %s\n"
                     "       Reinstall Prismio and try again.\n",
@@ -10904,6 +10953,9 @@ static void internalize_executable(LLVMModuleRef m) {
         if (len == 4 && memcmp(name, "main", 4) == 0) continue;
         if (len >= 5 && memcmp(name, "llvm.", 5) == 0) continue;
         if (is_codegen_libcall(name, len)) continue;
+        // A wasm `export fn`: the linker takes the export name from the function's
+        // own symbol, and ignores it on a local one.
+        if (LLVMGetStringAttributeAtIndex(f, LLVMAttributeFunctionIndex, "wasm-export-name", 16)) continue;
         LLVMLinkage linkage = LLVMGetLinkage(f);
         if (linkage == LLVMInternalLinkage || linkage == LLVMPrivateLinkage
                 || linkage == LLVMAvailableExternallyLinkage) continue;
@@ -10965,6 +11017,11 @@ static void chosen_triple(const char *triple, char *out, size_t size) {
     if (versionless_macos) {
         snprintf(out, size, "%.*s-macosx%s", (int)(n - (triple[n - 1] == 'x' ? 7 : 6)),
                  triple, ir_host_macos_version());
+    } else if (strncmp(triple, "wasm", 4) == 0) {
+        // As set_module_triple: unnormalized, `wasm32-wasip3` has no OS.
+        char *normalized = LLVMNormalizeTargetTriple(triple);
+        snprintf(out, size, "%s", normalized);
+        LLVMDisposeMessage(normalized);
     } else {
         snprintf(out, size, "%s", triple);
     }
@@ -11048,6 +11105,12 @@ int ir_emit_object(const char *ir_path, const char *obj_path, const char *triple
 
     // globaldce first, so nothing unreachable from `main` is optimised at all.
     if (internalize) internalize_executable(m);
+    // wasi-libc's startup calls `__main_argc_argv`, the name clang gives a `main`
+    // that takes its arguments. Renamed after internalizing, which keeps `main`.
+    if (triple && strncmp(triple, "wasm", 4) == 0 && strstr(triple, "wasi")) {
+        LLVMValueRef entry = LLVMGetNamedFunction(m, "main");
+        if (entry && !LLVMIsDeclaration(entry)) LLVMSetValueName2(entry, "__main_argc_argv", 16);
+    }
     if (opt_level >= IR_OPT_SIZE) mark_functions_for_size(m, opt_level == IR_OPT_MIN_SIZE);
     int failed = 0;
     double t_opt = emit_trace_ms();

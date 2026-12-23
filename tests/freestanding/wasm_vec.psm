@@ -1,0 +1,13 @@
+// A wasm module with no `import` line and no `main`: `Vec` alone has to bring
+// the runtime in.
+
+extern fn log(value: Int)
+
+export fn sum(n: Int) -> Int {
+    let mut values: Vec<Int> = []
+    for i in 0..<n { values.push(i) }
+    let mut total = 0
+    for i in 0..<values.length { total = total + values[i] }
+    log(total)
+    return total
+}

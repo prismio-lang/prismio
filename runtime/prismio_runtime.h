@@ -200,23 +200,36 @@ int  fs_rename(const char* from, const char* to);
 // so no program declares them by hand. The chan_* set is ordinary FFI surface a
 // program externs for itself, because a channel is a library, not syntax.
 //
+// A task's arguments and its word result each cross in one slot. A pointer holds all of
+// them on a 64-bit target; where it is four bytes a double or an int64 does not fit, so
+// the slot is 64 bits there. src/ir/types.psm (`taskWordType`) says the same.
+#if UINTPTR_MAX > 0xFFFFFFFFu
+typedef void* prismio_task_word;
+#else
+typedef unsigned long long prismio_task_word;
+#endif
+
 // SPEC 11 item 10 is what shapes the split: a task *owns* its arguments and a
 // channel *moves* its messages, so nothing the solver tiers is ever reachable
 // from two tasks at once -- which is what keeps T3's count non-atomic.
-void* prismio_task_spawn(void* fn, int rkind, int nargs, void* a0, void* a1, void* a2);
+void* prismio_task_spawn(void* fn, int rkind, int nargs,
+                         prismio_task_word a0, prismio_task_word a1, prismio_task_word a2);
 int   prismio_task_join(void* handle);
-void* prismio_task_join_p(void* handle);
+prismio_task_word prismio_task_join_p(void* handle);
 void  prismio_task_join_v(void* handle);
 void  prismio_task_release(void* handle);
+void* prismio_task_box(const void* value);
 
 // async/await. `prismio_future_new` builds a task and leaves it unstarted; awaiting it
 // (`prismio_task_join*`) runs it inline, and `prismio_task_start` puts it on a thread.
 // A `scope { }` is `prismio_scope_new` ... `prismio_scope_end`, and a spawn inside it
 // registers with it (`prismio_scope_spawn`) so the end can wait.
-void* prismio_future_new(void* fn, int rkind, int nargs, void* a0, void* a1, void* a2);
+void* prismio_future_new(void* fn, int rkind, int nargs,
+                         prismio_task_word a0, prismio_task_word a1, prismio_task_word a2);
 void* prismio_task_start(void* scope, void* handle);
 void* prismio_scope_new(void);
-void* prismio_scope_spawn(void* scope, void* fn, int rkind, int nargs, void* a0, void* a1, void* a2);
+void* prismio_scope_spawn(void* scope, void* fn, int rkind, int nargs,
+                          prismio_task_word a0, prismio_task_word a1, prismio_task_word a2);
 void  prismio_scope_end(void* scope);
 
 // Called around native task startup. The fast path stays process-local until a

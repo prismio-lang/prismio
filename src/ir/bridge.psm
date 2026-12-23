@@ -514,6 +514,7 @@ public extern fn ir_function_naked()
 public extern fn ir_function_section(name: String)
 public extern fn ir_function_align(bytes: Int)
 public extern fn ir_function_export(name: String)
+public extern fn ir_declare_function_host_import()
 public extern fn ir_struct_type_packed(on: Int)
 // The parameter just declared is a typed `Ptr<T>`: its pointee's storage key, and whether
 // the function may not write through it.

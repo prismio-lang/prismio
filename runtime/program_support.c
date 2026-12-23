@@ -530,7 +530,7 @@ char* fs_hostname(void) {
 }
 
 char* proc_groups(void) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__wasi__)
     char* out = (char*)rt_base_alloc(1);
     if (out) out[0] = '\0';
     return out;
@@ -582,7 +582,7 @@ static char* proc_copy_runtime_text(const char* text) {
 }
 
 char* proc_user_name(int uid) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__wasi__)
     (void)uid;
     return proc_copy_runtime_text("");
 #else
@@ -594,6 +594,9 @@ char* proc_user_name(int uid) {
 char* proc_login_name(void) {
 #ifdef _WIN32
     const char* name = getenv("USERNAME");
+    return proc_copy_runtime_text(name ? name : "");
+#elif defined(__wasi__)
+    const char* name = getenv("USER");
     return proc_copy_runtime_text(name ? name : "");
 #else
     const char* name = getlogin();
@@ -611,7 +614,7 @@ typedef struct {
 } FsDiskStatsOut;
 
 int fs_disk_stats(const char* path, FsDiskStatsOut* out) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__wasi__)
     (void)path;
     (void)out;
     return 0;
@@ -821,10 +824,13 @@ int execute_command(const char* command) {
 #else
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
+// WASI has no processes: no signals, no spawn and nothing to wait for.
+#ifndef __wasi__
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#endif
+#include <poll.h>
 #include <time.h>
 extern char** environ;
 #endif
@@ -891,6 +897,8 @@ static char** spawn_vector(void) {
 }
 
 #ifndef _WIN32
+
+#ifndef __wasi__
 
 // One stream's plumbing. `child` is the descriptor the child should see as
 // `target`; `parent` is the end this process keeps, or -1 when there is none.
@@ -1022,6 +1030,42 @@ int proc_try_wait(int64_t handle) {
     return -1;
 }
 
+#else
+
+// Starting a program fails the way a missing one does, with the reason in
+// `error`, so `Process.spawn` answers `none` rather than the build refusing.
+int proc_spawn_run(int stdin_mode, int stdout_mode, int stderr_mode,
+                   PrismioSpawnOut* out) {
+    (void)stdin_mode;
+    (void)stdout_mode;
+    (void)stderr_mode;
+    spawn_builder_reset();
+    if (!out) return -1;
+    out->handle = -1;
+    out->stdin_fd = -1;
+    out->stdout_fd = -1;
+    out->stderr_fd = -1;
+    out->error = ENOSYS;
+    return -1;
+}
+
+int proc_wait(int64_t handle) {
+    (void)handle;
+    return -1;
+}
+
+int proc_kill(int64_t handle) {
+    (void)handle;
+    return -1;
+}
+
+int proc_try_wait(int64_t handle) {
+    (void)handle;
+    return -1;
+}
+
+#endif
+
 char* proc_read_some(int fd, int max) {
     if (max < 1) max = 1;
     char* scratch = fd >= 0 ? (char*)malloc((size_t)max) : NULL;
@@ -1042,6 +1086,9 @@ char* proc_read_some(int fd, int max) {
 }
 
 int proc_exec(void) {
+#ifdef __wasi__
+    return -1;
+#else
     char** vector = spawn_vector();
     if (!vector) return -1;
     execvp(vector[0], vector);
@@ -1049,6 +1096,7 @@ int proc_exec(void) {
     // builder, so only the vector itself is this function's to free.
     tmp_free(vector);
     return -1;
+#endif
 }
 
 int proc_write(int fd, const char* bytes, int length) {
@@ -1445,6 +1493,8 @@ char* proc_env_all(void) {
 int proc_pid(void) {
 #ifdef _WIN32
     return (int)_getpid();
+#elif defined(__wasi__)
+    return 1;
 #else
     return (int)getpid();
 #endif
@@ -2179,28 +2229,44 @@ void time_sleep_nanos(int64_t nanos) {
 #define PRISMIO_RK_INT  0
 #define PRISMIO_RK_PTR  1
 #define PRISMIO_RK_VOID 2
+// Above the return kind: which values are blocks from prismio_task_box, freed with the
+// task. src/ir/expr.psm sets the same bits.
+#define PRISMIO_RK_KIND         3
+#define PRISMIO_RK_BOXED_RESULT 8
+#define PRISMIO_RK_BOXED_ARG    16
+
+// A `Float?` or an `I64?` -- sixteen bytes, more than a slot -- on its way in or out.
+void* prismio_task_box(const void* value) {
+    void* box = malloc(16);
+    if (!box) {
+        fprintf(stderr, "panic: could not start a task: out of memory\n");
+        exit(101);
+    }
+    memcpy(box, value, 16);
+    return box;
+}
 
 typedef int   (*PrismioFnI0)(void);
-typedef int   (*PrismioFnI1)(void*);
-typedef int   (*PrismioFnI2)(void*, void*);
-typedef int   (*PrismioFnI3)(void*, void*, void*);
-typedef void* (*PrismioFnP0)(void);
-typedef void* (*PrismioFnP1)(void*);
-typedef void* (*PrismioFnP2)(void*, void*);
-typedef void* (*PrismioFnP3)(void*, void*, void*);
+typedef int   (*PrismioFnI1)(prismio_task_word);
+typedef int   (*PrismioFnI2)(prismio_task_word, prismio_task_word);
+typedef int   (*PrismioFnI3)(prismio_task_word, prismio_task_word, prismio_task_word);
+typedef prismio_task_word (*PrismioFnP0)(void);
+typedef prismio_task_word (*PrismioFnP1)(prismio_task_word);
+typedef prismio_task_word (*PrismioFnP2)(prismio_task_word, prismio_task_word);
+typedef prismio_task_word (*PrismioFnP3)(prismio_task_word, prismio_task_word, prismio_task_word);
 typedef void  (*PrismioFnV0)(void);
-typedef void  (*PrismioFnV1)(void*);
-typedef void  (*PrismioFnV2)(void*, void*);
-typedef void  (*PrismioFnV3)(void*, void*, void*);
+typedef void  (*PrismioFnV1)(prismio_task_word);
+typedef void  (*PrismioFnV2)(prismio_task_word, prismio_task_word);
+typedef void  (*PrismioFnV3)(prismio_task_word, prismio_task_word, prismio_task_word);
 
 typedef struct {
     PRISMIO_THREAD_T thread;
     void* fn;
     int rkind;
     int nargs;
-    void* a[3];
+    prismio_task_word a[3];
     int result_i;
-    void* result_p;
+    prismio_task_word result_p;
     int joined;
     int started;
     // 1 when `started` means a thread exists to be waited for, 0 when the task ran
@@ -2213,8 +2279,8 @@ typedef struct {
 } PrismioTask;
 
 static void prismio_task_invoke(PrismioTask* t) {
-    void** a = t->a;
-    if (t->rkind == PRISMIO_RK_PTR) {
+    prismio_task_word* a = t->a;
+    if ((t->rkind & PRISMIO_RK_KIND) == PRISMIO_RK_PTR) {
         switch (t->nargs) {
             case 0:  t->result_p = ((PrismioFnP0)t->fn)(); return;
             case 1:  t->result_p = ((PrismioFnP1)t->fn)(a[0]); return;
@@ -2222,7 +2288,7 @@ static void prismio_task_invoke(PrismioTask* t) {
             default: t->result_p = ((PrismioFnP3)t->fn)(a[0], a[1], a[2]); return;
         }
     }
-    if (t->rkind == PRISMIO_RK_VOID) {
+    if ((t->rkind & PRISMIO_RK_KIND) == PRISMIO_RK_VOID) {
         switch (t->nargs) {
             case 0:  ((PrismioFnV0)t->fn)(); return;
             case 1:  ((PrismioFnV1)t->fn)(a[0]); return;
@@ -2273,7 +2339,8 @@ static void prismio_task_start_failed(const char* reason) {
 // once; an `async fn` called without `await` creates one and leaves it, so that
 // awaiting it runs the body where the await is and spawning it runs the body beside the
 // spawner. Nothing is allocated for the arguments: the three slots are the task's own.
-static PrismioTask* prismio_task_make(void* fn, int rkind, int nargs, void* a0, void* a1, void* a2) {
+static PrismioTask* prismio_task_make(void* fn, int rkind, int nargs,
+    prismio_task_word a0, prismio_task_word a1, prismio_task_word a2) {
     PrismioTask* t = (PrismioTask*)calloc(1, sizeof(PrismioTask));
     if (!t) prismio_task_start_failed("out of memory");
     t->fn = fn;
@@ -2309,14 +2376,16 @@ static int prismio_task_begin(PrismioTask* t) {
     return 1;
 }
 
-void* prismio_task_spawn(void* fn, int rkind, int nargs, void* a0, void* a1, void* a2) {
+void* prismio_task_spawn(void* fn, int rkind, int nargs,
+    prismio_task_word a0, prismio_task_word a1, prismio_task_word a2) {
     PrismioTask* t = prismio_task_make(fn, rkind, nargs, a0, a1, a2);
     prismio_task_begin(t);
     return t;
 }
 
 // `async fn` called and not awaited: the task, not started.
-void* prismio_future_new(void* fn, int rkind, int nargs, void* a0, void* a1, void* a2) {
+void* prismio_future_new(void* fn, int rkind, int nargs,
+    prismio_task_word a0, prismio_task_word a1, prismio_task_word a2) {
     return prismio_task_make(fn, rkind, nargs, a0, a1, a2);
 }
 
@@ -2381,7 +2450,8 @@ static void prismio_scope_add(PrismioScope* sc, PrismioTask* t) {
     sc->tasks[sc->len++] = t;
 }
 
-void* prismio_scope_spawn(void* scope, void* fn, int rkind, int nargs, void* a0, void* a1, void* a2) {
+void* prismio_scope_spawn(void* scope, void* fn, int rkind, int nargs,
+    prismio_task_word a0, prismio_task_word a1, prismio_task_word a2) {
     PrismioTask* t = prismio_task_make(fn, rkind, nargs, a0, a1, a2);
     prismio_task_begin(t);
     if (scope) prismio_scope_add((PrismioScope*)scope, t);
@@ -2419,9 +2489,9 @@ int prismio_task_join(void* handle) {
     return t ? t->result_i : 0;
 }
 
-void* prismio_task_join_p(void* handle) {
+prismio_task_word prismio_task_join_p(void* handle) {
     PrismioTask* t = prismio_task_await(handle);
-    return t ? t->result_p : NULL;
+    return t ? t->result_p : 0;
 }
 
 void prismio_task_join_v(void* handle) {
@@ -2433,7 +2503,12 @@ void prismio_task_join_v(void* handle) {
 void prismio_task_release(void* handle) {
     PrismioTask* t = (PrismioTask*)handle;
     if (!t) return;
-    if (--t->refs <= 0) tmp_free(t);
+    if (--t->refs > 0) return;
+    for (int i = 0; i < 3; i++) {
+        if (t->rkind & (PRISMIO_RK_BOXED_ARG << i)) tmp_free((void*)(uintptr_t)t->a[i]);
+    }
+    if (t->rkind & PRISMIO_RK_BOXED_RESULT) tmp_free((void*)(uintptr_t)t->result_p);
+    tmp_free(t);
 }
 
 // A bounded channel: Vyukov's array queue, as crossbeam and Rust's std::sync::mpsc have it.

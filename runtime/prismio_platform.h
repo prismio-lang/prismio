@@ -37,10 +37,13 @@
 #else
 #include <dirent.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <unistd.h>
+// WASI has one user and no user database, and describes no file system's space.
+#ifndef __wasi__
+#include <sys/statvfs.h>
 #include <pwd.h>
 #include <grp.h>
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif

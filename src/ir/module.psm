@@ -548,6 +548,8 @@ internal fn functionReturnsString(func: ASTNode) -> Bool {
 // the runtime's shape, which converts each value to and from its slot and then makes
 // an ordinary, honestly typed call.
 internal fn functionNeedsTaskThunk(func: ASTNode) -> Bool {
+    // A slot wider than a pointer is nobody's own signature.
+    if (taskWordType().equals("ptr") == false) { return true }
     if (functionHasStringParam(func) or functionReturnsString(func)) { return true }
     let mut paramPtr = func.child1
     while (nodeExists(paramPtr)) {
@@ -998,16 +1000,17 @@ private fn generateTaskThunk(func: ASTNode) {
     let retType = storageType(getDeclaredReturnType(func, func.child3))
     // The result lanes are the runtime's: i32, a word, or nothing. Anything else comes
     // back in the word, converted to it below.
-    let wordResult = retType.equals("void") == false and retType.equals("ptr") == false
+    let word = taskWordType()
+    let wordResult = retType.equals("void") == false and retType.equals(word) == false
                      and retType.equals("i32") == false
     let mut thunkRetType = retType.clone()
-    if (wordResult) { thunkRetType = "ptr" }
+    if (wordResult) { thunkRetType = word.clone() }
     ir_function_begin(taskThunkName(func), thunkRetType)
 
     let mut paramPtr = func.child1
     let mut i = 0
     while (nodeExists(paramPtr)) {
-        ir_function_param("ptr", "p_task".concat(i.toString()))
+        ir_function_param(word.clone(), "p_task".concat(i.toString()))
         paramPtr = ptr_to_node(paramPtr).next
         i = i + 1
     }
@@ -1021,11 +1024,11 @@ private fn generateTaskThunk(func: ASTNode) {
         let paramType = storageType(mapTypeNode(ptr_to_node(param.child1)))
         let raw = "%p_task".concat(j.toString())
         if (isFatStringKey(paramType)) {
-            ir_call_arg(paramType, fatFromPtr(raw))
+            ir_call_arg(paramType, fatFromPtr(pointerOfTaskWord(raw)))
         } else if (paramType.equals("ptr")) {
-            ir_call_arg(paramType, raw)
+            ir_call_arg(paramType, pointerOfTaskWord(raw))
         } else {
-            ir_call_arg(paramType, slotToScalar(paramType, raw))
+            ir_call_arg(paramType, taskWordToValue(paramType, raw))
         }
         argPtr = param.next
         j = j + 1
@@ -1036,8 +1039,10 @@ private fn generateTaskThunk(func: ASTNode) {
         ir_ret_void()
     } else {
         let result = ir_get_temp_name(ir_call_end(retType.clone(), functionSymbolName(func)))
-        if (wordResult) {
-            ir_ret("ptr", scalarToSlot(retType.clone(), result))
+        if (optIsWide(retType)) {
+            ir_ret(word.clone(), taskWordOfPointer(boxForTask(retType.clone(), result)))
+        } else if (wordResult) {
+            ir_ret(word.clone(), valueToTaskWord(retType.clone(), result))
         } else {
             ir_ret(retType.clone(), result)
         }
@@ -1055,8 +1060,11 @@ internal fn collectStringsExpr(expr: ASTNode) {
             expr.s2 = strName
         }
     }
-    if (expr.kind == NodeKind.UNARY_EXPR or expr.kind == NodeKind.CAST_EXPR
-            or expr.kind == NodeKind.JOIN_EXPR) {
+    // `join f()` builds the task inside the join, so the adapter it needs is marked from here.
+    if (expr.kind == NodeKind.JOIN_EXPR) {
+        if (nodeExists(expr.child1)) { collectStringsExpr(ptr_to_node(expr.child1)) }
+    }
+    if (expr.kind == NodeKind.UNARY_EXPR or expr.kind == NodeKind.CAST_EXPR) {
         if (nodeExists(expr.child1)) {
             collectStringsExpr(ptr_to_node(expr.child1))
         }
@@ -1168,6 +1176,10 @@ private fn declareExternFunction(ext: ASTNode) {
     }
     if (ext.i1 == 1) { ir_declare_function_vararg() }
     ir_declare_function_end()
+    // The library's externs are runtime symbols the link must find.
+    if (compiler_is_freestanding() == 1 and fileFromLibraryRoot(ext.file) == false) {
+        ir_declare_function_host_import()
+    }
 }
 
 // ---------------------------------------------------------------------------

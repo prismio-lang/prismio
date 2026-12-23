@@ -1,0 +1,61 @@
+// Every kind of value a task or a future carries, in and out. The runtime passes each in
+// one slot, which was a pointer and so four bytes on a 32-bit target: a Float or an I64
+// was cut in half there. tests/harness/targets.py (`wasi`) runs this on wasm32 as well.
+import std.io
+import std.string
+
+struct Box { value: Int }
+
+fn twice(x: Float) -> Float { return x * 2.0 }
+fn next(x: I64) -> I64 { return x + 1 }
+fn high(x: U64) -> U64 { return x + 1 }
+fn double(x: Int) -> Int { return x * 2 }
+fn flip(x: Bool) -> Bool { return x == false }
+fn greet(name: String, times: Int) -> String {
+    let mut out = "".clone()
+    for i in 0..<times { out = out.concat(name) }
+    return out
+}
+fn measure(box: Box) -> I64 { return (box.value as I64) * 1000000000 }
+fn mix(a: F64, b: I64, c: String) -> String {
+    return c.concat(" ", a.toString(), " ", b.toString())
+}
+fn nothing(x: I64) { println("void ", x) }
+
+async fn half(x: Float) -> Float { return x / 2.0 }
+async fn wide(x: I64) -> I64 { return x * 3 }
+async fn echo(s: String) -> String { return s.concat("!") }
+
+// Only ever joined where it is made, which is its own path to the adapter.
+async fn name() -> String { return "joined".clone() }
+
+async fn run() -> Int {
+    let h = half(9.0)
+    let w = wide(4000000000)
+    let e = echo("held future".clone())
+    println("await ", await half(5.0), " ", await wide(3000000000))
+    println("held ", await h, " ", await w, " ", await e)
+    return 0
+}
+
+fn main() -> Int {
+    let a = spawn twice(4.5)
+    let b = spawn next(5000000000)
+    let c = spawn high(9000000000 as U64)
+    let e = spawn double(21)
+    let f = spawn flip(false)
+    println("float ", join a, " i64 ", join b, " u64 ", join c)
+    println("int ", join e, " bool ", join f)
+    let g = spawn greet("ab".clone(), 3)
+    let h = spawn measure(Box { value: 7 })
+    let i = spawn mix(0.1, 9000000000000000000, "all three".clone())
+    println(join g, " ", join h)
+    println(join i)
+    let j = spawn nothing(6000000000)
+    join j
+    scope {
+        spawn nothing(7000000000)
+    }
+    println(join name())
+    return join run()
+}

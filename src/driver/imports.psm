@@ -654,24 +654,27 @@ private fn mergeBuildModule(merged: ASTNode, site: ASTNode, baseDir: String,
     return mergeModuleImports(merged, parseSource(loaded.source, file), baseDir, seen)
 }
 
+// An `import __builtin` that names something the compiler's builtins are not.
+private fn refuseBuiltinImport(stmt: ASTNode, message: String, note: String) {
+    diag_error_at_code(DIAG_DRIVER_BUILTIN_IMPORT_INVALID, stmt.file, stmt.line, stmt.col, stmt.len, message)
+    diag_note(note)
+    diag_note_dropped_everything()
+}
+
 // `import __builtin`: not a module with a file. It lets the importing file call the
 // compiler's `__builtin_*` functions, which its package has to have asked for with
 // `builtins = true`. The permission comes from the manifest, not from where the file
 // is or whether an editor buffer stands in for it.
 private fn resolveBuiltinImport(stmt: ASTNode, baseDir: String) {
     if (stmt.s1.equals("__builtin") == false or stmt.i1 == 1 or stmt.s2.equals("") == false) {
-        diag_error_at_code(DIAG_DRIVER_BUILTIN_IMPORT_INVALID, stmt.file, stmt.line, stmt.col, stmt.len,
-            "`__builtin` is imported whole: write `import __builtin`")
-        diag_note("builtins are called by their own names, such as `__builtin_string_len`")
-        diag_note_dropped_everything()
+        refuseBuiltinImport(stmt, "`__builtin` is imported whole: write `import __builtin`",
+            "builtins are called by their own names, such as `__builtin_string_len`")
         return
     }
     if (probeFile(joinImportPath(baseDir, "__builtin")) or
         modulesIn(joinImportDir(baseDir, "__builtin")).length > 0) {
-        diag_error_at_code(DIAG_DRIVER_BUILTIN_IMPORT_INVALID, stmt.file, stmt.line, stmt.col, stmt.len,
-            "`__builtin` is reserved for the compiler's builtins, and this project has a module of that name")
-        diag_note("rename that module")
-        diag_note_dropped_everything()
+        refuseBuiltinImport(stmt, "`__builtin` is reserved for the compiler's builtins, and this project has a module of that name",
+            "rename that module")
         return
     }
     // A dependency is read from its component, inside the consumer's build directory, where

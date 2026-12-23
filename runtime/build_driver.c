@@ -862,6 +862,23 @@ static int is_runtime_variant(const char* name, int verify) {
     return verifying == (verify != 0);
 }
 
+static int target_is_wasm(void) {
+    return ir_target_is_explicit() && strncmp(ir_target_triple(), "wasm", 4) == 0;
+}
+
+int compiler_is_freestanding(void);
+
+// A hosted WebAssembly program, run by a WASI host rather than by JavaScript.
+static int target_is_wasi(void) {
+    return !compiler_is_freestanding() && target_is_wasm() && strstr(ir_target_triple(), "wasi") != NULL;
+}
+
+#ifdef _WIN32
+#define PRISMIO_EXE_SUFFIX ".exe"
+#else
+#define PRISMIO_EXE_SUFFIX ""
+#endif
+
 // Every runtime bitcode module in the toolchain's `lib/runtime/` (or, for a named target,
 // `lib/runtime/<triple>/`), in byte order of their names so two machines merge them alike.
 // Each module ships twice, plain and `--verify`, so one half without the other is a broken
@@ -916,6 +933,10 @@ static int find_runtime_bitcode(char paths[][1024], int verify) {
                 "       A runtime for another target is added when a toolchain is packaged\n"
                 "       (tools/package.py --target <triple> --sysroot <triple>=<path>).\n",
                 ir_target_triple(), relative);
+        if (target_is_wasm()) {
+            fprintf(stderr,
+                    "       A WebAssembly module needs none: build it with --freestanding.\n");
+        }
     } else if (count == 0 && !incomplete) {
         fprintf(stderr,
                 "ERROR: Prismio installation is incomplete or corrupted.\n"
@@ -2021,6 +2042,14 @@ static const char* link_driver_command(void) {
     static int ready = 0;
     if (ready) return command;
     ready = 1;
+    if (target_is_wasi()) {
+        // The linker itself, not clang: wasm-component-ld links with wasm-ld and
+        // wraps the result as a component. The toolchain's own copy first.
+        if (!find_toolchain_entry(command, sizeof(command), "bin", "wasm-component-ld" PRISMIO_EXE_SUFFIX)) {
+            snprintf(command, sizeof(command), "wasm-component-ld");
+        }
+        return command;
+    }
     const char* env = getenv("PRISMIO_CC");
     native_clang_command();
     if (env && *env) {
@@ -2564,7 +2593,81 @@ static int link_with_cached_ld(const char* keyed, const char* real,
 #endif
 
 // The driver line that links `program_obj` into `exe_file`, malloc'd.
+// A WASI program: the toolchain's `lib/wasi/<triple>/` holds wasi-libc's startup
+// object and library and compiler-rt's builtins, so the machine needs no SDK.
+static char* wasi_link_command(const char* program_obj, const char* exe_file) {
+    static const char* files[] = { "crt1-command.o", "libc.a", "builtins.a" };
+    char subdir[256];
+    char paths[3][1024];
+    snprintf(subdir, sizeof(subdir), "lib/wasi/%s", ir_target_triple());
+    for (int i = 0; i < 3; i++) {
+        if (!find_toolchain_entry(paths[i], sizeof(paths[i]), subdir, files[i])) {
+            fprintf(stderr,
+                    "ERROR: this toolchain has no C library for target `%s`.\n"
+                    "       Missing: %s/%s\n", ir_target_triple(), subdir, files[i]);
+            paths[i][0] = '\0';
+        }
+    }
+    char wasm_ld[1024];
+    // In a checkout, the pinned LLVM's: an older system wasm-ld does not know
+    // wasi-libc's cooperative-threading flag.
+    char* q_ld = find_toolchain_entry(wasm_ld, sizeof(wasm_ld), "bin", "wasm-ld" PRISMIO_EXE_SUFFIX)
+                 || find_toolchain_entry(wasm_ld, sizeof(wasm_ld), "third_party/llvm/bin",
+                                         "wasm-ld" PRISMIO_EXE_SUFFIX)
+                     ? command_quote_arg(wasm_ld) : NULL;
+    char* q_driver = command_quote_arg(link_driver_command());
+    char* q_crt = command_quote_arg(paths[0]);
+    char* q_libc = command_quote_arg(paths[1]);
+    char* q_builtins = command_quote_arg(paths[2]);
+    char* q_obj = command_quote_arg(program_obj);
+    char* q_exe = command_quote_arg(exe_file);
+    const char* native = g_native_link_args ? g_native_link_args : "";
+    size_t len = strlen(q_driver) + strlen(q_crt) + strlen(q_libc) + strlen(q_builtins)
+               + strlen(q_obj) + strlen(q_exe) + strlen(native) + strlen(g_link_extra)
+               + (q_ld ? strlen(q_ld) : 0) + 192;
+    char* command = (char*)malloc(len);
+    // wasi-libc for 0.3 switches stacks cooperatively, and the linker sets up
+    // its thread-locals only when told so.
+    const char* threads = strstr(ir_target_triple(), "wasip3") ? " --cooperative-threading" : "";
+    // As for a bare module above: the stack first, so overflowing it traps.
+    snprintf(command, len, "%s%s%s%s --stack-first -z stack-size=1048576 %s %s%s%s %s %s -o %s",
+             q_driver, q_ld ? " --wasm-ld-path " : "", q_ld ? q_ld : "", threads,
+             q_crt, q_obj, native, g_link_extra, q_libc, q_builtins, q_exe);
+    if (q_ld) rt_free(q_ld);
+    rt_free(q_driver);
+    rt_free(q_crt);
+    rt_free(q_libc);
+    rt_free(q_builtins);
+    rt_free(q_obj);
+    rt_free(q_exe);
+    return command;
+}
+
+// A bare wasm module with a `wasm-ld` to hand is linked by it directly, with what
+// clang would have passed. `--link-arg` is spelled for the compiler driver, so a
+// build that has one still goes through clang.
+static char* wasm_link_command(const char* wasm_ld, const char* program_obj, const char* exe_file) {
+    char* q_ld = command_quote_arg(wasm_ld);
+    char* q_obj = command_quote_arg(program_obj);
+    char* q_exe = command_quote_arg(exe_file);
+    size_t len = strlen(q_ld) + strlen(q_obj) + strlen(q_exe) + strlen(g_link_extra) + 128;
+    char* command = (char*)malloc(len);
+    // The flags are explained where clang is given them, below.
+    snprintf(command, len, "%s --no-entry --export-if-defined=main --stack-first "
+             "-z stack-size=1048576 %s%s -o %s", q_ld, q_obj, g_link_extra, q_exe);
+    rt_free(q_ld);
+    rt_free(q_obj);
+    rt_free(q_exe);
+    return command;
+}
+
 static char* driver_link_command(const char* program_obj, const char* exe_file) {
+    if (target_is_wasi()) return wasi_link_command(program_obj, exe_file);
+    char wasm_ld[1024];
+    if (g_freestanding && target_is_wasm() && !g_native_link_args
+            && find_toolchain_entry(wasm_ld, sizeof(wasm_ld), "bin", "wasm-ld" PRISMIO_EXE_SUFFIX)) {
+        return wasm_link_command(wasm_ld, program_obj, exe_file);
+    }
     char* q_obj = command_quote_arg(program_obj);
     char* q_exe = command_quote_arg(exe_file);
     char* target = target_clang_flags();
@@ -2606,7 +2709,15 @@ static char* driver_link_command(const char* program_obj, const char* exe_file) 
     // cannot place an ELF kernel at the address its script names; lld takes
     // `--target` and the script the same way on every host. `--ld-path=` through
     // `--link-arg` picks one that is not on PATH.
-    const char* mode = g_freestanding ? "-nostdlib -static -fuse-ld=lld " : "";
+    // A wasm module has no entry point of its own: the host calls its exports, so
+    // `main` is one when the program has it. The stack goes first in memory, where
+    // overflowing it traps instead of overwriting globals, and wasm-ld's 64 KiB
+    // default is too small for an array on it. A later `--link-arg` overrides.
+    const char* mode = !g_freestanding ? ""
+        : target_is_wasm()
+            ? "-nostdlib -fuse-ld=lld -Wl,--no-entry -Wl,--export-if-defined=main "
+              "-Wl,--stack-first -Wl,-z,stack-size=1048576 "
+            : "-nostdlib -static -fuse-ld=lld ";
     snprintf(command, len, "%s %s%s%s%s%s%s%s -o %s%s%s",
              driver, target, min_os, mode, q_obj, g_link_extra, native, stack, q_exe,
              (!g_freestanding && target_splits_libc()) ? " -lm -lpthread" : "",
@@ -2993,7 +3104,9 @@ static char* merge_libraries_into_program(const char* ir_file,
     // pruned below with the rest of the imported definitions.
     char* fs_runtime = NULL;
     int fs_cached = 0;
-    if (g_installed_runtime && g_freestanding && g_freestanding_runtime
+    // A wasm module always does: `Vec` and `String` need no import, so no import
+    // can say whether it uses them.
+    if (g_installed_runtime && g_freestanding && (g_freestanding_runtime || target_is_wasm())
             && freestanding_runtime_bitcode(exe_file, &fs_runtime, &fs_cached) != 0) {
         return NULL;
     }
@@ -3539,8 +3652,32 @@ static void record_native_inputs(const char* entry, int cached) {
     record_program(native_clang_command());
 }
 
+// A toolchain carries the freestanding C already compiled for a browser module
+// (tools/package.py, beside its own linker), so building one needs no clang. Only
+// for a build that asks nothing of the C compiler: its own flags or `-g` compile
+// from source as every other target does.
+static int find_prebuilt_freestanding(char* out, size_t size, const char* file) {
+    if (!g_freestanding || !target_is_wasm() || g_debug_info
+            || (g_native_flags && g_native_flags[0])) {
+        return 0;
+    }
+    char entry[300];
+    snprintf(entry, sizeof(entry), "freestanding/%s/%s", ir_target_triple(), file);
+    return find_toolchain_entry(out, size, "runtime", entry);
+}
+
 static int compile_native_source(const char* source, const char* flags, int index,
                                  const char* exe_file, char** object, int* cached) {
+    // Already an object: linked as it is, and not this build's to delete.
+    size_t source_len = strlen(source);
+    if (source_len > 2 && strcmp(source + source_len - 2, ".o") == 0) {
+        *object = (char*)malloc(source_len + 1);
+        if (!*object) return 1;
+        memcpy(*object, source, source_len + 1);
+        *cached = 1;
+        record_input("file", source);
+        return 0;
+    }
     char* role = path_without_extension(path_file_name(source));
     char* entry = NULL;
     if (object_cache_disabled()) {
@@ -3625,6 +3762,15 @@ static int compile_native_sources(const char* exe_file, char** objects, int* cac
 // one, and one that does gets the linker's undefined-symbol report naming it.
 static int freestanding_runtime_bitcode(const char* exe_file, char** bitcode, int* cached) {
     char path[1024];
+    if (find_prebuilt_freestanding(path, sizeof(path), "runtime.bc")) {
+        size_t n = strlen(path) + 1;
+        *bitcode = (char*)malloc(n);
+        if (!*bitcode) return 1;
+        memcpy(*bitcode, path, n);
+        *cached = 1;
+        record_input("file", path);
+        return 0;
+    }
     if (!find_in_lib_dir(path, sizeof(path), "runtime/freestanding/runtime.c")
             && !find_toolchain_entry(path, sizeof(path), "runtime", "freestanding/runtime.c")) {
         return 0;
@@ -3992,18 +4138,23 @@ static void add_freestanding_core_file(const char* name) {
     snprintf(lib_entry, sizeof(lib_entry), "runtime/freestanding/%s", name);
     snprintf(toolchain_entry, sizeof(toolchain_entry), "freestanding/%s", name);
     char path[1024];
-    if (find_in_lib_dir(path, sizeof(path), lib_entry)
+    char object[64];
+    snprintf(object, sizeof(object), "%.*so", (int)strlen(name) - 1, name);
+    if (find_prebuilt_freestanding(path, sizeof(path), object)
+        || find_in_lib_dir(path, sizeof(path), lib_entry)
         || find_toolchain_entry(path, sizeof(path), "runtime", toolchain_entry)) {
         compiler_native_source(path);
     }
 }
 
 // Both cores: panic.c, and libc.c with the weak `memcpy` family LLVM lowers copies
-// to and the freestanding runtime calls.
+// to and the freestanding runtime calls. A wasm module also takes libc.c always and
+// wasm.c, its allocator and 128-bit arithmetic; wasm-ld drops what nothing calls.
 static void add_freestanding_panic_core(void) {
     if (!g_freestanding) return;
     add_freestanding_core_file("panic.c");
-    if (g_freestanding_runtime) add_freestanding_core_file("libc.c");
+    if (g_freestanding_runtime || target_is_wasm()) add_freestanding_core_file("libc.c");
+    if (target_is_wasm()) add_freestanding_core_file("wasm.c");
 }
 
 static int native_sources_include(const char* name) {

@@ -216,7 +216,8 @@ private fn preludeBoundNames(head: Ptr, excluded: Vec<Int>) -> HashMap<String, I
 // A number type whose text the console does not know by itself: a float that is not `Float`, or an
 // integer wider than 64 bits.
 private fn preludeIsWideNumber(name: String, next: Ptr) -> Bool {
-    if (name.equals("F32") or name.equals("F16") or name.equals("BF16") or name.equals("F128")) { return true }
+    if (name.equals("F32") or name.equals("F16") or name.equals("BF16") or name.equals("F128")
+        or name.equals("I128") or name.equals("U128")) { return true }
     if ((name.equals("Int") or name.equals("UInt")) == false) { return false }
     let open = ptr_to_token(next)
     if (open.value.equals("<") == false) { return false }

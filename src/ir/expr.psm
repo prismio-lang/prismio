@@ -5158,7 +5158,18 @@ private fn generateSpawn(expr: ASTNode) -> String {
         ir_call_arg("ptr", ir_get_temp_name(ir_load("ptr", scopeSlot)))
     }
     ir_call_arg("ptr", ir_get_temp_name(ir_func_addr(target)))
-    ir_call_arg("i32", rkind.toString())
+    // The same word says which of the values are in a block the task owns (boxForTask):
+    // 8 for the result, 16 shifted by the position for an argument.
+    let mut owned = 0
+    if (optIsWide(storageType(typeIrKey(resultT)))) { owned = 8 }
+    let mut widePtr = call.child2
+    let mut bit = 16
+    while (nodeExists(widePtr)) {
+        if (optIsWide(storageType(getExprType(ptr_to_node(widePtr))))) { owned = owned + bit }
+        bit = bit * 2
+        widePtr = ptr_to_node(widePtr).next
+    }
+    ir_call_arg("i32", (rkind + owned).toString())
 
     // The arity is counted before the arguments are emitted, because
     // ir_call_arg wants them in order and the count comes first.
@@ -5205,10 +5216,12 @@ private fn generateSpawn(expr: ASTNode) -> String {
             argVal = generateExpression(argNode)
         }
         let argStore = storageType(getExprType(argNode))
-        if (taskSlotIsScalar(argStore)) {
+        if (optIsWide(argStore)) {
+            ir_call_arg(taskWordType(), taskWordOfPointer(boxForTask(argStore, argVal)))
+        } else if (taskSlotIsScalar(argStore)) {
             // A scalar owns nothing, so it needs no release and no slot of its own: its
             // bits go in the word, and the thunk reads them back out.
-            ir_call_arg("ptr", scalarToSlot(argStore, argVal))
+            ir_call_arg(taskWordType(), valueToTaskWord(argStore, argVal))
         } else if (spawnJoined and irArgumentIsOwnedTemporary(argNode)) {
             let declType = getExprType(argNode)
             let store = storageType(declType)
@@ -5224,9 +5237,9 @@ private fn generateSpawn(expr: ASTNode) -> String {
             ir_store(store, argVal, slot)
             ir_mark_droppable(name, irOwnedTemporaryKind(argNode))
             noteOptionalDropType(name, argNode)
-            ir_call_arg("ptr", ir_get_temp_name(ir_load(store, slot)))
+            passTaskReference(store, ir_get_temp_name(ir_load(store, slot)))
         } else {
-            ir_call_arg("ptr", argVal)
+            passTaskReference(argStore, argVal)
         }
         emitted = emitted + 1
         argPtr = argNode.next
@@ -5238,13 +5251,29 @@ private fn generateSpawn(expr: ASTNode) -> String {
     // different arity in one module would otherwise disagree about the
     // callee's type.
     while (emitted < 3) {
-        ir_call_arg("ptr", "null")
+        if (taskWordType().equals("ptr")) {
+            ir_call_arg("ptr", "null")
+        } else {
+            ir_call_arg("i64", "0")
+        }
         emitted = emitted + 1
     }
 
     if (lazy) { return ir_get_temp_name(ir_call_end("ptr", "prismio_future_new")) }
     if (scopeSlot.equals("") == false) { return ir_get_temp_name(ir_call_end("ptr", "prismio_scope_spawn")) }
     return ir_get_temp_name(ir_call_end("ptr", "prismio_task_spawn"))
+}
+
+// A String or a reference into a task slot. Where the slot is a pointer the argument is
+// passed as it stands, and the backend takes a String's pointer itself.
+private fn passTaskReference(store: String, value: String) {
+    if (taskWordType().equals("ptr")) {
+        ir_call_arg("ptr", value)
+    } else if (isFatStringKey(store)) {
+        ir_call_arg("i64", taskWordOfPointer(ir_get_temp_name(ir_str_data(value))))
+    } else {
+        ir_call_arg("i64", taskWordOfPointer(value))
+    }
 }
 
 // Which of the runtime's three result families a task is called through: 0 returns an
@@ -5291,16 +5320,16 @@ private fn generateJoin(expr: ASTNode) -> String {
     if (lane == 0) {
         return ir_get_temp_name(ir_call_end("i32", "prismio_task_join"))
     }
-    // A task's result crosses back through `void*`, so a `Task<String>`
+    // A task's result crosses back through one slot, so a `Task<String>`
     // yields a bare pointer that has to be given a length -- the same
     // boundary as any other value arriving from the runtime.
+    let word = ir_get_temp_name(ir_call_end(taskWordType(), "prismio_task_join_p"))
     if (typeIrKey(resultT).equals("struct:prismio.str")) {
-        return fatFromPtr(ir_get_temp_name(ir_call_end("ptr", "prismio_task_join_p")))
+        return fatFromPtr(pointerOfTaskWord(word))
     }
-    let word = ir_get_temp_name(ir_call_end("ptr", "prismio_task_join_p"))
     let store = storageType(typeIrKey(resultT))
-    if (store.equals("ptr")) { return word }
-    return slotToScalar(store, word)
+    if (store.equals("ptr")) { return pointerOfTaskWord(word) }
+    return taskWordToValue(store, word)
 }
 
 private fn generateBinary(expr: ASTNode) -> String {

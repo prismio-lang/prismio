@@ -1914,7 +1914,7 @@ void aif_verify_check_access(const void* p, size_t size) {
 }
 
 static unsigned aif_live_hash(const void* p) {
-    uintptr_t v = (uintptr_t)p;
+    uint64_t v = (uintptr_t)p;
     v ^= v >> 33;
     v *= 0xff51afd7ed558ccdull;
     v ^= v >> 29;

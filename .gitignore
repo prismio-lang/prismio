@@ -107,6 +107,9 @@ tests/*/*
 !tests/*.out
 # The C half of run_produce_deallocator_test's fixture: a library with its own deallocator.
 !tests/produce_deallocators/*.c
+# The wasm test's JavaScript host and its `--native` C definition.
+!tests/freestanding/wasm_host.mjs
+!tests/freestanding/wasm_native.c
 
 scratch/
 docs/porting/decode_example
