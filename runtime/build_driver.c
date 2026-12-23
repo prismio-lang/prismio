@@ -873,6 +873,12 @@ static int target_is_wasi(void) {
     return !compiler_is_freestanding() && target_is_wasm() && strstr(ir_target_triple(), "wasi") != NULL;
 }
 
+#ifdef _WIN32
+#define PRISMIO_EXE_SUFFIX ".exe"
+#else
+#define PRISMIO_EXE_SUFFIX ""
+#endif
+
 // Every runtime bitcode module in the toolchain's `lib/runtime/` (or, for a named target,
 // `lib/runtime/<triple>/`), in byte order of their names so two machines merge them alike.
 // Each module ships twice, plain and `--verify`, so one half without the other is a broken
@@ -2039,7 +2045,7 @@ static const char* link_driver_command(void) {
     if (target_is_wasi()) {
         // The linker itself, not clang: wasm-component-ld links with wasm-ld and
         // wraps the result as a component. The toolchain's own copy first.
-        if (!find_toolchain_entry(command, sizeof(command), "bin", "wasm-component-ld")) {
+        if (!find_toolchain_entry(command, sizeof(command), "bin", "wasm-component-ld" PRISMIO_EXE_SUFFIX)) {
             snprintf(command, sizeof(command), "wasm-component-ld");
         }
         return command;
@@ -2605,8 +2611,9 @@ static char* wasi_link_command(const char* program_obj, const char* exe_file) {
     char wasm_ld[1024];
     // In a checkout, the pinned LLVM's: an older system wasm-ld does not know
     // wasi-libc's cooperative-threading flag.
-    char* q_ld = find_toolchain_entry(wasm_ld, sizeof(wasm_ld), "bin", "wasm-ld")
-                 || find_toolchain_entry(wasm_ld, sizeof(wasm_ld), "third_party/llvm/bin", "wasm-ld")
+    char* q_ld = find_toolchain_entry(wasm_ld, sizeof(wasm_ld), "bin", "wasm-ld" PRISMIO_EXE_SUFFIX)
+                 || find_toolchain_entry(wasm_ld, sizeof(wasm_ld), "third_party/llvm/bin",
+                                         "wasm-ld" PRISMIO_EXE_SUFFIX)
                      ? command_quote_arg(wasm_ld) : NULL;
     char* q_driver = command_quote_arg(link_driver_command());
     char* q_crt = command_quote_arg(paths[0]);
@@ -2636,8 +2643,31 @@ static char* wasi_link_command(const char* program_obj, const char* exe_file) {
     return command;
 }
 
+// A bare wasm module with a `wasm-ld` to hand is linked by it directly, with what
+// clang would have passed. `--link-arg` is spelled for the compiler driver, so a
+// build that has one still goes through clang.
+static char* wasm_link_command(const char* wasm_ld, const char* program_obj, const char* exe_file) {
+    char* q_ld = command_quote_arg(wasm_ld);
+    char* q_obj = command_quote_arg(program_obj);
+    char* q_exe = command_quote_arg(exe_file);
+    size_t len = strlen(q_ld) + strlen(q_obj) + strlen(q_exe) + strlen(g_link_extra) + 128;
+    char* command = (char*)malloc(len);
+    // The flags are explained where clang is given them, below.
+    snprintf(command, len, "%s --no-entry --export-if-defined=main --stack-first "
+             "-z stack-size=1048576 %s%s -o %s", q_ld, q_obj, g_link_extra, q_exe);
+    rt_free(q_ld);
+    rt_free(q_obj);
+    rt_free(q_exe);
+    return command;
+}
+
 static char* driver_link_command(const char* program_obj, const char* exe_file) {
     if (target_is_wasi()) return wasi_link_command(program_obj, exe_file);
+    char wasm_ld[1024];
+    if (g_freestanding && target_is_wasm() && !g_native_link_args
+            && find_toolchain_entry(wasm_ld, sizeof(wasm_ld), "bin", "wasm-ld" PRISMIO_EXE_SUFFIX)) {
+        return wasm_link_command(wasm_ld, program_obj, exe_file);
+    }
     char* q_obj = command_quote_arg(program_obj);
     char* q_exe = command_quote_arg(exe_file);
     char* target = target_clang_flags();
@@ -3622,8 +3652,32 @@ static void record_native_inputs(const char* entry, int cached) {
     record_program(native_clang_command());
 }
 
+// A toolchain carries the freestanding C already compiled for a browser module
+// (tools/package.py, beside its own linker), so building one needs no clang. Only
+// for a build that asks nothing of the C compiler: its own flags or `-g` compile
+// from source as every other target does.
+static int find_prebuilt_freestanding(char* out, size_t size, const char* file) {
+    if (!g_freestanding || !target_is_wasm() || g_debug_info
+            || (g_native_flags && g_native_flags[0])) {
+        return 0;
+    }
+    char entry[300];
+    snprintf(entry, sizeof(entry), "freestanding/%s/%s", ir_target_triple(), file);
+    return find_toolchain_entry(out, size, "runtime", entry);
+}
+
 static int compile_native_source(const char* source, const char* flags, int index,
                                  const char* exe_file, char** object, int* cached) {
+    // Already an object: linked as it is, and not this build's to delete.
+    size_t source_len = strlen(source);
+    if (source_len > 2 && strcmp(source + source_len - 2, ".o") == 0) {
+        *object = (char*)malloc(source_len + 1);
+        if (!*object) return 1;
+        memcpy(*object, source, source_len + 1);
+        *cached = 1;
+        record_input("file", source);
+        return 0;
+    }
     char* role = path_without_extension(path_file_name(source));
     char* entry = NULL;
     if (object_cache_disabled()) {
@@ -3708,6 +3762,15 @@ static int compile_native_sources(const char* exe_file, char** objects, int* cac
 // one, and one that does gets the linker's undefined-symbol report naming it.
 static int freestanding_runtime_bitcode(const char* exe_file, char** bitcode, int* cached) {
     char path[1024];
+    if (find_prebuilt_freestanding(path, sizeof(path), "runtime.bc")) {
+        size_t n = strlen(path) + 1;
+        *bitcode = (char*)malloc(n);
+        if (!*bitcode) return 1;
+        memcpy(*bitcode, path, n);
+        *cached = 1;
+        record_input("file", path);
+        return 0;
+    }
     if (!find_in_lib_dir(path, sizeof(path), "runtime/freestanding/runtime.c")
             && !find_toolchain_entry(path, sizeof(path), "runtime", "freestanding/runtime.c")) {
         return 0;
@@ -4075,7 +4138,10 @@ static void add_freestanding_core_file(const char* name) {
     snprintf(lib_entry, sizeof(lib_entry), "runtime/freestanding/%s", name);
     snprintf(toolchain_entry, sizeof(toolchain_entry), "freestanding/%s", name);
     char path[1024];
-    if (find_in_lib_dir(path, sizeof(path), lib_entry)
+    char object[64];
+    snprintf(object, sizeof(object), "%.*so", (int)strlen(name) - 1, name);
+    if (find_prebuilt_freestanding(path, sizeof(path), object)
+        || find_in_lib_dir(path, sizeof(path), lib_entry)
         || find_toolchain_entry(path, sizeof(path), "runtime", toolchain_entry)) {
         compiler_native_source(path);
     }

@@ -9,6 +9,21 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Added
 
+- **WebAssembly.** `prismio build --freestanding --target wasm32-unknown-unknown` builds a module
+  for a browser or Node: `export fn` is what JavaScript calls, your `extern fn` is what it supplies,
+  and `Vec`, `String` and `HashMap` work. `--target wasm32-wasip3` builds a WASI 0.3 program with
+  files, printing, arguments, the clock and tasks, run with
+  `wasmtime run -W component-model-threading=y`. A release carries both linkers and the WASI C
+  library, so neither needs `clang` or anything else installed. Your own C sources (`--native`) still
+  need a `clang` that targets WebAssembly. A WASI program cannot start processes, and `F128` does not
+  link on WebAssembly.
+
+- **`I128` and `U128`** are named types, the same as `Int<128>` and `UInt<128>`.
+
+- **`std.platform` knows WebAssembly:** `Platform.Web` and `platform.isWeb` for a module JavaScript
+  loads, `Platform.WASI` and `platform.isWASI`, and `Architecture.WASM32`. A `match` on either enum
+  with no `_` arm needs the new cases.
+
 - **`import __builtin` for library authors.** A target with `builtins = true` in its `build.ums`
   lets its package's files write `import __builtin` and call the compiler's `__builtin_*`
   functions, in projects that use the library too. It grants nothing else. `P1170` and `P1171`
@@ -160,6 +175,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A task can return and take `Float?` and `I64?`.** The program read released memory: a crash on a
+  native build, a wrong answer on WebAssembly.
+- **32-bit targets:** short strings lost bytes 4 to 7, and a task or future cut a 64-bit value to
+  32 bits.
+- **`join f()` could fail to link** when `f` returned a `String` and was spawned nowhere else.
 - **A `std/` checkout no longer shows errors in the editor** for builtins, `@lang` tags and
   `std.internal`: `check --std-source` reads the folder as the standard library.
 - **The LLVM backend no longer fails or drops debug information at a fixed size** in very large

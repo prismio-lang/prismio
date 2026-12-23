@@ -6,6 +6,8 @@
 //         Platform.Windows => { println("Windows") }
 //         Platform.Linux => { println("Linux") }
 //         Platform.MacOS => { println("macOS") }
+//         Platform.WASI => { println("a WASI host") }
+//         Platform.Web => { println("a browser") }
 //         Platform.Unknown => { println("somewhere else") }
 //     }
 //     if (platform.isWindows()) { println("Windows") }
@@ -17,8 +19,12 @@
 // machine's too. Every answer is a constant: `if (platform.isLinux())` compiles
 // to the branch it takes.
 //
-// **A target outside these sets answers `Unknown`** -- wasm32, iOS or FreeBSD for
-// the platform, i686 or riscv64 for the architecture. Android is `Linux`, as its
+// A WebAssembly build is `Architecture.WASM32`. Built for WASI it is
+// `Platform.WASI`; built as a module for JavaScript to load,
+// `wasm32-unknown-unknown`, it is `Platform.Web`, in a browser or in Node.
+//
+// **A target outside these sets answers `Unknown`** -- iOS or FreeBSD for the
+// platform, i686 or riscv64 for the architecture. Android is `Linux`, as its
 // triple says, with an `Unknown` environment; macOS has no environment and
 // answers `Unknown` too.
 //
@@ -35,12 +41,15 @@ public enum Platform {
     Windows
     Linux
     MacOS
+    WASI
+    Web
     Unknown
 }
 
 public enum Architecture {
     X86_64
     ARM64
+    WASM32
     Unknown
 }
 
@@ -66,6 +75,8 @@ impl PlatformQuery {
         if (code == 1) { return Platform.Windows }
         if (code == 2) { return Platform.Linux }
         if (code == 3) { return Platform.MacOS }
+        if (code == 4) { return Platform.WASI }
+        if (code == 5) { return Platform.Web }
         return Platform.Unknown
     }
 
@@ -75,11 +86,14 @@ impl PlatformQuery {
     public prop isWindows(self) -> Bool { return __builtin_target_os() == 1 }
     public prop isLinux(self) -> Bool { return __builtin_target_os() == 2 }
     public prop isMacOS(self) -> Bool { return __builtin_target_os() == 3 }
+    public prop isWASI(self) -> Bool { return __builtin_target_os() == 4 }
+    public prop isWeb(self) -> Bool { return __builtin_target_os() == 5 }
 
     public prop architecture(self) -> Architecture {
         let code = __builtin_target_arch()
         if (code == 1) { return Architecture.X86_64 }
         if (code == 2) { return Architecture.ARM64 }
+        if (code == 3) { return Architecture.WASM32 }
         return Architecture.Unknown
     }
 

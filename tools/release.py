@@ -304,6 +304,12 @@ def main() -> int:
                     "run `python3 tools/setup_llvm.py` (re-downloads and re-lowers LLVM once), "
                     "then `prismio build`")
 
+        # A release carries WebAssembly, so building it needs nothing installed.
+        wasi = REPO / "third_party" / "wasi"
+        if not (wasi / "builtins.a").is_file():
+            die("third_party/wasi is not there, and a release ships wasm32-wasip3",
+                "run `python3 tools/setup_wasi.py` (13 MB, checked downloads)")
+
         given = resolve_executable(args.build_with or args.compiler)
         if not given.is_file():
             die(f"no compiler at {given}")
@@ -366,7 +372,7 @@ def main() -> int:
                 shutil.rmtree(staged)
             ticker.note("packaging")
             packaged = run([sys.executable, "tools/package.py",
-                            "--compiler", compiler, "--out", staged])
+                            "--compiler", compiler, "--out", staged, "--wasi", wasi])
             if packaged.returncode != 0:
                 die("packaging failed:\n" + packaged.stdout + packaged.stderr)
             ticker.note("separation checks")

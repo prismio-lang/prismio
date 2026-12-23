@@ -398,22 +398,16 @@ fn main() -> Int {
 def run_wasi_test():
     """`--target wasm32-wasip3`, run in wasmtime against the native build.
 
-    A toolchain is packaged with wasi-libc and compiler-rt's builtins, and the
-    program it builds must print, write a file and exit exactly as the native one
-    does. Needs a WASI sysroot (`PRISMIO_WASI_SYSROOT`, `PRISMIO_WASI_BUILTINS`,
-    or Homebrew's `wasi-libc` and `wasi-runtimes`), `wasm-component-ld` and
-    `wasmtime`, none of which a Prismio install ships; without them the test says
-    so and passes.
+    A toolchain is packaged from third_party/wasi as a release is, and the program
+    it builds must print, write a file and exit exactly as the native one does.
+    Then the same toolchain, with no clang to find, builds a browser module too.
+    Needs third_party/wasi (tools/setup_wasi.py) and `wasmtime`; without them the
+    test says so and passes.
     """
     print(f"\n{BLUE}--- Running wasi ---{RESET}")
-    brew = Path("/opt/homebrew/opt")
-    sysroot = Path(os.environ.get("PRISMIO_WASI_SYSROOT") or brew / "wasi-libc/share/wasi-sysroot")
-    builtins = Path(os.environ.get("PRISMIO_WASI_BUILTINS")
-                    or brew / "wasi-runtimes/share/wasi-runtimes/lib/wasm32-unknown-wasip3/libclang_rt.builtins.a")
-    wasm_ld = PROJECT_ROOT / "third_party/llvm/bin/wasm-ld"
-    wanted = {"wasmtime": shutil.which("wasmtime"), "wasm-component-ld": shutil.which("wasm-component-ld"),
-              "a WASI sysroot": sysroot.is_dir(), "the builtins library": builtins.is_file(),
-              "the pinned wasm-ld": wasm_ld.is_file()}
+    pieces = PROJECT_ROOT / "third_party/wasi"
+    wanted = {"wasmtime": shutil.which("wasmtime"),
+              "third_party/wasi (tools/setup_wasi.py)": (pieces / "builtins.a").is_file()}
     missing = ", ".join(name for name, found in wanted.items() if not found)
     if missing:
         print(f"{YELLOW}[SKIP] wasi: {missing} not found{RESET}")
@@ -426,13 +420,11 @@ def run_wasi_test():
     dist = out_dir / "dist"
     packaged = subprocess.run(
         [sys.executable, str(PROJECT_ROOT / "tools/package.py"), "--compiler", str(Path(PRISMIO_EXE).resolve()),
-         "--out", str(dist), "--target", "wasm32-wasip3",
-         "--sysroot", f"wasm32-wasip3={sysroot}", "--builtins", f"wasm32-wasip3={builtins}"],
+         "--out", str(dist), "--wasi", str(pieces)],
         cwd=str(PROJECT_ROOT), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if packaged.returncode != 0:
         print(f"{RED}[FAIL] wasi: packaging failed{RESET}\n{packaged.stdout[-2000:]}{packaged.stderr[-2000:]}")
         return False
-    (dist / "bin/wasm-ld").symlink_to(wasm_ld)
 
     (out_dir / "demo.psm").write_text(WASI_PROGRAM)
     compiler = str(dist / "bin/prismio")
@@ -477,12 +469,46 @@ def run_wasi_test():
         if len(answers) == 2 and (answers[0] != answers[1] or answers[0][0] != 0):
             failures.append(f"{fixture}: native answered {answers[0]!r}\nwasi answered {answers[1]!r}")
 
+    # std.platform answers for the target, not the machine building.
+    (out_dir / "where.psm").write_text(
+        "import std.io\nimport std.platform\nfn main() -> Int {\n"
+        "    if (platform.isWASI and platform.current == Platform.WASI\n"
+        "            and platform.architecture == Architecture.WASM32 and platform.isLinux == false) {\n"
+        "        println(\"wasi\")\n    }\n    return 0\n}\n")
+    built = subprocess.run([compiler, "build", "where.psm", "--target", "wasm32-wasip3", "-o", "where.wasm"],
+                           cwd=str(out_dir), env=env, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+    if built.returncode != 0:
+        failures.append(f"std.platform did not build for wasi:\n{built.stdout}{built.stderr}")
+    else:
+        run = subprocess.run([wanted["wasmtime"], "run", "-W", "component-model-threading=y", "where.wasm"],
+                             cwd=str(out_dir), capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if run.stdout != "wasi\n":
+            failures.append(f"std.platform answered {run.stdout!r} on wasi")
+
+    # A browser module from the same toolchain: its C runtime is already compiled and its
+    # linker is beside the compiler, so nothing on PATH is needed.
+    bare = dict(env, PATH=str(out_dir / "nothing"))
+    built = subprocess.run([compiler, "build", str(TEST_DIR / "freestanding" / "wasm_vec.psm"), "--freestanding",
+                            "--target", "wasm32-unknown-unknown", "-o", str(out_dir / "vec.wasm")],
+                           cwd=str(out_dir), env=bare, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+    node = shutil.which("node")
+    if built.returncode != 0:
+        failures.append(f"a browser module did not build without clang:\n{built.stdout}{built.stderr}")
+    elif node:
+        run = subprocess.run([node, str(TEST_DIR / "freestanding" / "wasm_host.mjs"),
+                              str(out_dir / "vec.wasm"), "vec"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if run.stdout != "log 4950\nsum 4950 memory sum\n":
+            failures.append(f"the browser module answered {run.stdout!r}{run.stderr[-500:]}")
+
     if failures:
         print(f"{RED}[FAIL] wasi:{RESET}")
         for failure in failures:
             print(failure)
         return False
-    print(f"{GREEN}[PASS] wasi: a wasm32-wasip3 program matches its native build in wasmtime{RESET}")
+    print(f"{GREEN}[PASS] wasi: wasm32-wasip3 matches native in wasmtime; a browser module needs no clang{RESET}")
     return True
 
 
@@ -514,7 +540,7 @@ def run_wasm_test():
     env = dict(os.environ, PRISMIO_INTERNAL_HOSTED="1")
     failures = []
     expected = """imports env.hostLog env.hostScale env.hostText
-exports at churn collections greet half int128 memory native product scale shortStrings
+exports at churn collections greet half int128 memory native product scale shortStrings web
 text hello, wasm
 text cdefghijk
 text abcdefghijkl
@@ -528,6 +554,7 @@ log 17
 scale 1001
 half 1.5
 native 42
+web 1
 product -6000000071000000209
 log 43
 collections 1005051

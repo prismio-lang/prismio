@@ -88,6 +88,52 @@ def hosted_env() -> dict:
     return dict(os.environ, PRISMIO_INTERNAL_HOSTED="1")
 
 
+WASI_TRIPLE = "wasm32-wasip3"
+
+
+def tool_name(name: str) -> str:
+    return name + (".exe" if WINDOWS else "")
+
+
+def ship_wasm_linkers(wasi: Path, bin_dir: Path) -> None:
+    """The two linkers a WebAssembly build runs, beside the compiler. `wasm-ld` is the pinned
+    LLVM's: an older one does not know wasi-libc's cooperative-threading flag."""
+    linkers = {"wasm-ld": Path(llvm_bin()) / tool_name("wasm-ld"),
+               "wasm-component-ld": wasi / "bin" / tool_name("wasm-component-ld")}
+    for name, source in linkers.items():
+        if not source.is_file():
+            die(f"no {name} at {source}")
+        target = bin_dir / tool_name(name)
+        target.unlink(missing_ok=True)
+        shutil.copyfile(source.resolve(), target)
+        if not WINDOWS:
+            target.chmod(0o755)
+    # LLVM's linker carries its symbol table, about 20 MB of it.
+    if not WINDOWS:
+        subprocess.run(["strip", str(bin_dir / "wasm-ld")], capture_output=True)
+
+
+BARE_WASM_TRIPLE = "wasm32-unknown-unknown"
+
+
+def ship_bare_wasm(out: Path) -> None:
+    """The freestanding C a browser module links, compiled here so that building one needs no
+    clang. The flags are native_compile_flags' for a freestanding target (runtime/build_driver.c)."""
+    source = REPO / "runtime"
+    built = out / "lib" / "runtime" / "freestanding" / BARE_WASM_TRIPLE
+    built.mkdir(parents=True, exist_ok=True)
+    flags = [str(Path(llvm_bin()) / tool_name("clang")), f"--target={BARE_WASM_TRIPLE}", "-O2",
+             "-ffreestanding", "-fno-pic", "-fno-stack-protector", "-ffunction-sections",
+             "-fdata-sections", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-c"]
+    units = [(f"freestanding/{name}.c", f"{name}.o", []) for name in ("panic", "libc", "wasm")]
+    units.append(("freestanding/runtime.c", "runtime.bc", ["-emit-llvm"]))
+    for relative, product, extra in units:
+        compiled = subprocess.run([*flags, *extra, str(source / relative), "-o", str(built / product)],
+                                  capture_output=True, text=True)
+        if compiled.returncode != 0:
+            die(f"could not compile {relative} for {BARE_WASM_TRIPLE}:\n{compiled.stderr}")
+
+
 def lay_out_toolchain(compiler: Path, installed: Path, out: Path, args) -> None:
     """Runtime bitcode, freestanding sources and compiled standard modules, by the tool that
     says what a toolchain carries (tools/toolchain_layout.psm). `compiler` builds the tool --
@@ -126,6 +172,9 @@ def main() -> int:
                         help="also package the runtime and stdlib for this triple")
     parser.add_argument("--sysroot", action="append", default=[], metavar="TRIPLE=PATH",
                         help="where this machine keeps the C headers for a --target")
+    parser.add_argument("--wasi", metavar="DIR",
+                        help="package wasm32-wasip3 and its linkers from DIR (tools/setup_wasi.py "
+                             "prepares third_party/wasi)")
     parser.add_argument("--builtins", action="append", default=[], metavar="TRIPLE=PATH",
                         help="compiler-rt's builtins library, for a wasm32-wasip* --target")
     parser.add_argument("--freestanding-target", action="append", default=[], metavar="TRIPLE",
@@ -139,6 +188,15 @@ def main() -> int:
     # read it, for the host and for a `--target` naming macOS without a version.
     if sys.platform == "darwin":
         os.environ["MACOSX_DEPLOYMENT_TARGET"] = MACOS_FLOOR
+
+    if args.wasi:
+        wasi = Path(args.wasi).resolve()
+        for needed in ("sysroot", "builtins.a", "bin/" + tool_name("wasm-component-ld")):
+            if not (wasi / needed).exists():
+                die(f"--wasi {args.wasi}: no {needed} there (run tools/setup_wasi.py)")
+        args.target.append(WASI_TRIPLE)
+        args.sysroot.append(f"{WASI_TRIPLE}={wasi / 'sysroot'}")
+        args.builtins.append(f"{WASI_TRIPLE}={wasi / 'builtins.a'}")
 
     for entry in args.sysroot:
         triple, sep, _ = entry.partition("=")
@@ -190,6 +248,13 @@ def main() -> int:
         shutil.copyfile(dll, bin_dir / dll.name)
 
     lay_out_toolchain(compiler, installed, out, args)
+
+    # LLVM is inside the compiler and a release ships other projects' tools: their notices go with them.
+    shutil.copytree(REPO / "licenses", out / "licenses", dirs_exist_ok=True)
+
+    if args.wasi:
+        ship_wasm_linkers(Path(args.wasi).resolve(), bin_dir)
+        ship_bare_wasm(out)
 
     # The language server is a program of its own (lsp/main.psm), built with the compiler it
     # ships beside. After the libraries and standard modules, which building any program reads.

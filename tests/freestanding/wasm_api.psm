@@ -3,6 +3,7 @@
 // on the allocator the toolchain ships for wasm. wasm_host.mjs drives it.
 
 import std.map
+import std.platform
 
 extern fn hostLog(value: Int)
 extern fn hostText(text: String)
@@ -86,6 +87,12 @@ export fn churn(rounds: Int) -> Int {
         total = total + v[999] + s.length
     }
     return total
+}
+
+// std.platform on a module for JavaScript: `Web`, and no operating system.
+export fn web() -> Bool {
+    return platform.isWeb and platform.current == Platform.Web
+        and platform.architecture == Architecture.WASM32 and platform.isWASI == false
 }
 
 export fn at(i: Int) -> Int {
