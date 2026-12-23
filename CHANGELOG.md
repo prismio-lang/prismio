@@ -162,6 +162,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Changed
 
+- **Breaking: items on one line need a comma.** Enum variants, `codeset` entries, struct fields and
+  struct-variant fields end at a comma or a line break. `enum Value { Some Int }` declared two
+  variants; it is now `P3028`. Struct-variant fields, which needed commas, may use line breaks.
+
 - **Large programs compile with less work.** The pass that bounds integer parameters searched lists of
   names for every identifier. Compiling the compiler takes 19% fewer instructions (152.9 G to 123.4 G)
   and 18% less peak memory (2.67 GB to 2.18 GB), with identical output.
@@ -182,6 +186,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Editor features lost variants written without commas.** In an enum with payloads, a variant
+  on a new line with no comma before it did not resolve.
 - **Giving away what a call or `expect` hands back moves the original.** `gone(id(s))`, where `id`
   returns its argument, or `let a = expect(got)` then `drop(a)`, left `s` and `got` readable after
   they were freed. A later use is now `use of moved value`, as after `gone(s)`, whether or not `gone`
