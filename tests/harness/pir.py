@@ -433,6 +433,11 @@ _PIR_MEMORY_FIXTURES = {
         ["check__Int", "pair__Int", "countdown__Int", "walkRange__Int", "walkWhile__Int",
          "pick__Int_Int", "ignored__Int", "discards__Int", "nothing__Void"],
         [[], ["d"], ["dd"], ["ddd"], ["dddd"]]),
+    "pir_emit_builtins.psm": (
+        ["digit__Int", "line__Void", "externs__Int", "says__Int", "extremes__Int_Int", "floats__Float",
+         "bits__Int", "checked__Int", "both__Int_Int", "takes__Opt_Int", "found__Int", "must__Int",
+         "never__Int"],
+        [[], *[["a" * n] for n in range(1, 9)]]),
 }
 
 

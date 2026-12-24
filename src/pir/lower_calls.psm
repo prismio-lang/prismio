@@ -1,14 +1,19 @@
-// Calls, for pir.lower.
+// Calls, for pir.lower: of Prismio functions, externs and the builtins whose emitters take
+// their operands as values, and the checks that fail the program.
 
 import std.string
 import ast.nodes
+import ast.types
 import ast.fn_attrs
+import lexer.token
 import pir.types
 import pir.graph
 import pir.builder
 import pir.plan
 import pir.lower_state
 import aifcore.arenas
+import common.float_builtins
+import common.int_builtins
 
 // The callee names codegen's walk takes for itself before it emits an ordinary call.
 private fn pirIsBuiltinName(name: String) -> Bool {
@@ -16,6 +21,18 @@ private fn pirIsBuiltinName(name: String) -> Bool {
     return name.equals("drop") or name.equals("soa") or name.equals("aos") or name.equals("data_len")
         or name.equals("slice_len") or name.equals("slice_set") or name.equals("str_with_capacity")
         or name.equals("expect") or name.equals("unwrapOr")
+}
+
+// The builtins whose emitter only evaluates its arguments, once each and in order, so
+// that values handed over are all it needs. None reads an argument's binding.
+private fn pirTakesValues(name: String) -> Bool {
+    if (floatBuiltinArity(name) > 0 or floatBitsBuiltin(name) > 0 or rangeBuiltin(name) > 0) { return true }
+    if (intBitCountBuiltin(name) or intRotateBuiltin(name) or intSwapBytesBuiltin(name)) { return true }
+    return name.equals("__builtin_max") or name.equals("__builtin_min") or name.equals("__builtin_abs")
+        or name.equals("__builtin_panic") or name.equals("__builtin_unreachable") or name.equals("__builtin_exit")
+        or name.equals("__builtin_assume") or name.equals("__builtin_errno") or name.equals("__builtin_errno_intr")
+        or name.equals("__builtin_errno_again") or name.equals("__builtin_target_os")
+        or name.equals("__builtin_target_arch") or name.equals("__builtin_target_env")
 }
 
 // Whether codegen brackets something in `decl`'s body that PIR has no node for: a `region`
@@ -29,61 +46,153 @@ public fn pirBodyHasArena(node: Ptr) -> Bool {
         or pirBodyHasArena(n.next)
 }
 
-// A call of a Prismio function that takes numbers by value and answers one, or nothing.
-public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
-    let written = ptr_to_node(f.nodeAst[node])
-    if (written.kind != NodeKind.CALL_EXPR or written.s2.equals("") or written.i2 == 1
-            or nodeIsNull(written.child1) or f.resCount[node] > 1) {
-        pirRefuse(l, "a call of an unnamed callee")
-        return
-    }
-    let declIndex = program.declBySymbol.getOr(written.s2.clone(), -1)
-    if (declIndex < 0 or pirIsBuiltinName(ptr_to_node(written.child1).s1)) {
-        pirRefuse(l, "a callee codegen or the C runtime supplies")
-        return
-    }
-    let decl = ptr_to_node(program.declNodes[declIndex])
-    if (decl.kind != NodeKind.FUNCTION or nodeIsAsync(decl)) {
-        pirRefuse(l, "a call of an extern or an `async fn`")
-        return
-    }
-    // A `Void` call is a statement: it names nothing.
-    let mut value = -1
-    if (f.resCount[node] == 1) {
-        value = pirResultAt(f, node, 0)
-        if (pirHolds(program, f, value, PirHeldAs.CALL_RESULT) == false) {
-            pirRefuseHeld(program, f, l, value, PirHeldAs.CALL_RESULT)
-            return
-        }
-    }
+// A literal is a constant the call's own emitter makes, and nobody's to release, so it is
+// neither computed here nor handed over.
+private fn pirIsStringLiteral(node: Ptr) -> Bool {
+    let n = ptr_to_node(node)
+    return n.kind == NodeKind.LITERAL_EXPR and n.i1 == TokenType.STRING_LITERAL as Int
+}
 
-    let mut operands: Vec<Int> = []
-    let mut args: Vec<Ptr> = []
-    let mut paramPtr = decl.child1
-    let mut argPtr = written.child2
-    while (nodeExists(argPtr) and nodeExists(paramPtr)) {
-        let param = ptr_to_node(paramPtr)
-        if (operands.length >= f.opCount[node] or param.s2.equals("inout") or param.s2.equals("sink")) {
-            pirRefuse(l, "an `inout` or `sink` argument")
-            return
-        }
-        let operand = pirOperandAt(f, node, operands.length)
-        if (pirHolds(program, f, operand, PirHeldAs.ARGUMENT) == false) {
-            pirRefuseHeld(program, f, l, operand, PirHeldAs.ARGUMENT)
-            return
-        }
-        operands.push(pirOperandOf(program, f, l, operand))
-        args.push(argPtr)
-        paramPtr = param.next
-        argPtr = ptr_to_node(argPtr).next
-    }
-    if (nodeExists(argPtr) or nodeExists(paramPtr) or operands.length != f.opCount[node]) { pirRefuse(l, "a call whose arguments are not its operands") }
-    if (l.ok == false) { return }
+// Such a constant sits on the spine, since a String can be owned, and emits nothing.
+public fn pirIsLiteralConst(f: PirFunc, node: Int) -> Bool {
+    return f.op[node] == PirOp.CONST and pirIsStringLiteral(f.nodeAst[node])
+}
 
+// Hands each argument's value over to the step that emits `node`, then names its result,
+// if it has one.
+private fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, operands: Vec<Int>) {
     for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, args[i], operands[i], 0) }
     let step = pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
-    if (value >= 0) {
+    if (f.resCount[node] == 1) {
+        let value = pirResultAt(f, node, 0)
         l.typed[value] = f.nodeAst[node]
         pirName(l, value, step)
     }
+}
+
+// The argument `argPtr`, operand `position` of `node`: computed and listed to be handed
+// over, unless it is a literal String.
+private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, position: Int, argPtr: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
+    if (pirIsStringLiteral(argPtr)) { return }
+    let operand = pirOperandAt(f, node, position)
+    if (pirHolds(program, f, operand, PirHeldAs.ARGUMENT) == false) {
+        pirRefuseHeld(program, f, l, operand, PirHeldAs.ARGUMENT)
+        return
+    }
+    let made = pirOperandOf(program, f, l, operand)
+    operands.push(made)
+    args.push(argPtr)
+}
+
+private fn pirResultIsHeld(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
+    // A `Void` call is a statement: it names nothing.
+    if (f.resCount[node] == 0) { return true }
+    let value = pirResultAt(f, node, 0)
+    if (pirHolds(program, f, value, PirHeldAs.CALL_RESULT)) { return true }
+    pirRefuseHeld(program, f, l, value, PirHeldAs.CALL_RESULT)
+    return false
+}
+
+// A call of a Prismio function or an extern that takes values and answers one or nothing,
+// or of a builtin `pirTakesValues` names.
+public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.CALL_EXPR or written.i2 == 1 or nodeIsNull(written.child1) or f.resCount[node] > 1) {
+        pirRefuse(l, "a call of an unnamed callee")
+        return
+    }
+    let name = ptr_to_node(written.child1).s1
+    let mut paramPtr = ptr_null()
+    let mut declared = false
+    if (written.s2.equals("")) {
+        if (pirTakesValues(name) == false) {
+            pirRefuse(l, "the builtin ".concat(name))
+            return
+        }
+    } else {
+        let declIndex = program.declBySymbol.getOr(written.s2.clone(), -1)
+        if (declIndex < 0 or pirIsBuiltinName(name)) {
+            pirRefuse(l, "a callee codegen or the C runtime supplies")
+            return
+        }
+        let decl = ptr_to_node(program.declNodes[declIndex])
+        if ((decl.kind != NodeKind.FUNCTION and decl.kind != NodeKind.EXTERN_FUNCTION) or nodeIsAsync(decl)) {
+            pirRefuse(l, "a call of an `async fn`")
+            return
+        }
+        paramPtr = decl.child1
+        declared = true
+    }
+    if (pirResultIsHeld(program, f, l, node) == false) { return }
+
+    let mut operands: Vec<Int> = []
+    let mut args: Vec<Ptr> = []
+    let mut position = 0
+    let mut argPtr = written.child2
+    while (nodeExists(argPtr)) {
+        if (position >= f.opCount[node] or (declared and nodeIsNull(paramPtr))) {
+            pirRefuse(l, "a call whose arguments are not its operands")
+            return
+        }
+        if (declared) {
+            let param = ptr_to_node(paramPtr)
+            if (param.s2.equals("inout") or param.s2.equals("sink")
+                    or (nodeExists(param.child1) and ptr_to_node(param.child1).s2.equals("consume"))) {
+                pirRefuse(l, "an `inout` or `sink` argument")
+                return
+            }
+            paramPtr = param.next
+        }
+        pirLowerArgument(program, f, l, node, position, argPtr, args, operands)
+        if (l.ok == false) { return }
+        position = position + 1
+        argPtr = ptr_to_node(argPtr).next
+    }
+    if ((declared and nodeExists(paramPtr)) or position != f.opCount[node]) {
+        pirRefuse(l, "a call whose arguments are not its operands")
+        return
+    }
+    pirLowerHanded(f, l, node, args, operands)
+}
+
+// `expect(o)` on a number's `T?`: the walk's emitter, over the value.
+public fn pirLowerPresence(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.CALL_EXPR or nodeIsNull(written.child2) or f.resCount[node] != 1
+            or typeIsValueOptional(nodeGetType(ptr_to_node(written.child2))) == false) {
+        pirRefuse(l, "an optional that is not a number's")
+        return
+    }
+    if (pirResultIsHeld(program, f, l, node) == false) { return }
+    let mut operands: Vec<Int> = []
+    let mut args: Vec<Ptr> = []
+    let mut argPtr = written.child2
+    for position in 0..<f.opCount[node] {
+        if (nodeIsNull(argPtr)) { break }
+        operands.push(pirOperandOf(program, f, l, pirOperandAt(f, node, position)))
+        args.push(argPtr)
+        argPtr = ptr_to_node(argPtr).next
+    }
+    if (l.ok == false) { return }
+    pirLowerHanded(f, l, node, args, operands)
+}
+
+// `assert(c)` and `assert(c, "literal")`: the walk's emitter builds the failing block, so
+// only the condition is handed over and the branch's arms are not lowered. A computed
+// message would be built in that block, and is an owned String besides.
+public fn pirLowerAssert(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int) {
+    let written = ptr_to_node(f.nodeAst[branch])
+    if (nodeIsNull(written.child2) or f.resCount[branch] != 0) {
+        pirRefuse(l, "an `assert` of another form")
+        return
+    }
+    let message = ptr_to_node(written.child2).next
+    if (nodeExists(message) and pirIsStringLiteral(message) == false) {
+        pirRefuse(l, "an `assert` with a computed message")
+        return
+    }
+    let condition = pirOperandOf(program, f, l, pirOperandAt(f, branch, 0))
+    if (l.ok == false) { return }
+    pirEmitStep(l, PirLowOp.ARG, written.child2, condition, 0)
+    pirEmitStep(l, PirLowOp.CALL, f.nodeAst[branch], 0, 0)
 }

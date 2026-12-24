@@ -20,8 +20,20 @@ private fn pirIsNumber(types: PirTypes, valueType: Int) -> Bool {
         or kind == PirTypeKind.CHAR or kind == PirTypeKind.ENUM
 }
 
+// A number's `T?`, the pair `expect` and `unwrapOr` read.
+private fn pirIsNumberOptional(types: PirTypes, valueType: Int) -> Bool {
+    return types.kind[valueType] == PirTypeKind.OPTIONAL and types.child[valueType] >= 0
+        and pirIsNumber(types, types.child[valueType])
+}
+
 public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
-    return pirIsNumber(program.types, valueType)
+    if (pirIsNumber(program.types, valueType)) { return true }
+    let passed = match (heldAs) {
+        PirHeldAs.PARAMETER => true
+        PirHeldAs.CALL_RESULT => true
+        _ => false
+    }
+    return passed and pirIsNumberOptional(program.types, valueType)
 }
 
 public fn pirHolds(program: PirProgram, f: PirFunc, value: Int, heldAs: PirHeldAs) -> Bool {
@@ -121,6 +133,13 @@ public fn pirLowerCompute(program: PirProgram, f: PirFunc, l: PirLowering, node:
     }
     let value = pirResultAt(f, node, 0)
     if (l.known[value]) { return }
+    // The operators on a `T?` are emitted from its two sides' syntax, not their values.
+    for k in 0..<f.opCount[node] {
+        if (program.types.kind[f.valType[pirOperandAt(f, node, k)]] == PirTypeKind.OPTIONAL) {
+            pirRefuse(l, "an operator on an optional")
+            return
+        }
+    }
     if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
         pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
         return

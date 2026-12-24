@@ -1,0 +1,77 @@
+// Externs, builtins over numbers, `assert`, `expect` and `panic` from functions
+// `--pir-emit` lowers. main picks the case that runs, since some trap.
+
+import std.io
+import std.math
+import std.process
+
+extern fn putchar(c: Int) -> Int
+extern fn abs(c: Int) -> Int
+
+fn digit(n: Int) { putchar(48 + abs(n) % 10) }
+fn line() { putchar(10) }
+fn externs(n: Int) -> Int {
+    digit(n)
+    digit(n * 7)
+    let r = abs(0 - n) + putchar(65)
+    line()
+    return r
+}
+fn says(n: Int) {
+    println("says")
+    digit(n)
+    line()
+}
+fn extremes(a: Int, b: Int) -> Int { return max(a, b) * 100 + min(a, b) + abs(a - b) }
+fn floats(x: Float) -> Float { return sqrt(x) + floor(x) + pow(x, 2.0) }
+fn bits(n: Int) -> Int { return n.countOnes() + n.leadingZeros() + n.trailingZeros() + n.rotateLeft(3) }
+fn checked(n: Int) -> Int {
+    assert(n > 0, "n must be positive")
+    assert(n < 1000)
+    return n
+}
+fn both(a: Int, b: Int) {
+    assert(a > 0 and b > 0, "both")
+    assert(a > 0 or b > 0)
+}
+fn find(n: Int) -> Int? {
+    if (n > 3) { return n }
+    return none
+}
+fn takes(o: Int?) -> Int { return expect(o) * 2 }
+fn found(n: Int) -> Int { return expect(find(n)) + 1 }
+fn must(n: Int) -> Int {
+    if (n > 0) { return n }
+    panic("not positive")
+}
+fn never(n: Int) -> Int {
+    let mut t = 0
+    for i in 0..<n {
+        if (i > 100) { unreachable() }
+        t = t + must(i + 1)
+    }
+    return t
+}
+
+fn main() -> Int {
+    let mode = if (process.args.count > 1) { process.args[1].length } else { 0 }
+    println(externs(3).toString())
+    says(4)
+    println(extremes(3, 9).toString())
+    println(floats(6.25).toString())
+    println(bits(40).toString())
+    println(checked(5).toString())
+    both(1, 2)
+    println(found(8).toString())
+    println(takes(find(9)).toString())
+    println(never(20).toString())
+    if (mode == 1) { checked(0) }
+    if (mode == 2) { checked(2000) }
+    if (mode == 3) { both(0, 0) }
+    if (mode == 4) { both(1, 0) }
+    if (mode == 5) { println(found(1).toString()) }
+    if (mode == 6) { println(takes(find(0)).toString()) }
+    if (mode == 7) { println(must(0).toString()) }
+    if (mode == 8) { println(never(200).toString()) }
+    return 0
+}

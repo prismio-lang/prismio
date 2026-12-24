@@ -291,6 +291,8 @@ private fn pirLowerBranch(program: PirProgram, f: PirFunc, l: PirLowering, branc
         pirLowerMatch(program, f, l, branch, firstSlot)
     } else if (written.kind == NodeKind.BINARY_EXPR and (written.s1.equals("and") or written.s1.equals("or"))) {
         pirLowerShort(program, f, l, branch, firstSlot)
+    } else if (written.kind == NodeKind.CALL_EXPR and ptr_to_node(written.child1).s1.equals("__builtin_assert")) {
+        pirLowerAssert(program, f, l, branch)
     } else {
         pirRefuse(l, "a branch of another form")
     }
@@ -419,6 +421,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirEmitStep(l, PirLowOp.STEP_CHECK, f.nodeAst[node], checked, 0)
         } else if (f.op[node] == PirOp.CALL) {
             pirLowerCall(program, f, l, node)
+        } else if (f.op[node] == PirOp.EXPECT) {
+            pirLowerPresence(program, f, l, node)
         } else if (f.op[node] == PirOp.BRANCH) {
             pirLowerBranch(program, f, l, node)
         } else if (f.op[node] == PirOp.EXIT) {
@@ -445,12 +449,14 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
                 }
             } else if (port == PirPort.NEXT as Int or port == PirPort.BREAK as Int) {
                 pirLowerJump(program, f, l, node, port == PirPort.BREAK as Int)
+            } else if (port == PirPort.FAIL as Int) {
+                // What failed already ended its block: the call's own emitter did.
             } else if (port == PirPort.UNREACHABLE as Int) {
                 pirEmitStep(l, PirLowOp.UNREACHABLE, f.nodeAst[node], 0, 0)
             } else {
                 pirRefuse(l, "an exit of another form")
             }
-        } else {
+        } else if (pirIsLiteralConst(f, node) == false) {
             pirLowerCompute(program, f, l, node)
         }
         node = f.nodeNext[node]
