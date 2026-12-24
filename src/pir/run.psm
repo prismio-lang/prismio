@@ -51,7 +51,8 @@ public fn pirRunInterpreted(module: ASTNode, sourcePath: String, emit: String, c
 // the analysis of the same module to read.
 public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, replacesMain: Bool,
                       inout planned: Vec<PirProgram>) -> Bool {
-    let program = pirBuildProgram(module, overflowChecks)
+    let mut signed: Vec<PirSignatures> = []
+    let program = pirBuildSigned(module, overflowChecks, signed)
     let verified = pirVerifyProgram(program)
     pirRaiseFindings(verified)
     if (verified.findings.length > 0) { return false }
@@ -89,8 +90,7 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, repla
         // Over the rewritten function the pass finds nothing new to take, only what it declines.
         if (report) { pirTakeAtLastUse(program, program.funcs[i], declined) }
     }
-    let sigs = pirSignaturesOf(program)
-    pirRecordParts(program, sigs)
+    pirRecordParts(program, signed[0])
     if (report) {
         println("pir plan: ".concat(pirPlanTakes().toString(), " read(s) take"))
         println("pir plan: ".concat(pirPlanArmDrops().toString(), " value(s) end in an `and`/`or` arm, ",

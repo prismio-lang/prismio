@@ -1543,9 +1543,15 @@ In order:
    **Re-measured 2026-12-24.** `--pir=off` is gone, so the 5% budget has nothing to be read against, and the candidate
    list above cannot be built: the analysis reads every function from its graph. A sample of the compiler building
    itself (with frame pointers) puts `pirMakePlan` at 9% of samples (building the graphs 8%) and writing the
-   analysis marks, which replaced the AST walk, at 2%. The "may answer a view" fixed point rebuilds 1,834 of 6,128
-   functions in 8 rounds and 214 change their own answer; each rebuild is still needed, since the caller's graph
-   changes. PIR's own time is spread thinly (list allocation, signatures, computed twice), with no single hot spot.
+   analysis marks, which replaced the AST walk, at 2%. The "may answer a view" fixed point rebuilt 1,834 functions
+   of 6,128 in 8 rounds (1,329 distinct) and 214 changed their own answer. A caller whose result cannot view anything
+   (1,040 of the rebuilds, 782 functions) is now built again once, after the set settles, and signatures are computed
+   again only when a call settled: 1.1% fewer instructions for the whole build between them. The rest of PIR's own
+   time is spread thinly, with no single hot spot.
+
+   Outside PIR, the largest block is the analysis solver (26% of samples). Of 3.7 million set enumerations, 72% (66%
+   of members) read a set unchanged since it was last enumerated by any rule, an upper bound on what remembering each
+   rule's last read (semi-naive evaluation) could skip.
 
 Both faults found by re-running KNOWN_ISSUES on 2026-12-05 are closed: a `Result` payload released twice no longer
 reproduces (`tests/test_561_payload_into_outer_name.psm`), and moving a field out of a `Vec` element is refused

@@ -18,9 +18,13 @@ import pir.signatures
 import pir.settle
 import pir.delegate
 
+private fn pirResultCanView(types: PirTypes, f: PirFunc) -> Bool {
+    return f.hasResult and types.moveOnly[f.returnTypes[0]]
+}
+
 private fn pirReturnsView(types: PirTypes, f: PirFunc) -> Bool {
     if (f.refusal.equals("") == false) { return true }
-    if (f.hasResult == false or types.moveOnly[f.returnTypes[0]] == false) { return false }
+    if (pirResultCanView(types, f) == false) { return false }
     for node in 0..<f.op.length {
         if (f.op[node] != PirOp.EXIT or f.nodePort[node] != PirPort.RETURN as Int) { continue }
         if (f.opCount[node] == 0) { continue }
@@ -36,6 +40,12 @@ private fn pirReturnsView(types: PirTypes, f: PirFunc) -> Bool {
 
 // Every function of `module`, built against the settled set.
 public fn pirBuildProgram(module: ASTNode, overflowChecks: Bool) -> PirProgram {
+    let mut unused: Vec<PirSignatures> = []
+    return pirBuildSigned(module, overflowChecks, unused)
+}
+
+// `pirBuildProgram`, leaving the finished program's signatures in `signed`.
+public fn pirBuildSigned(module: ASTNode, overflowChecks: Bool, inout signed: Vec<PirSignatures>) -> PirProgram {
     let program = pirProgramNew(module, overflowChecks)
     let count = program.sources.length
 
@@ -63,6 +73,9 @@ public fn pirBuildProgram(module: ASTNode, overflowChecks: Bool) -> PirProgram {
         program.funcs.push(f)
     }
 
+    // A caller whose own result can never view anything adds nothing to the set, so it is
+    // built again once, when the set is settled.
+    let mut later: Vec<Bool> = Vec<Bool>.filled(count, false)
     let mut at = 0
     while (at < queue.length) {
         // One round per distance from the first views: a caller of several is rebuilt once.
@@ -81,6 +94,10 @@ public fn pirBuildProgram(module: ASTNode, overflowChecks: Bool) -> PirProgram {
         for caller in 0..<count {
             // A function not covered stays so, and is in the set already.
             if (stale[caller] == false or program.funcs[caller].refusal.equals("") == false) { continue }
+            if (pirResultCanView(program.types, program.funcs[caller]) == false) {
+                later[caller] = true
+                continue
+            }
             let rebuilt = pirBuildFunction(program, caller)
             let views = pirReturnsView(program.types, rebuilt)
             program.funcs[caller] = rebuilt
@@ -89,6 +106,9 @@ public fn pirBuildProgram(module: ASTNode, overflowChecks: Bool) -> PirProgram {
                 queued[caller] = true
             }
         }
+    }
+    for i in 0..<count {
+        if (later[i]) { program.funcs[i] = pirBuildFunction(program, i) }
     }
     // The moves at last use, over the settled functions. A function that takes may now
     // answer an owned value where its callers were built for a view, which only keeps
@@ -102,7 +122,14 @@ public fn pirBuildProgram(module: ASTNode, overflowChecks: Bool) -> PirProgram {
         pirEndReplaced(program, program.funcs[i])
     }
     let sigs = pirSignaturesOf(program)
-    pirSettleCalls(program, sigs)
+    let settled = pirSettleCalls(program, sigs)
     pirDelegateFields(program, sigs)
+    // A settled call moves a function's uses, so its records are read again; a delegation
+    // adds only nodes the reader passes over.
+    if (settled) {
+        signed.push(pirSignaturesOf(program))
+    } else {
+        signed.push(sigs)
+    }
     return program
 }

@@ -58,6 +58,11 @@ private let mut bindDropKind: Vec<Int>
 // loop.
 private let mut bindData: Vec<Int>
 private let mut bindCount = 0
+// The innermost binding of each name id, or -1, and for each binding the one of the same name it
+// shadows: every identifier is looked up, and a search from the top of the table read all the
+// module-level names first. Every change to `bindCount` keeps these two in step.
+private let mut bindHead: Vec<Int>
+private let mut bindPrev: Vec<Int>
 private let mut scopeMarks: Vec<Int>
 private let mut scopeDepth = 0
 // Monotonic across a whole module, so a slot name is unique however many blocks declare the same
@@ -118,6 +123,8 @@ private let mut bindingsOpened = false
 private fn bindingsOpen() {
     if (bindingsOpened) { return }
     bindName = []
+    bindHead = []
+    bindPrev = []
     bindType = []
     bindSlot = []
     bindFlags = []
@@ -216,7 +223,7 @@ public fn ir_scope_push() {
 public fn ir_scope_pop() {
     if (scopeDepth > 0) {
         scopeDepth = scopeDepth - 1
-        bindCount = scopeMarks[scopeDepth]
+        bindingsForget(scopeMarks[scopeDepth])
     }
 }
 
@@ -236,12 +243,24 @@ public fn ir_loop_barrier_pop() {
 private fn bindingFind(name: String) -> Int {
     bindingsOpen()
     let id = irNameId(name)
-    let mut i = bindCount - 1
-    while (i >= 0) {
-        if (bindName[i] == id) { return i }
-        i = i - 1
+    if (id >= bindHead.length) { return -1 }
+    return bindHead[id]
+}
+
+// Makes the binding at `at`, the new top of the table, the innermost of its name.
+private fn bindingLink(at: Int) {
+    let id = bindName[at]
+    while (bindHead.length <= id) { bindHead.push(-1) }
+    putInt(bindPrev, at, bindHead[id])
+    bindHead[id] = at
+}
+
+// Drops the bindings at `floor` and above.
+private fn bindingsForget(floor: Int) {
+    while (bindCount > floor) {
+        bindCount = bindCount - 1
+        bindHead[bindName[bindCount]] = bindPrev[bindCount]
     }
-    return -1
 }
 
 private fn flagIsSet(at: Int, flag: Int) -> Int {
@@ -502,6 +521,7 @@ private fn bindingAdd(name: String, type: String, isGlobal: Bool) {
     putInt(bindFlags, bindCount, flags)
     putInt(bindDropKind, bindCount, 0)
     putInt(bindData, bindCount, -1)
+    bindingLink(bindCount)
     bindCount = bindCount + 1
 }
 
@@ -599,7 +619,8 @@ public fn ir_is_list_exclusive(name: String) -> Int {
 }
 
 public fn ir_clear_var_types() {
-    bindCount = 0
+    bindingsOpen()
+    bindingsForget(0)
     scopeDepth = 0
     slotSerial = 0
 }
@@ -608,8 +629,10 @@ public fn ir_clear_var_types() {
 // keys. Scopes handle blocks; this handles the function boundary itself.
 public fn ir_clear_local_var_types() {
     bindingsOpen()
+    let count = bindCount
+    bindingsForget(0)
     let mut write = 0
-    for read in 0..<bindCount {
+    for read in 0..<count {
         let keep = (bindFlags[read] & BINDING_GLOBAL) != 0 or irNameText(bindName[read]).startsWith("$fn$")
         if (keep) {
             if (write != read) {
@@ -620,6 +643,7 @@ public fn ir_clear_local_var_types() {
                 bindDropKind[write] = bindDropKind[read]
                 bindData[write] = bindData[read]
             }
+            bindingLink(write)
             write = write + 1
         }
     }

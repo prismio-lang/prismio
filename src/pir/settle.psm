@@ -194,7 +194,8 @@ private fn pirTrySettle(program: PirProgram, f: PirFunc, sigs: PirSignatures, ca
 }
 
 // Rewrites eligible pass-through calls in every program function of `program`.
-public fn pirSettleCalls(program: PirProgram, sigs: PirSignatures) {
+// True when at least one call was rewritten.
+public fn pirSettleCalls(program: PirProgram, sigs: PirSignatures) -> Bool {
     // Only bother inspecting functions that actually call an exact, non-keeping callee.
     let mut anyExact = false
     for i in 0..<program.funcs.length {
@@ -204,7 +205,8 @@ public fn pirSettleCalls(program: PirProgram, sigs: PirSignatures) {
             break
         }
     }
-    if (anyExact == false) { return }
+    if (anyExact == false) { return false }
+    let mut settled = false
 
     for i in 0..<program.funcs.length {
         let f = program.funcs[i]
@@ -213,8 +215,11 @@ public fn pirSettleCalls(program: PirProgram, sigs: PirSignatures) {
         for node in 0..<f.op.length {
             if (f.op[node] == PirOp.CALL) { calls.push(node) }
         }
-        for call in calls { pirTrySettle(program, f, sigs, call) }
+        for call in calls {
+            if (pirTrySettle(program, f, sigs, call)) { settled = true }
+        }
     }
+    return settled
 }
 
 // The call node `settle` belongs to, matched by its AST pointer.

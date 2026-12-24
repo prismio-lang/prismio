@@ -174,6 +174,11 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   every declaration of the program, for each `return` of a struct among others. Compiling the compiler
   takes about 1% fewer instructions, with identical output.
 
+- **Name lookup no longer searches the whole binding table.** A module-level name was found after
+  every local and every other module-level name. Compiling the compiler takes about 4% fewer
+  instructions, and another 1% fewer from PIR building fewer functions twice and reading signatures
+  once, with identical output.
+
 - **Command help comes from one command table.** The command line, `fmt` and project commands
   share a declarative argument parser.
 
