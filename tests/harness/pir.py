@@ -683,3 +683,35 @@ def run_pir_facts_rules_test():
         return False
     print(f"{GREEN}[PASS] pir_facts_rules: {ran.stdout.strip()}{RESET}")
     return True
+
+
+@harness_test(suite="pir")
+def run_walk_leak_fixtures_test():
+    """The fixtures for two leaks of the statements' walk end with nothing live, with and
+    without `--pir-emit`.
+    """
+    print(f"\n{BLUE}--- Running walk_leak_fixtures ---{RESET}")
+    exe = scratch() / ("walk_leak" + (".exe" if platform.system() == "Windows" else ""))
+    problems = []
+    for name in ("test_643_return_lends_temporary.psm",):
+        for emit in ([], ["--pir-emit"]):
+            built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / name), "--verify", *emit,
+                                 "-o", str(exe)])
+            if built.returncode != 0:
+                problems.append(f"{name} {emit} did not build: "
+                                f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                continue
+            ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace")
+            text = (ran.stdout or "") + (ran.stderr or "")
+            if ran.returncode != 0 or " 0 leaked," not in text or " 0 violation(s)" not in text:
+                problems.append(f"{name} {emit} exited {ran.returncode}: {elide_middle(text)}")
+            cleanup_files(exe)
+    if problems:
+        print(f"{RED}[FAIL] walk_leak_fixtures{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] the fixtures end with nothing live{RESET}")
+    return True
+

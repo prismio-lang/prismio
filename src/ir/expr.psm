@@ -1233,6 +1233,12 @@ private fn irHoistChain(head: Ptr) -> Ptr {
     return first
 }
 
+private fn irReturnsScalar(stmt: ASTNode) -> Bool {
+    if (nodeIsNull(stmt.child1)) { return false }
+    let value = ptr_to_node(stmt.child1)
+    return nodeHasType(value) and scalarInlineBytes(storageType(typeIrKey(nodeGetType(value)))) > 0
+}
+
 private fn irHoistOne(stmt: ASTNode) -> Ptr {
     let mut root = ptr_null()
     if (stmt.kind == NodeKind.VARIABLE_DECL) { root = stmt.child2 }
@@ -1242,6 +1248,10 @@ private fn irHoistOne(stmt: ASTNode) -> Ptr {
         if (ptr_to_node(stmt.child1).kind == NodeKind.IDENTIFIER_EXPR) { root = stmt.child2 }
     }
     if (stmt.kind == NodeKind.MATCH_STATEMENT) { root = stmt.child1 }
+    // A scalar `return` can be no part of the temporary, so the binding may be released
+    // on the way out. A returned reference could be a field read of it, which the drop
+    // guards do not see.
+    if (stmt.kind == NodeKind.RETURN_STATEMENT and irReturnsScalar(stmt)) { root = stmt.child1 }
     if (nodeIsNull(root)) { return ptr_null() }
     let mut found = irFindBorrowedTemporary(ptr_to_node(root))
     if (found.status != 1) {
