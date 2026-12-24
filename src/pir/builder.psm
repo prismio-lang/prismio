@@ -448,6 +448,7 @@ private fn pirLet(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode) {
             pirDeclare(f, s, stmt.s1, value, declared, true)
             return
         }
+        pirWrite(f, s, stmt, -1)
         pirDeclare(f, s, stmt.s1, -1, declared, false)
         return
     }
@@ -463,7 +464,15 @@ private fn pirLet(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode) {
     }
     value = pirBind(program, f, s, value, declared, source)
     if (f.valBinding[value].equals("")) { f.valBinding[value] = stmt.s1.clone() }
+    pirWrite(f, s, stmt, value)
     pirDeclare(f, s, stmt.s1, value, declared, true)
+}
+
+private fn pirWrite(f: PirFunc, s: PirScope, stmt: ASTNode, value: Int) {
+    f.writes.ast.push(node_to_ptr(stmt))
+    f.writes.value.push(value)
+    f.writes.reg.push(s.reg)
+    f.writes.after.push(f.regTail[s.reg])
 }
 
 // `value` as it enters a binding of type `declared`: an array whose elements own
@@ -514,6 +523,7 @@ private fn pirAssign(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode
     f.stores.name.push(s.names[local].clone())
     f.stores.ast.push(node_to_ptr(stmt))
     f.stores.bare.push(false)
+    pirWrite(f, s, stmt, value)
     s.values[local] = value
     s.live[local] = true
     pirNamesStore(f.followed, s.bindings[local], s.names[local], stmt)

@@ -513,7 +513,9 @@ def run_pir_emit_owned_test():
     exe = scratch() / ("pir_owned" + (".exe" if platform.system() == "Windows" else ""))
     fixtures = (("pir_emit_owned.psm", ("twoExits__Int", "pick__Int", "inArm__Int",
                                          "unsafeBlock__Int", "bothReturn__Int", "nestedBoth__Int",
-                                         "shadow__Int", "outOfArm__Int")),)
+                                         "shadow__Int", "outOfArm__Int")),
+                ("pir_emit_named.psm", ("arithmetic__Int", "branches__Int", "shadowed__Int",
+                                         "early__Int", "traps__Int_Int")))
     problems = []
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)

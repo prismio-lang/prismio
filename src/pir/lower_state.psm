@@ -14,7 +14,7 @@ import pir.dump
 // at a time.
 public enum PirHeldAs { PARAMETER, RETURNED, COMPUTED, MERGED, CARRIED, SELECTOR, ARGUMENT, CALL_RESULT }
 
-private fn pirIsNumber(types: PirTypes, valueType: Int) -> Bool {
+public fn pirIsNumber(types: PirTypes, valueType: Int) -> Bool {
     let kind = types.kind[valueType]
     // An enum with payloads is a struct to sema, so an enum here is a tag and owns nothing.
     return kind == PirTypeKind.INT or kind == PirTypeKind.FLOAT or kind == PirTypeKind.BOOL
@@ -107,6 +107,9 @@ public struct PirLowering {
     public nextSlots: Vec<Int>,
     public breakSlots: Vec<Int>,
     public breakMarks: Vec<Int>,
+    // Whether the function keeps its source scopes and declares each local under its name,
+    // for emitters that read a name's slot. One that owns memory does.
+    public named: Bool,
     // Owned values (pir.lower_owned): whether the function owns any; its `let`s and which
     // each initialiser belongs to; how many were bound, and those in scope, oldest first,
     // with the step that bound each; the bound count as each open scope began; and for each

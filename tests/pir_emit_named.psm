@@ -1,0 +1,77 @@
+// Number locals of a function that keeps its source names (`--pir-emit`, pir.lower_owned):
+// `let`s with any initialiser and assignments, so the name's slot holds what PIR computed.
+import std.io
+import std.string
+
+fn make(n: Int) -> String {
+    return "n=".concat(n.toString())
+}
+
+fn twice(n: Int) -> Int {
+    return n * 2
+}
+
+fn arithmetic(n: Int) -> Int {
+    let text = make(n)
+    let mut total = text.length * 100
+    let copy = total
+    total = total + n
+    total = total * 3
+    let called = twice(total)
+    return called - copy
+}
+
+fn branches(n: Int) -> Int {
+    let text = make(n)
+    let mut a = 1
+    let mut b = a
+    if (n > 3) {
+        a = a + n
+        let c = a * a
+        b = twice(c)
+    } else if (n > 1) {
+        b = 7
+        let t = make(b)
+        a = t.length
+    }
+    let big = a > 2
+    if (big) { a = a + 1000 }
+    return text.length + a * 10000 + b
+}
+
+fn shadowed(n: Int) -> Int {
+    let before = n + 1
+    let text = make(n)
+    let n = twice(n) + before
+    return text.length * 1000 + n * 10 + before
+}
+
+fn early(n: Int) -> Int {
+    let text = make(n)
+    let mut left = n
+    if (left > 5) {
+        left = left - 5
+        return left + text.length
+    }
+    left = left + 5
+    return left * text.length
+}
+
+fn traps(n: Int, d: Int) -> Int {
+    let text = make(n)
+    let mut q = n / d
+    q = q % d
+    let spare = twice(q) + 100 / d
+    return spare + text.length
+}
+
+fn main() -> Int {
+    for n in 0..<8 {
+        println(arithmetic(n).toString())
+        println(branches(n).toString())
+        println(shadowed(n).toString())
+        println(early(n).toString())
+        println(traps(n + 9, n + 1).toString())
+    }
+    return 0
+}
