@@ -37,7 +37,7 @@ from ir_snapshot import REPO, under_neutral_name
 COUNT = re.compile(r"^pir emit: (\d+) function", re.M)
 REFUSED = re.compile(r"^pir refused: .*?: (.*)$", re.M)
 TOKEN = re.compile(r"%[\w.$-]+|%\"[^\"]*\"|![0-9]+")
-LABEL = re.compile(r"^([\w.$-]+):")
+LABEL = re.compile(r"^(\"[^\"]*\"|[\w.$-]+):")
 ATTRIBUTES = re.compile(r"^attributes (#\d+) = (.*)$", re.M)
 
 
