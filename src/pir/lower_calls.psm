@@ -8,6 +8,7 @@ import pir.graph
 import pir.builder
 import pir.plan
 import pir.lower_state
+import aifcore.arenas
 
 // The callee names codegen's walk takes for itself before it emits an ordinary call.
 private fn pirIsBuiltinName(name: String) -> Bool {
@@ -17,11 +18,22 @@ private fn pirIsBuiltinName(name: String) -> Bool {
         or name.equals("expect") or name.equals("unwrapOr")
 }
 
-// A call of a Prismio function that takes numbers by value and answers one.
+// Whether codegen brackets something in `decl`'s body that PIR has no node for: a `region`
+// or `scope` block, or an arena the analysis placed on a block.
+public fn pirBodyHasArena(node: Ptr) -> Bool {
+    if (nodeIsNull(node)) { return false }
+    let n = ptr_to_node(node)
+    if (n.kind == NodeKind.REGION_STATEMENT) { return true }
+    if (n.kind == NodeKind.BLOCK and aif_auto_arena_at_node(node) == 1) { return true }
+    return pirBodyHasArena(n.child1) or pirBodyHasArena(n.child2) or pirBodyHasArena(n.child3)
+        or pirBodyHasArena(n.next)
+}
+
+// A call of a Prismio function that takes numbers by value and answers one, or nothing.
 public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
     if (written.kind != NodeKind.CALL_EXPR or written.s2.equals("") or written.i2 == 1
-            or nodeIsNull(written.child1) or f.resCount[node] != 1) {
+            or nodeIsNull(written.child1) or f.resCount[node] > 1) {
         pirRefuse(l, "a call of an unnamed callee")
         return
     }
@@ -31,11 +43,18 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         return
     }
     let decl = ptr_to_node(program.declNodes[declIndex])
-    let value = pirResultAt(f, node, 0)
-    if (decl.kind != NodeKind.FUNCTION or nodeIsAsync(decl)
-            or pirHolds(program, f, value, PirHeldAs.CALL_RESULT) == false) {
-        pirRefuseHeld(program, f, l, value, PirHeldAs.CALL_RESULT)
+    if (decl.kind != NodeKind.FUNCTION or nodeIsAsync(decl)) {
+        pirRefuse(l, "a call of an extern or an `async fn`")
         return
+    }
+    // A `Void` call is a statement: it names nothing.
+    let mut value = -1
+    if (f.resCount[node] == 1) {
+        value = pirResultAt(f, node, 0)
+        if (pirHolds(program, f, value, PirHeldAs.CALL_RESULT) == false) {
+            pirRefuseHeld(program, f, l, value, PirHeldAs.CALL_RESULT)
+            return
+        }
     }
 
     let mut operands: Vec<Int> = []
@@ -62,6 +81,9 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     if (l.ok == false) { return }
 
     for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, args[i], operands[i], 0) }
-    l.typed[value] = f.nodeAst[node]
-    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+    let step = pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
+    if (value >= 0) {
+        l.typed[value] = f.nodeAst[node]
+        pirName(l, value, step)
+    }
 }

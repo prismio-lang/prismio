@@ -423,7 +423,12 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirLowerBranch(program, f, l, node)
         } else if (f.op[node] == PirOp.EXIT) {
             let port = f.nodePort[node]
-            if (port == PirPort.RETURN as Int and f.opCount[node] == 1) {
+            if (port == PirPort.RETURN as Int and f.hasResult == false and f.opCount[node] == 0) {
+                // Falling off the end is left to the function's own `ret void`.
+                if (ptr_to_node(f.nodeAst[node]).kind == NodeKind.RETURN_STATEMENT) {
+                    pirEmitStep(l, PirLowOp.RETURN_VOID, f.nodeAst[node], 0, 0)
+                }
+            } else if (port == PirPort.RETURN as Int and f.opCount[node] == 1) {
                 let value = pirOperandOf(program, f, l, pirOperandAt(f, node, 0))
                 pirEmitStep(l, PirLowOp.RETURN, f.nodeAst[node], value, 0)
             } else if (port == PirPort.MERGE as Int and branch >= 0 and f.opCount[node] == f.resCount[branch]) {
@@ -455,11 +460,13 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
 // The instructions of `f`, or why it is more than these slices cover.
 private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inout steps: Vec<PirLowStep>) -> String {
     if (f.refusal.equals("") == false) { return "no PIR: ".concat(f.refusal) }
-    if (f.hasResult == false) { return "no result" }
-    if (f.returnTypes.length != 1) { return "an `inout` parameter" }
-    if (pirHoldsType(program, f.returnTypes[0], PirHeldAs.RETURNED) == false) {
+    let mut results = 0
+    if (f.hasResult) { results = 1 }
+    if (f.returnTypes.length != results) { return "an `inout` parameter" }
+    if (f.hasResult and pirHoldsType(program, f.returnTypes[0], PirHeldAs.RETURNED) == false) {
         return pirHeldReason(program, f.returnTypes[0], PirHeldAs.RETURNED)
     }
+    if (pirBodyHasArena(decl.child2)) { return "a region or an arena" }
     let l = PirLowering {
         steps: [],
         made: Vec<Int>.filled(f.valDef.length, 0),

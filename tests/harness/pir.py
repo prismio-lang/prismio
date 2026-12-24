@@ -424,3 +424,58 @@ def run_pir_emit_test():
         return False
     print(f"{GREEN}[PASS] the lowered functions behave as the statements' walk does{RESET}")
     return True
+
+
+# Each fixture of `run_pir_emit_memory_test`: the functions that must come from PIR, by name,
+# and the command lines that run it, the ones that trap among them.
+_PIR_MEMORY_FIXTURES = {
+    "pir_emit_void.psm": (
+        ["check__Int", "pair__Int", "countdown__Int", "walkRange__Int", "walkWhile__Int",
+         "pick__Int_Int", "ignored__Int", "discards__Int", "nothing__Void"],
+        [[], ["d"], ["dd"], ["ddd"], ["dddd"]]),
+}
+
+
+@harness_test(suite="pir", reads=["tests/" + name for name in _PIR_MEMORY_FIXTURES])
+def run_pir_emit_memory_test():
+    """`--pir-emit` over functions that release nothing: externs, `Void`, builtins and reads and
+    writes through borrowed values. Each named function is lowered, and both builds print the
+    same and end the same way, with and without overflow checks.
+    """
+    print(f"\n{BLUE}--- Running pir_emit_memory ---{RESET}")
+    exe_suffix = ".exe" if platform.system() == "Windows" else ""
+    problems = []
+    for name, (functions, cases) in _PIR_MEMORY_FIXTURES.items():
+        source = str(TEST_DIR / name)
+        for checks in ([], ["--overflow-checks"]):
+            runs = []
+            for emit in ([], ["--pir-emit", "--pir-coverage"]):
+                exe = scratch() / ("pir_memory" + exe_suffix)
+                built = run_command([str(PRISMIO_EXE), "build", source, *checks, *emit, "-o", str(exe)])
+                if built.returncode != 0:
+                    problems.append(f"{name} {checks + emit} did not build: "
+                                    f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                    break
+                if emit:
+                    said = set((built.stdout or "").splitlines())
+                    for function in functions:
+                        if f"pir lowered: {function}" not in said:
+                            problems.append(f"{name} {checks}: {function} was not lowered")
+                outputs = []
+                for args in cases:
+                    ran = subprocess.run([str(exe), *args], capture_output=True, text=True,
+                                         encoding="utf-8", errors="replace")
+                    outputs.append((ran.returncode, ran.stdout, ran.stderr))
+                runs.append(outputs)
+                cleanup_files(exe)
+            if len(runs) == 2:
+                for args, walked, lowered in zip(cases, runs[0], runs[1]):
+                    if walked != lowered:
+                        problems.append(f"{name} {checks} {args}: {walked} became {lowered}")
+    if problems:
+        print(f"{RED}[FAIL] pir_emit_memory{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] the lowered functions behave as the statements' walk does{RESET}")
+    return True
