@@ -11,6 +11,7 @@ import pir.builder
 import pir.plan
 import pir.lower_state
 import pir.lower_owned
+import ir.expr
 
 // Whether `value` is the parameter `argPtr` names. The walk's emitters look a borrowed
 // value's binding up by that name (a String's resolved bytes), and PIR makes no locals.
@@ -224,10 +225,15 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
 }
 
-// A String a call made and nothing else holds, which a push or a store takes over. A struct
-// is left out: the walk builds an inline element in place, so one made first is never freed.
-private fn pirIsStringTemporary(program: PirProgram, f: PirFunc, l: PirLowering, value: Int) -> Bool {
-    return program.types.kind[f.valType[value]] == PirTypeKind.STRING and pirIsTemporary(l, value)
+// An owned value a call made and nothing else holds, which a push or a store into `listPtr`
+// takes over: a String, or a struct the Vec keeps a pointer to. An inline element the walk
+// builds in place, so one made first is never freed.
+private fn pirIsTakenOver(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, listPtr: Ptr) -> Bool {
+    if (pirIsTemporary(l, value) == false) { return false }
+    if (program.types.kind[f.valType[value]] == PirTypeKind.STRING) { return true }
+    let list = ptr_to_node(listPtr)
+    return program.types.kind[f.valType[value]] == PirTypeKind.STRUCT and nodeHasType(list)
+        and nodeGetType(list).kind == TypeKind.LIST and inlineElemSizeOfList(list) == 0
 }
 
 // `v[i] = x` on a Vec or a slice, which sema made a call, and on an array, which it did not.
@@ -255,7 +261,7 @@ public fn pirLowerElementSet(program: PirProgram, f: PirFunc, l: PirLowering, no
         return
     }
     let stored = pirOperandAt(f, node, 2)
-    if (pirHolds(program, f, stored, PirHeldAs.COMPUTED) == false and pirIsStringTemporary(program, f, l, stored) == false) {
+    if (pirHolds(program, f, stored, PirHeldAs.COMPUTED) == false and pirIsTakenOver(program, f, l, stored, basePtr) == false) {
         pirRefuseHeld(program, f, l, stored, PirHeldAs.COMPUTED)
         return
     }
@@ -284,7 +290,7 @@ public fn pirLowerPush(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         return
     }
     let stored = pirOperandAt(f, node, 1)
-    if (pirHolds(program, f, stored, PirHeldAs.COMPUTED) == false and pirIsStringTemporary(program, f, l, stored) == false) {
+    if (pirHolds(program, f, stored, PirHeldAs.COMPUTED) == false and pirIsTakenOver(program, f, l, stored, written.child2) == false) {
         pirRefuseHeld(program, f, l, stored, PirHeldAs.COMPUTED)
         return
     }

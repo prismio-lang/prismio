@@ -159,7 +159,23 @@ fn grid(n: Int) -> Int {
     return sum
 }
 
+// An element kept inline: the walk builds what is pushed in place.
+struct Spot {
+    x: Int,
+    y: Int
+}
+
+fn spots(n: Int) -> Int {
+    let mut all: Vec<Spot> = []
+    for i in 0..<n { all.push(Spot { x: i, y: i * i }) }
+    all[0] = Spot { x: 7, y: 9 }
+    let mut sum = 0
+    for i in 0..<all.length { sum = sum + all[i].x * 100 + all[i].y }
+    return sum
+}
+
 fn main() -> Int {
+    println(spots(5).toString())
     println(scratch(4).toString())
     println(scratch(9).toString())
     println(inArms(5, true).toString())

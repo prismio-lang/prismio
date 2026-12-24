@@ -1788,7 +1788,7 @@ private fn inlineElemSize(typeName: String) -> Int {
 // pushed value's type instead would be a list that one site thinks is inline and
 // another does not, which is the one way this can corrupt memory rather than
 // merely lose the optimisation.
-private fn inlineElemSizeOfList(listExpr: ASTNode) -> Int {
+public fn inlineElemSizeOfList(listExpr: ASTNode) -> Int {
     if (nodeHasType(listExpr) == false) { return 0 }
     let lt = nodeGetType(listExpr)
     if (lt.kind != TypeKind.LIST) { return 0 }

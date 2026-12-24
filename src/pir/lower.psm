@@ -841,8 +841,12 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
 }
 
 private fn pirBreaksWhile(decl: ASTNode) -> Bool {
-    return astAnyChain(decl.child2, |n: ASTNode| n.kind == NodeKind.WHILE_STATEMENT
-        and astAnyChain(n.child2, |inner: ASTNode| inner.kind == NodeKind.BREAK_STATEMENT))
+    return astAnyChain(decl.child2, |n: ASTNode| pirIsBrokenWhile(n))
+}
+
+private fn pirIsBrokenWhile(n: ASTNode) -> Bool {
+    return n.kind == NodeKind.WHILE_STATEMENT
+        and astAnyChain(n.child2, |inner: ASTNode| inner.kind == NodeKind.BREAK_STATEMENT)
 }
 
 // Records the instructions of every function of `program` these slices cover. With
