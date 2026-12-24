@@ -1,6 +1,6 @@
 // Owned values, for pir.lower: which `let` each binds, and the releases every exit owes.
 //
-// A function that owns memory keeps its source scopes in codegen: each `let` is declared
+// A function that keeps names (`l.named`) keeps its source scopes in codegen: each `let` is declared
 // under its name, by the walk's own emitter, and every way out of a scope releases what was
 // declared in it, newest first, except the value it carries out. Whether and how a binding
 // releases is codegen's question (generateVariableDecl), asked at emission.
@@ -104,62 +104,76 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
 
 // The `let`s of `block` by their initialiser, and the first statement or block that a
 // function owning memory is not lowered with.
-private fn pirScanBlock(l: PirLowering, block: Ptr) {
+private fn pirScanBlock(program: PirProgram, l: PirLowering, block: Ptr) {
     if (aif_auto_arena_at_node(block) == 1 and l.blocker.equals("")) { l.blocker = "a block in an arena".clone() }
     let mut p = ptr_to_node(block).child1
     while (nodeExists(p)) {
-        pirScanStatement(l, p)
+        pirScanStatement(program, l, p)
         p = ptr_to_node(p).next
     }
 }
 
-private fn pirScanStatement(l: PirLowering, at: Ptr) {
+// Whether `node` is typed a number, which a `let` or an assignment binds with no release.
+private fn pirBindsNumber(program: PirProgram, node: ASTNode) -> Bool {
+    if (nodeHasType(node) == false) { return false }
+    let id = pirTypeIntern(program.types, nodeGetType(node))
+    return pirTypeIsValid(program.types, id) and pirIsNumber(program.types, id)
+}
+
+private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     let stmt = ptr_to_node(at)
     if (stmt.kind == NodeKind.VARIABLE_DECL) {
         // A binding the walk declares where the call or literal that initialises it is emitted.
-        if (nodeExists(stmt.child2)
+        if (pirBindsNumber(program, stmt)) {
+            // Emitted from the builder's record of the write (pirLowerWrite).
+        } else if (nodeExists(stmt.child2)
                 and (ptr_to_node(stmt.child2).kind == NodeKind.CALL_EXPR or pirIsTextLiteral(stmt.child2))) {
             l.letOf.insert(addressOf(stmt.child2) as U64, l.lets.length)
             l.lets.push(at)
             let init = ptr_to_node(stmt.child2)
             if (nodeHasType(init) and nodeGetType(init).kind == TypeKind.STRING) { l.owned = true }
         } else if (l.blocker.equals("")) {
-            l.blocker = "a `let` no call or literal initialises".clone()
+            l.blocker = "a `let` no call or literal initialises that is no number".clone()
         }
+    } else if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT
+            and ptr_to_node(stmt.child1).kind == NodeKind.IDENTIFIER_EXPR
+            and pirBindsNumber(program, ptr_to_node(stmt.child1))) {
+        // A number's: the same.
     } else if (stmt.kind == NodeKind.IF_STATEMENT) {
-        pirScanBlock(l, stmt.child2)
+        pirScanBlock(program, l, stmt.child2)
         if (nodeExists(stmt.child3)) {
             if (ptr_to_node(stmt.child3).kind == NodeKind.IF_STATEMENT) {
-                pirScanStatement(l, stmt.child3)
+                pirScanStatement(program, l, stmt.child3)
             } else {
-                pirScanBlock(l, stmt.child3)
+                pirScanBlock(program, l, stmt.child3)
             }
         }
     } else if (stmt.kind != NodeKind.RETURN_STATEMENT and stmt.kind != NodeKind.EXPRESSION_STATEMENT
             and l.blocker.equals("")) {
-        l.blocker = "a statement other than `let`, `if`, `return` or a call".clone()
+        l.blocker = "a statement other than `let`, `if`, `return`, a call or a number assignment".clone()
     }
 }
 
-public fn pirOwnedPrepare(f: PirFunc, l: PirLowering, decl: ASTNode) {
+public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl: ASTNode) {
     let mut param = decl.child1
     while (nodeExists(param)) {
         l.paramNames.push(ptr_to_node(param).s1.clone())
         param = ptr_to_node(param).next
     }
     pirScanUses(l, decl.child2)
-    pirScanBlock(l, decl.child2)
+    pirScanBlock(program, l, decl.child2)
+    if (l.owned) { l.named = true }
     if (l.owned and l.blocker.equals("") == false) { pirRefuse(l, "owned memory with ".concat(l.blocker)) }
 }
 
 public fn pirOwnedOpen(l: PirLowering, at: Ptr) {
-    if (l.owned == false) { return }
+    if (l.named == false) { return }
     l.scopeMarks.push(l.boundValue.length)
     pirEmitStep(l, PirLowOp.SCOPE_BEGIN, at, 0, 0)
 }
 
 public fn pirOwnedClose(l: PirLowering, at: Ptr) {
-    if (l.owned == false) { return }
+    if (l.named == false) { return }
     let mark = expect(l.scopeMarks.pop())
     l.boundValue.truncate(mark)
     l.boundStep.truncate(mark)
@@ -221,7 +235,7 @@ private fn pirReleaseFrom(l: PirLowering, at: Ptr, mark: Int, carried: Int) {
 // it declared ends here.
 public fn pirOwnedMergeExit(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, branch: Int) {
     let mut mark = 0
-    if (l.owned) { mark = l.scopeMarks[l.scopeMarks.length - 1] }
+    if (l.named) { mark = l.scopeMarks[l.scopeMarks.length - 1] }
     for k in 0..<f.opCount[node] {
         let result = pirResultAt(f, branch, k)
         if (pirIsOwnedValue(program, f, result) == false) { continue }
@@ -233,15 +247,14 @@ public fn pirOwnedMergeExit(program: PirProgram, f: PirFunc, l: PirLowering, nod
         }
         l.same[result] = same
     }
-    if (l.owned) { pirReleaseFrom(l, f.nodeAst[node], mark, -1) }
+    if (l.named) { pirReleaseFrom(l, f.nodeAst[node], mark, -1) }
 }
 
-private fn pirIsParamName(l: PirLowering, at: Ptr) -> Bool {
-    let name = ptr_to_node(at).s1
-    for i in 0..<l.paramNames.length {
-        if (l.paramNames[i].equals(name)) { return true }
-    }
-    return false
+// Whether `value` is the parameter the name at `at` says it is, not a `let` of that name.
+private fn pirIsParam(l: PirLowering, value: Int, at: Ptr) -> Bool {
+    let same = pirSameAs(l, value)
+    if (l.known[same] == false or l.made[same] >= 0) { return false }
+    return l.paramNames[-l.made[same] - 1].equals(ptr_to_node(at).s1)
 }
 
 // A `return` of an owning function, or of an owned value: the value, then every open
@@ -249,7 +262,7 @@ private fn pirIsParamName(l: PirLowering, at: Ptr) -> Bool {
 public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
     let value = pirOperandAt(f, node, 0)
     let owned = pirIsOwnedValue(program, f, value)
-    if (l.owned == false and owned == false) { return false }
+    if (l.named == false and owned == false) { return false }
     let at = f.nodeAst[node]
     let written = ptr_to_node(at)
     if (written.kind != NodeKind.RETURN_STATEMENT or nodeIsNull(written.child1)) {
@@ -259,11 +272,12 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     // A literal is nobody's, and a name no `let` here declares is a parameter's.
     let literal = pirIsTextLiteral(written.child1)
     let mut unbound = false
-    if (owned and literal == false) {
-        if (l.owned) {
-            unbound = pirBindingOf(l, value) < 0 and pirHas(l.pending, pirSameAs(l, value)) == false
-        } else if (ptr_to_node(written.child1).kind == NodeKind.IDENTIFIER_EXPR) {
-            unbound = pirIsParamName(l, written.child1) == false
+    if (owned and literal == false and pirBindingOf(l, value) < 0
+            and pirHas(l.pending, pirSameAs(l, value)) == false) {
+        if (ptr_to_node(written.child1).kind == NodeKind.IDENTIFIER_EXPR) {
+            unbound = pirIsParam(l, value, written.child1) == false
+        } else {
+            unbound = l.owned
         }
     }
     if (unbound) {
@@ -283,10 +297,43 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     return true
 }
 
+// A `let` or assignment of a number in a function that keeps names, at the builder's `write`:
+// the walk's statement, over the value PIR computed, so the name's slot holds what PIR's
+// value does. A literal or a name the walk reads itself.
+public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: Int) {
+    let at = f.writes.ast[write]
+    let stmt = ptr_to_node(at)
+    let mut named = at
+    if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT) { named = stmt.child1 }
+    if (pirBindsNumber(program, ptr_to_node(named)) == false) { return }
+    let value = f.writes.value[write]
+    if (nodeExists(stmt.child2)) {
+        // A call that answers nothing was emitted where it stands.
+        if (value < 0) { return }
+        let source = ptr_to_node(stmt.child2)
+        if (source.kind != NodeKind.LITERAL_EXPR and source.kind != NodeKind.IDENTIFIER_EXPR) {
+            let operand = pirOperandOf(program, f, l, value)
+            if (l.ok == false) { return }
+            pirEmitStep(l, PirLowOp.ARG, stmt.child2, operand, 0)
+        }
+    }
+    pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
+}
+
+// The writes of region `reg` that follow `after` on its spine.
+public fn pirLowerWrites(program: PirProgram, f: PirFunc, l: PirLowering, reg: Int, after: Int) {
+    if (l.named == false) { return }
+    for i in 0..<f.writes.ast.length {
+        if (l.ok and f.writes.reg[i] == reg and f.writes.after[i] == after) {
+            pirLowerWrite(program, f, l, i)
+        }
+    }
+}
+
 // A `Void` function's way out: at a `return`, or off the end of its body, everything still
 // declared is released.
 public fn pirOwnedExitVoid(f: PirFunc, l: PirLowering, node: Int, branch: Int) -> Bool {
-    if (l.owned == false) { return false }
+    if (l.named == false) { return false }
     let at = f.nodeAst[node]
     let written = ptr_to_node(at).kind == NodeKind.RETURN_STATEMENT
     if (written == false and branch >= 0) {

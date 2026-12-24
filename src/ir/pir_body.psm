@@ -29,6 +29,7 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
     }
 
     let e = pirEmissionNew(params)
+    for at in e.params { e.paramSlots.push(ir_get_var_slot(ptr_to_node(at).s1)) }
     let start = pirPlanStepStart(lowered)
     for step in start..<pirPlanStepEnd(lowered) {
         let node = ptr_to_node(pirPlanStepAst(step))

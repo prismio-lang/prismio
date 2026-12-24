@@ -83,6 +83,15 @@ public const PIR_MAY_TRAP = 1
 // A call whose result may view what it was passed: every borrowed argument stays pinned.
 public const PIR_UNKNOWN_BASE = 2
 
+// Every `let` and assignment of a local, in source order: the statement, the value the name
+// takes, and the node it follows on the spine of region `reg`, or -1 for the region's head.
+public struct PirWrites {
+    public ast: Vec<Ptr>,
+    public value: Vec<Int>,
+    public reg: Vec<Int>,
+    public after: Vec<Int>
+}
+
 // The assignments to locals: for each, the value it replaces (-1 when the local held none),
 // the new one, the spine entry the store follows and the local's name; and the names
 // pir.rebind proved, whose every store may end what it replaces, or must not.
@@ -195,6 +204,7 @@ public struct PirFunc {
     public verPrev: Vec<Int>,
 
     public stores: PirStores,
+    public writes: PirWrites,
     public followed: PirNames,
 
     // The interning tables of the pure graph and of places.
@@ -220,6 +230,7 @@ public fn pirFuncNew(name: String, file: Int, line: Int, library: Bool) -> PirFu
         regPortStart: [], regPortCount: [], regLabel: [], regValue: [], ports: [],
         returnTypes: [], returnMode: PirMode.COPY, hasResult: false,
         placeKind: [], placeType: [], placeName: [], verPlace: [], verDef: [], verPrev: [],
+        writes: PirWrites { ast: [], value: [], reg: [], after: [] },
         stores: PirStores { old: [], new: [], after: [], name: [], ast: [], ending: [], pinned: [],
                            bare: [], delayed: [], holders: [] },
         followed: pirNamesNew(),
