@@ -12,8 +12,9 @@ import ir.stmt
 
 private fn pirIsNumber(types: PirTypes, valueType: Int) -> Bool {
     let kind = types.kind[valueType]
+    // An enum with payloads is a struct to sema, so an enum here is a tag and owns nothing.
     return kind == PirTypeKind.INT or kind == PirTypeKind.FLOAT or kind == PirTypeKind.BOOL
-        or kind == PirTypeKind.CHAR
+        or kind == PirTypeKind.CHAR or kind == PirTypeKind.ENUM
 }
 
 // Whether the node is written as the operator codegen would emit for it.
@@ -22,6 +23,7 @@ private fn pirWrittenAs(op: PirOp, node: ASTNode) -> Bool {
     if (op == PirOp.UNARY) { return node.kind == NodeKind.UNARY_EXPR }
     if (op == PirOp.BINARY) { return node.kind == NodeKind.BINARY_EXPR }
     if (op == PirOp.CAST) { return node.kind == NodeKind.CAST_EXPR }
+    if (op == PirOp.ENUM_CONST) { return node.kind == NodeKind.MEMBER_ACCESS_EXPR }
     return false
 }
 
@@ -404,38 +406,25 @@ private fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
 }
 
-private fn pirLowerBranch(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int) {
-    let written = ptr_to_node(f.nodeAst[branch])
-    if (written.kind != NodeKind.IF_STATEMENT) {
-        l.ok = false
-        return
-    }
+// The arm regions of `branch`, in the order it was given them.
+private fn pirArmsOf(f: PirFunc, branch: Int) -> Vec<Int> {
     let mut arms: Vec<Int> = []
     for reg in 0..<f.regKind.length {
         if (f.regKind[reg] == PirRegionKind.ARM and f.regNode[reg] == branch) { arms.push(reg) }
     }
-    if (arms.length != 2) {
-        l.ok = false
-        return
-    }
-    let merged = f.resCount[branch]
-    let firstSlot = l.slots
-    l.slots = l.slots + merged
+    return arms
+}
 
-    let condition = pirOperandOf(program, f, l, pirOperandAt(f, branch, 0))
-    let mut second = 0
-    if (nodeExists(written.child3) or merged > 0) { second = 1 }
-    pirEmitStep(l, PirLowOp.IF, f.nodeAst[branch], condition, second)
+// One arm, whose values are forgotten once it closes.
+private fn pirLowerArm(program: PirProgram, f: PirFunc, l: PirLowering, arm: Int, firstSlot: Int, branch: Int) {
+    let mark = l.scoped.length
+    pirLowerRegion(program, f, l, arm, firstSlot, branch)
+    pirForget(l, mark)
+}
 
-    for arm in 0..<2 {
-        let mark = l.scoped.length
-        if (arm == 1) { pirEmitStep(l, PirLowOp.ELSE, f.nodeAst[branch], 0, second) }
-        pirLowerRegion(program, f, l, arms[arm], firstSlot, branch)
-        pirForget(l, mark)
-    }
-    pirEmitStep(l, PirLowOp.END_IF, f.nodeAst[branch], 0, 0)
-
-    for k in 0..<merged {
+// Reads back what the arms stored into the branch's results.
+private fn pirLoadMerged(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, firstSlot: Int) {
+    for k in 0..<f.resCount[branch] {
         let value = pirResultAt(f, branch, k)
         if (nodeIsNull(l.typed[value]) or pirIsNumber(program.types, f.valType[value]) == false) {
             l.ok = false
@@ -443,6 +432,121 @@ private fn pirLowerBranch(program: PirProgram, f: PirFunc, l: PirLowering, branc
         }
         pirName(l, value, pirEmitStep(l, PirLowOp.LOAD, l.typed[value], firstSlot + k, 0))
     }
+}
+
+private fn pirLowerBranch(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int) {
+    let written = ptr_to_node(f.nodeAst[branch])
+    let firstSlot = l.slots
+    l.slots = l.slots + f.resCount[branch]
+    if (written.kind == NodeKind.IF_STATEMENT) {
+        pirLowerIf(program, f, l, branch, firstSlot)
+    } else if (written.kind == NodeKind.MATCH_STATEMENT) {
+        pirLowerMatch(program, f, l, branch, firstSlot)
+    } else if (written.kind == NodeKind.BINARY_EXPR and (written.s1.equals("and") or written.s1.equals("or"))) {
+        pirLowerShort(program, f, l, branch, firstSlot)
+    } else {
+        l.ok = false
+    }
+}
+
+private fn pirLowerIf(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, firstSlot: Int) {
+    let written = ptr_to_node(f.nodeAst[branch])
+    let arms = pirArmsOf(f, branch)
+    if (arms.length != 2) {
+        l.ok = false
+        return
+    }
+    let condition = pirOperandOf(program, f, l, pirOperandAt(f, branch, 0))
+    let mut second = 0
+    if (nodeExists(written.child3) or f.resCount[branch] > 0) { second = 1 }
+    pirEmitStep(l, PirLowOp.IF, f.nodeAst[branch], condition, second)
+    pirLowerArm(program, f, l, arms[0], firstSlot, branch)
+    pirEmitStep(l, PirLowOp.ELSE, f.nodeAst[branch], 0, second)
+    pirLowerArm(program, f, l, arms[1], firstSlot, branch)
+    pirEmitStep(l, PirLowOp.END_IF, f.nodeAst[branch], 0, 0)
+    pirLoadMerged(program, f, l, branch, firstSlot)
+}
+
+// `a and b`, `a or b`: the slot starts as the left side, and only the arm that evaluates
+// the right side is emitted. The other arm's constant is what the slot already holds.
+private fn pirLowerShort(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, firstSlot: Int) {
+    let at = f.nodeAst[branch]
+    let arms = pirArmsOf(f, branch)
+    if (arms.length != 2 or f.resCount[branch] != 1) {
+        l.ok = false
+        return
+    }
+    let left = pirOperandAt(f, branch, 0)
+    let result = pirResultAt(f, branch, 0)
+    let condition = pirOperandOf(program, f, l, left)
+    l.typed[result] = at
+    pirStore(l, result, condition, firstSlot)
+    let mut either = 0
+    let mut taken = 0
+    if (ptr_to_node(at).s1.equals("or")) {
+        either = 1
+        taken = 1
+    }
+    pirEmitStep(l, PirLowOp.SHORT, at, condition, either)
+    pirLowerArm(program, f, l, arms[taken], firstSlot, branch)
+    pirEmitStep(l, PirLowOp.SHORT_END, at, 0, 0)
+    pirLoadMerged(program, f, l, branch, firstSlot)
+}
+
+// A `match` on a number: constant and named patterns, any wildcard last.
+private fn pirLowerMatch(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, firstSlot: Int) {
+    let at = f.nodeAst[branch]
+    let written = ptr_to_node(at)
+    let arms = pirArmsOf(f, branch)
+    let selector = pirOperandAt(f, branch, 0)
+    if (pirIsNumber(program.types, f.valType[selector]) == false) {
+        l.ok = false
+        return
+    }
+    let mut sources: Vec<Ptr> = []
+    let mut wildcard = false
+    let mut p = written.child2
+    while (nodeExists(p)) {
+        let arm = ptr_to_node(p)
+        // A payload arm binds names, and an arm after the wildcard is never taken.
+        if (arm.s2.equals("") == false or wildcard) {
+            l.ok = false
+            return
+        }
+        if (arm.s1.equals("_")) { wildcard = true }
+        sources.push(p)
+        p = arm.next
+    }
+    // PIR adds the arm that takes no pattern where the source has none and needs one.
+    let added = arms.length == sources.length + 1
+    if (added == false and arms.length != sources.length) {
+        l.ok = false
+        return
+    }
+
+    let subject = pirOperandOf(program, f, l, selector)
+    let mut own = 0
+    if (added and f.resCount[branch] > 0) { own = 1 }
+    pirEmitStep(l, PirLowOp.MATCH_BEGIN, at, subject, own)
+    for i in 0..<arms.length {
+        // With nothing to store, falling through the added arm is falling to the end.
+        if (i >= sources.length and own == 0) { continue }
+        let mut arm = at
+        if (i < sources.length) { arm = sources[i] }
+        let mut pattern = 0
+        if (i < sources.length and f.regLabel[arms[i]].equals("$value")) {
+            if (ptr_to_node(ptr_to_node(arm).child1).kind != NodeKind.IDENTIFIER_EXPR) {
+                l.ok = false
+                return
+            }
+            pattern = pirOperandOf(program, f, l, f.regValue[arms[i]].parseIntOr(0))
+        }
+        pirEmitStep(l, PirLowOp.MATCH_ARM, arm, pattern, 0)
+        pirLowerArm(program, f, l, arms[i], firstSlot, branch)
+        pirEmitStep(l, PirLowOp.MATCH_ARM_END, arm, 0, 0)
+    }
+    pirEmitStep(l, PirLowOp.MATCH_END, at, 0, 0)
+    pirLoadMerged(program, f, l, branch, firstSlot)
 }
 
 // The spine of `region`. An arm's merge stores into the slots from `firstSlot`, and the

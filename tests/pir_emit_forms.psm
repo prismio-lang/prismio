@@ -1,0 +1,104 @@
+// `and`, `or` and `match` over numbers and field-less enums, the shapes `--pir-emit` lowers:
+// a guarded division, effects the left side skips, switches, compare chains over a named
+// pattern, merges with no wildcard, and jumps out of an arm. Built twice by the pir
+// harness; the last statement traps.
+
+import std.io
+import std.string
+
+enum Color { Red, Green, Blue }
+
+fn both(a: Int, b: Int) -> Int {
+    let mut t = 0
+    if (a != 0 and b / a > 1) { t = t + 1 }
+    if (a == 0 or b / a > 1) { t = t + 10 }
+    let c = a > 2 and b > 2 or a < 0
+    if (c and !(a > 5 or b > 5)) { t = t + 100 }
+    let mut i = 0
+    while (i < a and i < b) { i = i + 1 }
+    return t * 100 + i
+}
+fn noisy(n: Int) -> Bool {
+    println("noisy ".concat(n.toString()))
+    return n % 2 == 0
+}
+fn lazy(a: Int) -> Int {
+    let mut t = 0
+    if (noisy(a) and noisy(a + 1)) { t = 1 }
+    if (noisy(a) or noisy(a + 2)) { t = t + 2 }
+    return t
+}
+fn dense(n: Int) -> Int {
+    match (n) {
+        0 => { return 10 }
+        1 => { return 11 }
+        -2 => { return 12 }
+        3 => { return 13 }
+        _ => { return n }
+    }
+}
+fn merged(n: Int) -> Int {
+    let mut t = 100
+    match (n % 5) {
+        1 => { t = t + 1 }
+        2 => { t = t * 2 }
+        4 => { return 0 - t }
+    }
+    match (n) {
+        7 => { t = t + 7 }
+        _ => { }
+    }
+    return t
+}
+fn named(n: Int, k: Int) -> Int {
+    let mut t = 0
+    match (n) {
+        k => { t = 1 }
+        4 => { t = 2 }
+        _ => { t = 3 }
+    }
+    match (n) {
+        k => { t = t + 10 }
+        5 => { t = t + 20 }
+    }
+    return t
+}
+fn paint(c: Color) -> Int {
+    match (c) {
+        Color.Red => { return 1 }
+        Color.Green => { return 2 }
+        Color.Blue => { return 3 }
+    }
+}
+fn pick(n: Int) -> Color {
+    if (n % 3 == 0) { return Color.Red }
+    if (n % 3 == 1) { return Color.Green }
+    return Color.Blue
+}
+fn loops(n: Int) -> Int {
+    let mut t = 0
+    for i in 0..<n {
+        match (i % 4) {
+            0 => { continue }
+            1 => { t = t + 1 }
+            2 => {
+                match (i) {
+                    6 => { break }
+                    _ => { t = t + 2 }
+                }
+            }
+            _ => { t = t + 3 }
+        }
+        t = t * 2 % 9973
+    }
+    return t
+}
+fn main() -> Int {
+    for i in -3..<10 {
+        println(both(i, 7).toString().concat(" ", both(3, i).toString(), " ", dense(i).toString()))
+        println(merged(i).toString().concat(" ", named(i, 5).toString(), " ", paint(pick(i + 3)).toString()))
+        println(loops(i).toString())
+        println(lazy(i).toString())
+    }
+    return 100 / (dense(0) - 10)
+}

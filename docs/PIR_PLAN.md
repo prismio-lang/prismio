@@ -1626,7 +1626,15 @@ Decided in 0.3 and not to be reopened without a measurement:
    **Fourth slice, the same day: calls.** A call of a Prismio function that takes numbers by value and answers
    one: its arguments, then the call, as `generateCall`'s ordinary path emits them. A callee name the walk
    takes for a builtin first is refused. 1258 functions lowered; the `-O3` comparison and the benchmark
-   suite's machine code are as after the third slice. Not yet: `extern` and `Void` callees, `match`, `and`/`or`, anything that owns memory, debug builds. CLAUDE.md requires byte-identical output for a behaviour-preserving
+   suite's machine code are as after the third slice.
+
+   **Fifth slice, the same day: `and`, `or` and `match`.** `and`/`or` go through a slot as
+   `generateShortCircuit` does; `match` on a number emits the switch or the compare chain the walk would, with
+   a block for PIR's added arm where it has a merge to store. A field-less enum counts as a number (one with
+   payloads is a struct). Computed patterns other than a name are refused. 1418 functions lowered and no new
+   `-O3` difference in the corpus. A probe of chained `and`/`or` does differ: PIR hands `t = 0` on as a value,
+   so `t + 1` folds while building and `-O3` chooses branches over selects; its machine code is 11
+   instructions smaller. Not yet: `extern` and `Void` callees, payload `match`, `??`, `and`/`or`, anything that owns memory, debug builds. CLAUDE.md requires byte-identical output for a behaviour-preserving
    change. Emitting from PIR changes temporaries' names and order even where it changes nothing
    else, so per-node-kind byte identity (the first plan's gate) is probably unreachable. A proposal:
    stage B is a *measured change*, gated by the suite, the sanitizer gate, the interpreter agreeing,

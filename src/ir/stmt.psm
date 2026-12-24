@@ -1765,7 +1765,7 @@ private fn matchPatternIsConstant(pattern: ASTNode) -> Bool {
 // An integer scrutinee, every pattern constant, and a wildcard -- if there is
 // one -- last. The chain generates arms after a wildcard into a block already
 // closed; rather than reproduce that, such a match keeps the chain.
-private fn matchLowersToSwitch(stmt: ASTNode, scrutType: String) -> Bool {
+internal fn matchLowersToSwitch(stmt: ASTNode, scrutType: String) -> Bool {
     if (scrutType.equals("i1") == false and scrutType.equals("i8") == false
         and scrutType.equals("i16") == false and scrutType.equals("i32") == false
         and scrutType.equals("i64") == false) {

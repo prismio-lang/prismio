@@ -54,6 +54,16 @@ public enum PirLowOp {
     // A merged local: `left` into slot `right`, then slot `left` read back. `ast` has its type.
     STORE,
     LOAD,
+    // `and`, and `or` when `right` is 1, on the left side's value `left`: what lies between
+    // runs only when that value does not already decide.
+    SHORT,
+    SHORT_END,
+    // A `match` on `left`, with a block of its own for the arm no pattern takes when
+    // `right` is 1; each arm over the pattern value `left` where the pattern is a name.
+    MATCH_BEGIN,
+    MATCH_ARM,
+    MATCH_ARM_END,
+    MATCH_END,
     RETURN,
     UNREACHABLE,
     // A loop: its end label, then `while` and `loop`'s head, test and back branch. `JUMP`

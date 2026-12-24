@@ -34,6 +34,17 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
         p = ptr_to_node(p).next
     }
 
+    // The open `and`s and `or`s' end labels.
+    let mut shorts: Vec<Int> = []
+    // The open `match`es: end label, whether it is a `switch`, the next case label of one,
+    // and in a compare chain the block the open arm's test falls to, or 0.
+    let mut matchEnds: Vec<Int> = []
+    let mut switches: Vec<Bool> = []
+    let mut cases: Vec<Int> = []
+    let mut nextCase: Vec<Int> = []
+    let mut defaults: Vec<Int> = []
+    let mut falls: Vec<Int> = []
+    let mut selectors: Vec<String> = []
     // The arguments of the call being gathered.
     let mut argTypes: Vec<String> = []
     let mut argValues: Vec<String> = []
@@ -69,6 +80,107 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 } else {
                     value = generateExpression(node)
                 }
+            }
+            // generateShortCircuit's blocks; the slot holds the left side already.
+            PirLowOp.SHORT => {
+                let rhsLabel = ir_get_label()
+                let doneLabel = ir_get_label()
+                let condition = pirStepValue(left, params, values)
+                ir_cond_br_numbered(condition, if (right == 1) { doneLabel } else { rhsLabel },
+                                    if (right == 1) { rhsLabel } else { doneLabel })
+                ir_label_numbered(rhsLabel)
+                shorts.push(doneLabel)
+            }
+            PirLowOp.SHORT_END => {
+                let doneLabel = expect(shorts.pop())
+                ir_br_numbered(doneLabel)
+                ir_label_numbered(doneLabel)
+            }
+            // generateSwitchMatch and generateMatch's compare chain.
+            PirLowOp.MATCH_BEGIN => {
+                let scrutType = getExprType(ptr_to_node(node.child1))
+                let endLabel = ir_get_label()
+                let subject = pirStepValue(left, params, values)
+                let switched = matchLowersToSwitch(node, scrutType)
+                matchEnds.push(endLabel)
+                switches.push(switched)
+                nextCase.push(cases.length)
+                falls.push(0)
+                selectors.push(subject.clone())
+                let mut otherwise = endLabel
+                if (switched) {
+                    let mut patterns: Vec<String> = []
+                    let first = cases.length
+                    let mut armPtr = node.child2
+                    while (nodeExists(armPtr)) {
+                        let arm = ptr_to_node(armPtr)
+                        if (arm.s1.equals("_")) {
+                            otherwise = ir_get_label()
+                        } else {
+                            patterns.push(generateExpression(ptr_to_node(arm.child1)))
+                            cases.push(ir_get_label())
+                        }
+                        armPtr = arm.next
+                    }
+                    if (right == 1) { otherwise = ir_get_label() }
+                    let switchId = ir_switch_begin_typed(scrutType, subject, otherwise, patterns.length)
+                    for i in 0..<patterns.length {
+                        ir_switch_case_value(switchId, scrutType, patterns[i], cases[first + i])
+                    }
+                }
+                defaults.push(otherwise)
+            }
+            PirLowOp.MATCH_ARM => {
+                let depth = matchEnds.length - 1
+                // The arm PIR added is given the statement in place of an arm.
+                let wildcard = node.kind == NodeKind.MATCH_STATEMENT or node.s1.equals("_")
+                if (switches[depth]) {
+                    if (wildcard) {
+                        ir_label_numbered(defaults[depth])
+                    } else {
+                        ir_label_numbered(cases[nextCase[depth]])
+                        nextCase[depth] = nextCase[depth] + 1
+                    }
+                } else if (wildcard == false) {
+                    let pattern = ptr_to_node(node.child1)
+                    let mut expected = ""
+                    if (pattern.kind == NodeKind.IDENTIFIER_EXPR) {
+                        expected = pirStepValue(left, params, values)
+                    } else {
+                        expected = generateExpression(pattern)
+                    }
+                    let test = ir_icmp_eq(getExprType(pattern), selectors[depth], expected)
+                    let armLabel = ir_get_label()
+                    let nextLabel = ir_get_label()
+                    ir_cond_br_numbered(ir_get_temp_name(test), armLabel, nextLabel)
+                    ir_label_numbered(armLabel)
+                    falls[depth] = nextLabel
+                }
+            }
+            PirLowOp.MATCH_ARM_END => {
+                let depth = matchEnds.length - 1
+                if (ir_has_returned() == 0) { ir_br_numbered(matchEnds[depth]) }
+                ir_clear_returned()
+                if (switches[depth] == false) {
+                    if (falls[depth] > 0) {
+                        ir_label_numbered(falls[depth])
+                        falls[depth] = 0 - 1
+                    } else {
+                        // The wildcard: nothing falls past it.
+                        falls[depth] = 0
+                    }
+                }
+            }
+            PirLowOp.MATCH_END => {
+                let endLabel = expect(matchEnds.pop())
+                let switched = expect(switches.pop())
+                // A chain whose last arm was not a wildcard is still in an open block.
+                if (switched == false and falls[falls.length - 1] != 0) { ir_br_numbered(endLabel) }
+                let _ = falls.pop()
+                let _ = nextCase.pop()
+                let _ = defaults.pop()
+                let _ = selectors.pop()
+                ir_label_numbered(endLabel)
             }
             PirLowOp.ARG => {
                 argTypes.push(storageType(getExprType(node)))
