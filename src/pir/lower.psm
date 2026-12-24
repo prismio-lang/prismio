@@ -297,8 +297,8 @@ private fn pirLowerBranch(program: PirProgram, f: PirFunc, l: PirLowering, branc
     l.slots = l.slots + f.resCount[branch]
     if (written.kind == NodeKind.IF_STATEMENT) {
         pirLowerIf(program, f, l, branch, firstSlot)
-    } else if (l.owned) {
-        pirRefuse(l, "owned memory with a branch that is no `if`")
+    } else if (l.named) {
+        pirRefuse(l, "kept names with a branch that is no `if`")
     } else if (written.kind == NodeKind.MATCH_STATEMENT) {
         pirLowerMatch(program, f, l, branch, firstSlot)
     } else if (written.kind == NodeKind.BINARY_EXPR and (written.s1.equals("and") or written.s1.equals("or"))) {
@@ -416,6 +416,7 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
     // Where to look for trapping nodes from: nothing of this region was built before it.
     let mut from = 0
     if (branch >= 0) { from = branch }
+    pirLowerWrites(program, f, l, reg, -1)
     let mut node = f.regHead[reg]
     while (node >= 0 and l.ok) {
         pirLowerTraps(program, f, l, reg, from, node)
@@ -497,6 +498,7 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         } else if (pirIsLiteralConst(f, node) == false) {
             pirLowerCompute(program, f, l, node)
         }
+        pirLowerWrites(program, f, l, reg, node)
         node = f.nodeNext[node]
     }
 }
@@ -535,6 +537,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
         nextSlots: [],
         breakSlots: [],
         breakMarks: [],
+        named: false,
         owned: false,
         lets: [],
         letOf: HashMap<U64, Int>(),
@@ -561,7 +564,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
         pirName(l, value, 0 - (i + 1))
         param = ptr_to_node(param).next
     }
-    pirOwnedPrepare(f, l, decl)
+    pirOwnedPrepare(program, f, l, decl)
     pirOwnedOpen(l, decl.child2)
     pirLowerRegion(program, f, l, 0, 0, -1)
     pirOwnedClose(l, decl.child2)

@@ -12,6 +12,8 @@ import ir.context
 public struct PirEmission {
     // The function's parameters, and what each instruction so far made.
     public params: Vec<Ptr>,
+    // Each parameter's slot as the body began: a later `let` may take its name.
+    public paramSlots: Vec<String>,
     public values: Vec<String>,
     // The open `and`s and `or`s' end labels.
     public shorts: Vec<Int>,
@@ -49,6 +51,7 @@ public struct PirEmission {
 public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
     return PirEmission {
         params: params,
+        paramSlots: [],
         values: [],
         shorts: [],
         matchEnds: [],
@@ -81,5 +84,5 @@ public fn pirStepValue(e: PirEmission, operand: Int) -> String {
     if (operand >= 0) { return e.values[operand].clone() }
     let param = ptr_to_node(e.params[0 - operand - 1])
     let store = storageType(mapTypeNode(ptr_to_node(param.child1)))
-    return ir_get_temp_name(ir_load(store, ir_get_var_slot(param.s1)))
+    return ir_get_temp_name(ir_load(store, e.paramSlots[0 - operand - 1]))
 }
