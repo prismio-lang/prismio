@@ -1,0 +1,68 @@
+// test: cache=never
+//
+// A task's result can be, or hold, what the task was given. Releasing the arguments after
+// the join freed it under the result. Kept to these shapes: an unjoined task in the same
+// program would keep every such string alive and hide the fault.
+
+import std.string
+
+struct Box { name: String }
+
+fn long(s: String) -> String { return "a-long-string-number-".concat(s) }
+
+fn text(s: String) -> String { return s }
+
+fn boxed(s: String) -> Box { return Box { name: s } }
+
+fn listed(s: String) -> Vec<String> { return [s] }
+
+fn taken(sink s: String) -> String { return s }
+
+fn returnedText() -> String {
+    let s = long("returned-text")
+    let t = spawn text(s)
+    let r = join t
+    return r
+}
+
+fn returnedBox() -> Box {
+    let s = long("returned-box")
+    let t = spawn boxed(s)
+    return join t
+}
+
+fn returnedList() -> Vec<String> {
+    let s = long("returned-list")
+    let t = spawn listed(s)
+    let r = join t
+    return r
+}
+
+fn returnedSink() -> String {
+    let t = spawn taken(long("returned-sink"))
+    let r = join t
+    return r
+}
+
+// Allocations of the same size, to reuse anything freed too early.
+fn churn() -> Int {
+    let mut n = 0
+    for i in 0..<200 {
+        let x = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-".concat(i.toString())
+        n = n + x.length
+    }
+    return n
+}
+
+fn main() -> Int {
+    let text = returnedText()
+    let box = returnedBox()
+    let list = returnedList()
+    let sunk = returnedSink()
+    if (churn() == 0) { return 1 }
+    if (text != "a-long-string-number-returned-text") { return 2 }
+    if (box.name != "a-long-string-number-returned-box") { return 3 }
+    if (list[0] != "a-long-string-number-returned-list") { return 4 }
+    if (sunk != "a-long-string-number-returned-sink") { return 5 }
+    return 0
+}

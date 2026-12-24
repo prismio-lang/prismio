@@ -199,6 +199,13 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **A task could free its own result.** Where a `spawn`ed function answered one of its arguments, or a value
+  holding one, the argument was released after the `join` while the result still pointed at it. Such arguments
+  are no longer released (KNOWN_ISSUES has the leak that leaves).
+
+- **Two task shapes release what the task was given:** `join f(x)` written as a statement's whole expression,
+  and a `spawn` inside an `if` in a `scope`.
+
 - **Editor features lost variants written without commas.** In an enum with payloads, a variant
   on a new line with no comma before it did not resolve.
 - **Giving away what a call or `expect` hands back moves the original.** `gone(id(s))`, where `id`

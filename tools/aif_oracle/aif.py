@@ -983,7 +983,9 @@ class Engine:
             for a in call['c2']:
                 args = vs_union(args, self.sites_of(a, fn, scope))
             self.has_tasks = True
-            self.constraints.append(('spawn', args, scope, bool(e['i1'])))
+            # `i3` is the compiler's: the callee may answer an argument, which it reads from
+            # its parameter signatures and this does not derive.
+            self.constraints.append(('spawn', args, scope, bool(e['i1']) and e.get('i3') != 1))
             # The task handle is a runtime object this compilation did not
             # allocate, so it contributes no site -- nothing to place, count or
             # release.
@@ -1464,24 +1466,56 @@ class Engine:
             if init['k'] == 'SPAWN_EXPR':
                 init['i1'] = 1 if self.spawn_is_joined(stmts[i + 1:], n['s1']) else 0
 
+    # The child slot holding a statement's own expression.
+    OWN_EXPR_SLOT = {
+        'VARIABLE_DECL': 'c2', 'EXPRESSION_STATEMENT': 'c1',
+        'RETURN_STATEMENT': 'c1', 'ASSIGNMENT_STATEMENT': 'c2',
+    }
+
+    def stamp_direct_join(self, n):
+        """`join f(x)` as a statement's own expression joins the task where it is made."""
+        slot = self.OWN_EXPR_SLOT.get(n['k'])
+        if not slot or not n[slot]:
+            return
+        join = n[slot][0]
+        if join['k'] != 'JOIN_EXPR' or not join['c1']:
+            return
+        spawn = join['c1'][0]
+        if spawn['k'] == 'SPAWN_EXPR' and spawn.get('i2') != 3:
+            spawn['i1'] = 1
+
     def chain_jumps(self, nodes):
         return any(n['k'] in ('RETURN_STATEMENT', 'BREAK_STATEMENT', 'CONTINUE_STATEMENT')
                    or self.chain_jumps(n['c1'] + n['c2'] + n['c3']) for n in nodes)
 
     def stamp_scope_spawns(self, stmts):
-        """A spawn written directly in a `scope` is joined before its arguments die
+        """A spawn written in a `scope` is joined before its arguments die
         where nothing jumps out of the block and each argument is a literal or a
         name the block does not declare. Mirrors aifStampScopeSpawns."""
         if self.chain_jumps(stmts):
             return
-        declared = {n['s1'] for n in stmts if n['k'] == 'VARIABLE_DECL'}
+        self.stamp_spawns_in(stmts, stmts)
+
+    def tree_declares(self, nodes, name):
+        return any((n['k'] == 'VARIABLE_DECL' and n['s1'] == name)
+                   or self.tree_declares(n['c1'] + n['c2'] + n['c3'], name) for n in nodes)
+
+    def stamp_spawns_in(self, body, stmts):
+        """The spawn statements of `stmts`: the scope's block, or an `if` or block in it."""
         for n in stmts:
+            if n['k'] == 'IF_STATEMENT':
+                self.stamp_spawns_in(body, self._body(n['c2']))
+                if n['c3']:
+                    other = n['c3'][0]
+                    self.stamp_spawns_in(body, [other] if other['k'] == 'IF_STATEMENT' else other['c1'])
+            if n['k'] == 'BLOCK':
+                self.stamp_spawns_in(body, n['c1'])
             if n['k'] != 'EXPRESSION_STATEMENT' or not n['c1']:
                 continue
             spawn = n['c1'][0]
             if spawn['k'] != 'SPAWN_EXPR' or spawn.get('i2') == 3 or not spawn['c1']:
                 continue
-            if all(a['k'] == 'LITERAL_EXPR' or (a['k'] == 'IDENTIFIER_EXPR' and a['s1'] not in declared)
+            if all(a['k'] == 'LITERAL_EXPR' or (a['k'] == 'IDENTIFIER_EXPR' and not self.tree_declares(body, a['s1']))
                    for a in spawn['c1'][0]['c2']):
                 spawn['i1'] = 1
 
@@ -1489,6 +1523,7 @@ class Engine:
 
     def walk(self, n, fn, scope):
         k = n['k']
+        self.stamp_direct_join(n)
 
         if k == 'BLOCK':
             inner = self.m.scopes.new(scope, fn)

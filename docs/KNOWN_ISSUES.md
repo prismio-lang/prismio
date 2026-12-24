@@ -229,20 +229,27 @@ drop and read a `sink` argument, 31 allocated, 23 released, 0 violations.
 
 Codegen keeps what a local held whenever any `spawn` in the function is given it (`chainLendsToTask`,
 `src/ir/expr.psm`), because a task may still be reading it at the store. It keeps it even where the task was
-joined before the assignment. Releasing it there needs a release plan for functions that use `spawn`, which
-PIR does not make yet.
+joined before the assignment: a join proved before the scope exits says nothing about the store.
 
 ### A value reassigned while a pointer into it exists leaks
 
 The same rule for `&` and `&mut` (`chainTakesAddress`, `src/ir/expr.psm`): a local whose address the function
 takes anywhere keeps what each assignment replaces, whether or not the pointer is read again.
 
-### What a task was given is released only for the plain join shapes
+### What a task was given is released only for some join shapes
 
-`join` on a local task on every path, or a `spawn` written directly in a `scope { }` that no `return`, `break`
-or `continue` leaves, on names the block does not declare. A task kept in a container, returned, assigned
-rather than declared, or a `spawn` nested inside a `scope` leaks its arguments and everything else the same
-allocation sites make. Releasing inside `scope` in general needs codegen to join before it drops.
+Released: `join` on a local task on every path; `join f(x)` written as a statement's whole expression; a
+`spawn` statement in a `scope { }`, or in an `if` inside one, that no `return`, `break` or `continue` leaves,
+on names the block does not declare. Leaked: a task kept in a container, returned, or assigned rather than
+declared; a `join f(x)` inside a larger expression; a `spawn` inside a loop or `match` in a `scope`. Each
+also keeps everything else the same allocation sites make.
+
+### A task whose result may be an argument leaks its arguments
+
+Nothing ties a `join`'s result to what the task was given, so where the result may be, or hold, an argument,
+the arguments are never released (`pirCallAnswersArgument`, `src/pir/signatures.psm`), nor is anything else
+their allocation sites make. A struct or container result is asked of PIR's parameter records, which take any
+builtin call to keep and answer what it was passed, so a fresh struct built with one leaks too.
 
 ### A `sink` parameter dropped on only some paths leaks on the others
 
@@ -1368,12 +1375,6 @@ uses); otherwise it leaks, which is the conservative direction
 
 **`expect(c.receive())` written as one expression leaks the value.** *Run 2026-12-23.* Binding the
 optional first (`let got = c.receive()`, then `expect(got)`) releases it.
-
-**An owned argument to `join f(x)` of an `async fn` is never freed.** *Run 2026-12-23.*
-`async fn show(sink s: String)` with `join show(long)` allocates 1 and releases 0 under
-`--verify`; a `Vec` leaks the same way. `await show(x)` is clean, being a call. `sink` does not
-make the callee free: the caller releases after the call, and a task has no "after". A task on a
-`Runtime` is not affected: its arguments go through a channel (`sema/task_args`).
 
 **A struct or String that comes back through a task handle is never freed by the awaiter.** *Re-run
 2026-10-14.* `join` yields no allocation site to the solver, so a result that is not an `Int` leaks one

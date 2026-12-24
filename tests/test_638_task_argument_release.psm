@@ -1,0 +1,39 @@
+// test: cache=never
+//
+// `join f(x)` written outright, and a `spawn` inside an `if` in a `scope`, are joined before
+// their arguments die, so the arguments are released. The task must still have read them.
+
+import std.string
+
+struct Job { label: String, items: Vec<String> }
+
+fn make(count: Int) -> Job {
+    let mut items: Vec<String> = []
+    for i in 0..<count { items.push("item-number-".concat(i.toString())) }
+    return Job { label: "a-long-label-".concat(count.toString()), items: items }
+}
+
+fn total(job: Job) -> Int {
+    let mut sum = 0
+    for round in 0..<3000 {
+        for s in job.items { sum = sum + s.length + round - round }
+    }
+    return sum
+}
+
+async fn size(s: String) -> Int { return s.length }
+
+fn main() -> Int {
+    let declared = join size("a-long-string-number-".concat("declared"))
+    if (declared != 29) { return 1 }
+    let mut assigned = 0
+    assigned = join size("a-long-string-number-".concat("assigned"))
+    if (assigned != 29) { return 2 }
+    join size("a-long-string-number-".concat("statement"))
+
+    let job = make(3)
+    scope {
+        if (job.items.length > 0) { spawn total(job) }
+    }
+    return 0
+}

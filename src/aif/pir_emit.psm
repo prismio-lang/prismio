@@ -494,7 +494,12 @@ private fn pirAifStampJoined(ptr: Ptr) {
     if (n.kind == NodeKind.VARIABLE_DECL and nodeExists(n.child2)) {
         let init = ptr_to_node(n.child2)
         if (init.kind == NodeKind.SPAWN_EXPR and aifSpawnIsJoined(n.next, n.s1)) { init.i1 = 1 }
+        aifStampDirectJoin(n.child2)
     }
+    if (n.kind == NodeKind.EXPRESSION_STATEMENT or n.kind == NodeKind.RETURN_STATEMENT) {
+        aifStampDirectJoin(n.child1)
+    }
+    if (n.kind == NodeKind.ASSIGNMENT_STATEMENT) { aifStampDirectJoin(n.child2) }
     if (n.kind == NodeKind.REGION_STATEMENT and n.i3 == 1 and nodeExists(n.child1)) {
         aifStampScopeSpawns(ptr_to_node(n.child1).child1)
     }
@@ -1003,7 +1008,10 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                     }
                     if (nodeExists(arg)) { arg = ptr_to_node(arg).next }
                 }
-                aif_con_spawn(args, st.regScope[reg], spawn.i1)
+                // A result that may be an argument outlives the join, and nothing ties the two
+                // here: the arguments are taken as the task's for good.
+                let joined = if (spawn.i3 == 1) { 0 } else { spawn.i1 }
+                aif_con_spawn(args, st.regScope[reg], joined)
             }
         }
         PirOp.COPY => {

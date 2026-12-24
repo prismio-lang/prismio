@@ -410,13 +410,29 @@ private fn aifChainJoins(head: Ptr, name: String, inLoop: Bool) -> Bool {
     return false
 }
 
+// `join f(x)`, a task joined by the expression that makes it. Only where a statement evaluates the join
+// outright: a temporary argument is released from a slot of its own, which must have been written.
+internal fn aifStampDirectJoin(ptr: Ptr) {
+    if (nodeIsNull(ptr)) { return }
+    let join = ptr_to_node(ptr)
+    if (join.kind != NodeKind.JOIN_EXPR or nodeIsNull(join.child1)) { return }
+    let spawn = ptr_to_node(join.child1)
+    if (spawn.kind == NodeKind.SPAWN_EXPR and spawn.i2 != 3) { spawn.i1 = 1 }
+}
+
 // A `scope` joins its tasks after codegen has dropped the block's own values, and after the
 // drops of a jump out of it. So a task there is joined before its arguments die only where
 // nothing jumps out, the spawn is a statement of the block itself and each argument is a
 // literal or a name the block does not declare.
 internal fn aifStampScopeSpawns(head: Ptr) {
     if (aifChainJumps(head)) { return }
-    let mut p = head
+    aifStampSpawnsIn(head, head)
+}
+
+// The spawn statements of `chain`, which is the scope's block `body` or an `if` or block inside it. A loop or a
+// `match` declares names this does not see, so a spawn inside one is not looked for.
+private fn aifStampSpawnsIn(body: Ptr, chain: Ptr) {
+    let mut p = chain
     while (nodeExists(p)) {
         let n = ptr_to_node(p)
         if (n.kind == NodeKind.EXPRESSION_STATEMENT and nodeExists(n.child1)) {
@@ -427,7 +443,7 @@ internal fn aifStampScopeSpawns(head: Ptr) {
                 while (nodeExists(arg)) {
                     let a = ptr_to_node(arg)
                     if (a.kind != NodeKind.LITERAL_EXPR
-                            and (a.kind != NodeKind.IDENTIFIER_EXPR or aifChainDeclares(head, a.s1))) {
+                            and (a.kind != NodeKind.IDENTIFIER_EXPR or aifTreeDeclares(body, a.s1))) {
                         outside = false
                     }
                     arg = a.next
@@ -435,15 +451,30 @@ internal fn aifStampScopeSpawns(head: Ptr) {
                 if (outside) { spawn.i1 = 1 }
             }
         }
+        if (n.kind == NodeKind.IF_STATEMENT) {
+            aifStampSpawnsIn(body, aifBlockChain(n.child2))
+            if (nodeExists(n.child3)) {
+                let other = ptr_to_node(n.child3)
+                if (other.kind == NodeKind.IF_STATEMENT) {
+                    // An `else if`: the one statement, its own arms after it.
+                    aifStampSpawnsIn(body, n.child3)
+                } else {
+                    aifStampSpawnsIn(body, other.child1)
+                }
+            }
+        }
+        if (n.kind == NodeKind.BLOCK) { aifStampSpawnsIn(body, n.child1) }
         p = n.next
     }
 }
 
-private fn aifChainDeclares(head: Ptr, name: String) -> Bool {
+private fn aifTreeDeclares(head: Ptr, name: String) -> Bool {
     let mut p = head
     while (nodeExists(p)) {
         let n = ptr_to_node(p)
         if (n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(name)) { return true }
+        if (aifTreeDeclares(n.child1, name) or aifTreeDeclares(n.child2, name)
+                or aifTreeDeclares(n.child3, name)) { return true }
         p = n.next
     }
     return false

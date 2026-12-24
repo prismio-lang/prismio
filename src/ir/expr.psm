@@ -5260,7 +5260,8 @@ private fn generateSpawn(expr: ASTNode) -> String {
     // existing drop list do the work: it is keyed on bindings, and a binding
     // in a loop body is dropped once per iteration, which is what g9's four
     // spawns per frame need.
-    let spawnJoined = expr.i1 == 1
+    // `i3`: the result may be an argument, so it is still in use after the join.
+    let spawnJoined = expr.i1 == 1 and expr.i3 != 1
     // An element of a counted Vec the task is passed is held and never let go of: the task
     // may read it after any statement here has stored over the index.
     let holds = ArgumentHolds { elements: [], modes: [] }

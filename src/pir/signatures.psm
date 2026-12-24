@@ -65,6 +65,37 @@ private fn pirOperandsFrom(f: PirFunc, r: PirReading, node: Int, first: Int) -> 
     return mask
 }
 
+// Whether the result of the call at `node` may hold one of its arguments. A String holds
+// nothing else, so it can only be one: a result the callee answers as a view, or a `sink`
+// parameter handed back. Anything else that carries a reference is asked of the records.
+internal fn pirCallAnswersArgument(program: PirProgram, sigs: PirSignatures, f: PirFunc, node: Int) -> Bool {
+    if (f.resCount[node] == 0) { return false }
+    let resultType = f.valType[pirResultAt(f, node, 0)]
+    if (pirCarries(program.types, resultType) == false) { return false }
+    let callee = sigs.index.getOr(f.nodeName[node].clone(), -1)
+    if (callee < 0 or program.funcs[callee].refusal.equals("") == false) { return true }
+    if (program.types.kind[resultType] == PirTypeKind.STRING
+            and program.viewResults.contains(f.nodeName[node].clone()) == false
+            and pirTakesSink(ptr_to_node(program.sources[callee])) == false) {
+        return false
+    }
+    for i in 0..<f.opCount[node] {
+        if (pirCarries(program.types, f.valType[pirOperandAt(f, node, i)]) == false) { continue }
+        if (pirParamIn(sigs.answers[callee], i) or pirParamIn(sigs.keeps[callee], i)) { return true }
+    }
+    return false
+}
+
+private fn pirTakesSink(decl: ASTNode) -> Bool {
+    let mut p = decl.child1
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        if (param.kind == NodeKind.FUNCTION_PARAMETER and param.s2.equals("sink")) { return true }
+        p = param.next
+    }
+    return false
+}
+
 private fn pirReadCall(program: PirProgram, f: PirFunc, sigs: PirSignatures, r: PirReading, node: Int) {
     let callee = sigs.index.getOr(f.nodeName[node].clone(), -1)
     let known = callee >= 0 and program.funcs[callee].refusal.equals("")

@@ -45,6 +45,23 @@ public fn pirRunInterpreted(module: ASTNode, sourcePath: String, emit: String, c
     return pirInterpret(program, module, argv0)
 }
 
+// Marks each `spawn` whose result may hold what the task was given (`i3 = 1`): the callee may
+// answer the argument, or put it somewhere the result is read back from.
+private fn pirMarkTaskResults(program: PirProgram, sigs: PirSignatures) {
+    for i in 0..<program.funcs.length {
+        let f = program.funcs[i]
+        for node in 0..<f.op.length {
+            if (f.op[node] != PirOp.SPAWN) { continue }
+            let spawn = ptr_to_node(f.nodeAst[node])
+            if (spawn.i2 == 3) { continue }
+            for call in 0..<f.op.length {
+                if (f.op[call] != PirOp.CALL or f.nodeAst[call] != spawn.child1) { continue }
+                if (pirCallAnswersArgument(program, sigs, f, call)) { spawn.i3 = 1 }
+            }
+        }
+    }
+}
+
 // Builds PIR with its moves at last use, verifies it, and writes each move
 // into the plan (pir.plan) the analysis and codegen read. `report` prints how many were
 // made and why the other candidates were left views. The program is left in `planned`, for
@@ -90,6 +107,7 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, repla
         // Over the rewritten function the pass finds nothing new to take, only what it declines.
         if (report) { pirTakeAtLastUse(program, program.funcs[i], declined) }
     }
+    pirMarkTaskResults(program, signed[signed.length - 1])
     pirRecordParts(program, signed[0])
     if (report) {
         println("pir plan: ".concat(pirPlanTakes().toString(), " read(s) take"))
