@@ -1,0 +1,20 @@
+// `main` is emitted from PIR too: the process start the walk writes ahead of the body, a
+// bare `return` in a `main` that names no status, and the status falling off the end.
+// test: suite=codegen tags=pir
+
+import std.io
+
+// What the walk over the facts cannot see: a global it writes itself.
+let mut visits = 0
+
+fn main() {
+    visits = visits + 1
+    let one = visits
+    let mut total = 0
+    for i in 0..<one * 5 { total += i }
+    if (total == 10) {
+        println("early")
+        return
+    }
+    println("late")
+}

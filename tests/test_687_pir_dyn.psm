@@ -1,0 +1,50 @@
+// Method calls on a trait object, and calls through function values, from PIR.
+// test: suite=codegen tags=pir
+
+trait Shape {
+    fn area(self, k: Int) -> Int
+    fn sides(self) -> Int
+}
+
+struct Sq {
+    side: Int
+}
+
+impl Shape for Sq {
+    fn area(self, k: Int) -> Int { return self.side * self.side * k }
+    fn sides(self) -> Int { return 4 }
+}
+
+struct Tri {
+    base: Int
+}
+
+impl Shape for Tri {
+    fn area(self, k: Int) -> Int { return self.base * k }
+    fn sides(self) -> Int { return 3 }
+}
+
+fn viaDyn(s: dyn Shape, k: Int) -> Int {
+    if (s.sides() == 4) { return s.area(k + 1) + 1 }
+    return s.area(k)
+}
+
+fn passOn(s: dyn Shape) -> Int {
+    return viaDyn(s, 2)
+}
+
+fn viaValue(f: fn(Int) -> Int, k: Int) -> Int {
+    return f(k + 1) + f(k)
+}
+
+fn twice(x: Int) -> Int { return x * 2 }
+
+fn main() -> Int {
+    let s = Sq { side: 3 }
+    let t = Tri { base: 5 }
+    if (viaDyn(s, 1) != 19) { return 1 }
+    if (passOn(s) != 28) { return 2 }
+    if (passOn(t) != 10) { return 3 }
+    if (viaValue(twice, 2) != 10) { return 4 }
+    return 0
+}

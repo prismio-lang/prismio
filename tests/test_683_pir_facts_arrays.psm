@@ -1,0 +1,61 @@
+// What the facts over PIR take from a frame array and from an access that ran. A remainder
+// reads them: one stated too narrowly answers the dividend, or a step from it.
+// test: suite=codegen tags=pir
+
+import std.io
+import std.process
+
+// Nothing but what the array is made of: every element stays under ten.
+fn readOnly(i: Int) -> Int {
+    let a = [3, 7, 9]
+    return (a[i] + a[0]) % 100
+}
+
+// A stored value the walk cannot know.
+fn stored(i: Int, x: Int) -> Int {
+    let mut a: Array<Int, 4>
+    a[i] = x
+    return a[i] % 10
+}
+
+// A stored constant past every value the array started with, on one path only.
+fn storedOnOnePath(i: Int, flag: Bool) -> Int {
+    let mut a: Array<Int, 3> = [1, 2, 3]
+    if (flag) { a[i] = 1234 }
+    return a[i] % 100
+}
+
+fn addedTo(i: Int) -> Int {
+    let mut a: Array<Int, 3> = [1, 2, 3]
+    a[i] += 100
+    return a[i] % 10
+}
+
+// Negative constants are contents too.
+fn negative(i: Int) -> Int {
+    let a = [-25, 4]
+    return a[i] % 10
+}
+
+// After the access `i` is inside the array, so `i + 1` cannot wrap and is below five.
+fn afterAccess(i: Int) -> Int {
+    let a = [10, 20, 30, 40]
+    let v = a[i]
+    return v + (i + 1) % 8
+}
+
+fn main() -> Int {
+    // 0 and 1 on every run, past what the facts can see.
+    let zero = process.args.count - 1
+    let one = process.args.count
+    let mut failures = 0
+    if (readOnly(one + one) != 12) { failures = failures + 1 }
+    if (stored(one, one * 57) != 7) { failures = failures + 1 }
+    if (storedOnOnePath(one, one == 1) != 34) { failures = failures + 1 }
+    if (storedOnOnePath(one, zero == 1) != 2) { failures = failures + 1 }
+    if (addedTo(one) != 2) { failures = failures + 1 }
+    if (negative(zero) != -5) { failures = failures + 1 }
+    if (afterAccess(one + one) != 33) { failures = failures + 1 }
+    println(failures.toString())
+    return failures
+}

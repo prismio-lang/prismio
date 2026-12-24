@@ -16,7 +16,6 @@ import pir.graph
 import pir.builder
 import pir.plan
 import pir.lower_state
-import aifcore.arenas
 import ir.views
 
 // A value a release is owed for.
@@ -107,7 +106,6 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
 // The `let`s of `block` by their initialiser, and the first statement or block that a
 // function owning memory is not lowered with.
 private fn pirScanBlock(program: PirProgram, l: PirLowering, block: Ptr) {
-    if (aif_auto_arena_at_node(block) == 1 and l.blocker.equals("")) { l.blocker = "a block in an arena".clone() }
     let mut p = ptr_to_node(block).child1
     while (nodeExists(p)) {
         pirScanStatement(program, l, p)
@@ -488,13 +486,15 @@ public fn pirLoadName(f: PirFunc, l: PirLowering, value: Int) {
     pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
 }
 
-// The scope of one copy of a loop's body, which the emitter opens and closes.
-public fn pirOwnedBodyOpen(l: PirLowering) {
+// The scope of one copy of a loop's body.
+public fn pirOwnedBodyOpen(l: PirLowering, at: Ptr) {
+    pirEmitStep(l, PirLowOp.BODY_BEGIN, at, 0, 0)
     l.scopeMarks.push(l.boundValue.length)
     l.loopBound.push(l.boundValue.length)
 }
 
-public fn pirOwnedBodyClose(l: PirLowering) {
+public fn pirOwnedBodyClose(l: PirLowering, at: Ptr) {
+    pirEmitStep(l, PirLowOp.BODY_END, at, 0, 0)
     let mark = expect(l.scopeMarks.pop())
     let _ = l.loopBound.pop()
     l.boundValue.truncate(mark)

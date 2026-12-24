@@ -1,0 +1,43 @@
+// A method call on a trait object, for pir.lower: the walk's emitter reads the table and
+// calls through it, over the receiver and arguments PIR computed. Closures and function
+// values need nothing here: they are structs and a dispatcher by the time PIR sees them.
+
+import std.string
+import ast.nodes
+import pir.types
+import pir.graph
+import pir.builder
+import pir.plan
+import pir.lower_state
+import pir.lower_calls
+
+public fn pirLowerDynCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (f.resCount[node] > 1 or f.opCount[node] < 1) {
+        pirRefuse(l, "a `dyn` call with an `inout` argument")
+        return
+    }
+    if (pirResultIsHeld(program, f, l, node) == false) { return }
+    let mut operands: Vec<Int> = []
+    let mut args: Vec<Ptr> = []
+    pirLowerArgument(program, f, l, node, 0, written.child1, args, operands)
+    let mut position = 1
+    let mut argPtr = written.child2
+    while (nodeExists(argPtr) and l.ok) {
+        // A method may take what it is handed, which a value this function releases
+        // cannot be: whether this one does is not read here.
+        if (position >= f.opCount[node] or pirIsBound(l, pirOperandAt(f, node, position))) {
+            pirRefuse(l, "a `dyn` call handed an owned local")
+            return
+        }
+        pirLowerArgument(program, f, l, node, position, argPtr, args, operands)
+        position = position + 1
+        argPtr = ptr_to_node(argPtr).next
+    }
+    if (l.ok == false) { return }
+    if (position != f.opCount[node]) {
+        pirRefuse(l, "a call whose arguments are not its operands")
+        return
+    }
+    pirLowerHanded(f, l, node, args, operands)
+}

@@ -109,12 +109,22 @@ public enum PirLowOp {
     OWNED_RETURN,
     // Kept names: a loop the walk emits, `ast` its statement, whose body is the `left`
     // instructions that follow, run once for each copy the walk makes; and the value of the
-    // local the statement `ast` names, read from its slot.
+    // local the statement `ast` names, read from its slot. BODY_BEGIN and BODY_END are the
+    // scope of that body, inside any arena around the whole of it.
     WALK_LOOP,
     WALK_LOOP_END,
+    BODY_BEGIN,
+    BODY_END,
     NAME_LOAD,
     DISCARD,
-    NOTHING
+    NOTHING,
+    // An arena around part of the source, and part of it where indexes are not checked.
+    REGION_BEGIN,
+    REGION_END,
+    UNCHECKED_BEGIN,
+    UNCHECKED_END,
+    // The `right` `if`s from the statement `ast` on, as one switch on a String.
+    DISPATCH
 }
 
 public struct PirLowStep {

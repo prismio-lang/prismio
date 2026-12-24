@@ -28,6 +28,7 @@
 import ast.nodes
 import ast.types
 import std.string
+import pir.facts_rules
 
 // What a `%` by `m` is, given the range of its dividend.
 const REM_KEEP = 0
@@ -49,16 +50,7 @@ const REM_MERSENNE_SIGNED = 7
 const REM_SAFE_DIVISOR = 8
 
 // The form a remainder by `m` takes on a dividend in [lo, hi].
-internal fn remainderForm(lo: I64, hi: I64, m: Int) -> Int {
-    if (m < 2) { return REM_KEEP }
-    let one = m as I64
-    let two = one + one
-    if (lo > 0 - one and hi < one) { return REM_IDENTITY }
-    if (lo > 0 - one and hi < two) { return REM_SUBTRACT }
-    if (lo > 0 - two and hi < one) { return REM_ADD }
-    if (lo > 0 - two and hi < two) { return REM_BOTH }
-    return REM_KEEP
-}
+internal fn remainderForm(lo: I64, hi: I64, m: Int) -> Int { return pirStepForm(lo, hi, m) }
 
 // A remainder by a Mersenne number needs no multiply. `2^k` is 1 more than `m`, so for
 // `x = q * 2^k + r`, `x` and `q + r` have the same remainder, and `q` and `r` are a shift
@@ -76,27 +68,10 @@ internal fn remainderForm(lo: I64, hi: I64, m: Int) -> Int {
 // The dividend's sign costs a compare and a select where a fact does not settle it, which
 // is why this does not need one: a generator's state starts positive, but no interval walk
 // can see that across the calls it goes through.
-internal fn mersenneForm(lo: I64, hi: I64, m: Int) -> Int {
-    let k = mersenneBits(m)
-    if (k == 0) { return REM_KEEP }
-    let reach = (1 as I64) << ((2 * k - 1) as I64)
-    if (lo >= 0 as I64 and hi <= reach) { return REM_MERSENNE }
-    if (lo >= 0 - reach and hi <= reach) { return REM_MERSENNE_SIGNED }
-    return REM_KEEP
-}
+internal fn mersenneForm(lo: I64, hi: I64, m: Int) -> Int { return pirMersenneForm(lo, hi, m) }
 
 // `k` when `m` is `2^k - 1` with `k` at least 2, otherwise 0.
-internal fn mersenneBits(m: Int) -> Int {
-    if (m < 3) { return 0 }
-    let mut k = 0
-    let mut rest = m
-    while (rest > 0) {
-        if (rest % 2 == 0) { return 0 }
-        rest = rest / 2
-        k = k + 1
-    }
-    return k
-}
+internal fn mersenneBits(m: Int) -> Int { return pirMersenneBits(m) }
 
 // The divisor of `x % m` with a literal `m >= 1` on a signed `Int` or `I64`, or 0.
 internal fn remainderDivisor(e: ASTNode) -> Int {

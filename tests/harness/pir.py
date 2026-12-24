@@ -657,3 +657,29 @@ def run_pir_emit_covered_match_test():
         return False
     print(f"{GREEN}[PASS] a covered match reads no unset result{RESET}")
     return True
+
+
+@harness_test(suite="pir", reads=["src/pir/facts_rules.psm", "tests/probes/facts_rules_check.psm"])
+def run_pir_facts_rules_test():
+    """Every transfer rule of the interval facts (src/pir/facts_rules.psm), which both the
+    walk over the AST and the one over PIR use, against what the operation does at run
+    time: each small interval and each type's edges, and each value inside them."""
+    print(f"\n{BLUE}--- Running pir_facts_rules ---{RESET}")
+    exe_suffix = ".exe" if platform.system() == "Windows" else ""
+    root = scratch() / "facts_rules"
+    (root / "pir").mkdir(parents=True, exist_ok=True)
+    rules = (PROJECT_ROOT / "src" / "pir" / "facts_rules.psm").read_text(encoding="utf-8")
+    (root / "pir" / "facts_rules.psm").write_text(rules, encoding="utf-8")
+    probe = (TEST_DIR / "probes" / "facts_rules_check.psm").read_text(encoding="utf-8")
+    (root / "main.psm").write_text(probe, encoding="utf-8")
+    exe = root / ("check" + exe_suffix)
+    built = run_command([str(PRISMIO_EXE), "build", str(root / "main.psm"), "-o", str(exe)])
+    if built.returncode != 0:
+        print(f"{RED}[FAIL] pir_facts_rules: {elide_middle((built.stdout or '') + (built.stderr or ''))}{RESET}")
+        return False
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if ran.returncode != 0 or " 0 failures" not in ran.stdout:
+        print(f"{RED}[FAIL] pir_facts_rules: {elide_middle(ran.stdout)}{RESET}")
+        return False
+    print(f"{GREEN}[PASS] pir_facts_rules: {ran.stdout.strip()}{RESET}")
+    return True

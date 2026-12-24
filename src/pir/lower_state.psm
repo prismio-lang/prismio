@@ -39,6 +39,7 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
     // A String a call makes is owned (pir.lower_owned); any other here is borrowed.
     let text = program.types.kind[valueType] == PirTypeKind.STRING
     let borrowed = text or program.types.kind[valueType] == PirTypeKind.STRUCT
+        or program.types.kind[valueType] == PirTypeKind.DYN
         or pirIsNumberCollection(program.types, valueType)
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
@@ -152,6 +153,19 @@ public struct PirLowering {
     public slots: Int,
     // The function's block, where a store's statement is found.
     public body: Ptr,
+    // The brackets around parts of the source (pir.lower_regions): each one's node, whether
+    // it is an arena, and the one around it; the innermost around each node; and those open.
+    public bracketAt: Vec<Ptr>,
+    public bracketArena: Vec<Bool>,
+    public bracketParent: Vec<Int>,
+    public bracketOf: HashMap<U64, Int>,
+    public open: Vec<Int>,
+    // The runs of `if`s that become a switch: each one's first statement and length, the run
+    // each node is part of, and the one being mapped.
+    public runFirst: Vec<Ptr>,
+    public runCount: Vec<Int>,
+    public runOf: HashMap<U64, Int>,
+    public run: Int,
     public ok: Bool,
     // Why it was refused; "" while `ok`.
     public why: String

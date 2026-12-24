@@ -15,6 +15,7 @@ import ir.context
 import ir.handed
 import ir.pir_emission
 import ir.pir_owned
+import ir.pir_regions
 
 private fn pirSlotName(slot: Int) -> String {
     return "pir.".concat(slot.toString())
@@ -54,11 +55,9 @@ internal fn irPirLoopBody(stmt: ASTNode) -> Bool {
     if (depth < 0 or e.walked[depth] != node_to_ptr(stmt)) { return false }
     e.loopEnds.push(ir_loop_break_label())
     e.conts.push(ir_loop_continue_label())
-    irPirScopeBegin(e)
-    e.floors.push(ir_scope_drop_floor())
+    e.loopDepths.push(ir_region_depth())
     irPirRun(e, e.walkedFrom[depth], e.walkedTo[depth])
-    irPirScopeEnd(e)
-    let _ = e.floors.pop()
+    let _ = e.loopDepths.pop()
     let _ = e.loopEnds.pop()
     let _ = e.conts.pop()
     return true
@@ -235,7 +234,12 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 let store = storageType(typeIrKey(nodeGetType(node)))
                 value = ir_get_temp_name(ir_load(store, e.slots.getOr(left, "")))
             }
-            PirLowOp.RETURN => { ir_ret(e.retStore, pirStepValue(e, left)) }
+            PirLowOp.RETURN => {
+                let result = pirStepValue(e, left)
+                generateRegionExits(ir_region_depth())
+                ir_ret(e.retStore, result)
+                ir_set_returned()
+            }
             PirLowOp.ARRAY_ZERO => {
                 let annotation = ptr_to_node(node.child1)
                 let count = typeIntLiteralCount(ptr_to_node(annotation.child2).s1)
@@ -248,6 +252,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             }
             PirLowOp.RETURN_VOID => {
                 if (e.scoped) { irPirCheckReleases(e, 0, "") }
+                generateRegionExits(ir_region_depth())
                 ir_ret_void()
                 ir_set_returned()
             }
@@ -263,6 +268,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 e.stepValues.push("".clone())
                 e.upLabels.push(0)
                 e.increments.push(0)
+                e.loopDepths.push(ir_region_depth())
             }
             PirLowOp.LOOP_HEAD => {
                 let header = ir_get_label()
@@ -292,6 +298,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 let _ = e.stepValues.pop()
                 let _ = e.upLabels.pop()
                 let _ = e.increments.pop()
+                let _ = e.loopDepths.pop()
             }
             // The walk emits the loop, and asks for the body through irPirLoopBody.
             PirLowOp.WALK_LOOP => {
@@ -306,6 +313,14 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 step = step + left
             }
             PirLowOp.WALK_LOOP_END => {}
+            PirLowOp.BODY_BEGIN => {
+                irPirScopeBegin(e)
+                e.floors.push(ir_scope_drop_floor())
+            }
+            PirLowOp.BODY_END => {
+                irPirScopeEnd(e)
+                let _ = e.floors.pop()
+            }
             PirLowOp.NAME_LOAD => {
                 let mut name = node.s1.clone()
                 if (node.kind == NodeKind.ASSIGNMENT_STATEMENT) { name = ptr_to_node(node.child1).s1.clone() }
@@ -314,6 +329,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             }
             PirLowOp.JUMP => {
                 if (e.scoped) { irPirCheckReleases(e, e.floors[left], "") }
+                generateRegionExits(ir_region_depth() - e.loopDepths[left])
                 ir_br_numbered(if (right == 1) { e.loopEnds[left] } else { e.conts[left] })
                 ir_set_returned()
             }
@@ -425,6 +441,11 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             PirLowOp.OWNED_RETURN => { irPirOwnedReturn(e, node) }
             PirLowOp.NOTHING => { }
             PirLowOp.DISCARD => { generateDiscardedCallRelease(node, pirStepValue(e, left)) }
+            PirLowOp.REGION_BEGIN => { irPirRegionBegin(e, node) }
+            PirLowOp.REGION_END => { irPirRegionEnd(e, node) }
+            PirLowOp.UNCHECKED_BEGIN => { irPirUncheckedBegin() }
+            PirLowOp.UNCHECKED_END => { irPirUncheckedEnd() }
+            PirLowOp.DISPATCH => { let _ = generateStringDispatch(pirPlanStepAst(step), right) }
         }
         e.values[step - e.first] = value
         step = step + 1

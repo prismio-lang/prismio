@@ -4,8 +4,6 @@
 import std.string
 import ast.nodes
 import ast.types
-import ast.fn_attrs
-import ast.tags
 import lexer.token
 import pir.types
 import pir.graph
@@ -14,10 +12,8 @@ import pir.plan
 import pir.lower_state
 import pir.lower_memory
 import pir.lower_owned
-import aifcore.arenas
 import common.float_builtins
 import common.int_builtins
-import ir.stmt
 
 // The callee names codegen's walk takes for itself before it emits an ordinary call.
 private fn pirIsBuiltinName(name: String) -> Bool {
@@ -42,35 +38,6 @@ private fn pirTakesValues(name: String) -> Bool {
         or name.equals("__builtin_console_write") or name.equals("__builtin_array_len") or name.equals("slice_len")
 }
 
-// Whether anything at or under `node` indexes, or calls what sema makes of an index.
-private fn pirBodyIndexes(node: Ptr) -> Bool {
-    if (nodeIsNull(node)) { return false }
-    let n = ptr_to_node(node)
-    if (n.kind == NodeKind.INDEX_EXPR or n.kind == NodeKind.SLICE_EXPR) { return true }
-    if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)) {
-        let name = ptr_to_node(n.child1).s1
-        if (name.startsWith("list_") or name.startsWith("slice_")) { return true }
-    }
-    return pirBodyIndexes(n.child1) or pirBodyIndexes(n.child2) or pirBodyIndexes(n.child3) or pirBodyIndexes(n.next)
-}
-
-// Whether codegen makes of some block in `decl`'s body more than its statements, which PIR
-// has no node for: a `region` or `scope` block, an arena the analysis placed, or a String
-// dispatch.
-public fn pirBodyNeedsWalk(node: Ptr) -> Bool {
-    if (nodeIsNull(node)) { return false }
-    let n = ptr_to_node(node)
-    // `@unchecked` and `unsafe` change what an index emits, from the statement it is under.
-    if ((n.kind == NodeKind.WHILE_STATEMENT or n.kind == NodeKind.LOOP_STATEMENT or n.kind == NodeKind.FOR_STATEMENT)
-            and tagsLoopUnchecked(ptr_to_node(loopBodyOf(n))) and pirBodyIndexes(loopBodyOf(n))) { return true }
-    if (n.kind == NodeKind.IF_STATEMENT and nodeExists(n.child2) and tagsBlockUnchecked(ptr_to_node(n.child2))
-            and pirBodyIndexes(n.child2)) { return true }
-    if (n.kind == NodeKind.REGION_STATEMENT) { return true }
-    if (n.kind == NodeKind.BLOCK and (aif_auto_arena_at_node(node) == 1 or irBlockDispatches(n))) { return true }
-    return pirBodyNeedsWalk(n.child1) or pirBodyNeedsWalk(n.child2) or pirBodyNeedsWalk(n.child3)
-        or pirBodyNeedsWalk(n.next)
-}
-
 // A literal is a constant the call's own emitter makes, and nobody's to release, so it is
 // neither computed here nor handed over.
 private fn pirIsStringLiteral(node: Ptr) -> Bool {
@@ -85,7 +52,7 @@ public fn pirIsLiteralConst(f: PirFunc, node: Int) -> Bool {
 
 // Hands each argument's value over to the step that emits `node`, then names its result,
 // if it has one.
-private fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, operands: Vec<Int>) {
+public fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, operands: Vec<Int>) {
     for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, args[i], operands[i], 0) }
     let step = pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
     if (f.resCount[node] == 1) {
@@ -97,7 +64,7 @@ private fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>,
 
 // The argument `argPtr`, operand `position` of `node`: computed and listed to be handed
 // over, unless it is a literal String.
-private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, position: Int, argPtr: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
+public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, position: Int, argPtr: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
     if (pirIsStringLiteral(argPtr)) { return }
     let operand = pirOperandAt(f, node, position)
     if (pirHolds(program, f, operand, PirHeldAs.ARGUMENT) == false) {
@@ -105,7 +72,8 @@ private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, nod
         return
     }
     let kind = program.types.kind[f.valType[operand]]
-    if ((kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT or pirIsNumberCollection(program.types, f.valType[operand]))
+    if ((kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT or kind == PirTypeKind.DYN
+            or pirIsNumberCollection(program.types, f.valType[operand]))
             and pirReadsBorrow(f, operand, argPtr) == false and pirReadsVersion(f, l, operand, argPtr) == false
             and pirIsBound(l, operand) == false) {
         pirRefuse(l, "a borrowed argument that is no parameter or field")
@@ -116,7 +84,7 @@ private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, nod
     args.push(argPtr)
 }
 
-private fn pirResultIsHeld(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
+public fn pirResultIsHeld(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
     // A `Void` call is a statement: it names nothing.
     if (f.resCount[node] == 0) { return true }
     let value = pirResultAt(f, node, 0)
@@ -148,8 +116,8 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
             return
         }
         let decl = ptr_to_node(program.declNodes[declIndex])
-        if ((decl.kind != NodeKind.FUNCTION and decl.kind != NodeKind.EXTERN_FUNCTION) or nodeIsAsync(decl)) {
-            pirRefuse(l, "a call of an `async fn`")
+        if ((decl.kind != NodeKind.FUNCTION and decl.kind != NodeKind.EXTERN_FUNCTION)) {
+            pirRefuse(l, "a callee that is no function")
             return
         }
         paramPtr = decl.child1

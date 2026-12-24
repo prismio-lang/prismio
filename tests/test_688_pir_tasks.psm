@@ -1,0 +1,44 @@
+// `scope`, `spawn` and `async fn` from PIR: the end of a scope waits on every way out, a
+// spawn hands its task the arguments, and an `async fn` is still a coroutine.
+// test: suite=codegen tags=pir
+
+let mut done = 0
+
+async fn mark(value: Int) -> Int {
+    let mut total = 0
+    for i in 0..<1000 { total += i % 3 }
+    return value + total - total
+}
+
+async fn twice(value: Int) -> Int {
+    let a = await mark(value)
+    let b = await mark(a)
+    return a + b
+}
+
+fn waited(n: Int) -> Int {
+    done = 0
+    scope {
+        spawn { done = await twice(n) }
+    }
+    return done
+}
+
+fn leftEarly(n: Int) -> Int {
+    done = 0
+    if (n > 0) {
+        scope {
+            spawn { done = await twice(n) }
+            return 100
+        }
+    }
+    return 200
+}
+
+fn main() -> Int {
+    if (waited(5) != 10) { return 1 }
+    if (leftEarly(6) != 100) { return 2 }
+    if (done != 12) { return 3 }
+    if (leftEarly(0) != 200) { return 4 }
+    return 0
+}

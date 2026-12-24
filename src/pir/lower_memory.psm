@@ -13,7 +13,7 @@ import pir.lower_state
 
 // Whether `value` is the parameter `argPtr` names. The walk's emitters look a borrowed
 // value's binding up by that name (a String's resolved bytes), and PIR makes no locals.
-private fn pirReadsParameter(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
+public fn pirReadsParameter(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
     let n = ptr_to_node(argPtr)
     return f.valDef[value] < 0 and n.kind == NodeKind.IDENTIFIER_EXPR and n.s1.equals(f.valName[value])
 }

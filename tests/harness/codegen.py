@@ -3547,3 +3547,52 @@ def run_tags_test():
         return False
     print(f"{GREEN}[PASS] tags warn where marked and lower to what they name{RESET}")
     return True
+
+
+@harness_test(suite="codegen", reads=["tests/test_682_shift_past_width.psm",
+                                      "tests/test_683_pir_facts_arrays.psm",
+                                      "tests/test_684_pir_main.psm",
+                                      "tests/test_685_pir_regions.psm",
+                                      "tests/test_47_aif_minimal_cause.psm",
+                                      "tests/test_686_pir_dispatch.psm",
+                                      "tests/test_133_string_dispatch.psm",
+                                      "tests/test_687_pir_dyn.psm",
+                                      "tests/test_688_pir_tasks.psm"])
+def run_pir_facts_values_test():
+    """Fixtures whose answer depends on a fact over PIR being right: each is emitted from
+    PIR, by name, and checks its own values."""
+    print(f"\n{BLUE}--- Running pir_facts_values ---{RESET}")
+    exe_suffix = ".exe" if platform.system() == "Windows" else ""
+    programs = (
+        ("test_682_shift_past_width.psm", ["pick"]),
+        ("test_683_pir_facts_arrays.psm",
+         ["readOnly", "stored", "storedOnOnePath", "addedTo", "negative", "afterAccess"]),
+        ("test_684_pir_main.psm", ["main"]),
+        ("test_685_pir_regions.psm", ["returnsInside", "oneArm", "perIteration", "around", "endsInReturn", "unchecked", "main"]),
+        # An arena the analysis places, around values the function releases.
+        ("test_47_aif_minimal_cause.psm", ["local"]),
+        ("test_686_pir_dispatch.psm", ["code", "inLoop"]),
+        ("test_133_string_dispatch.psm", ["classify"]),
+        ("test_687_pir_dyn.psm", ["viaDyn", "passOn", "viaValue"]),
+        ("test_688_pir_tasks.psm", ["mark", "twice", "waited", "leftEarly", "main"]),
+    )
+    problems = []
+    for name, functions in programs:
+        exe = scratch() / (Path(name).stem + exe_suffix)
+        built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / name),
+                             "--pir-emit", "--pir-coverage", "-o", str(exe)])
+        if built.returncode != 0:
+            problems.append(f"{name} did not build: {elide_middle((built.stdout or '') + (built.stderr or ''))}")
+            continue
+        said = (built.stdout or "") + (built.stderr or "")
+        missing = [f for f in functions if f"pir lowered: {f}__" not in said and f"pir lowered: {f}\n" not in said]
+        if missing:
+            problems.append(f"{name}: not lowered: {', '.join(missing)}")
+        ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if ran.returncode != 0:
+            problems.append(f"{name} failed: {elide_middle((ran.stdout or '') + (ran.stderr or ''))}")
+    if problems:
+        print(f"{RED}[FAIL] pir_facts_values: {'; '.join(problems)}{RESET}")
+        return False
+    print(f"{GREEN}[PASS] pir_facts_values{RESET}")
+    return True

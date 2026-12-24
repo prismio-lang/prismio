@@ -1,0 +1,21 @@
+// A shift amount is masked to the width, so `x >> 8` of a `U8` is `x`, not zero. The facts
+// over PIR follow an amount through a local, took the shift for zero and gave the `%`
+// after it a form that answers the dividend. A literal amount past the width is P4114.
+// test: suite=codegen tags=pir
+
+import std.io
+import std.process
+
+fn pick(x: U8) -> Int {
+    let by = 8 as U8
+    let k = (x >> by) as Int
+    return k % 10
+}
+
+fn main() -> Int {
+    // 207 on every run, past what the facts can see.
+    let value = (206 + process.args.count) as U8
+    println(pick(value).toString())
+    if (pick(value) != 7) { return 1 }
+    return 0
+}
