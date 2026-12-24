@@ -65,6 +65,18 @@ public fn langDeclarationCount(id: String) -> Int {
     return found
 }
 
+// Whether `name` is a declaration carrying `id`, or an instance of one (`Name$...`).
+public fn langNameDeclares(id: String, name: String) -> Bool {
+    langOpen()
+    for i in 0..<langIds.length {
+        if (langIds[i].equals(id) == false) { continue }
+        let declared = ptr_to_node(langNodes[i]).s1
+        if (name.startsWith(declared) == false) { continue }
+        if (name.length == declared.length or name.charAt(declared.length) == '$') { return true }
+    }
+    return false
+}
+
 public fn langDeclarationAt(id: String, n: Int) -> ASTNode {
     langOpen()
     let mut seen = 0

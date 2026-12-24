@@ -5827,14 +5827,7 @@ private fn semaStructImplements(module: ASTNode, typeName: String, traitName: St
 
 public fn semaTypeImplementsNamedTrait(module: ASTNode, typeName: String,
                                         traitName: String) -> Bool {
-    let mut p = module.child1
-    while (nodeExists(p)) {
-        let stmt = ptr_to_node(p)
-        if (stmt.kind == NodeKind.IMPL_DECL and stmt.s2.equals(traitName)
-            and stmt.s1.equals(typeName)) { return true }
-        p = stmt.next
-    }
-    return false
+    return declImplements(module, typeName, traitName)
 }
 
 private fn semaImplParam(params: String, name: String) -> Bool {

@@ -182,13 +182,7 @@ public fn langNameIs(name: String, item: LangItem) -> Bool {
 // `name` is the item's own, or an instantiation of it: a generic is named for its template and the types
 // it was made for (`optionCoalesce$Int`, `Tuple2$Int$String`), and "$" is the separator.
 public fn langNameIsInstance(name: String, item: LangItem) -> Bool {
-    let id = langItemId(item)
-    let count = langDeclarationCount(id)
-    for n in 0..<count {
-        let declared = langDeclarationAt(id, n).s1
-        if (name.equals(declared) or name.startsWith(declared.concat("$"))) { return true }
-    }
-    return false
+    return langNameDeclares(langItemId(item), name)
 }
 
 // Whether `decl` is a declaration that carries the item.

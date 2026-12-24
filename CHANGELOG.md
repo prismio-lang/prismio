@@ -170,6 +170,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   names for every identifier. Compiling the compiler takes 19% fewer instructions (152.9 G to 123.4 G)
   and 18% less peak memory (2.67 GB to 2.18 GB), with identical output.
 
+- **Trait conformance is looked up among `impl` blocks only.** Asking whether a struct is `Copy` walked
+  every declaration of the program, for each `return` of a struct among others. Compiling the compiler
+  takes about 1% fewer instructions, with identical output.
+
 - **Command help comes from one command table.** The command line, `fmt` and project commands
   share a declarative argument parser.
 

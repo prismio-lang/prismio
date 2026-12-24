@@ -23,6 +23,8 @@ let mut declTraitNames: Vec<String>
 let mut declTraitNodes: Vec<Ptr>
 // The impls with at least one associated constant: the only ones that can answer `Type.NAME`.
 let mut declConstImpls: Vec<Ptr>
+// Every impl, for the conformance question.
+let mut declImpls: Vec<Ptr>
 
 public fn declIndexDisable() {
     declIndexActive = false
@@ -53,6 +55,7 @@ fn declIndexNote(stmt: ASTNode) {
         declTraitNames.push(stmt.s1.clone())
         declTraitNodes.push(node_to_ptr(stmt))
     } else if (stmt.kind == NodeKind.IMPL_DECL) {
+        declImpls.push(node_to_ptr(stmt))
         if (declIndexHasConstant(ptr_to_node(stmt.child3))) { declConstImpls.push(node_to_ptr(stmt)) }
     }
 }
@@ -61,6 +64,7 @@ fn declIndexBuild(module: ASTNode) {
     declTraitNames = []
     declTraitNodes = []
     declConstImpls = []
+    declImpls = []
     let mut p = module.child1
     while (nodeExists(p)) {
         let stmt = ptr_to_node(p)
@@ -95,6 +99,26 @@ public fn declIndexConstImplCount(module: ASTNode) -> Int {
 
 public fn declIndexConstImplAt(index: Int) -> Ptr {
     return declConstImpls[index]
+}
+
+// Whether an impl in the chain gives `typeName` the trait `traitName`. Asked for every `return`, assignment and push
+// of a struct, so it must not walk the chain once the index is on.
+public fn declImplements(module: ASTNode, typeName: String, traitName: String) -> Bool {
+    if (declIndexActive) {
+        if (declIndexBuilt == false) { declIndexBuild(module) }
+        for i in 0..<declImpls.length {
+            let impl_ = ptr_to_node(declImpls[i])
+            if (impl_.s2.equals(traitName) and impl_.s1.equals(typeName)) { return true }
+        }
+        return false
+    }
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let stmt = ptr_to_node(p)
+        if (stmt.kind == NodeKind.IMPL_DECL and stmt.s2.equals(traitName) and stmt.s1.equals(typeName)) { return true }
+        p = stmt.next
+    }
+    return false
 }
 
 // The first trait named `name`, or the null node. The one place a trait is found by name: through the index when

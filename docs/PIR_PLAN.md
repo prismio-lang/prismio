@@ -1540,6 +1540,13 @@ In order:
    P6 onwards reads signatures for every function, so the candidate list has to be drawn again from what the stages
    before this one ended up needing.
 
+   **Re-measured 2026-12-24.** `--pir=off` is gone, so the 5% budget has nothing to be read against, and the candidate
+   list above cannot be built: the analysis reads every function from its graph. A sample of the compiler building
+   itself (with frame pointers) puts `pirMakePlan` at 9% of samples (building the graphs 8%) and writing the
+   analysis marks, which replaced the AST walk, at 2%. The "may answer a view" fixed point rebuilds 1,834 of 6,128
+   functions in 8 rounds and 214 change their own answer; each rebuild is still needed, since the caller's graph
+   changes. PIR's own time is spread thinly (list allocation, signatures, computed twice), with no single hot spot.
+
 Both faults found by re-running KNOWN_ISSUES on 2026-12-05 are closed: a `Result` payload released twice no longer
 reproduces (`tests/test_561_payload_into_outer_name.psm`), and moving a field out of a `Vec` element is refused
 (`P4140`, 2026-12-08). The refusal is narrower than the full Rust rule below: fields of elements only, 0 shipped sites.
