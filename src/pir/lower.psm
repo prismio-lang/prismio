@@ -1,11 +1,10 @@
-// The first slices of PIR-L (docs/PIR_PLAN.md §12, P9): a function over numbers, as the instructions codegen emits in place of its statements. Off unless the
-// build asks (`--pir-emit`).
+// The first slices of PIR-L (docs/PIR_PLAN.md §12, P9): a function as the instructions
+// codegen emits in place of its statements. Off unless the build asks (`--pir-emit`).
 
 import std.io
 import std.map
 import std.string
 import ast.nodes
-import ast.fn_attrs
 import pir.types
 import pir.graph
 import pir.builder
