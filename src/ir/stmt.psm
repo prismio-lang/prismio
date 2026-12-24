@@ -1405,7 +1405,17 @@ internal fn forIsGeneral(stmt: ASTNode) -> Bool {
 private fn generateFor(stmt: ASTNode) {
     // Scoped to the loop, matching sema.
     ir_scope_push()
+    // The counter is declared before the bounds unless one of them names it: `for i in 0..<i`
+    // reads the outer `i`, as sema resolved it.
+    let bound = ptr_to_node(stmt.child2)
+    let late = irNodeMentionsName(stmt.child1, stmt.s1) or irNodeMentionsName(stmt.child2, stmt.s1)
+        or irNodeMentionsName(bound.next, stmt.s1)
+    let mut loopVar = ""
+    if (late == false) { loopVar = irDeclareCounter(stmt) }
+
     let startVal = generateExpression(ptr_to_node(stmt.child1))
+    if (late == false) { ir_store("i32", startVal, loopVar) }
+
     let endNode = ptr_to_node(stmt.child2)
     let endVal = generateExpression(endNode)
     let mut stepVal = "1"
@@ -1417,11 +1427,10 @@ private fn generateFor(stmt: ASTNode) {
         if (stepIsLiteral == false) { generateForStepCheck(stepNode, stepVal) }
     }
 
-    // Declared after the bounds: `for i in 0..<i` reads the outer `i`, as sema resolved it.
-    ir_set_var_type(stmt.s1, "i32")
-    let loopVar = ir_get_var_slot(stmt.s1)
-    ir_alloca("i32", loopVar)
-    ir_store("i32", startVal, loopVar)
+    if (late) {
+        loopVar = irDeclareCounter(stmt)
+        ir_store("i32", startVal, loopVar)
+    }
 
     let endLabel = ir_get_label()
     let savedGuard = irLoopFlatGuard
@@ -1461,6 +1470,13 @@ private fn generateFor(stmt: ASTNode) {
 
     ir_label_numbered(endLabel)
     ir_scope_pop()
+}
+
+private fn irDeclareCounter(stmt: ASTNode) -> String {
+    ir_set_var_type(stmt.s1, "i32")
+    let slot = ir_get_var_slot(stmt.s1)
+    ir_alloca("i32", slot)
+    return slot
 }
 
 // One direction's preheader and copies. A loop whose direction is settled at run
