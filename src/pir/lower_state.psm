@@ -28,12 +28,14 @@ private fn pirIsNumberOptional(types: PirTypes, valueType: Int) -> Bool {
 
 public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
     if (pirIsNumber(program.types, valueType)) { return true }
-    let passed = match (heldAs) {
-        PirHeldAs.PARAMETER => true
-        PirHeldAs.CALL_RESULT => true
+    // A borrowed String is passed on and read, never made or kept.
+    let borrowed = program.types.kind[valueType] == PirTypeKind.STRING
+    return match (heldAs) {
+        PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
+        PirHeldAs.CALL_RESULT => pirIsNumberOptional(program.types, valueType)
+        PirHeldAs.ARGUMENT => borrowed
         _ => false
     }
-    return passed and pirIsNumberOptional(program.types, valueType)
 }
 
 public fn pirHolds(program: PirProgram, f: PirFunc, value: Int, heldAs: PirHeldAs) -> Bool {

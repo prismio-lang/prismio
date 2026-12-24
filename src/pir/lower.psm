@@ -472,7 +472,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
     if (f.hasResult and pirHoldsType(program, f.returnTypes[0], PirHeldAs.RETURNED) == false) {
         return pirHeldReason(program, f.returnTypes[0], PirHeldAs.RETURNED)
     }
-    if (pirBodyHasArena(decl.child2)) { return "a region or an arena" }
+    if (pirBodyNeedsWalk(decl.child2)) { return "a region, an arena or a String dispatch" }
     let l = PirLowering {
         steps: [],
         made: Vec<Int>.filled(f.valDef.length, 0),
@@ -495,6 +495,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
         if (pirHolds(program, f, value, PirHeldAs.PARAMETER) == false) {
             return pirHeldReason(program, f.valType[value], PirHeldAs.PARAMETER)
         }
+        if (ptr_to_node(param).s2.equals("sink")) { return "a `sink` parameter" }
         l.typed[value] = param
         pirName(l, value, 0 - (i + 1))
         param = ptr_to_node(param).next

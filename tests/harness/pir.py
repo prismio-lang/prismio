@@ -438,6 +438,12 @@ _PIR_MEMORY_FIXTURES = {
          "bits__Int", "checked__Int", "both__Int_Int", "takes__Opt_Int", "found__Int", "must__Int",
          "never__Int"],
         [[], *[["a" * n] for n in range(1, 9)]]),
+    "pir_emit_strings.psm": (
+        ["same__String_String", "greeting__String", "ordered__String_String", "measure__String",
+         "hash__String", "vowels__String", "begins__String", "passes__String_String",
+         "chosen__String_Int", "length__String", "byteAt__String_Int", "charAt__String_Int",
+         "compare__String_String", "startsWith__String_String"],
+        [[], ["a"], ["aa"]]),
 }
 
 

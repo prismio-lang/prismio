@@ -14,6 +14,7 @@ import pir.lower_state
 import aifcore.arenas
 import common.float_builtins
 import common.int_builtins
+import ir.stmt
 
 // The callee names codegen's walk takes for itself before it emits an ordinary call.
 private fn pirIsBuiltinName(name: String) -> Bool {
@@ -33,17 +34,21 @@ private fn pirTakesValues(name: String) -> Bool {
         or name.equals("__builtin_assume") or name.equals("__builtin_errno") or name.equals("__builtin_errno_intr")
         or name.equals("__builtin_errno_again") or name.equals("__builtin_target_os")
         or name.equals("__builtin_target_arch") or name.equals("__builtin_target_env")
+        or name.equals("__builtin_string_len") or name.equals("__builtin_string_byte_at")
+        or name.equals("__builtin_string_eq") or name.equals("__builtin_string_compare")
+        or name.equals("__builtin_console_write")
 }
 
-// Whether codegen brackets something in `decl`'s body that PIR has no node for: a `region`
-// or `scope` block, or an arena the analysis placed on a block.
-public fn pirBodyHasArena(node: Ptr) -> Bool {
+// Whether codegen makes of some block in `decl`'s body more than its statements, which PIR
+// has no node for: a `region` or `scope` block, an arena the analysis placed, or a String
+// dispatch.
+public fn pirBodyNeedsWalk(node: Ptr) -> Bool {
     if (nodeIsNull(node)) { return false }
     let n = ptr_to_node(node)
     if (n.kind == NodeKind.REGION_STATEMENT) { return true }
-    if (n.kind == NodeKind.BLOCK and aif_auto_arena_at_node(node) == 1) { return true }
-    return pirBodyHasArena(n.child1) or pirBodyHasArena(n.child2) or pirBodyHasArena(n.child3)
-        or pirBodyHasArena(n.next)
+    if (n.kind == NodeKind.BLOCK and (aif_auto_arena_at_node(node) == 1 or irBlockDispatches(n))) { return true }
+    return pirBodyNeedsWalk(n.child1) or pirBodyNeedsWalk(n.child2) or pirBodyNeedsWalk(n.child3)
+        or pirBodyNeedsWalk(n.next)
 }
 
 // A literal is a constant the call's own emitter makes, and nobody's to release, so it is
@@ -70,6 +75,13 @@ private fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>,
     }
 }
 
+// Whether `value` is the parameter `argPtr` names. The walk's emitters look a borrowed
+// argument's binding up by that name (a String's resolved bytes), and PIR makes no locals.
+private fn pirReadsParameter(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
+    let n = ptr_to_node(argPtr)
+    return f.valDef[value] < 0 and n.kind == NodeKind.IDENTIFIER_EXPR and n.s1.equals(f.valName[value])
+}
+
 // The argument `argPtr`, operand `position` of `node`: computed and listed to be handed
 // over, unless it is a literal String.
 private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, position: Int, argPtr: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
@@ -77,6 +89,10 @@ private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, nod
     let operand = pirOperandAt(f, node, position)
     if (pirHolds(program, f, operand, PirHeldAs.ARGUMENT) == false) {
         pirRefuseHeld(program, f, l, operand, PirHeldAs.ARGUMENT)
+        return
+    }
+    if (program.types.kind[f.valType[operand]] == PirTypeKind.STRING and pirReadsParameter(f, operand, argPtr) == false) {
+        pirRefuse(l, "a String argument that is no parameter")
         return
     }
     let made = pirOperandOf(program, f, l, operand)
