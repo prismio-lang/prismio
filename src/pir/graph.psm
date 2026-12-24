@@ -83,10 +83,7 @@ public const PIR_MAY_TRAP = 1
 // A call whose result may view what it was passed: every borrowed argument stays pinned.
 public const PIR_UNKNOWN_BASE = 2
 
-// The assignments to locals: for each, the value it replaces (-1 when the local held none),
-// the new one, the spine entry the store follows and the local's name; and the names
-// pir.rebind proved, whose every store may end what it replaces, or must not.
-// A local number's `let` or assignment, in source order: the statement, the value the name
+// Every `let` and assignment of a local, in source order: the statement, the value the name
 // takes, and the node it follows on the spine of region `reg`, or -1 for the region's head.
 public struct PirWrites {
     public ast: Vec<Ptr>,
@@ -95,6 +92,9 @@ public struct PirWrites {
     public after: Vec<Int>
 }
 
+// The assignments to locals: for each, the value it replaces (-1 when the local held none),
+// the new one, the spine entry the store follows and the local's name; and the names
+// pir.rebind proved, whose every store may end what it replaces, or must not.
 public struct PirStores {
     public old: Vec<Int>,
     public new: Vec<Int>,
