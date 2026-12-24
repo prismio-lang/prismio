@@ -61,7 +61,7 @@ private fn loopReuseOpen() {
 // An empty `[]` bound to a `Vec`: the one initialiser whose every iteration starts the
 // same, with nothing to evaluate. Sema has already rewritten the literal into the
 // argument-less call `list_new()` (semaCheckValue).
-private fn loopReuseCandidate(decl: ASTNode) -> Bool {
+public fn loopReuseCandidate(decl: ASTNode) -> Bool {
     if (decl.kind != NodeKind.VARIABLE_DECL or nodeIsNull(decl.child2)) { return false }
     if (nodeHasType(decl) == false or nodeGetType(decl).kind != TypeKind.LIST) { return false }
     let init = ptr_to_node(decl.child2)
@@ -85,7 +85,9 @@ internal fn loopReuseNames(stmt: ASTNode) -> Vec<String> {
         if (loopReuseCandidate(decl) == false) { continue }
         loopReuseCounter = loopReuseCounter + 1
         let name = "$reuse.".concat(decl.s1, ".", loopReuseCounter.toString())
-        loopReuseCaches.insert(addressOf(node_to_ptr(decl)), name.clone())
+        // Replaced, not kept: a loop emitted again (a version of the loop around it, another
+        // instantiation) declares its cache again, and the earlier one is out of scope.
+        let _ = loopReuseCaches.set(addressOf(node_to_ptr(decl)), name.clone())
         loopReuseTypes.insert(name.clone(), typeIrKey(nodeGetType(decl)))
         names.push(name)
     }
@@ -105,7 +107,7 @@ internal fn loopReuseCacheOf(decl: ASTNode) -> String {
 
 internal fn loopReuseBind(slot: String, cacheSlot: String) {
     loopReuseOpen()
-    loopReuseSlots.insert(slot, cacheSlot)
+    let _ = loopReuseSlots.set(slot, cacheSlot)
 }
 
 // The cache slot a reusing binding's slot hands its block to.
