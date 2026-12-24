@@ -597,11 +597,15 @@ def run_pir_emit_versions_test():
                 outputs.append((ran.returncode, ran.stdout, ledger.group(1) if ledger else None))
             runs.append(outputs)
             cleanup_files(exe)
+        # Only a `limit` past the end may fail: the plain run reaches its `return`.
+        for outputs in runs:
+            if outputs[0][0] != 0:
+                problems.append(f"{checks}: the run without arguments failed with {outputs[0][0]}")
         # `held` makes a string an iteration, up to its `break`, and releases each one.
         if checks == ["--verify"]:
             for outputs in runs:
                 counted = re.match(r"(\d+) allocated", outputs[0][2] or "")
-                if counted is None or int(counted.group(1)) < 16:
+                if counted is None or int(counted.group(1)) < 16 or " 0 leaked, 0 violation" not in outputs[0][2]:
                     problems.append(f"the ledger does not count the loop's strings: {outputs[0][2]}")
         if len(runs) == 2 and runs[0] != runs[1]:
             for args, walked, from_pir in zip(([], ["40"], ["41"]), runs[0], runs[1]):

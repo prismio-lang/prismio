@@ -178,7 +178,7 @@ fn main() -> Int {
     println(find(v, 1000).toString())
     scaled(v, 3)
     println(digest(v).toString())
-    let mut flags: Vec<Int> = Vec<Int>.filled(200000, 0)
+    let mut flags: Vec<Int> = Vec<Int>.filled(40000, 0)
     println(sieve(flags).toString())
     return 0
 }
