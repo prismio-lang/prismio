@@ -10,6 +10,7 @@ import std.map
 import std.sys
 import ast.nodes
 import ast.types
+import lexer.token
 import pir.types
 import pir.graph
 import pir.builder
@@ -40,8 +41,66 @@ private fn pirBindingOf(l: PirLowering, value: Int) -> Int {
     return -1
 }
 
-// Whether a `let` in scope holds `value` under its source name.
-public fn pirIsBound(l: PirLowering, value: Int) -> Bool { return pirBindingOf(l, value) >= 0 }
+private fn pirHas(values: Vec<Int>, value: Int) -> Bool {
+    for i in 0..<values.length {
+        if (values[i] == value) { return true }
+    }
+    return false
+}
+
+// Whether `value` may be lent to a call: a `let` in scope holds it under its source name,
+// or it is a call's owned result, which the walk's emitter releases after the call it is
+// an argument of.
+public fn pirIsBound(l: PirLowering, value: Int) -> Bool {
+    return pirBindingOf(l, value) >= 0 or pirHas(l.pending, pirSameAs(l, value))
+}
+
+// The one thing that releases or hands on `value` has been emitted.
+private fn pirDispose(l: PirLowering, value: Int) {
+    let same = pirSameAs(l, value)
+    for i in 0..<l.pending.length {
+        if (l.pending[i] != same) { continue }
+        l.pending[i] = l.pending[l.pending.length - 1]
+        let _ = l.pending.pop()
+        l.disposed.push(same)
+        return
+    }
+}
+
+private fn pirIsTextLiteral(node: Ptr) -> Bool {
+    if (nodeIsNull(node)) { return false }
+    let n = ptr_to_node(node)
+    return n.kind == NodeKind.LITERAL_EXPR and n.i1 == TokenType.STRING_LITERAL as Int
+}
+
+// Where values anywhere under `node` are used in ways no operand says: calls written as
+// an argument or returned, which may be temporaries; discarded calls; returned literals;
+// and the bindings codegen added for temporaries. A call written anywhere else -- a `let`
+// no scan reached, an assignment -- keeps its result, and is not lowered unbound.
+private fn pirScanUses(l: PirLowering, node: Ptr) {
+    if (nodeIsNull(node)) { return }
+    let n = ptr_to_node(node)
+    if (n.kind == NodeKind.VARIABLE_DECL and n.s1.startsWith("bt.")) { l.hidden = true }
+    if (n.kind == NodeKind.EXPRESSION_STATEMENT and nodeExists(n.child1)
+            and ptr_to_node(n.child1).kind == NodeKind.CALL_EXPR) {
+        l.discarded.insert(addressOf(n.child1) as U64, 1)
+    }
+    if (n.kind == NodeKind.RETURN_STATEMENT and nodeExists(n.child1)) {
+        if (pirIsTextLiteral(n.child1)) { l.returned.insert(addressOf(n.child1) as U64, 1) }
+        l.lentAt.insert(addressOf(n.child1) as U64, 1)
+    }
+    if (n.kind == NodeKind.CALL_EXPR) {
+        let mut arg = n.child2
+        while (nodeExists(arg)) {
+            l.lentAt.insert(addressOf(arg) as U64, 1)
+            arg = ptr_to_node(arg).next
+        }
+    }
+    pirScanUses(l, n.child1)
+    pirScanUses(l, n.child2)
+    pirScanUses(l, n.child3)
+    pirScanUses(l, n.next)
+}
 
 // The `let`s of `block` by their initialiser, and the first statement or block that a
 // function owning memory is not lowered with.
@@ -57,14 +116,15 @@ private fn pirScanBlock(l: PirLowering, block: Ptr) {
 private fn pirScanStatement(l: PirLowering, at: Ptr) {
     let stmt = ptr_to_node(at)
     if (stmt.kind == NodeKind.VARIABLE_DECL) {
-        // A binding the walk declares where the call that initialises it is emitted.
-        if (nodeExists(stmt.child2) and ptr_to_node(stmt.child2).kind == NodeKind.CALL_EXPR) {
+        // A binding the walk declares where the call or literal that initialises it is emitted.
+        if (nodeExists(stmt.child2)
+                and (ptr_to_node(stmt.child2).kind == NodeKind.CALL_EXPR or pirIsTextLiteral(stmt.child2))) {
             l.letOf.insert(addressOf(stmt.child2) as U64, l.lets.length)
             l.lets.push(at)
             let init = ptr_to_node(stmt.child2)
             if (nodeHasType(init) and nodeGetType(init).kind == TypeKind.STRING) { l.owned = true }
         } else if (l.blocker.equals("")) {
-            l.blocker = "a `let` no call initialises".clone()
+            l.blocker = "a `let` no call or literal initialises".clone()
         }
     } else if (stmt.kind == NodeKind.IF_STATEMENT) {
         pirScanBlock(l, stmt.child2)
@@ -82,6 +142,12 @@ private fn pirScanStatement(l: PirLowering, at: Ptr) {
 }
 
 public fn pirOwnedPrepare(f: PirFunc, l: PirLowering, decl: ASTNode) {
+    let mut param = decl.child1
+    while (nodeExists(param)) {
+        l.paramNames.push(ptr_to_node(param).s1.clone())
+        param = ptr_to_node(param).next
+    }
+    pirScanUses(l, decl.child2)
     pirScanBlock(l, decl.child2)
     if (f.hasResult == false and l.blocker.equals("")) { l.blocker = "no result".clone() }
     if (l.owned and l.blocker.equals("") == false) { pirRefuse(l, "owned memory with ".concat(l.blocker)) }
@@ -171,59 +237,112 @@ public fn pirOwnedMergeExit(program: PirProgram, f: PirFunc, l: PirLowering, nod
     if (l.owned) { pirReleaseFrom(l, f.nodeAst[node], mark, -1) }
 }
 
-// A `return` of an owning function: the value, then every open scope's releases, then out.
+private fn pirIsParamName(l: PirLowering, at: Ptr) -> Bool {
+    let name = ptr_to_node(at).s1
+    for i in 0..<l.paramNames.length {
+        if (l.paramNames[i].equals(name)) { return true }
+    }
+    return false
+}
+
+// A `return` of an owning function, or of an owned value: the value, then every open
+// scope's releases, then out.
 public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
     let value = pirOperandAt(f, node, 0)
     let owned = pirIsOwnedValue(program, f, value)
-    if (owned and pirBindingOf(l, value) < 0) {
-        pirRefuse(l, "a returned value no `let` binds")
-        return true
-    }
-    if (l.owned == false) { return false }
+    if (l.owned == false and owned == false) { return false }
     let at = f.nodeAst[node]
     let written = ptr_to_node(at)
     if (written.kind != NodeKind.RETURN_STATEMENT or nodeIsNull(written.child1)) {
         pirRefuse(l, "a return no statement writes")
         return true
     }
+    // A literal is nobody's, and a name no `let` here declares is a parameter's.
+    let literal = pirIsTextLiteral(written.child1)
+    let mut unbound = false
+    if (owned and literal == false) {
+        if (l.owned) {
+            unbound = pirBindingOf(l, value) < 0 and pirHas(l.pending, pirSameAs(l, value)) == false
+        } else if (ptr_to_node(written.child1).kind == NodeKind.IDENTIFIER_EXPR) {
+            unbound = pirIsParamName(l, written.child1) == false
+        }
+    }
+    if (unbound) {
+        pirRefuse(l, "a returned value no `let` binds")
+        return true
+    }
     let operand = pirOperandOf(program, f, l, value)
     if (l.ok == false) { return true }
     let prepared = pirEmitStep(l, PirLowOp.RETURN_VALUE, at, operand, 0)
     let mut carried = -1
-    if (owned) { carried = pirSameAs(l, value) }
+    if (owned) {
+        carried = pirSameAs(l, value)
+        pirDispose(l, value)
+    }
     pirReleaseFrom(l, at, 0, carried)
     pirEmitStep(l, PirLowOp.OWNED_RETURN, at, prepared, 0)
     return true
 }
 
-// Binds the call just lowered where a `let` names it, and refuses an owned result nothing
-// binds: the walk releases that after the statement, which no step here does.
-public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
-    if (l.ok == false or f.resCount[node] == 0) { return }
+// A String literal a `let` or a `return` names: made where the spine reaches it, and bound.
+public fn pirOwnedConst(f: PirFunc, l: PirLowering, node: Int) {
+    let at = f.nodeAst[node]
+    let decl = l.letOf.getOr(addressOf(at) as U64, -1)
+    if (l.ok == false or (decl < 0 and l.returned.contains(addressOf(at) as U64) == false)) { return }
     let value = pirResultAt(f, node, 0)
-    let owned = pirIsOwnedValue(program, f, value)
-    let decl = l.letOf.getOr(addressOf(f.nodeAst[node]) as U64, -1)
-    if (decl < 0) {
-        if (owned) { pirRefuse(l, "an owned call result no `let` binds") }
-        return
-    }
-    if (l.owned == false) { return }
-    if (owned and (f.valMode[value] != PirMode.OWN or f.valWitness[value])) {
-        pirRefuse(l, "a call that may answer what it was lent")
-        return
-    }
-    let step = pirEmitStep(l, PirLowOp.BIND, l.lets[decl], l.made[value], 0)
+    l.typed[value] = at
+    let made = pirEmitStep(l, PirLowOp.COMPUTE, at, 0, 0)
+    pirName(l, value, made)
+    if (decl >= 0 and l.owned) { pirBind(l, decl, value, made) }
+}
+
+private fn pirBind(l: PirLowering, decl: Int, value: Int, made: Int) {
+    let step = pirEmitStep(l, PirLowOp.BIND, l.lets[decl], made, 0)
     l.boundValue.push(value)
     l.boundStep.push(step)
     l.binds = l.binds + 1
 }
 
+// Binds the call just lowered where a `let` names it. An owned result nothing binds waits
+// for the call that borrows it, or the `return` that hands it on, unless its statement
+// discards it. The calls this one borrowed from have been released by its emitter.
+public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    if (l.ok == false) { return }
+    for j in 0..<f.opCount[node] { pirDispose(l, pirOperandAt(f, node, j)) }
+    if (f.resCount[node] == 0) { return }
+    let value = pirResultAt(f, node, 0)
+    let owned = pirIsOwnedValue(program, f, value)
+    let decl = l.letOf.getOr(addressOf(f.nodeAst[node]) as U64, -1)
+    if (l.discarded.contains(addressOf(f.nodeAst[node]) as U64)) {
+        pirEmitStep(l, PirLowOp.DISCARD, f.nodeAst[node], l.made[value], 0)
+        l.disposed.push(value)
+        return
+    }
+    let lent = owned and (f.valMode[value] != PirMode.OWN or f.valWitness[value])
+    if (decl < 0) {
+        if (lent) { pirRefuse(l, "a call that may answer what it was lent") }
+        else if (owned and l.lentAt.contains(addressOf(f.nodeAst[node]) as U64)) { l.pending.push(value) }
+        else if (owned) { pirRefuse(l, "an owned call result no `let` binds") }
+        return
+    }
+    if (l.owned == false) { return }
+    if (lent) {
+        pirRefuse(l, "a call that may answer what it was lent")
+        return
+    }
+    pirBind(l, decl, value, l.made[value])
+}
+
 // A drop pir.drops placed at a last use. The walk's scope releases the binding, by what
 // the plan recorded of it, so there is nothing to emit; an arm's temporary is another case.
 public fn pirOwnedDrop(f: PirFunc, l: PirLowering, node: Int) -> Bool {
-    return l.owned and f.op[node] == PirOp.DROP and f.nodeName[node].equals("path")
+    if (f.op[node] != PirOp.DROP or f.nodeName[node].equals("path") == false) { return false }
+    return l.owned or pirHas(l.disposed, pirSameAs(l, pirOperandAt(f, node, 0)))
 }
 
 public fn pirOwnedFinish(l: PirLowering) {
+    if (l.pending.length > 0) { pirRefuse(l, "an owned call result nothing releases") }
+    // Its binding is where the walk releases it, so it takes the function's scopes.
+    if (l.hidden and l.owned == false) { pirRefuse(l, "a temporary given a binding of its own") }
     if (l.owned and l.binds != l.lets.length) { pirRefuse(l, "a `let` no step binds") }
 }

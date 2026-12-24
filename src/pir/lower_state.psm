@@ -119,6 +119,15 @@ public struct PirLowering {
     public boundStep: Vec<Int>,
     public scopeMarks: Vec<Int>,
     public same: Vec<Int>,
+    // Owned results no `let` binds, waiting for what releases or returns them, and those
+    // that have it; the calls and literals a statement discards or returns.
+    public pending: Vec<Int>,
+    public disposed: Vec<Int>,
+    public discarded: HashMap<U64, Int>,
+    public lentAt: HashMap<U64, Int>,
+    public returned: HashMap<U64, Int>,
+    public hidden: Bool,
+    public paramNames: Vec<String>,
     // The first thing met that an owning function is not lowered with, or "".
     public blocker: String,
     public slots: Int,

@@ -359,6 +359,7 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
             PirLowOp.RELEASE => { irPirRelease(e, e.values[left]) }
             PirLowOp.RETURN_VALUE => { irPirReturnValue(e, node, pirStepValue(e, left)) }
             PirLowOp.OWNED_RETURN => { irPirOwnedReturn(e, node) }
+            PirLowOp.DISCARD => { generateDiscardedCallRelease(node, pirStepValue(e, left)) }
         }
         e.values.push(value)
     }

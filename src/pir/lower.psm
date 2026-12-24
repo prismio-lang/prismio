@@ -494,7 +494,9 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             } else {
                 pirRefuse(l, "an exit of another form")
             }
-        } else if (pirIsLiteralConst(f, node) == false) {
+        } else if (pirIsLiteralConst(f, node)) {
+            pirOwnedConst(f, l, node)
+        } else {
             pirLowerCompute(program, f, l, node)
         }
         node = f.nodeNext[node]
@@ -544,6 +546,13 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
         scopeMarks: [],
         same: Vec<Int>.filled(f.valDef.length, -1),
         blocker: "".clone(),
+        pending: [],
+        disposed: [],
+        discarded: HashMap<U64, Int>(),
+        lentAt: HashMap<U64, Int>(),
+        returned: HashMap<U64, Int>(),
+        hidden: false,
+        paramNames: [],
         slots: 0,
         body: decl.child2,
         ok: true,

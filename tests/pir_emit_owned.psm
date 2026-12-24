@@ -102,7 +102,81 @@ fn outOfArm(n: Int) -> String {
     return b
 }
 
+// Results no `let` binds: the call that borrows one releases it, a `return` hands it on,
+// and a statement that reads nothing of it releases it at once.
+fn returned(n: Int) -> String {
+    return make(n)
+}
+
+fn returnedPast(n: Int) -> String {
+    let kept = make(n)
+    return make(measure(kept))
+}
+
+fn wrap(s: String) -> String {
+    return s.concat(" and then some more of it")
+}
+
+fn lent(n: Int) -> Int {
+    return measure(make(n))
+}
+
+fn lentTwice(n: Int) -> Int {
+    return measure(wrap(make(n)))
+}
+
+fn lentPair(n: Int) -> Int {
+    return measure(make(n)) + measure(make(n + 1))
+}
+
+fn same(s: String) -> String {
+    return s
+}
+
+fn lentToPassThrough(n: Int) -> Int {
+    let size = measure(same(make(n)))
+    return size
+}
+
+fn lentInCondition(n: Int) -> Int {
+    if (measure(make(n)) > 30) { return 1 }
+    return 0
+}
+
+fn discarded(n: Int) -> Int {
+    make(n)
+    wrap(make(n + 1))
+    return n
+}
+
+fn lentInLoop(n: Int) -> Int {
+    let mut total = 0
+    for i in 0..<n {
+        total = total + measure(make(i))
+        make(i + 1)
+    }
+    return total
+}
+
+fn literals(n: Int) -> String {
+    let a = "a literal long enough to be a pointer"
+    let b = "a literal long enough to be a pointer"
+    let c = wrap(a)
+    if (measure(b) + measure(c) > n) { return a }
+    return "another literal long enough to be a pointer"
+}
+
+fn literal(n: Int) -> String {
+    if (n > 0) { return "positive, and longer than twelve bytes" }
+    return "not positive, and longer than twelve bytes"
+}
+
 fn main() -> Int {
+    println(returned(3).concat(returnedPast(4)))
+    println((lent(5) + lentTwice(6) + lentPair(7) + lentToPassThrough(8)).toString())
+    println((lentInCondition(9) + discarded(10) + lentInLoop(40)).toString())
+    println(literals(1).concat(literals(1000)))
+    println(literal(1).concat(literal(0)))
     println((twoExits(1) + twoExits(3000)).toString())
     println(pick(1))
     println(pick(5000000))
