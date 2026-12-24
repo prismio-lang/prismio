@@ -238,7 +238,25 @@ fn countOnly(inout tally: Tally, n: Int) {
     tally.count = tally.count + measure(s)
 }
 
+// A number's optional owns nothing; the walk wraps what is returned and writes `none`.
+fn maybe(n: Int) -> Int? {
+    if (n == 0) { return none }
+    if (n == 1) { return n }
+    return 7
+}
+
+fn maybeThrough(n: Int) -> Int? {
+    return maybe(n)
+}
+
+fn maybeBack(x: Int?, n: Int) -> Int? {
+    if (n > 0) { return x }
+    return none
+}
+
 fn main() -> Int {
+    println(((maybe(0) ?? -1) + (maybe(1) ?? -1) + (maybe(2) ?? -1)).toString())
+    println(((maybeThrough(1) ?? -1) + (maybeBack(maybe(2), 1) ?? -1) + (maybeBack(maybe(2), 0) ?? -1)).toString())
     println(shadowedParameter(make(16), make(17), 1))
     println(shadowedParameter(make(18), make(19), 0))
     println(parameterBack(make(20), 21))

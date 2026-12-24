@@ -86,6 +86,7 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
         l.discarded.insert(addressOf(n.child1) as U64, 1)
     }
     if (n.kind == NodeKind.RETURN_STATEMENT and nodeExists(n.child1)) {
+        l.returnedAll.insert(addressOf(n.child1) as U64, 1)
         if (pirIsTextLiteral(n.child1)) { l.returned.insert(addressOf(n.child1) as U64, 1) }
         l.lentAt.insert(addressOf(n.child1) as U64, 1)
     }
@@ -258,12 +259,40 @@ private fn pirIsParam(l: PirLowering, value: Int, at: Ptr) -> Bool {
     return l.paramNames[-l.made[same] - 1].equals(ptr_to_node(at).s1)
 }
 
+// Whether `node` is a `none`, or the wrapping into its optional of a literal or of a name the
+// walk can read, that a `return` is written with: the walk generates the whole expression,
+// so nothing is emitted for it. It wraps a value only as it generates it, so a computed one
+// cannot be handed to it.
+public fn pirOwnedUnmade(f: PirFunc, l: PirLowering, node: Int) -> Bool {
+    let op = f.op[node]
+    if (op != PirOp.WRAP and op != PirOp.CONST) { return false }
+    // A `return`'s coercion is recorded at the statement.
+    let mut at = f.nodeAst[node]
+    if (ptr_to_node(at).kind == NodeKind.RETURN_STATEMENT) { at = ptr_to_node(at).child1 }
+    if (nodeIsNull(at) or l.returnedAll.contains(addressOf(at) as U64) == false) { return false }
+    let written = ptr_to_node(at)
+    if (written.kind == NodeKind.NONE_LITERAL_EXPR) { return true }
+    if (op != PirOp.WRAP) { return false }
+    // Sema writes the wrapping as a cast around what is returned.
+    let mut inner = at
+    if (written.kind == NodeKind.CAST_EXPR) { inner = written.child1 }
+    let wrapped = ptr_to_node(inner).kind
+    if (wrapped == NodeKind.IDENTIFIER_EXPR) {
+        return l.named or pirIsParam(l, pirOperandAt(f, node, 0), inner)
+    }
+    return wrapped == NodeKind.LITERAL_EXPR
+}
+
 // A `return` of an owning function, or of an owned value: the value, then every open
 // scope's releases, then out.
 public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
     let value = pirOperandAt(f, node, 0)
+    let from = f.valDef[value]
+    let unmade = from >= 0 and pirOwnedUnmade(f, l, from)
     let owned = pirIsOwnedValue(program, f, value)
-    if (l.named == false and owned == false) { return false }
+    // An optional's `return` is made by the walk too, which wraps a bare value.
+    let optional = f.returnTypes.length > 0 and program.types.kind[f.returnTypes[0]] == PirTypeKind.OPTIONAL
+    if (l.named == false and owned == false and optional == false) { return false }
     let at = f.nodeAst[node]
     let written = ptr_to_node(at)
     if (written.kind != NodeKind.RETURN_STATEMENT or nodeIsNull(written.child1)) {
@@ -285,7 +314,9 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         pirRefuse(l, "a returned value no `let` binds")
         return true
     }
-    let operand = pirOperandOf(program, f, l, value)
+    let mut operand = 0
+    if (unmade) { operand = pirEmitStep(l, PirLowOp.NOTHING, at, 0, 0) }
+    else { operand = pirOperandOf(program, f, l, value) }
     if (l.ok == false) { return true }
     let prepared = pirEmitStep(l, PirLowOp.RETURN_VALUE, at, operand, 0)
     let mut carried = -1

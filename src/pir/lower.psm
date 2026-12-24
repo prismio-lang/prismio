@@ -455,6 +455,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirLowerLength(program, f, l, node)
         } else if (f.op[node] == PirOp.EXPECT) {
             pirLowerPresence(program, f, l, node)
+        } else if (pirOwnedUnmade(f, l, node)) {
+            // The walk's `return` makes it.
         } else if (pirOwnedDrop(f, l, node)) {
             // The walk's scope releases it.
         } else if (f.op[node] == PirOp.BRANCH) {
@@ -556,6 +558,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
         discarded: HashMap<U64, Int>(),
         lentAt: HashMap<U64, Int>(),
         returned: HashMap<U64, Int>(),
+        returnedAll: HashMap<U64, Int>(),
         hidden: false,
         paramNames: [],
         slots: 0,

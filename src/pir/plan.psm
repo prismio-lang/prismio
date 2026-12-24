@@ -100,7 +100,8 @@ public enum PirLowOp {
     // of what step `left` bound, and a `return` in two halves around the releases: the
     // value `left` made ready, then `ret` of what step `left` made. DISCARD releases what the
     // call step `left` answered and nothing reads, where the walk would.
-    // OWNED_RETURN_VOID is a `Void` function's `return`, after its releases.
+    // OWNED_RETURN_VOID is a `Void` function's `return`, after its releases. NOTHING is the
+    // operand of a value the walk's own emitter makes.
     SCOPE_BEGIN,
     SCOPE_END,
     BIND,
@@ -108,7 +109,8 @@ public enum PirLowOp {
     RETURN_VALUE,
     OWNED_RETURN,
     DISCARD,
-    OWNED_RETURN_VOID
+    OWNED_RETURN_VOID,
+    NOTHING
 }
 
 public struct PirLowStep {
