@@ -1,0 +1,43 @@
+// `T?` in a lowering to PIR-L (pir.lower). The walk emits the operators on an optional from
+// their two sides' syntax, so a side is one it can read again: a parameter or a literal,
+// which run nothing and are read by name.
+
+import std.string
+import ast.nodes
+import common.lang_items
+import pir.types
+import pir.graph
+import pir.plan
+import pir.lower_state
+import pir.lower_memory
+
+// Whether `node` is the call sema writes for `??`, which the graph holds as a branch.
+public fn pirIsCoalesce(node: Ptr) -> Bool {
+    let n = ptr_to_node(node)
+    return n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1) and nodeExists(n.child2)
+        and langNameIsInstance(ptr_to_node(n.child1).s1, LangItem.OPTION_COALESCE)
+}
+
+// `x ?? y`: the branch's arms are not lowered, the walk builds its own.
+public fn pirLowerCoalesce(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int) {
+    let optionalPtr = ptr_to_node(f.nodeAst[branch]).child2
+    let fallback = ptr_to_node(ptr_to_node(optionalPtr).next)
+    // The condition is `is_some` of the left side, which says what value that side is.
+    let mut left = -1
+    if (f.opCount[branch] > 0) {
+        let test = f.valDef[pirOperandAt(f, branch, 0)]
+        if (test >= 0 and f.op[test] == PirOp.IS_SOME) { left = pirOperandAt(f, test, 0) }
+    }
+    if (f.resCount[branch] != 1 or left < 0 or pirReadsParameter(f, left, optionalPtr) == false
+            or fallback.kind != NodeKind.LITERAL_EXPR) {
+        pirRefuse(l, "a `??` of something that is no parameter and literal")
+        return
+    }
+    let value = pirResultAt(f, branch, 0)
+    if (pirIsNumber(program.types, f.valType[value]) == false) {
+        pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
+        return
+    }
+    l.typed[value] = f.nodeAst[branch]
+    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[branch], 0, 0))
+}

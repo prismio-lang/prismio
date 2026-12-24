@@ -16,6 +16,7 @@ import pir.lower_memory
 import pir.lower_owned
 import pir.lower_structs
 import pir.lower_regions
+import pir.lower_optionals
 import pir.lower_dyn
 import pir.lower_tasks
 import ir.stmt
@@ -711,6 +712,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             // The walk's `return` makes it.
         } else if (pirOwnedDrop(f, l, node)) {
             // The walk's scope releases it.
+        } else if (f.op[node] == PirOp.BRANCH and pirIsCoalesce(f.nodeAst[node])) {
+            pirLowerCoalesce(program, f, l, node)
         } else if (f.op[node] == PirOp.BRANCH) {
             pirLowerBranch(program, f, l, node)
         } else if (f.op[node] == PirOp.EXIT) {

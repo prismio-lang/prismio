@@ -3575,6 +3575,10 @@ def run_pir_facts_values_test():
         ("test_133_string_dispatch.psm", ["classify"]),
         ("test_687_pir_dyn.psm", ["viaDyn", "passOn", "viaValue"]),
         ("test_688_pir_tasks.psm", ["mark", "twice", "waited", "leftEarly", "main"]),
+        ("test_689_pir_ptr.psm", ["count", "lineOf", "setLine", "childNamed", "label", "sumLines", "walked", "lastOf"]),
+        ("test_690_pir_optionals.psm",
+         ["wrap", "positive", "orNine", "pass", "passNone", "orElse", "isSet", "missing", "hasText", "held", "main"]),
+        ("test_691_pir_inout.psm", ["bumped", "twice", "viaSet", "growThrough", "afterGrow"]),
     )
     problems = []
     for name, functions in programs:

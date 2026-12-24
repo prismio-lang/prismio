@@ -1,0 +1,138 @@
+// `Ptr` is a value that owns nothing, and `ptr_to_node` lends a struct nothing releases:
+// pir.lower takes both. The harness asserts the names it lowered.
+
+import std.string
+import ast.nodes
+
+fn same(a: Ptr, b: Ptr) -> Bool {
+    return a == b
+}
+
+fn pick(first: Bool, a: Ptr, b: Ptr) -> Ptr {
+    let mut held = b
+    if (first) { held = a }
+    return held
+}
+
+fn count(head: Ptr) -> Int {
+    let mut p = head
+    let mut n = 0
+    while (same(p, ptr_null()) == false) {
+        n = n + 1
+        p = ptr_to_node(p).next
+    }
+    return n
+}
+
+fn lineOf(at: Ptr) -> Int {
+    let n = ptr_to_node(at)
+    return n.line
+}
+
+fn setLine(at: Ptr, line: Int) {
+    let n = ptr_to_node(at)
+    n.line = line
+}
+
+fn backAgain(at: Ptr) -> Ptr {
+    let n = ptr_to_node(at)
+    return node_to_ptr(n)
+}
+
+fn childNamed(at: Ptr, name: String) -> Bool {
+    let n = ptr_to_node(at)
+    return ptr_to_node(n.child1).s1.equals(name)
+}
+
+// The same name for two nodes, and a label that owns memory beside them.
+fn label(at: Ptr) -> String {
+    let n = ptr_to_node(at)
+    let text = n.s1.concat("!", "")
+    if (n.line > 0) {
+        let n = ptr_to_node(n.child1)
+        return text.concat(n.s1, "")
+    }
+    return text
+}
+
+fn sumLines(at: Ptr, from: Int, to: Int) -> Int {
+    let n = ptr_to_node(at)
+    let mut sum = 0
+    for i in from..to {
+        sum = sum + n.line + i
+    }
+    return sum
+}
+
+fn chained(at: Ptr) -> Int {
+    return ptr_to_node(ptr_to_node(at).child1).line
+}
+
+// A loop the walk emits reads the lent node by its name.
+fn walked(at: Ptr) -> Int {
+    let start = ptr_to_node(at)
+    let mut p = start.next
+    let mut lines = start.line
+    loop {
+        if (same(p, ptr_null())) { break }
+        let n = ptr_to_node(p)
+        lines = lines + n.line + start.line
+        p = n.next
+    }
+    return lines
+}
+
+// Pointers in a Vec are copied in and out; nothing is released for them.
+fn lastOf(all: Vec<Ptr>) -> Ptr {
+    let mut found = ptr_null()
+    for i in 0..<all.length {
+        found = all[i]
+    }
+    return found
+}
+
+fn pushed(a: Ptr, b: Ptr) -> Ptr {
+    let mut all: Vec<Ptr> = []
+    all.push(a)
+    all.push(b)
+    all[0] = b
+    return all[0]
+}
+
+// `&mut` needs the local's address, so this one stays with the walk.
+extern fn time(out: Ptr<mut I64>) -> I64
+
+fn outParameter() -> Bool {
+    let mut now: I64 = 0
+    let answer = time(&mut now)
+    return answer == now and now > 0 as I64
+}
+
+fn main() -> Int {
+    let leaf = createNode(NodeKind.IDENTIFIER_EXPR)
+    leaf.line = 7
+    leaf.s1 = "leaf"
+    let root = createNode(NodeKind.IDENTIFIER_EXPR)
+    root.line = 3
+    root.s1 = "root"
+    root.child1 = node_to_ptr(leaf)
+    root.next = node_to_ptr(leaf)
+    let at = node_to_ptr(root)
+
+    if (count(at) != 2) { return 1 }
+    if (lineOf(at) != 3) { return 2 }
+    setLine(at, 5)
+    if (lineOf(at) != 5) { return 3 }
+    if (same(backAgain(at), at) == false) { return 4 }
+    if (childNamed(at, "leaf") == false) { return 5 }
+    if (label(at).equals("root!leaf") == false) { return 6 }
+    if (sumLines(at, 0, 3) != 26) { return 7 }
+    if (chained(at) != 7) { return 8 }
+    if (same(pick(true, at, ptr_null()), at) == false) { return 9 }
+    if (walked(at) != 17) { return 10 }
+    if (outParameter() == false) { return 14 }
+    let all: Vec<Ptr> = [at, root.child1]
+    if (same(lastOf(all), root.child1) == false) { return 11 }
+    if (same(pushed(at, root.child1), root.child1) == false) { return 12 }
+    return 0
+}

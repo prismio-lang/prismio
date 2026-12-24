@@ -15,6 +15,7 @@ import pir.lower_memory
 import pir.lower_owned
 import common.float_builtins
 import common.int_builtins
+import common.mem_builtins
 
 // The callee names codegen's walk takes for itself before it emits an ordinary call.
 private fn pirIsBuiltinName(name: String) -> Bool {
@@ -38,6 +39,9 @@ private fn pirTakesValues(name: String) -> Bool {
         or name.equals("__builtin_string_eq") or name.equals("__builtin_string_compare")
         or name.equals("__builtin_console_write") or name.equals("__builtin_array_len") or name.equals("slice_len")
         or name.equals("list_swap")
+        // The address arithmetic of a typed pointer, and the loads through one.
+        or ptrOpKind(name) > 0 or ptrLoadBuiltin(name) or name.equals("__builtin_ptr_addr")
+        or name.equals("__builtin_addr_ptr")
 }
 
 // A literal is a constant the call's own emitter makes, and nobody's to release, so it is
@@ -62,7 +66,8 @@ public fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, 
         return
     }
     let step = pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
-    if (f.resCount[node] == 1) {
+    // The first result is what the call answers, unless it is an `inout` argument given back.
+    if (f.resCount[node] > 0 and l.version[pirResultAt(f, node, 0)] == 0) {
         let value = pirResultAt(f, node, 0)
         l.typed[value] = f.nodeAst[node]
         pirName(l, value, step)
@@ -72,7 +77,8 @@ public fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, 
 // The argument `argPtr`, operand `position` of `node`: computed and listed to be handed
 // over, unless it is a literal String.
 public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, position: Int, argPtr: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
-    if (pirIsStringLiteral(argPtr)) { return }
+    // Nor is `none`, which the walk builds from the parameter's type.
+    if (pirIsStringLiteral(argPtr) or ptr_to_node(argPtr).kind == NodeKind.NONE_LITERAL_EXPR) { return }
     let operand = pirOperandAt(f, node, position)
     // A local bound to an element is read by the walk, by its name.
     if (pirReadsElementLet(f, l, operand, argPtr)) { return }
@@ -97,7 +103,17 @@ public fn pirResultIsHeld(program: PirProgram, f: PirFunc, l: PirLowering, node:
     // A `Void` call is a statement: it names nothing.
     if (f.resCount[node] == 0) { return true }
     let value = pirResultAt(f, node, 0)
-    if (pirHolds(program, f, value, PirHeldAs.CALL_RESULT)) { return true }
+    if (pirIsLentStruct(program, f, value)) { return true }
+    if (pirHolds(program, f, value, PirHeldAs.CALL_RESULT)) {
+        // A pointer an extern hands over is released by the binding that takes it, which
+        // the walk declares and no step here does.
+        if (program.types.kind[f.valType[value]] == PirTypeKind.PTR
+                and pirReturnContract(f.nodeAst[node]).startsWith("produce")) {
+            pirRefuse(l, "a pointer the caller releases")
+            return false
+        }
+        return true
+    }
     pirRefuseHeld(program, f, l, value, PirHeldAs.CALL_RESULT)
     return false
 }
@@ -106,7 +122,7 @@ public fn pirResultIsHeld(program: PirProgram, f: PirFunc, l: PirLowering, node:
 // or of a builtin `pirTakesValues` names.
 public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
-    if (written.kind != NodeKind.CALL_EXPR or written.i2 == 1 or nodeIsNull(written.child1) or f.resCount[node] > 1) {
+    if (written.kind != NodeKind.CALL_EXPR or written.i2 == 1 or nodeIsNull(written.child1)) {
         pirRefuse(l, "a call of an unnamed callee")
         return
     }
@@ -133,7 +149,10 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         paramPtr = decl.child1
         declared = true
     }
-    if (pirResultIsHeld(program, f, l, node) == false) { return }
+    // After what the call answers come the values its `inout` arguments are given back as.
+    let answers = if (nodeGetType(written).kind == TypeKind.VOID) { 0 } else { 1 }
+    if (answers == 1 and pirResultIsHeld(program, f, l, node) == false) { return }
+    let mut given = answers
     // The walk versions a loop's accesses, a swap among them.
     if (name.equals("list_swap") and l.loopRegions.length > 0 and l.named == false) {
         pirRefuse(l, "a collection accessed in a loop")
@@ -151,19 +170,36 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         }
         if (declared) {
             let param = ptr_to_node(paramPtr)
-            if (param.s2.equals("inout")
-                    or (nodeExists(param.child1) and ptr_to_node(param.child1).s2.equals("consume"))) {
-                pirRefuse(l, "an `inout` or `consume` argument")
+            if (nodeExists(param.child1) and ptr_to_node(param.child1).s2.equals("consume")) {
+                pirRefuse(l, "a `consume` argument")
                 return
             }
             paramPtr = param.next
+            if (param.s2.equals("inout")) {
+                // Our own `inout` parameter passed on: the walk reads it by name, and what
+                // comes back is the same slot.
+                let mut passedOn = position < f.opCount[node] and given < f.resCount[node]
+                if (passedOn) {
+                    let operand = pirOperandAt(f, node, position)
+                    passedOn = (pirReadsVersion(f, l, operand, argPtr) or pirReadsParameter(f, operand, argPtr))
+                        and l.version[pirResultAt(f, node, given)] < 0
+                }
+                if (passedOn == false) {
+                    pirRefuse(l, "an `inout` argument that is no `inout` parameter")
+                    return
+                }
+                given = given + 1
+                position = position + 1
+                argPtr = ptr_to_node(argPtr).next
+                continue
+            }
         }
         pirLowerArgument(program, f, l, node, position, argPtr, args, operands)
         if (l.ok == false) { return }
         position = position + 1
         argPtr = ptr_to_node(argPtr).next
     }
-    if ((declared and nodeExists(paramPtr)) or position != f.opCount[node]) {
+    if ((declared and nodeExists(paramPtr)) or position != f.opCount[node] or given != f.resCount[node]) {
         pirRefuse(l, "a call whose arguments are not its operands")
         return
     }

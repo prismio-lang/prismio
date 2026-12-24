@@ -1,0 +1,66 @@
+// A number's `T?` is passed, wrapped, compared with `none` and given a fallback; a
+// `String?` is lent in. The harness asserts the names pir.lower took.
+
+import std.string
+
+fn wrap(n: Int) -> Int? {
+    return n
+}
+
+fn positive(n: Int) -> Int? {
+    if (n > 0) { return n }
+    return none
+}
+
+fn orNine(x: Int?) -> Int {
+    return x.unwrapOr(9)
+}
+
+fn pass(n: Int) -> Int {
+    return orNine(n)
+}
+
+fn passNone() -> Int {
+    return orNine(none)
+}
+
+fn orElse(x: Int?) -> Int {
+    return x ?? 3
+}
+
+fn isSet(x: Int?) -> Bool {
+    return x != none
+}
+
+fn missing(x: Int?) -> Bool {
+    return none == x
+}
+
+fn hasText(a: String?) -> Bool {
+    if (a == none) { return false }
+    return true
+}
+
+fn held(x: Int?) -> Int {
+    return expect(x)
+}
+
+// `?` compares a hidden local that aliases `x`, which has no slot: this stays with the walk.
+fn next(x: Int?) -> Int? {
+    let v = x?
+    return v + 1
+}
+
+fn main() -> Int {
+    if (wrap(4).unwrapOr(0) != 4) { return 1 }
+    if (positive(0).unwrapOr(7) != 7 or positive(6).unwrapOr(7) != 6) { return 2 }
+    if (pass(5) != 5) { return 3 }
+    if (passNone() != 9) { return 4 }
+    if (orElse(none) != 3 or orElse(2) != 2) { return 5 }
+    if (isSet(none) or isSet(1) == false) { return 6 }
+    if (missing(1) or missing(none) == false) { return 7 }
+    if (hasText(none) or hasText("a") == false) { return 8 }
+    if (held(8) != 8) { return 9 }
+    if (next(1).unwrapOr(0) != 2 or next(none).unwrapOr(0) != 0) { return 10 }
+    return 0
+}
