@@ -65,16 +65,19 @@ private fn pirOperandsFrom(f: PirFunc, r: PirReading, node: Int, first: Int) -> 
     return mask
 }
 
-// Whether the result of the call at `node` may hold one of its arguments. A String holds
-// nothing else, so it can only be one: a result the callee answers as a view, or a `sink`
-// parameter handed back. Anything else that carries a reference is asked of the records.
+// Whether the result of the call at `node` may hold one of its arguments in a way the analysis
+// does not follow once the result comes from a `join`. A view of an argument is not followed,
+// nor is a `sink` argument handed back. An argument the callee stores whole in an owned result
+// is followed through the call itself; a part of one (`Box { name: b.name }`) is not, so that
+// is left to the records unless no argument has parts.
 internal fn pirCallAnswersArgument(program: PirProgram, sigs: PirSignatures, f: PirFunc, node: Int) -> Bool {
     if (f.resCount[node] == 0) { return false }
     let resultType = f.valType[pirResultAt(f, node, 0)]
     if (pirCarries(program.types, resultType) == false) { return false }
     let callee = sigs.index.getOr(f.nodeName[node].clone(), -1)
     if (callee < 0 or program.funcs[callee].refusal.equals("") == false) { return true }
-    if (program.types.kind[resultType] == PirTypeKind.STRING
+    if (program.types.moveOnly[resultType]
+            and (program.types.kind[resultType] == PirTypeKind.STRING or pirPassesNoParts(program.types, f, node))
             and program.viewResults.contains(f.nodeName[node].clone()) == false
             and pirTakesSink(ptr_to_node(program.sources[callee])) == false) {
         return false
@@ -84,6 +87,15 @@ internal fn pirCallAnswersArgument(program: PirProgram, sigs: PirSignatures, f: 
         if (pirParamIn(sigs.answers[callee], i) or pirParamIn(sigs.keeps[callee], i)) { return true }
     }
     return false
+}
+
+// Whether every argument is a number or a String.
+private fn pirPassesNoParts(types: PirTypes, f: PirFunc, node: Int) -> Bool {
+    for i in 0..<f.opCount[node] {
+        let valueType = f.valType[pirOperandAt(f, node, i)]
+        if (pirCarries(types, valueType) and types.kind[valueType] != PirTypeKind.STRING) { return false }
+    }
+    return true
 }
 
 private fn pirTakesSink(decl: ASTNode) -> Bool {

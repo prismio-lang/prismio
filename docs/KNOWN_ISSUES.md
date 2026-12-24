@@ -246,10 +246,20 @@ also keeps everything else the same allocation sites make.
 
 ### A task whose result may be an argument leaks its arguments
 
-Nothing ties a `join`'s result to what the task was given, so where the result may be, or hold, an argument,
+Nothing ties a `join`'s result to what the task was given, so where the result may be an argument or view one,
 the arguments are never released (`pirCallAnswersArgument`, `src/pir/signatures.psm`), nor is anything else
-their allocation sites make. A struct or container result is asked of PIR's parameter records, which take any
-builtin call to keep and answer what it was passed, so a fresh struct built with one leaks too.
+their allocation sites make. That covers a callee that answers a view or has a `sink` parameter. It also
+covers one that is given a struct or container and answers a struct or container that PIR's parameter records
+say may hold it: the records take any builtin call to keep and answer what it was passed, so
+`fn f(j: Job) -> Box { return Box { name: "hi-".concat(j.label) } }` leaks `j` although nothing of it is
+kept.
+
+### The analysis and its oracle disagree on some task programs
+
+`tools/aif_differential.py` reports different site counts for a program that spawns an `async fn` whose
+result is its argument, and for `tests/test_638_task_argument_release.psm` (literal strings: 9 in the
+compiler, 3 in the oracle). Run 2026-12-24; the same numbers without that day's task changes. None of these
+programs is in the differential's source list.
 
 ### A `sink` parameter dropped on only some paths leaks on the others
 

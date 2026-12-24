@@ -201,7 +201,8 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 - **A task could free its own result.** Where a `spawn`ed function answered one of its arguments, or a value
   holding one, the argument was released after the `join` while the result still pointed at it. Such arguments
-  are no longer released (KNOWN_ISSUES has the leak that leaves).
+  are no longer released. This leaks where it released before for some tasks that take a struct or a
+  container and return one (KNOWN_ISSUES).
 
 - **Two task shapes release what the task was given:** `join f(x)` written as a statement's whole expression,
   and a `spawn` inside an `if` in a `scope`.

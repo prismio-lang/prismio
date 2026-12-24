@@ -1,0 +1,35 @@
+// test: cache=never
+//
+// A task whose result is the argument itself. Releasing the argument after the join freed it
+// under the result. One shape a file: a second task would keep the shared allocation site
+// alive and hide the fault.
+
+import std.string
+
+fn long(s: String) -> String { return "a-long-string-number-".concat(s) }
+
+fn f(s: String) -> String { return s }
+
+fn get() -> String {
+    let s = long("returned-text")
+    let t = spawn f(s)
+    let r = join t
+    return r
+}
+
+// Allocations of the same size, to reuse anything freed too early.
+fn churn() -> Int {
+    let mut n = 0
+    for i in 0..<200 {
+        let x = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-".concat(i.toString())
+        n = n + x.length
+    }
+    return n
+}
+
+fn main() -> Int {
+    let r = get()
+    if (churn() == 0) { return 1 }
+    if (r != "a-long-string-number-returned-text") { return 2 }
+    return 0
+}
