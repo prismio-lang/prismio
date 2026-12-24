@@ -142,7 +142,7 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         }
     } else {
         let declIndex = program.declBySymbol.getOr(written.s2.clone(), -1)
-        if (declIndex < 0 or pirIsBuiltinName(name)) {
+        if (declIndex < 0 or (pirIsBuiltinName(name) and pirOwnedBuiltin(name) == false)) {
             pirRefuse(l, "a callee codegen or the C runtime supplies")
             return
         }

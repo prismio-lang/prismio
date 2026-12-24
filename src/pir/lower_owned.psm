@@ -352,6 +352,7 @@ public fn pirOwnedBuiltin(name: String) -> Bool {
     return name.equals("__builtin_string_view") or name.equals("__builtin_string_put_byte")
         or name.equals("__builtin_string_from_int") or name.equals("__builtin_string_inline")
         or name.startsWith("__builtin_string_concat_inline") or name.equals("__builtin_string_hash")
+        or name.equals("str_with_capacity")
 }
 
 // A String literal a `let` or a `return` names: made where the spine reaches it, and bound.
