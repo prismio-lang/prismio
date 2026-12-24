@@ -1,0 +1,31 @@
+// A temporary lent to a call inside a scalar `return` is released on the way out. Under
+// `--verify` nothing is left over (tests/harness/pir.py).
+import std.string
+
+fn make(n: Int) -> String { return "a rather long prefix number ".concat(n.toString()) }
+fn measure(s: String) -> Int { return s.length }
+fn same(s: String) -> String { return s }
+
+fn passThrough(n: Int) -> Int {
+    return measure(same(make(n)))
+}
+
+fn inArm(n: Int) -> Int {
+    if (n > 0) {
+        return measure(same(make(n)))
+    }
+    return measure(same(make(n + 100)))
+}
+
+// A second temporary comes after a call, so it is not bound ahead: these need no release
+// after a pass-through.
+fn effectFirst(n: Int) -> Int {
+    return measure(make(n)) + measure(make(n + 2))
+}
+
+fn main() -> Int {
+    if (passThrough(1) != 29) { return 1 }
+    if (inArm(1) + inArm(0) != 29 + 31) { return 2 }
+    if (effectFirst(1) != 58) { return 3 }
+    return 0
+}

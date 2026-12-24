@@ -51,19 +51,26 @@ public fn pirIsMadeCollection(types: PirTypes, valueType: Int) -> Bool {
         and (pirIsNumber(types, types.child[valueType]) or types.kind[types.child[valueType]] == PirTypeKind.STRING)
 }
 
+// A value a release is owed for: what a call or a literal makes of one is bound to its
+// `let` and released where the walk releases it (pir.lower_owned).
+public fn pirIsOwnedType(types: PirTypes, valueType: Int) -> Bool {
+    if (pirIsMadeCollection(types, valueType)) { return true }
+    return match (types.kind[valueType]) {
+        PirTypeKind.STRING => true
+        PirTypeKind.STRUCT => true
+        _ => false
+    }
+}
+
 public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
     if (pirIsNumber(program.types, valueType)) { return true }
-    // A String a call makes is owned (pir.lower_owned); any other here is borrowed.
-    let text = program.types.kind[valueType] == PirTypeKind.STRING
-    let borrowed = text or program.types.kind[valueType] == PirTypeKind.STRUCT
-        or program.types.kind[valueType] == PirTypeKind.DYN
+    let owned = pirIsOwnedType(program.types, valueType)
+    let borrowed = owned or program.types.kind[valueType] == PirTypeKind.DYN
         or pirIsBorrowedCollection(program.types, valueType)
-    // A Vec a call makes is owned, as a String is.
-    let made = text or pirIsMadeCollection(program.types, valueType)
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
-        PirHeldAs.CALL_RESULT => made or pirIsNumberOptional(program.types, valueType)
-        PirHeldAs.RETURNED => made or pirIsNumberOptional(program.types, valueType)
+        PirHeldAs.CALL_RESULT => owned or pirIsNumberOptional(program.types, valueType)
+        PirHeldAs.RETURNED => owned or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.ARGUMENT => borrowed
         _ => false
     }

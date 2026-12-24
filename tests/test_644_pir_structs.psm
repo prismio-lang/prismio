@@ -1,0 +1,80 @@
+// Structs under `--pir-emit`: literals bound, returned and lent, and fields read from a local
+// (tests/harness/pir.py).
+import std.string
+
+struct Point { x: Int, y: Int }
+struct Named { name: String, size: Int }
+
+fn point(x: Int) -> Point { return Point { x: x, y: x + 1 } }
+fn sum(p: Point) -> Int { return p.x + p.y }
+
+fn bound(n: Int) -> Int {
+    let p = Point { x: n, y: n * 2 }
+    return p.x + p.y
+}
+
+fn called(n: Int) -> Int {
+    let p = point(n)
+    let q = point(n + 1)
+    if (n > 3) { return sum(p) }
+    return sum(p) + sum(q)
+}
+
+fn passedOn(n: Int) -> Point {
+    let p = point(n)
+    return p
+}
+
+fn lentLiteral(n: Int) -> Int { return sum(Point { x: n, y: n }) }
+
+fn inLoop(n: Int) -> Int {
+    let mut total = 0
+    for i in 0..<n {
+        let p = point(i)
+        if (i == 2) { continue }
+        total = total + sum(p)
+    }
+    return total
+}
+
+fn written(n: Int) -> Int {
+    let p = point(n)
+    p.x = p.x + 10
+    return p.x
+}
+
+fn make(n: Int) -> String { return "a rather long prefix number ".concat(n.toString()) }
+
+fn named(n: Int) -> Named { return Named { name: make(n), size: n } }
+
+fn fromBinding(n: Int) -> Int {
+    let text = make(n)
+    let v = Named { name: text, size: n }
+    return v.name.length + v.size
+}
+
+// The walk gives the temporary a binding of its own in a frame struct, so this one is left
+// to it.
+fn temporaryField(n: Int) -> Int {
+    let v = Named { name: make(n), size: n }
+    return v.name.length + v.size
+}
+
+fn lengths(n: Int) -> Int {
+    let v = named(n)
+    return v.name.length + v.size
+}
+
+fn main() -> Int {
+    if (bound(2) != 6) { return 1 }
+    if (called(1) != 8 or called(4) != 9) { return 2 }
+    let p = passedOn(3)
+    if (sum(p) != 7) { return 3 }
+    if (lentLiteral(5) != 10) { return 4 }
+    if (inLoop(4) != 1 + 3 + 7) { return 5 }
+    if (written(1) != 11) { return 6 }
+    if (fromBinding(1) != 30) { return 7 }
+    if (lengths(2) != 31) { return 8 }
+    if (temporaryField(1) != 30) { return 9 }
+    return 0
+}

@@ -13,6 +13,7 @@ import pir.lower_state
 import pir.lower_calls
 import pir.lower_memory
 import pir.lower_owned
+import pir.lower_structs
 import pir.lower_regions
 import pir.lower_dyn
 import pir.lower_tasks
@@ -635,6 +636,9 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirOwnedCall(program, f, l, node)
         } else if (f.op[node] == PirOp.CALL) {
             pirLowerCall(program, f, l, node)
+            pirOwnedCall(program, f, l, node)
+        } else if (f.op[node] == PirOp.STRUCT) {
+            pirLowerStruct(program, f, l, node)
             pirOwnedCall(program, f, l, node)
         } else if (f.op[node] == PirOp.FIELD) {
             pirLowerField(program, f, l, node)
