@@ -16,6 +16,7 @@ import ast.nodes
 import ast.types
 import lexer.token
 import pir.plan
+import pir.facts_rules
 import pir.facts_intervals
 import std.string
 import std.sys
@@ -218,6 +219,16 @@ private fn pirSlotUnchanged(w: PirRangeWalk, load: Int, here: Int, slot: Int) ->
     return true
 }
 
+private fn pirNarrowDividend(w: PirRangeWalk, env: PirEnv, here: Int, step: Int, cell: Int) {
+    let from = pirCell(w, pirLeft(w, step))
+    let divisor = pirRead(w, env, pirCell(w, pirRight(w, step)))
+    if (pirBounded(divisor) == false or divisor.lo != divisor.hi) { return }
+    let out = pirDividendNarrowed(pirAt(w, step).s1.equals("/"), pirRead(w, env, cell),
+                                  pirRead(w, env, from), divisor.lo)
+    if (pirBounded(out) == false and out.lo <= out.hi) { return }
+    pirNarrowValue(w, env, here, from, out.lo, out.hi)
+}
+
 // Narrows the value in `cell` and what it was read or computed from: the slot it is still
 // in, `x` of an exact `x + k`, and the dividend of a `/` or `%` by a constant.
 private fn pirNarrowValue(w: PirRangeWalk, env: PirEnv, here: Int, cell: Int, lo: I64, hi: I64) {
@@ -244,82 +255,17 @@ private fn pirNarrowValue(w: PirRangeWalk, env: PirEnv, here: Int, cell: Int, lo
     if (n.s1.equals("/") or n.s1.equals("%")) { pirNarrowDividend(w, env, here, step, cell) }
 }
 
-// For `y = a / c` with `a` at zero or above, `y` in [l, h] puts `a` in [l * c, h * c + c - 1].
-// For `x = a % c`, `a` is at least `x`, and an edge of `a` whose own remainder is outside
-// `x`'s interval moves to the nearest value whose remainder is inside it.
-private fn pirNarrowDividend(w: PirRangeWalk, env: PirEnv, here: Int, step: Int, cell: Int) {
-    let from = pirCell(w, pirLeft(w, step))
-    let divisor = pirRead(w, env, pirCell(w, pirRight(w, step)))
-    let known = pirRead(w, env, cell)
-    let dividend = pirRead(w, env, from)
-    if (pirBounded(dividend) == false or pirBounded(known) == false or dividend.lo < 0 as I64) { return }
-    if (pirBounded(divisor) == false or divisor.lo != divisor.hi or divisor.lo < 1 as I64) { return }
-    let c = divisor.lo
-    if (pirAt(w, step).s1.equals("/")) {
-        if (known.hi > pirFactLimit() / c - 1 as I64) { return }
-        pirNarrowValue(w, env, here, from, known.lo * c, known.hi * c + c - 1 as I64)
-        return
-    }
-    let mut lo = dividend.lo
-    let mut hi = dividend.hi
-    if (known.lo > lo) { lo = known.lo }
-    let top = hi % c
-    if (top > known.hi) { hi = hi - (top - known.hi) }
-    if (top < known.lo) { hi = hi - top - c + known.hi }
-    let bottom = lo % c
-    if (bottom < known.lo) { lo = lo + known.lo - bottom }
-    if (bottom > known.hi) { lo = lo + c - bottom + known.lo }
-    pirNarrowValue(w, env, here, from, lo, hi)
-}
-
-private fn pirNegated(op: String) -> String {
-    if (op.equals("<")) { return ">=" }
-    if (op.equals("<=")) { return ">" }
-    if (op.equals(">")) { return "<=" }
-    if (op.equals(">=")) { return "<" }
-    if (op.equals("==")) { return "!=" }
-    return "=="
-}
-
-// `edge`, moved one step by `step` when it is the excluded value.
-private fn pirPastEdge(edge: I64, excluded: I64, step: Int) -> I64 {
-    if (edge == excluded) { return edge + step as I64 }
-    return edge
-}
-
 private fn pirNarrowCompared(w: PirRangeWalk, env: PirEnv, here: Int, step: Int, holds: Bool) {
     let mut op: String = w.compare[step]
-    if (holds == false) { op = pirNegated(op) }
+    if (holds == false) { op = pirNegatedComparison(op) }
     let left = w.first[step]
     let right = w.second[step]
     let a = pirRead(w, env, left)
     let b = pirRead(w, env, right)
     if (pirBounded(a) == false and pirBounded(b) == false) { return }
-    // An end that is unknown narrows nothing: it is past every value on its own side.
-    if (op.equals("<")) {
-        pirNarrowValue(w, env, here, left, a.lo, b.hi - 1 as I64)
-        pirNarrowValue(w, env, here, right, a.lo + 1 as I64, b.hi)
-    } else if (op.equals("<=")) {
-        pirNarrowValue(w, env, here, left, a.lo, b.hi)
-        pirNarrowValue(w, env, here, right, a.lo, b.hi)
-    } else if (op.equals(">")) {
-        pirNarrowValue(w, env, here, left, b.lo + 1 as I64, a.hi)
-        pirNarrowValue(w, env, here, right, b.lo, a.hi - 1 as I64)
-    } else if (op.equals(">=")) {
-        pirNarrowValue(w, env, here, left, b.lo, a.hi)
-        pirNarrowValue(w, env, here, right, b.lo, a.hi)
-    } else if (op.equals("==")) {
-        pirNarrowValue(w, env, here, left, b.lo, b.hi)
-        pirNarrowValue(w, env, here, right, a.lo, a.hi)
-    } else {
-        // `!=` says something only of an interval whose edge is the other side's one value.
-        if (b.lo == b.hi) {
-            pirNarrowValue(w, env, here, left, pirPastEdge(a.lo, b.lo, 1), pirPastEdge(a.hi, b.lo, 0 - 1))
-        }
-        if (a.lo == a.hi) {
-            pirNarrowValue(w, env, here, right, pirPastEdge(b.lo, a.lo, 1), pirPastEdge(b.hi, a.lo, 0 - 1))
-        }
-    }
+    let narrowed = pirCompared(op, a, b)
+    if (narrowed.left) { pirNarrowValue(w, env, here, left, narrowed.a.lo, narrowed.a.hi) }
+    if (narrowed.right) { pirNarrowValue(w, env, here, right, narrowed.b.lo, narrowed.b.hi) }
 }
 
 // Narrows `env` to the paths on which the boolean in `cell` is `holds`.
@@ -376,7 +322,9 @@ private fn pirComputeBinary(w: PirRangeWalk, env: PirEnv, step: Int, n: ASTNode)
     let a = pirRead(w, env, left)
     let b = pirRead(w, env, right)
     let unsigned = nodeHasType(n) and pirTypeUnsigned(nodeGetType(n))
-    let exact = pirBinary(n.s1, a, b, unsigned)
+    let mut width = 0
+    if (nodeHasType(n)) { width = pirTypeWidth(nodeGetType(n)) }
+    let exact = pirBinary(n.s1, a, b, unsigned, width)
     let out = pirFit(n, exact)
     let sum = n.s1.equals("+") or n.s1.equals("-")
     let fits = pirBounded(exact) and out.lo == exact.lo and out.hi == exact.hi
@@ -406,7 +354,7 @@ private fn pirCompute(w: PirRangeWalk, env: PirEnv, step: Int) {
         let operand = pirCell(w, pirLeft(w, step))
         if (n.s1.equals("-")) {
             let a = pirRead(w, env, operand)
-            if (pirBounded(a)) { value = pirFit(n, pirInterval(0 - a.hi, 0 - a.lo)) }
+            if (pirBounded(a)) { value = pirFit(n, pirNegate(a)) }
         } else if (n.s1.equals("not") or n.s1.equals("!")) {
             w.says[step] = PirSays.NEGATED
             w.first[step] = operand

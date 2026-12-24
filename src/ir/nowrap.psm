@@ -46,7 +46,7 @@ import common.source_files
 import std.map
 import std.string
 import common.lang_items
-import pir.facts_intervals
+import pir.facts_rules
 import pir.facts_ranges
 
 const NOWRAP_RECORD = 0
@@ -1133,26 +1133,9 @@ private fn nowrapRefine(w: NowrapWalk, f: NowrapFacts, c: ASTNode, holds: Bool) 
     if (nowrapOperandRange(w, f, b) == false) { return }
     let bLo = w.lo
     let bHi = w.hi
-    if (op.equals("<")) {
-        nowrapNarrowName(f, a, aLo, bHi - 1 as I64)
-        nowrapNarrowName(f, b, aLo + 1 as I64, bHi)
-    } else if (op.equals("<=")) {
-        nowrapNarrowName(f, a, aLo, bHi)
-        nowrapNarrowName(f, b, aLo, bHi)
-    } else if (op.equals(">")) {
-        nowrapNarrowName(f, a, bLo + 1 as I64, aHi)
-        nowrapNarrowName(f, b, bLo, aHi - 1 as I64)
-    } else if (op.equals(">=")) {
-        nowrapNarrowName(f, a, bLo, aHi)
-        nowrapNarrowName(f, b, bLo, aHi)
-    } else if (op.equals("==")) {
-        nowrapNarrowName(f, a, bLo, bHi)
-        nowrapNarrowName(f, b, aLo, aHi)
-    } else {
-        // `!=` says something only of an interval whose edge is the other side's one value.
-        if (bLo == bHi) { nowrapNarrowName(f, a, nowrapPastEdge(aLo, bLo, 1), nowrapPastEdge(aHi, bLo, 0 - 1)) }
-        if (aLo == aHi) { nowrapNarrowName(f, b, nowrapPastEdge(bLo, aLo, 1), nowrapPastEdge(bHi, aLo, 0 - 1)) }
-    }
+    let narrowed = pirCompared(op, pirInterval(aLo, aHi), pirInterval(bLo, bHi))
+    if (narrowed.left) { nowrapNarrowName(f, a, narrowed.a.lo, narrowed.a.hi) }
+    if (narrowed.right) { nowrapNarrowName(f, b, narrowed.b.lo, narrowed.b.hi) }
     nowrapRefineDivided(w, f, a)
     nowrapRefineDivided(w, f, b)
 }
@@ -1175,29 +1158,11 @@ private fn nowrapRefineDivided(w: NowrapWalk, f: NowrapFacts, operand: ASTNode) 
     let dividend = f.find(base)
     if (known < 0 or dividend < 0 or f.los[dividend] < 0 as I64) { return }
     if (nowrapInterval(w, f, w.divisions.divisors[at]) == false or w.lo != w.hi or w.lo < 1 as I64) { return }
-    let c = w.lo
-    let low = f.los[known]
-    let high = f.his[known]
-    if (w.divisions.remainders[at] == false) {
-        f.narrow(base, low * c, high * c + c - 1 as I64)
-        return
-    }
-    let mut lo = f.los[dividend]
-    let mut hi = f.his[dividend]
-    if (low > lo) { lo = low }
-    let top = hi % c
-    if (top > high) { hi = hi - (top - high) }
-    if (top < low) { hi = hi - top - c + high }
-    let bottom = lo % c
-    if (bottom < low) { lo = lo + low - bottom }
-    if (bottom > high) { lo = lo + c - bottom + low }
-    f.narrow(base, lo, hi)
-}
-
-// `edge`, moved one step by `step` when it is the excluded value.
-private fn nowrapPastEdge(edge: I64, excluded: I64, step: Int) -> I64 {
-    if (edge == excluded) { return edge + step as I64 }
-    return edge
+    let out = pirDividendNarrowed(w.divisions.remainders[at] == false,
+                                  pirInterval(f.los[known], f.his[known]),
+                                  pirInterval(f.los[dividend], f.his[dividend]), w.lo)
+    if (pirBounded(out) == false and out.lo <= out.hi) { return }
+    f.narrow(base, out.lo, out.hi)
 }
 
 // The comparison `op` is, or its negation when it does not hold; "" for anything else.
@@ -1207,12 +1172,8 @@ private fn nowrapComparison(op: String, holds: Bool) -> String {
             or op.equals("==") or op.equals("!=")) { return op }
         return ""
     }
-    if (op.equals("<")) { return ">=" }
-    if (op.equals("<=")) { return ">" }
-    if (op.equals(">")) { return "<=" }
-    if (op.equals(">=")) { return "<" }
-    if (op.equals("==")) { return "!=" }
-    if (op.equals("!=")) { return "==" }
+    if (op.equals("<") or op.equals("<=") or op.equals(">") or op.equals(">=")
+        or op.equals("==") or op.equals("!=")) { return pirNegatedComparison(op) }
     return ""
 }
 
@@ -1569,30 +1530,12 @@ internal fn nowrapInterval(w: NowrapWalk, f: NowrapFacts, exprPtr: Ptr) -> Bool 
         w.lo = aLo - w.hi
         w.hi = aHi - bLo
     } else {
-        let bLo = w.lo
-        let bHi = w.hi
-        if (nowrapProductFits(aLo, aHi, bLo, bHi) == false) { return false }
-        let p1 = aLo * bLo
-        let p2 = aLo * bHi
-        let p3 = aHi * bLo
-        let p4 = aHi * bHi
-        w.lo = nowrapLower(nowrapLower(p1, p2), nowrapLower(p3, p4))
-        w.hi = nowrapHigher(nowrapHigher(p1, p2), nowrapHigher(p3, p4))
+        let out = pirProduct(pirInterval(aLo, aHi), pirInterval(w.lo, w.hi))
+        if (pirBounded(out) == false) { return false }
+        w.lo = out.lo
+        w.hi = out.hi
     }
     return nowrapFitsType(w.lo, w.hi, nodeGetType(e))
-}
-
-// Whether every product of a factor in [aLo, aHi] and one in [bLo, bHi] is inside the limit,
-// which makes each corner product safe to take.
-private fn nowrapProductFits(aLo: I64, aHi: I64, bLo: I64, bHi: I64) -> Bool {
-    let a = nowrapHigher(nowrapMagnitude(aLo), nowrapMagnitude(aHi))
-    let b = nowrapHigher(nowrapMagnitude(bLo), nowrapMagnitude(bHi))
-    return b == 0 as I64 or a <= nowrapFactLimit() / b
-}
-
-private fn nowrapMagnitude(v: I64) -> I64 {
-    if (v < 0 as I64) { return 0 - v }
-    return v
 }
 
 // What a function's one `return` is known to answer (ir/param_ranges.psm).
@@ -1610,13 +1553,11 @@ private fn nowrapCallInterval(w: NowrapWalk, e: ASTNode) -> Bool {
 // Heapsort's `start = (2048 - 2) / 2` is the entry bound its loop invariant needs.
 private fn nowrapQuotient(w: NowrapWalk, f: NowrapFacts, e: ASTNode) -> Bool {
     if (nowrapInterval(w, f, e.child2) == false or w.lo < 1 as I64) { return false }
-    let dLo = w.lo
-    let dHi = w.hi
+    let divisor = pirInterval(w.lo, w.hi)
     if (nowrapInterval(w, f, e.child1) == false) { return false }
-    let aLo = w.lo
-    let aHi = w.hi
-    w.lo = nowrapLower(aLo / dLo, aLo / dHi)
-    w.hi = nowrapHigher(aHi / dLo, aHi / dHi)
+    let out = pirQuotient(pirInterval(w.lo, w.hi), divisor)
+    w.lo = out.lo
+    w.hi = out.hi
     return nowrapFitsType(w.lo, w.hi, nodeGetType(e))
 }
 
@@ -1643,21 +1584,12 @@ private fn nowrapCastInterval(w: NowrapWalk, f: NowrapFacts, e: ASTNode) -> Bool
 // `m` and no larger than `x`'s, and it has `x`'s sign.
 private fn nowrapDivisorRemainder(w: NowrapWalk, f: NowrapFacts, e: ASTNode) -> Bool {
     if (nowrapInterval(w, f, e.child2) == false or w.lo < 1 as I64) { return false }
-    let bound = w.hi - 1 as I64
-    let least = w.lo
-    let unsigned = nowrapIsUnsigned(nodeGetType(e))
-    if (nowrapInterval(w, f, e.child1) == false) {
-        w.lo = 0 - bound
-        if (unsigned) { w.lo = 0 as I64 }
-        w.hi = bound
-        return true
-    }
-    // Unchanged only where it is below every divisor, not just the largest.
-    if (w.lo >= 0 as I64 and w.hi < least) { return true }
-    if (w.hi > bound) { w.hi = bound }
-    if (w.hi < 0 as I64) { w.hi = 0 as I64 }
-    if (w.lo > 0 as I64) { w.lo = 0 as I64 }
-    if (w.lo < 0 - bound) { w.lo = 0 - bound }
+    let divisor = pirInterval(w.lo, w.hi)
+    let mut dividend = pirUnknown()
+    if (nowrapInterval(w, f, e.child1)) { dividend = pirInterval(w.lo, w.hi) }
+    let out = pirRemainder(dividend, divisor, nowrapIsUnsigned(nodeGetType(e)))
+    w.lo = out.lo
+    w.hi = out.hi
     return true
 }
 
@@ -1665,12 +1597,12 @@ private fn nowrapDivisorRemainder(w: NowrapWalk, f: NowrapFacts, e: ASTNode) -> 
 // arithmetic shifts agree there, and the result is monotonic in `x`.
 private fn nowrapShiftRight(w: NowrapWalk, f: NowrapFacts, e: ASTNode) -> Bool {
     let k = nowrapLiteral(ptr_to_node(e.child2))
-    if (k < 0 or k > 31) { return false }
-    if (nowrapInterval(w, f, e.child1) == false or w.lo < 0 as I64) { return false }
-    let mut divisor = 1 as I64
-    for _ in 0..<k { divisor = divisor * (2 as I64) }
-    w.lo = w.lo / divisor
-    w.hi = w.hi / divisor
+    if (k < 0) { return false }
+    if (nowrapInterval(w, f, e.child1) == false) { return false }
+    let out = pirShiftRight(pirInterval(w.lo, w.hi), k as I64, nowrapTypeBits(nodeGetType(e)))
+    if (pirBounded(out) == false) { return false }
+    w.lo = out.lo
+    w.hi = out.hi
     return true
 }
 
@@ -1684,35 +1616,22 @@ private fn nowrapMask(w: NowrapWalk, f: NowrapFacts, e: ASTNode) -> Bool {
         other = e.child2
     }
     if (m < 0) { return false }
-    let bound = m as I64
-    if (nowrapInterval(w, f, other) and w.lo >= 0 as I64 and w.hi <= bound) {
-        w.lo = 0 as I64
-        return true
-    }
-    w.lo = 0 as I64
-    w.hi = bound
+    let mut a = pirUnknown()
+    if (nowrapInterval(w, f, other)) { a = pirInterval(w.lo, w.hi) }
+    let out = pirMask(a, m as I64)
+    w.lo = out.lo
+    w.hi = out.hi
     return true
 }
 
 // A remainder by `m`: inside (-m, m) with the dividend's sign, whether or not the
 // facts bound the dividend (ir/residues.psm), and no wider than a bounded one.
 private fn nowrapRemainder(w: NowrapWalk, f: NowrapFacts, e: ASTNode, m: Int) -> Bool {
-    let bound = (m - 1) as I64
-    if (nowrapInterval(w, f, e.child1) == false) {
-        w.lo = 0 - bound
-        w.hi = bound
-        return true
-    }
-    if (w.lo >= 0 as I64) {
-        w.lo = 0 as I64
-    } else if (w.lo < 0 - bound) {
-        w.lo = 0 - bound
-    }
-    if (w.hi <= 0 as I64) {
-        w.hi = 0 as I64
-    } else if (w.hi > bound) {
-        w.hi = bound
-    }
+    let mut dividend = pirUnknown()
+    if (nowrapInterval(w, f, e.child1)) { dividend = pirInterval(w.lo, w.hi) }
+    let out = pirLiteralRemainder(dividend, m as I64)
+    w.lo = out.lo
+    w.hi = out.hi
     return true
 }
 
@@ -1741,19 +1660,7 @@ private fn nowrapMarkRemainder(w: NowrapWalk, f: NowrapFacts, e: ASTNode) {
 // be unknown. A divisor at 1 or above, or at -2 or below, is neither of the two that need
 // a check; a form that says more takes that one's place.
 private fn nowrapDivisionForm(e: ASTNode, dividend: PirInterval, divisor: PirInterval) -> Int {
-    let mut form = REM_KEEP
-    if (pirBounded(divisor) and (divisor.lo >= 1 as I64 or divisor.hi <= -2 as I64)) { form = REM_SAFE_DIVISOR }
-    if (pirBounded(dividend) == false) { return form }
-    let m = remainderDivisor(e)
-    if (m >= 2) {
-        let stepped = remainderForm(dividend.lo, dividend.hi, m)
-        if (stepped != REM_KEEP) { return stepped }
-        let reduced = mersenneForm(dividend.lo, dividend.hi, m)
-        if (reduced != REM_KEEP) { return reduced }
-    }
-    if (dividend.lo < 0 as I64) { return form }
-    if (pirBounded(divisor) == false or divisor.lo < 1 as I64) { return form }
-    return REM_UNSIGNED
+    return pirDivisionForm(dividend, divisor, remainderDivisor(e))
 }
 
 // The form the active pass gave a `%`, or REM_KEEP.

@@ -1,0 +1,413 @@
+// Every transfer rule of pir/facts_rules.psm against what the operation does at run time:
+// each interval whose ends are among a type's small values and edges, and each value among
+// them inside it. The harness (tests/harness/pir.py) builds this beside a copy of the rules.
+//
+// Run-time behaviour modelled here: integers wrap to their width, `/` and `%` truncate and
+// trap on a zero divisor or on the signed minimum over -1, and a shift amount is masked to
+// the width.
+
+import pir.facts_rules
+import std.io
+import std.string
+
+let mut checked = 0 as I64
+let mut failed = 0
+
+fn fail(message: String) {
+    failed = failed + 1
+    if (failed <= 12) { println("FAIL ".concat(message)) }
+}
+
+fn show(v: PirInterval) -> String {
+    return "[".concat(v.lo.toString(), ", ", v.hi.toString(), "]")
+}
+
+// Whether `v` is in `answer`: an end past the limit says nothing.
+fn holds(answer: PirInterval, v: I64) -> Bool {
+    if (answer.lo >= 0 - pirFactLimit() and v < answer.lo) { return false }
+    if (answer.hi <= pirFactLimit() and v > answer.hi) { return false }
+    return true
+}
+
+fn power(k: Int) -> I64 {
+    let mut out = 1 as I64
+    for _ in 0..<k { out = out * (2 as I64) }
+    return out
+}
+
+// `v` as a value of the type of `width` bits.
+fn wrap(v: I64, width: Int, unsigned: Bool) -> I64 {
+    if (width == 64) { return v }
+    let m = power(width)
+    let mut r = v % m
+    if (r < 0 as I64) { r = r + m }
+    if (unsigned == false and r >= m / (2 as I64)) { r = r - m }
+    return r
+}
+
+fn shiftRight(x: I64, k: I64) -> I64 {
+    let mut out = x
+    let mut i = 0 as I64
+    while (i < k) {
+        // Arithmetic: rounds toward negative infinity.
+        let mut half = out / (2 as I64)
+        if (out < 0 as I64 and out % (2 as I64) != 0 as I64) { half = half - 1 as I64 }
+        out = half
+        i = i + 1 as I64
+    }
+    return out
+}
+
+fn traps(x: I64, y: I64, width: Int, unsigned: Bool) -> Bool {
+    if (y == 0 as I64) { return true }
+    return unsigned == false and width < 64 and y == 0 - 1 as I64 and x == 0 - power(width - 1)
+}
+
+fn run(op: String, x: I64, y: I64, width: Int, unsigned: Bool) -> I64 {
+    if (op.equals("+")) { return wrap(x + y, width, unsigned) }
+    if (op.equals("-")) { return wrap(x - y, width, unsigned) }
+    if (op.equals("*")) { return wrap(x * y, width, unsigned) }
+    if (op.equals("/")) { return wrap(x / y, width, unsigned) }
+    if (op.equals("%")) { return wrap(x % y, width, unsigned) }
+    if (op.equals("&")) { return wrap(x & y, width, unsigned) }
+    let amount = y & (width - 1) as I64
+    return shiftRight(x, amount)
+}
+
+// The small values and edges of a type, ascending. For 64 bits the edges are those of what
+// the facts track.
+fn points(width: Int, unsigned: Bool) -> Vec<I64> {
+    let mut out: Vec<I64> = []
+    if (unsigned) {
+        let top = power(width) - 1 as I64
+        for v in 0..9 { out.push(v as I64) }
+        out.push(top / (2 as I64))
+        out.push(top / (2 as I64) + 1 as I64)
+        for d in 0..2 { out.push(top - (2 - d) as I64) }
+        return out
+    }
+    let mut top = pirFactLimit()
+    let mut bottom = 0 - pirFactLimit()
+    if (width < 64) {
+        top = power(width - 1) - 1 as I64
+        bottom = 0 - power(width - 1)
+    }
+    for d in 0..2 { out.push(bottom + d as I64) }
+    for v in -6..6 { out.push(v as I64) }
+    for d in 0..2 { out.push(top - (2 - d) as I64) }
+    return out
+}
+
+// Intervals over `values`, as index pairs, and one more that says nothing.
+struct Intervals {
+    first: Vec<Int>,
+    last: Vec<Int>,
+    of: Vec<PirInterval>
+}
+
+fn intervals(values: Vec<I64>) -> Intervals {
+    let out = Intervals { first: [], last: [], of: [] }
+    for i in 0..<values.length {
+        for j in i..<values.length {
+            out.first.push(i)
+            out.last.push(j)
+            out.of.push(pirInterval(values[i], values[j]))
+        }
+    }
+    out.first.push(0)
+    out.last.push(values.length - 1)
+    out.of.push(pirUnknown())
+    return out
+}
+
+fn checkBinary(op: String, width: Int, unsigned: Bool) {
+    let values = points(width, unsigned)
+    let all = intervals(values)
+    let sum = op.equals("+") or op.equals("-")
+    let division = op.equals("/") or op.equals("%")
+    for p in 0..<all.of.length {
+        for q in 0..<all.of.length {
+            let a: PirInterval = all.of[p]
+            let b: PirInterval = all.of[q]
+            let exact = pirBinary(op, a, b, unsigned, width)
+            let answer = pirFitWidth(width, unsigned, exact)
+            let fits = pirBounded(exact) and answer.lo == exact.lo and answer.hi == exact.hi
+            for i in all.first[p]..all.last[p] {
+                for j in all.first[q]..all.last[q] {
+                    let x: I64 = values[i]
+                    let y: I64 = values[j]
+                    if (division and traps(x, y, width, unsigned)) { continue }
+                    let v = run(op, x, y, width, unsigned)
+                    checked = checked + 1 as I64
+                    if (holds(answer, v) == false) {
+                        fail("width ".concat(width.toString(), " ", x.toString(), " ", op, " ", y.toString())
+                             .concat(" = ", v.toString(), " outside ", show(answer), " from ")
+                             .concat(show(a), " and ", show(b)))
+                    }
+                    // A `+` or `-` marked exact must not have wrapped.
+                    if (sum and fits and unsigned == false) {
+                        let mut mathematical = x + y
+                        if (op.equals("-")) { mathematical = x - y }
+                        if (mathematical != v) { fail("wrapped though marked: ".concat(x.toString(), " ", op, " ", y.toString())) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn checkUnaryAndCasts(width: Int, unsigned: Bool, widths: Vec<Int>, signs: Vec<Bool>) {
+    let values = points(width, unsigned)
+    let all = intervals(values)
+    for p in 0..<all.of.length {
+        let a: PirInterval = all.of[p]
+        let negated = pirFitWidth(width, unsigned, pirNegate(a))
+        for i in all.first[p]..all.last[p] {
+            let x: I64 = values[i]
+            checked = checked + 1 as I64
+            if (holds(negated, wrap(0 - x, width, unsigned)) == false) { fail("-".concat(x.toString(), " from ", show(a))) }
+            for t in 0..<widths.length {
+                let to = widths[t]
+                let answer = pirFitWidth(to, signs[t], a)
+                if (holds(answer, wrap(x, to, signs[t])) == false) {
+                    fail("cast of ".concat(x.toString(), " to width ", to.toString(), " from ", show(a)))
+                }
+            }
+        }
+    }
+}
+
+fn compares(op: String, x: I64, y: I64) -> Bool {
+    if (op.equals("<")) { return x < y }
+    if (op.equals("<=")) { return x <= y }
+    if (op.equals(">")) { return x > y }
+    if (op.equals(">=")) { return x >= y }
+    if (op.equals("==")) { return x == y }
+    return x != y
+}
+
+fn checkCompared(op: String, width: Int, unsigned: Bool) {
+    let values = points(width, unsigned)
+    let all = intervals(values)
+    for p in 0..<all.of.length {
+        for q in 0..<all.of.length {
+            let a: PirInterval = all.of[p]
+            let b: PirInterval = all.of[q]
+            for taken in 0..1 {
+                let mut real: String = op.clone()
+                if (taken == 0) { real = pirNegatedComparison(op) }
+                let narrowed = pirCompared(real, a, b)
+                for i in all.first[p]..all.last[p] {
+                    for j in all.first[q]..all.last[q] {
+                        let x: I64 = values[i]
+                        let y: I64 = values[j]
+                        if (compares(op, x, y) != (taken == 1)) { continue }
+                        checked = checked + 1 as I64
+                        if ((narrowed.left and holds(narrowed.a, x) == false)
+                                or (narrowed.right and holds(narrowed.b, y) == false)) {
+                            fail("narrowing ".concat(x.toString(), " ", real, " ", y.toString(), " from ")
+                                 .concat(show(a), " and ", show(b)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn checkDividend(c: I64) {
+    let mut dividends: Vec<I64> = []
+    for v in 0..24 { dividends.push(v as I64) }
+    for d in 0..6 { dividends.push(2147483647 as I64 - (6 - d) as I64) }
+    let mut knowns: Vec<I64> = []
+    knowns.push(0 - pirFactLimit())
+    for v in -7..7 { knowns.push(v as I64) }
+    knowns.push(2147483647 as I64)
+    knowns.push(pirFactLimit())
+    let from = intervals(dividends)
+    let answers = intervals(knowns)
+    for p in 0..<from.of.length {
+        for q in 0..<answers.of.length {
+            let dividend: PirInterval = from.of[p]
+            let known: PirInterval = answers.of[q]
+            for kind in 0..1 {
+                let division = kind == 1
+                let out = pirDividendNarrowed(division, known, dividend, c)
+                for i in from.first[p]..from.last[p] {
+                    let x: I64 = dividends[i]
+                    let mut y = x % c
+                    if (division) { y = x / c }
+                    if (holds(known, y) == false) { continue }
+                    checked = checked + 1 as I64
+                    // An empty answer says no path comes here, so it must hold nothing.
+                    if (holds(out, x) == false) {
+                        fail("dividend ".concat(x.toString(), " by ", c.toString(), " dropped: ", show(out))
+                             .concat(" from ", show(dividend), " and ", show(known)))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// What ir/expr.psm emits for a form, at a signed width.
+fn emitted(form: Int, x: I64, m: I64, width: Int) -> I64 {
+    if (form == 1) { return x }
+    let minus = wrap(0 - m, width, false)
+    if (form == 2 or form == 3 or form == 4) {
+        let mut stepped = x
+        if (form != 3 and x >= m) { stepped = wrap(x - m, width, false) }
+        if (form != 2 and x <= minus) { return wrap(x + m, width, false) }
+        return stepped
+    }
+    // Mersenne: `m` is `2^k - 1`.
+    let k = pirMersenneBits(m as Int)
+    let mut high = shiftRight(x, k as I64)
+    let mut floor = m
+    if (form == 6) {
+        high = wrap(x, width, true)
+        if (width == 64) { high = x }
+        high = shiftRight(high, k as I64)
+    } else if (x < 0 as I64) {
+        floor = 1 as I64
+    }
+    let total = wrap(high + (x & m), width, false)
+    if (total >= floor) { return wrap(total - m, width, false) }
+    return total
+}
+
+fn sorted(values: Vec<I64>, width: Int) -> Vec<I64> {
+    let mut out: Vec<I64> = []
+    for v in values {
+        if (width == 32 and (v < 0 - power(31) or v >= power(31))) { continue }
+        let mut at = 0
+        while (at < out.length and out[at] < v) { at = at + 1 }
+        if (at < out.length and out[at] == v) { continue }
+        out.push(v)
+        let mut k = out.length - 1
+        while (k > at) {
+            out[k] = out[k - 1]
+            k = k - 1
+        }
+        out[at] = v
+    }
+    return out
+}
+
+fn checkForms(m: Int, width: Int) {
+    let one = m as I64
+    let mut raw: Vec<I64> = []
+    for d in -2..2 {
+        let step = d as I64
+        raw.push(step)
+        raw.push(one + step)
+        raw.push(0 - one + step)
+        raw.push(one + one + step)
+        raw.push(0 - one - one + step)
+        let k = pirMersenneBits(m)
+        if (k > 0) {
+            raw.push(power(2 * k - 1) + step)
+            raw.push(0 - power(2 * k - 1) + step)
+        }
+    }
+    if (m <= 8) {
+        for v in -20..20 { raw.push(v as I64) }
+    }
+    if (width == 32) {
+        raw.push(0 - power(31))
+        raw.push(power(31) - 1 as I64)
+    }
+    let values = sorted(raw, width)
+    let all = intervals(values)
+    let divisor = pirInterval(one, one)
+    for p in 0..<all.of.length {
+        let a: PirInterval = all.of[p]
+        let form = pirDivisionForm(a, divisor, m)
+        if (form == 0 or form == 8) { continue }
+        for i in all.first[p]..all.last[p] {
+            let x: I64 = values[i]
+            checked = checked + 1 as I64
+            if (form == 5) {
+                if (x < 0 as I64) { fail("unsigned form of a negative ".concat(x.toString())) }
+            } else if (emitted(form, x, one, width) != x % one) {
+                fail("form ".concat(form.toString(), " of ", x.toString(), " % ", m.toString())
+                     .concat(" at width ", width.toString(), " from ", show(a)))
+            }
+        }
+    }
+}
+
+// Without a literal: what `udiv` and a division with no check may be used for.
+fn checkDivisorForms() {
+    let values = points(32, false)
+    let all = intervals(values)
+    for p in 0..<all.of.length {
+        for q in 0..<all.of.length {
+            let form = pirDivisionForm(all.of[p], all.of[q], 0)
+            if (form == 0) { continue }
+            for i in all.first[p]..all.last[p] {
+                for j in all.first[q]..all.last[q] {
+                    let x: I64 = values[i]
+                    let y: I64 = values[j]
+                    checked = checked + 1 as I64
+                    if (y == 0 as I64 or y == 0 - 1 as I64) { fail("unchecked division by ".concat(y.toString())) }
+                    if (form == 5 and (x < 0 as I64 or y < 0 as I64)) { fail("unsigned division of a negative") }
+                }
+            }
+        }
+    }
+}
+
+// The two rules the walk over the AST states by a literal.
+fn checkLiteralRules() {
+    let values = points(32, false)
+    let all = intervals(values)
+    for p in 0..<all.of.length {
+        let a: PirInterval = all.of[p]
+        for m in 1..9 {
+            let remainder = pirLiteralRemainder(a, m as I64)
+            let masked = pirMask(a, m as I64)
+            for i in all.first[p]..all.last[p] {
+                let x: I64 = values[i]
+                checked = checked + 1 as I64
+                if (holds(remainder, x % (m as I64)) == false) { fail("literal remainder ".concat(x.toString(), " % ", m.toString())) }
+                if (holds(masked, x & (m as I64)) == false) { fail("mask ".concat(x.toString(), " & ", m.toString())) }
+            }
+        }
+        for k in 0..40 {
+            let shifted = pirShiftRight(a, k as I64, 32)
+            if (pirBounded(shifted) == false) { continue }
+            for i in all.first[p]..all.last[p] {
+                let x: I64 = values[i]
+                if (holds(shifted, run(">>", x, k as I64, 32, false)) == false) { fail("shift ".concat(x.toString(), " >> ", k.toString())) }
+            }
+        }
+    }
+}
+
+fn main() -> Int {
+    let widths: Vec<Int> = [8, 8, 16, 16, 32, 32, 64]
+    let signs: Vec<Bool> = [false, true, false, true, false, true, false]
+    let binary: Vec<String> = ["+", "-", "*", "/", "%", "&", ">>"]
+    let comparisons: Vec<String> = ["<", "<=", ">", ">=", "==", "!="]
+    for t in 0..<widths.length {
+        for op in binary { checkBinary(op, widths[t], signs[t]) }
+        // A shift or a mask by one value of the small ones, as written.
+        checkUnaryAndCasts(widths[t], signs[t], widths, signs)
+    }
+    for op in comparisons {
+        checkCompared(op, 32, false)
+        checkCompared(op, 8, true)
+        checkCompared(op, 64, false)
+    }
+    for c in [1, 2, 3, 4, 5, 7, 16, 1000000007, 2147483647] { checkDividend(c as I64) }
+    for m in [2, 3, 4, 5, 7, 8, 15, 31, 1023, 65535, 1000000007, 2147483647] {
+        checkForms(m, 32)
+        checkForms(m, 64)
+    }
+    checkDivisorForms()
+    checkLiteralRules()
+    println("checked ".concat(checked.toString(), " cases, ", failed.toString(), " failures"))
+    if (failed != 0) { return 1 }
+    return 0
+}
