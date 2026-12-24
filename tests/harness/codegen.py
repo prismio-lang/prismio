@@ -3551,7 +3551,9 @@ def run_tags_test():
 
 @harness_test(suite="codegen", reads=["tests/test_682_shift_past_width.psm",
                                       "tests/test_683_pir_facts_arrays.psm",
-                                      "tests/test_684_pir_main.psm"])
+                                      "tests/test_684_pir_main.psm",
+                                      "tests/test_685_pir_regions.psm",
+                                      "tests/test_47_aif_minimal_cause.psm"])
 def run_pir_facts_values_test():
     """Fixtures whose answer depends on a fact over PIR being right: each is emitted from
     PIR, by name, and checks its own values."""
@@ -3562,6 +3564,9 @@ def run_pir_facts_values_test():
         ("test_683_pir_facts_arrays.psm",
          ["readOnly", "stored", "storedOnOnePath", "addedTo", "negative", "afterAccess"]),
         ("test_684_pir_main.psm", ["main"]),
+        ("test_685_pir_regions.psm", ["returnsInside", "oneArm", "perIteration", "around", "unchecked", "main"]),
+        # An arena the analysis places, around values the function releases.
+        ("test_47_aif_minimal_cause.psm", ["local"]),
     )
     problems = []
     for name, functions in programs:

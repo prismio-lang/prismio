@@ -124,6 +124,13 @@ public struct PirLowering {
     public slots: Int,
     // The function's block, where a store's statement is found.
     public body: Ptr,
+    // The brackets around parts of the source (pir.lower_regions): each one's node, whether
+    // it is an arena, and the one around it; the innermost around each node; and those open.
+    public bracketAt: Vec<Ptr>,
+    public bracketArena: Vec<Bool>,
+    public bracketParent: Vec<Int>,
+    public bracketOf: HashMap<U64, Int>,
+    public open: Vec<Int>,
     public ok: Bool,
     // Why it was refused; "" while `ok`.
     public why: String

@@ -81,6 +81,7 @@ internal fn irPirReturnValue(e: PirEmission, stmt: ASTNode, value: String) {
 
 internal fn irPirOwnedReturn(e: PirEmission, stmt: ASTNode) {
     irPirCheckReleases(e, 0, returnKeptSlot(stmt))
+    generateRegionExits(ir_region_depth())
     ir_ret(e.returnType, e.returnValue)
     ir_set_returned()
 }

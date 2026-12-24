@@ -192,7 +192,11 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 let store = storageType(typeIrKey(nodeGetType(node)))
                 value = ir_get_temp_name(ir_load(store, e.slots.getOr(left, "")))
             }
-            PirLowOp.RETURN => { ir_ret(retStore, pirStepValue(e, left)) }
+            PirLowOp.RETURN => {
+                let result = pirStepValue(e, left)
+                generateRegionExits(ir_region_depth())
+                ir_ret(retStore, result)
+            }
             PirLowOp.ARRAY_ZERO => {
                 let annotation = ptr_to_node(node.child1)
                 let count = typeIntLiteralCount(ptr_to_node(annotation.child2).s1)
@@ -204,6 +208,7 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 irHandedClear()
             }
             PirLowOp.RETURN_VOID => {
+                generateRegionExits(ir_region_depth())
                 ir_ret_void()
                 ir_set_returned()
             }
@@ -219,6 +224,7 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 e.stepValues.push("".clone())
                 e.upLabels.push(0)
                 e.increments.push(0)
+                e.loopDepths.push(ir_region_depth())
             }
             PirLowOp.LOOP_HEAD => {
                 let header = ir_get_label()
@@ -248,8 +254,10 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 let _ = e.stepValues.pop()
                 let _ = e.upLabels.pop()
                 let _ = e.increments.pop()
+                let _ = e.loopDepths.pop()
             }
             PirLowOp.JUMP => {
+                generateRegionExits(ir_region_depth() - e.loopDepths[left])
                 ir_br_numbered(if (right == 1) { e.loopEnds[left] } else { e.conts[left] })
                 ir_set_returned()
             }
@@ -359,6 +367,18 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
             PirLowOp.RELEASE => { irPirRelease(e, e.values[left]) }
             PirLowOp.RETURN_VALUE => { irPirReturnValue(e, node, pirStepValue(e, left)) }
             PirLowOp.OWNED_RETURN => { irPirOwnedReturn(e, node) }
+            // generateBlock's and generateRegion's brackets. A path that already left one
+            // closed it on the way out.
+            PirLowOp.REGION_BEGIN => {
+                ir_region_begin()
+                ir_region_enter()
+            }
+            PirLowOp.REGION_END => {
+                if (ir_has_returned() == 0) { ir_region_end() }
+                ir_region_exit()
+            }
+            PirLowOp.UNCHECKED_BEGIN => { irUncheckedDepth = irUncheckedDepth + 1 }
+            PirLowOp.UNCHECKED_END => { irUncheckedDepth = irUncheckedDepth - 1 }
         }
         e.values.push(value)
     }

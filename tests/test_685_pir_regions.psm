@@ -1,0 +1,91 @@
+// `region` blocks and unchecked indexing from PIR: every way out of a region closes it, a
+// jump closes only what is inside its loop, and `unsafe` covers what it wraps and no more.
+// test: suite=codegen tags=pir
+
+import std.io
+
+let mut seen = 0
+
+fn note(n: Int) {
+    seen = seen + n
+}
+
+fn weigh(n: Int) -> Int {
+    return n * 2
+}
+
+fn returnsInside(n: Int) -> Int {
+    region a {
+        region b {
+            if (n > 3) {
+                return weigh(n)
+            }
+            note(n)
+        }
+        note(1)
+    }
+    return 0 - 1
+}
+
+fn oneArm(n: Int) -> Int {
+    let mut total = 0
+    region c {
+        if (n > 0) {
+            return n
+        } else {
+            total += weigh(n)
+        }
+        total += 1
+    }
+    return total
+}
+
+fn perIteration(n: Int) -> Int {
+    let mut total = 0
+    for i in 0..<n {
+        region d {
+            if (i == 2) { continue }
+            if (i == 5) { break }
+            total += weigh(i)
+        }
+    }
+    return total
+}
+
+fn around(n: Int) -> Int {
+    let mut total = 0
+    region e {
+        let mut i = 0
+        while (i < n) {
+            i += 1
+            if (i == 4) { break }
+            total += weigh(i)
+        }
+        note(total)
+    }
+    return total
+}
+
+fn unchecked(n: Int) -> Int {
+    let mut cells = [1, 2, 3, 4]
+    let mut total = 0
+    unsafe {
+        total += cells[n]
+        cells[n + 1] = 9
+    }
+    total += cells[n + 1]
+    return total
+}
+
+fn main() -> Int {
+    let mut failures = 0
+    if (returnsInside(5) != 10) { failures += 1 }
+    if (returnsInside(2) != 0 - 1) { failures += 1 }
+    if (oneArm(3) != 3) { failures += 1 }
+    if (oneArm(0 - 1) != 0 - 1) { failures += 1 }
+    if (perIteration(8) != 16) { failures += 1 }
+    if (around(9) != 12) { failures += 1 }
+    if (unchecked(1) != 11) { failures += 1 }
+    if (seen != 15) { failures += 1 }
+    return failures
+}

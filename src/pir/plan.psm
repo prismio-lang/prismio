@@ -104,7 +104,12 @@ public enum PirLowOp {
     BIND,
     RELEASE,
     RETURN_VALUE,
-    OWNED_RETURN
+    OWNED_RETURN,
+    // An arena around part of the source, and part of it where indexes are not checked.
+    REGION_BEGIN,
+    REGION_END,
+    UNCHECKED_BEGIN,
+    UNCHECKED_END
 }
 
 public struct PirLowStep {

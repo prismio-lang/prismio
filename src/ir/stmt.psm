@@ -2033,7 +2033,7 @@ private fn declareLoopReuseCaches(stmt: ASTNode) -> Vec<String> {
 // Closes `count` open regions. Emitted at every exit that leaves them, in the
 // same places and for the same reason as the drops -- an arena that is never
 // popped holds its chunks for the rest of the program.
-private fn generateRegionExits(count: Int) {
+internal fn generateRegionExits(count: Int) {
     // Outermost-last: the innermost level closes first. A level is a task scope's when
     // one was entered there; otherwise it is an arena, as it always was.
     let top = ir_region_depth()

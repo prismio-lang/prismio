@@ -1,0 +1,144 @@
+// What codegen puts around statements and PIR has no node for, for pir.lower: `region`
+// blocks, the arenas the analysis placed, and the statements whose indexes are unchecked.
+//
+// Each is a bracket over a part of the source. PIR flattens the blocks, so the brackets are
+// rebuilt here: every node of the body is mapped to the innermost one around it, and the
+// spine opens and closes them as it moves between them. A written `return`, `break` or
+// `continue` leaves them by its own emitter.
+
+import std.string
+import std.map
+import std.sys
+import ast.nodes
+import ast.tags
+import pir.plan
+import pir.lower_state
+import aifcore.arenas
+import aifcore.extents
+
+private fn pirBracketNew(l: PirLowering, at: Ptr, arena: Bool, parent: Int) -> Int {
+    let id = l.bracketAt.length
+    l.bracketAt.push(at)
+    l.bracketArena.push(arena)
+    l.bracketParent.push(parent)
+    return id
+}
+
+// -1 is recorded too: a node the source writes outside every bracket, unlike one it does not
+// write at all.
+private fn pirMapBracket(l: PirLowering, at: Ptr, bracket: Int) {
+    l.bracketOf.insert(addressOf(at) as U64, bracket)
+}
+
+// A block the way generateBlock brackets it: whole, or from one statement to another.
+private fn pirMapBlock(l: PirLowering, block: Ptr, around: Int) {
+    let written = ptr_to_node(block)
+    let mut whole = around
+    let mut first = 0 - 1
+    let mut last = 0 - 1
+    if (aif_auto_arena_at_node(block) == 1) {
+        first = aif_arena_range_first(block)
+        last = aif_arena_range_last(block)
+        if (first < 0) { whole = pirBracketNew(l, block, true, around) }
+    }
+    pirMapBracket(l, block, whole)
+    let mut range = 0 - 1
+    let mut index = 0
+    let mut p = written.child1
+    while (nodeExists(p)) {
+        if (index == first) { range = pirBracketNew(l, block, true, whole) }
+        pirMapStatement(l, p, if (index >= first and index <= last and range >= 0) { range } else { whole })
+        index = index + 1
+        p = ptr_to_node(p).next
+    }
+}
+
+// One node and what is under it, but not what follows it.
+private fn pirMapStatement(l: PirLowering, at: Ptr, around: Int) {
+    let n = ptr_to_node(at)
+    if (n.kind == NodeKind.BLOCK) {
+        pirMapBlock(l, at, around)
+        return
+    }
+    let mut inside = around
+    let isLoop = n.kind == NodeKind.WHILE_STATEMENT or n.kind == NodeKind.LOOP_STATEMENT
+        or n.kind == NodeKind.FOR_STATEMENT
+    if (isLoop and tagsLoopUnchecked(ptr_to_node(loopBodyOf(n)))) {
+        inside = pirBracketNew(l, at, false, around)
+    } else if (n.kind == NodeKind.IF_STATEMENT and nodeExists(n.child2) and tagsBlockUnchecked(ptr_to_node(n.child2))) {
+        inside = pirBracketNew(l, at, false, around)
+    } else if (n.kind == NodeKind.REGION_STATEMENT) {
+        inside = pirBracketNew(l, at, true, around)
+    }
+    pirMapBracket(l, at, inside)
+    pirMapList(l, n.child1, inside)
+    pirMapList(l, n.child2, inside)
+    pirMapList(l, n.child3, inside)
+}
+
+private fn pirMapList(l: PirLowering, first: Ptr, around: Int) {
+    let mut p = first
+    while (nodeExists(p)) {
+        pirMapStatement(l, p, around)
+        // A block's own statements are mapped by it, so its siblings are all that is left.
+        p = ptr_to_node(p).next
+    }
+}
+
+public fn pirRegionsPrepare(l: PirLowering, body: Ptr) {
+    if (nodeExists(body)) { pirMapStatement(l, body, 0 - 1) }
+}
+
+// Closes what is open past the first `count` brackets.
+public fn pirRegionsClose(l: PirLowering, count: Int) {
+    while (l.open.length > count) {
+        let bracket = expect(l.open.pop())
+        let op = if (l.bracketArena[bracket]) { PirLowOp.REGION_END } else { PirLowOp.UNCHECKED_END }
+        pirEmitStep(l, op, l.bracketAt[bracket], 0, 0)
+    }
+}
+
+// Opens and closes brackets until those around `at` are open. `floor` is how many were open
+// when this region of the graph began: it does not close them.
+public fn pirRegionsAt(l: PirLowering, at: Ptr, floor: Int) {
+    if (nodeIsNull(at) or l.bracketAt.length == 0) { return }
+    let target = l.bracketOf.getOr(addressOf(at) as U64, 0 - 2)
+    if (target == 0 - 2) { return }
+    let mut chain: Vec<Int> = []
+    let mut b = target
+    while (b >= 0) {
+        chain.push(b)
+        b = l.bracketParent[b]
+    }
+    let mut shared = 0
+    while (shared < l.open.length and shared < chain.length and l.open[shared] == chain[chain.length - 1 - shared]) {
+        shared = shared + 1
+    }
+    if (shared < floor) {
+        pirRefuse(l, "a node outside the region it is in")
+        return
+    }
+    pirRegionsClose(l, shared)
+    for i in shared..<chain.length {
+        let bracket = chain[chain.length - 1 - i]
+        let op = if (l.bracketArena[bracket]) { PirLowOp.REGION_BEGIN } else { PirLowOp.UNCHECKED_BEGIN }
+        pirEmitStep(l, op, l.bracketAt[bracket], 0, 0)
+        l.open.push(bracket)
+    }
+}
+
+// An exit: a written jump's emitter leaves the brackets itself, and anything else goes on,
+// so they close first.
+public fn pirRegionsExit(l: PirLowering, at: Ptr, floor: Int) {
+    let mut written = false
+    if (nodeExists(at)) {
+        let kind = ptr_to_node(at).kind
+        written = kind == NodeKind.RETURN_STATEMENT or kind == NodeKind.BREAK_STATEMENT
+            or kind == NodeKind.CONTINUE_STATEMENT
+    }
+    if (written) {
+        pirRegionsAt(l, at, floor)
+    } else {
+        pirRegionsClose(l, floor)
+    }
+}

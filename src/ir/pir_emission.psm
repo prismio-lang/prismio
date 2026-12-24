@@ -38,6 +38,8 @@ public struct PirEmission {
     public stepValues: Vec<String>,
     public upLabels: Vec<Int>,
     public increments: Vec<Int>,
+    // How many arenas were open as each loop began, so that a jump closes those inside it.
+    public loopDepths: Vec<Int>,
     // Owned values (ir.pir_owned): the slots the exit being emitted has released, and what
     // a `return` made ready before its releases.
     public scoped: Bool,
@@ -68,6 +70,7 @@ public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
         stepValues: [],
         upLabels: [],
         increments: [],
+        loopDepths: [],
         scoped: false,
         released: [],
         returnValue: "".clone(),
