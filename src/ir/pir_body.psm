@@ -196,6 +196,7 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 let result = pirStepValue(e, left)
                 generateRegionExits(ir_region_depth())
                 ir_ret(retStore, result)
+                ir_set_returned()
             }
             PirLowOp.ARRAY_ZERO => {
                 let annotation = ptr_to_node(node.child1)
@@ -370,12 +371,25 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
             // generateBlock's and generateRegion's brackets. A path that already left one
             // closed it on the way out.
             PirLowOp.REGION_BEGIN => {
-                ir_region_begin()
-                ir_region_enter()
+                if (node.kind == NodeKind.REGION_STATEMENT and node.i3 == 1) {
+                    let scope = irTaskScopeBegin(node)
+                    e.taskSlots.push(scope.slot.clone())
+                    e.taskOuters.push(scope.outer.clone())
+                } else {
+                    ir_region_begin()
+                    ir_region_enter()
+                }
             }
             PirLowOp.REGION_END => {
-                if (ir_has_returned() == 0) { ir_region_end() }
-                ir_region_exit()
+                if (node.kind == NodeKind.REGION_STATEMENT and node.i3 == 1) {
+                    let depth = e.taskSlots.length - 1
+                    irTaskScopeClose(TaskScopeState { slot: e.taskSlots[depth].clone(), outer: e.taskOuters[depth].clone() })
+                    e.taskSlots.truncate(depth)
+                    e.taskOuters.truncate(depth)
+                } else {
+                    if (ir_has_returned() == 0) { ir_region_end() }
+                    ir_region_exit()
+                }
             }
             PirLowOp.UNCHECKED_BEGIN => { irUncheckedDepth = irUncheckedDepth + 1 }
             PirLowOp.UNCHECKED_END => { irUncheckedDepth = irUncheckedDepth - 1 }

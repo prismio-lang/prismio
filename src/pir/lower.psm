@@ -16,6 +16,7 @@ import pir.lower_memory
 import pir.lower_owned
 import pir.lower_regions
 import pir.lower_dyn
+import pir.lower_tasks
 import ir.stmt
 
 // The nodes of `region` that may trap and were built before `before`: they float, and
@@ -424,6 +425,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
     let mut from = 0
     if (branch >= 0) { from = branch }
     let mut node = f.regHead[reg]
+    // The call a `spawn` is about to take.
+    let mut spawned = 0 - 1
     let outer = l.open.length
     while (node >= 0 and l.ok) {
         pirLowerTraps(program, f, l, reg, from, node)
@@ -432,12 +435,19 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             node = f.nodeNext[node]
             continue
         }
+        if (pirIsSpawned(f, node)) {
+            spawned = node
+            node = f.nodeNext[node]
+            continue
+        }
         if (f.op[node] == PirOp.EXIT) {
             pirRegionsExit(l, f.nodeAst[node], outer)
         } else {
             pirRegionsAt(l, f.nodeAst[node], outer)
         }
-        if (f.op[node] == PirOp.LOOP) {
+        if (f.op[node] == PirOp.SPAWN) {
+            pirLowerSpawn(program, f, l, node, spawned)
+        } else if (f.op[node] == PirOp.LOOP) {
             pirLowerLoop(program, f, l, node)
         } else if (f.op[node] == PirOp.BRANCH and f.regKind[reg] == PirRegionKind.LOOP and f.nodeAst[node] == f.nodeAst[f.regNode[reg]]) {
             // The guard: a `while` tests its condition here, a range in its head.
@@ -544,7 +554,6 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
     if (f.hasResult and pirHoldsType(program, f.returnTypes[0], PirHeldAs.RETURNED) == false) {
         return pirHeldReason(program, f.returnTypes[0], PirHeldAs.RETURNED)
     }
-    if (pirBodyNeedsWalk(decl.child2)) { return "a `scope` block" }
     let l = PirLowering {
         steps: [],
         made: Vec<Int>.filled(f.valDef.length, 0),
@@ -616,11 +625,7 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
         let decl = ptr_to_node(program.sources[i])
         let mut why = ""
         let mut steps: Vec<PirLowStep> = []
-        if (nodeIsAsync(decl)) {
-            why = "an `async fn`"
-        } else {
-            why = pirLowerFunction(program, decl, program.funcs[i], steps)
-        }
+        why = pirLowerFunction(program, decl, program.funcs[i], steps)
         if (why.equals("")) {
             pirPlanSteps(program.sources[i], steps)
             lowered = lowered + 1

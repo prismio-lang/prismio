@@ -1656,6 +1656,18 @@ private fn generateRegion(stmt: ASTNode) {
 // binding is dead), so nothing the scope's own bindings release is reachable from a
 // running task, and the join may come last.
 private fn generateTaskScope(stmt: ASTNode) {
+    let scope = irTaskScopeBegin(stmt)
+    generateBlock(ptr_to_node(stmt.child1))
+    irTaskScopeClose(scope)
+}
+
+// What leaving a `scope` block puts back.
+public struct TaskScopeState {
+    public slot: String,
+    public outer: String
+}
+
+internal fn irTaskScopeBegin(stmt: ASTNode) -> TaskScopeState {
     let mut opener = "prismio_scope_new"
     let mut prefix = "taskscope."
     if (nodeExists(stmt.child2)) {
@@ -1676,9 +1688,12 @@ private fn generateTaskScope(stmt: ASTNode) {
     let mut entries = outer.clone()
     if (entries.equals("")) { entries = ";" }
     irTaskScopes = entries.concat(ir_region_depth().toString(), "=", slot, ";")
-    generateBlock(ptr_to_node(stmt.child1))
-    if (ir_has_returned() == 0) { generateTaskScopeEnd(slot) }
-    irTaskScopes = outer
+    return TaskScopeState { slot: slot, outer: outer }
+}
+
+internal fn irTaskScopeClose(scope: TaskScopeState) {
+    if (ir_has_returned() == 0) { generateTaskScopeEnd(scope.slot) }
+    irTaskScopes = scope.outer.clone()
     ir_region_exit()
 }
 

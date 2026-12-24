@@ -4,7 +4,6 @@
 import std.string
 import ast.nodes
 import ast.types
-import ast.fn_attrs
 import lexer.token
 import pir.types
 import pir.graph
@@ -37,16 +36,6 @@ private fn pirTakesValues(name: String) -> Bool {
         or name.equals("__builtin_string_len") or name.equals("__builtin_string_byte_at")
         or name.equals("__builtin_string_eq") or name.equals("__builtin_string_compare")
         or name.equals("__builtin_console_write") or name.equals("__builtin_array_len") or name.equals("slice_len")
-}
-
-// Whether codegen makes of some block in `decl`'s body more than its statements, which the
-// lowering does not yet follow: a `scope` block.
-public fn pirBodyNeedsWalk(node: Ptr) -> Bool {
-    if (nodeIsNull(node)) { return false }
-    let n = ptr_to_node(node)
-    if (n.kind == NodeKind.REGION_STATEMENT and n.i3 == 1) { return true }
-    return pirBodyNeedsWalk(n.child1) or pirBodyNeedsWalk(n.child2) or pirBodyNeedsWalk(n.child3)
-        or pirBodyNeedsWalk(n.next)
 }
 
 // A literal is a constant the call's own emitter makes, and nobody's to release, so it is
@@ -126,8 +115,8 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
             return
         }
         let decl = ptr_to_node(program.declNodes[declIndex])
-        if ((decl.kind != NodeKind.FUNCTION and decl.kind != NodeKind.EXTERN_FUNCTION) or nodeIsAsync(decl)) {
-            pirRefuse(l, "a call of an `async fn`")
+        if ((decl.kind != NodeKind.FUNCTION and decl.kind != NodeKind.EXTERN_FUNCTION)) {
+            pirRefuse(l, "a callee that is no function")
             return
         }
         paramPtr = decl.child1

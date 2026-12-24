@@ -1,6 +1,7 @@
 // What codegen makes of statements that PIR has no node for, for pir.lower: `region`
 // blocks, the arenas the analysis placed, the statements whose indexes are unchecked, and
-// the runs of `if`s that become one switch on a String.
+// the runs of `if`s that become one switch on a String. A `scope` block is a `region` to
+// this, and the emitter tells them apart.
 //
 // Each is a bracket over a part of the source. PIR flattens the blocks, so the brackets are
 // rebuilt here: every node of the body is mapped to the innermost one around it, and the

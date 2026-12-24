@@ -3556,7 +3556,8 @@ def run_tags_test():
                                       "tests/test_47_aif_minimal_cause.psm",
                                       "tests/test_686_pir_dispatch.psm",
                                       "tests/test_133_string_dispatch.psm",
-                                      "tests/test_687_pir_dyn.psm"])
+                                      "tests/test_687_pir_dyn.psm",
+                                      "tests/test_688_pir_tasks.psm"])
 def run_pir_facts_values_test():
     """Fixtures whose answer depends on a fact over PIR being right: each is emitted from
     PIR, by name, and checks its own values."""
@@ -3567,12 +3568,13 @@ def run_pir_facts_values_test():
         ("test_683_pir_facts_arrays.psm",
          ["readOnly", "stored", "storedOnOnePath", "addedTo", "negative", "afterAccess"]),
         ("test_684_pir_main.psm", ["main"]),
-        ("test_685_pir_regions.psm", ["returnsInside", "oneArm", "perIteration", "around", "unchecked", "main"]),
+        ("test_685_pir_regions.psm", ["returnsInside", "oneArm", "perIteration", "around", "endsInReturn", "unchecked", "main"]),
         # An arena the analysis places, around values the function releases.
         ("test_47_aif_minimal_cause.psm", ["local"]),
         ("test_686_pir_dispatch.psm", ["code"]),
         ("test_133_string_dispatch.psm", ["classify"]),
         ("test_687_pir_dyn.psm", ["viaDyn", "passOn", "viaValue"]),
+        ("test_688_pir_tasks.psm", ["mark", "twice", "waited", "leftEarly", "main"]),
     )
     problems = []
     for name, functions in programs:

@@ -66,6 +66,14 @@ fn around(n: Int) -> Int {
     return total
 }
 
+// The region's last statement leaves it: nothing may follow the return.
+fn endsInReturn(n: Int) -> Int {
+    region f {
+        return weigh(n)
+    }
+    return 0
+}
+
 fn unchecked(n: Int) -> Int {
     let mut cells = [1, 2, 3, 4]
     let mut total = 0
@@ -85,6 +93,7 @@ fn main() -> Int {
     if (oneArm(0 - 1) != 0 - 1) { failures += 1 }
     if (perIteration(8) != 16) { failures += 1 }
     if (around(9) != 12) { failures += 1 }
+    if (endsInReturn(4) != 8) { failures += 1 }
     if (unchecked(1) != 11) { failures += 1 }
     if (seen != 15) { failures += 1 }
     return failures
