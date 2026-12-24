@@ -149,7 +149,6 @@ public fn pirOwnedPrepare(f: PirFunc, l: PirLowering, decl: ASTNode) {
     }
     pirScanUses(l, decl.child2)
     pirScanBlock(l, decl.child2)
-    if (f.hasResult == false and l.blocker.equals("")) { l.blocker = "no result".clone() }
     if (l.owned and l.blocker.equals("") == false) { pirRefuse(l, "owned memory with ".concat(l.blocker)) }
 }
 
@@ -282,6 +281,29 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     pirReleaseFrom(l, at, 0, carried)
     pirEmitStep(l, PirLowOp.OWNED_RETURN, at, prepared, 0)
     return true
+}
+
+// A `Void` function's way out: at a `return`, or off the end of its body, everything still
+// declared is released.
+public fn pirOwnedExitVoid(f: PirFunc, l: PirLowering, node: Int, branch: Int) -> Bool {
+    if (l.owned == false) { return false }
+    let at = f.nodeAst[node]
+    let written = ptr_to_node(at).kind == NodeKind.RETURN_STATEMENT
+    if (written == false and branch >= 0) {
+        pirRefuse(l, "an arm that falls out of the function")
+        return true
+    }
+    pirReleaseFrom(l, at, 0, -1)
+    if (written) { pirEmitStep(l, PirLowOp.OWNED_RETURN_VOID, at, 0, 0) }
+    return true
+}
+
+// The builtins that make, build or read a String, whose emitters only evaluate their
+// arguments, once each and in order.
+public fn pirOwnedBuiltin(name: String) -> Bool {
+    return name.equals("__builtin_string_view") or name.equals("__builtin_string_put_byte")
+        or name.equals("__builtin_string_from_int") or name.equals("__builtin_string_inline")
+        or name.startsWith("__builtin_string_concat_inline") or name.equals("__builtin_string_hash")
 }
 
 // A String literal a `let` or a `return` names: made where the spine reaches it, and bound.

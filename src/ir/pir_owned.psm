@@ -84,3 +84,9 @@ internal fn irPirOwnedReturn(e: PirEmission, stmt: ASTNode) {
     ir_ret(e.returnType, e.returnValue)
     ir_set_returned()
 }
+
+internal fn irPirOwnedReturnVoid(e: PirEmission) {
+    irPirCheckReleases(e, 0, "")
+    ir_ret_void()
+    ir_set_returned()
+}

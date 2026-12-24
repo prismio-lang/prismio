@@ -171,7 +171,26 @@ fn literal(n: Int) -> String {
     return "not positive, and longer than twelve bytes"
 }
 
+// No result: a `return` and the end of the body release what is still declared.
+fn report(n: Int) {
+    let s = make(n)
+    if (n > 5) {
+        println(s)
+        return
+    }
+    if (n > 2) {
+        let inner = make(n + 1)
+        println(inner)
+    }
+    let t = make(n + 2)
+    println(t)
+    println(s)
+}
+
 fn main() -> Int {
+    report(1)
+    report(3)
+    report(9)
     println(returned(3).concat(returnedPast(4)))
     println((lent(5) + lentTwice(6) + lentPair(7) + lentToPassThrough(8)).toString())
     println((lentInCondition(9) + discarded(10) + lentInLoop(40)).toString())

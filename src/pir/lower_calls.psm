@@ -136,7 +136,7 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     let mut paramPtr = ptr_null()
     let mut declared = false
     if (written.s2.equals("")) {
-        if (pirTakesValues(name) == false) {
+        if (pirTakesValues(name) == false and pirOwnedBuiltin(name) == false) {
             pirRefuse(l, "the builtin ".concat(name))
             return
         }
