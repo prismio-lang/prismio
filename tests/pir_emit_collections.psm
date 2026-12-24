@@ -1,0 +1,73 @@
+// Borrowed Vecs and arrays of numbers `--pir-emit` lowers, outside loops: length, indexed
+// reads and writes with their bounds checks, and passing them on. main picks the case that
+// runs, since some trap.
+
+import std.io
+import std.string
+import std.process
+
+struct Bag { items: Vec<Int> }
+
+fn first(v: Vec<Int>) -> Int { return v[0] }
+fn at(v: Vec<Int>, i: Int) -> Int { return v[i] }
+fn put(inout v: Vec<Int>, i: Int, x: Int) { v[i] = x }
+fn size(v: Vec<Int>) -> Int { return v.length }
+fn ends(v: Vec<Int>) -> Int { return at(v, 0) * 100 + at(v, size(v) - 1) }
+fn inside(b: Bag, i: Int) -> Int { return b.items[i] + b.items.length }
+fn arr(a: [Int], i: Int) -> Int { return a[i] * 10 + a.length }
+fn arrSet(inout a: [Int], i: Int) { a[i] = a[i] + 7 }
+fn bytes(v: Vec<U8>, i: Int) -> Int { return v[i] as Int }
+fn scaled(v: Vec<Float>, i: Int) -> Float { return v[i] * 2.0 }
+fn sliceAt(s: Slice<Int>, i: Int) -> Int { return s[i] * 10 + s.length }
+fn sliceSet(inout s: Slice<Int>, i: Int) { s[i] = s[i] + 1 }
+fn literal(i: Int) -> Int {
+    let mut a = [1, 2, 3, 4]
+    a[i] = 9
+    return a[i] + a.length + arr(a, 0)
+}
+fn large(i: Int) -> Int {
+    let a = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    return a[i]
+}
+fn zeros(i: Int) -> Int {
+    let mut a: Array<Int, 8>
+    a[i] = 5
+    return a[i] + a[0]
+}
+
+fn main() -> Int {
+    let mode = if (process.args.count > 1) { process.args[1].length } else { 0 }
+    let mut v: Vec<Int> = [1, 2, 3]
+    let mut a = [4, 5, 6]
+    let b = Bag { items: [7, 8] }
+    let u: Vec<U8> = [200 as U8]
+    let f: Vec<Float> = [1.5]
+    put(v, 1, 20)
+    arrSet(a, 2)
+    println(first(v).toString())
+    println(at(v, 1).toString())
+    println(size(v).toString())
+    println(ends(v).toString())
+    println(inside(b, 1).toString())
+    println(arr(a, 2).toString())
+    println(bytes(u, 0).toString())
+    println(scaled(f, 0).toString())
+    let mut w: Vec<Int> = [1, 2, 3, 4]
+    let mut s = w[1..<3]
+    sliceSet(s, 1)
+    println(sliceAt(s, 1).toString())
+    println(literal(2).toString())
+    println(large(19).toString())
+    println(zeros(3).toString())
+    if (mode == 1) { println(at(v, 3).toString()) }
+    if (mode == 2) { put(v, -1, 0) }
+    if (mode == 3) { println(arr(a, 3).toString()) }
+    if (mode == 4) { arrSet(a, -1) }
+    if (mode == 5) { println(inside(b, 2).toString()) }
+    if (mode == 6) { println(sliceAt(s, 2).toString()) }
+    if (mode == 7) { sliceSet(s, -1) }
+    if (mode == 8) { println(literal(4).toString()) }
+    if (mode == 9) { println(large(20).toString()) }
+    if (mode == 10) { println(zeros(8).toString()) }
+    return 0
+}

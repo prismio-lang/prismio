@@ -192,6 +192,20 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 value = ir_get_temp_name(ir_load(store, e.slots.getOr(left, "")))
             }
             PirLowOp.RETURN => { ir_ret(retStore, pirStepValue(e, left)) }
+            PirLowOp.ARRAY_ZERO => {
+                let annotation = ptr_to_node(node.child1)
+                let count = typeIntLiteralCount(ptr_to_node(annotation.child2).s1)
+                let element = storageType(typeIrKey(ptr_to_type(nodeGetType(node).child)))
+                value = ir_get_temp_name(ir_array_alloca_zeroed(element, count))
+            }
+            PirLowOp.STATEMENT => {
+                generateStatement(node)
+                irHandedClear()
+            }
+            PirLowOp.RETURN_VOID => {
+                ir_ret_void()
+                ir_set_returned()
+            }
             PirLowOp.UNREACHABLE => {
                 ir_unreachable()
                 ir_set_returned()

@@ -1,0 +1,68 @@
+// `Void` functions `--pir-emit` lowers: falling off the end, a written `return`, calls as
+// statements, loops and `match` around them. main picks the case that runs, since some trap.
+
+import std.process
+
+fn check(n: Int) {
+    if (n > 10) { return }
+    let x = 100 / n
+}
+fn pair(n: Int) {
+    check(n)
+    check(n + 1)
+}
+fn countdown(n: Int) {
+    if (n <= 0) {
+        return
+    }
+    check(n)
+    countdown(n - 1)
+}
+fn walkRange(n: Int) {
+    for i in 1..<n {
+        if (i % 3 == 0) { continue }
+        if (i > 40) { break }
+        pair(i)
+    }
+}
+fn walkWhile(n: Int) {
+    let mut i = n
+    while (i > 0) {
+        check(i)
+        i = i - 1
+    }
+}
+fn pick(k: Int, n: Int) {
+    match (k) {
+        0 => { check(n) }
+        1 => { pair(n) }
+        _ => { countdown(n) }
+    }
+}
+fn ignored(a: Int) -> Int { return 10 / a }
+fn discards(a: Int) {
+    ignored(a)
+    ignored(a + 1)
+}
+fn nothing() { }
+
+fn main() -> Int {
+    let mode = if (process.args.count > 1) { process.args[1].length } else { 0 }
+    nothing()
+    countdown(12)
+    walkRange(50)
+    walkWhile(5)
+    pick(0, 3)
+    pick(1, 4)
+    pick(2, 5)
+    discards(2)
+    if (mode == 1) { check(0) }
+    if (mode == 2) { walkWhile(0)
+        pair(0) }
+    if (mode == 3) { discards(0) }
+    if (mode == 4) {
+        pick(2, 0)
+        pick(1, -1)
+    }
+    return mode
+}

@@ -1,0 +1,55 @@
+// Borrowed `String` parameters `--pir-emit` lowers: length and bytes, comparing, and passing
+// them on. Nothing here makes a String. main picks the case that runs, since some trap.
+
+import std.io
+import std.string
+import std.process
+
+fn same(a: String, b: String) -> Bool { return a == b }
+fn greeting(s: String) -> Bool { return s == "hello" or s == "a much longer literal than twelve bytes" }
+fn ordered(a: String, b: String) -> Int { return a.compare(b) }
+fn measure(s: String) -> Int { return s.length * 100 + s.byteAt(0) }
+fn hash(s: String) -> Int {
+    let mut h = 7
+    for i in 0..<s.length { h = (h * 31 + s.byteAt(i)) % 100003 }
+    return h
+}
+fn vowels(s: String) -> Int {
+    let mut n = 0
+    let mut i = 0
+    while (i < s.length) {
+        let c = s.charAt(i)
+        if (c == 'a' or c == 'e' or c == 'o') { n = n + 1 }
+        i = i + 1
+    }
+    return n
+}
+fn begins(s: String) -> Bool { return s.startsWith("he") and s != "x" }
+fn passes(s: String, t: String) -> Int {
+    if (same(s, t)) { return 0 }
+    println(s)
+    println(t)
+    println("done")
+    return measure(s) + hash(t) + ordered(s, t)
+}
+fn chosen(s: String, k: Int) -> Int {
+    assert(s.length > k, "short")
+    return s.byteAt(k) as Int
+}
+
+fn main() -> Int {
+    let mode = if (process.args.count > 1) { process.args[1].length } else { 0 }
+    println(same("abc", "abc").toString())
+    println(greeting("hello").toString())
+    println(greeting("a much longer literal than twelve bytes").toString())
+    println(ordered("abc", "abd").toString())
+    println(measure("abc").toString())
+    println(hash("a long enough string to live behind a pointer").toString())
+    println(vowels("the quick brown fox leaped over").toString())
+    println(begins("hey").toString())
+    println(passes("left side of the call", "right").toString())
+    println(chosen("abc", 2).toString())
+    if (mode == 1) { println(chosen("abc", 3).toString()) }
+    if (mode == 2) { println(measure(process.args[1]).toString()) }
+    return 0
+}

@@ -250,6 +250,18 @@ private fn stringDispatchCount(firstPtr: Ptr, subject: String) -> Int {
     return count
 }
 
+// Whether `block` holds a run of `if`s that becomes a switch on a String's length
+// (generateBlock), which no other way of emitting a function reproduces.
+public fn irBlockDispatches(block: ASTNode) -> Bool {
+    let mut stmtPtr = block.child1
+    while (nodeExists(stmtPtr)) {
+        let subject = stringDispatchSubject(ptr_to_node(stmtPtr))
+        if (subject.equals("") == false and stringDispatchCount(stmtPtr, subject) >= 4) { return true }
+        stmtPtr = ptr_to_node(stmtPtr).next
+    }
+    return false
+}
+
 private fn stringDispatchLengthSeen(lengths: Vec<Int>, wanted: Int) -> Bool {
     for i in 0..<lengths.length {
         if (lengths[i] == wanted) { return true }

@@ -11,6 +11,7 @@ import pir.builder
 import pir.plan
 import pir.lower_state
 import pir.lower_calls
+import pir.lower_memory
 import ir.stmt
 
 // The nodes of `region` that may trap and were built before `before`: they float, and
@@ -291,6 +292,8 @@ private fn pirLowerBranch(program: PirProgram, f: PirFunc, l: PirLowering, branc
         pirLowerMatch(program, f, l, branch, firstSlot)
     } else if (written.kind == NodeKind.BINARY_EXPR and (written.s1.equals("and") or written.s1.equals("or"))) {
         pirLowerShort(program, f, l, branch, firstSlot)
+    } else if (written.kind == NodeKind.CALL_EXPR and ptr_to_node(written.child1).s1.equals("__builtin_assert")) {
+        pirLowerAssert(program, f, l, branch)
     } else {
         pirRefuse(l, "a branch of another form")
     }
@@ -419,11 +422,37 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirEmitStep(l, PirLowOp.STEP_CHECK, f.nodeAst[node], checked, 0)
         } else if (f.op[node] == PirOp.CALL) {
             pirLowerCall(program, f, l, node)
+        } else if (f.op[node] == PirOp.FIELD) {
+            pirLowerField(program, f, l, node)
+        } else if (f.op[node] == PirOp.FIELD_SET) {
+            pirLowerFieldSet(program, f, l, node)
+        } else if (f.op[node] == PirOp.GLOBAL) {
+            pirLowerGlobal(program, f, l, node)
+        } else if (f.op[node] == PirOp.GLOBAL_SET) {
+            pirLowerGlobalSet(program, f, l, node)
+        } else if (f.op[node] == PirOp.ARRAY) {
+            pirLowerArray(program, f, l, node)
+        } else if (f.op[node] == PirOp.ARRAY_ZERO) {
+            pirLowerArrayZero(program, f, l, node)
+        } else if (f.op[node] == PirOp.ELEM) {
+            pirLowerElement(program, f, l, node)
+        } else if (f.op[node] == PirOp.ELEM_SET) {
+            pirLowerElementSet(program, f, l, node)
+        } else if (f.op[node] == PirOp.LENGTH) {
+            pirLowerLength(program, f, l, node)
+        } else if (f.op[node] == PirOp.EXPECT) {
+            pirLowerPresence(program, f, l, node)
         } else if (f.op[node] == PirOp.BRANCH) {
             pirLowerBranch(program, f, l, node)
         } else if (f.op[node] == PirOp.EXIT) {
             let port = f.nodePort[node]
-            if (port == PirPort.RETURN as Int and f.opCount[node] == 1) {
+            // The values an `inout` parameter is given back with are the pointer it came as.
+            if (port == PirPort.RETURN as Int and f.hasResult == false) {
+                // Falling off the end is left to the function's own `ret void`.
+                if (ptr_to_node(f.nodeAst[node]).kind == NodeKind.RETURN_STATEMENT) {
+                    pirEmitStep(l, PirLowOp.RETURN_VOID, f.nodeAst[node], 0, 0)
+                }
+            } else if (port == PirPort.RETURN as Int and f.opCount[node] >= 1) {
                 let value = pirOperandOf(program, f, l, pirOperandAt(f, node, 0))
                 pirEmitStep(l, PirLowOp.RETURN, f.nodeAst[node], value, 0)
             } else if (port == PirPort.MERGE as Int and branch >= 0 and f.opCount[node] == f.resCount[branch]) {
@@ -440,12 +469,14 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
                 }
             } else if (port == PirPort.NEXT as Int or port == PirPort.BREAK as Int) {
                 pirLowerJump(program, f, l, node, port == PirPort.BREAK as Int)
+            } else if (port == PirPort.FAIL as Int) {
+                // What failed already ended its block: the call's own emitter did.
             } else if (port == PirPort.UNREACHABLE as Int) {
                 pirEmitStep(l, PirLowOp.UNREACHABLE, f.nodeAst[node], 0, 0)
             } else {
                 pirRefuse(l, "an exit of another form")
             }
-        } else {
+        } else if (pirIsLiteralConst(f, node) == false) {
             pirLowerCompute(program, f, l, node)
         }
         node = f.nodeNext[node]
@@ -455,11 +486,26 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
 // The instructions of `f`, or why it is more than these slices cover.
 private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inout steps: Vec<PirLowStep>) -> String {
     if (f.refusal.equals("") == false) { return "no PIR: ".concat(f.refusal) }
-    if (f.hasResult == false) { return "no result" }
-    if (f.returnTypes.length != 1) { return "an `inout` parameter" }
-    if (pirHoldsType(program, f.returnTypes[0], PirHeldAs.RETURNED) == false) {
+    let mut results = 0
+    if (f.hasResult) { results = 1 }
+    let mut given = results
+    let mut p = decl.child1
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        if (param.s2.equals("inout")) {
+            if (given >= f.returnTypes.length or (program.types.kind[f.returnTypes[given]] != PirTypeKind.STRUCT
+                    and pirIsNumberCollection(program.types, f.returnTypes[given]) == false)) {
+                return "an `inout` parameter"
+            }
+            given = given + 1
+        }
+        p = param.next
+    }
+    if (f.returnTypes.length != given) { return "results the source does not write" }
+    if (f.hasResult and pirHoldsType(program, f.returnTypes[0], PirHeldAs.RETURNED) == false) {
         return pirHeldReason(program, f.returnTypes[0], PirHeldAs.RETURNED)
     }
+    if (pirBodyNeedsWalk(decl.child2)) { return "a region, an arena, an unchecked block or a String dispatch" }
     let l = PirLowering {
         steps: [],
         made: Vec<Int>.filled(f.valDef.length, 0),
@@ -472,6 +518,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
         breakSlots: [],
         breakMarks: [],
         slots: 0,
+        body: decl.child2,
         ok: true,
         why: "".clone()
     }
@@ -482,6 +529,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
         if (pirHolds(program, f, value, PirHeldAs.PARAMETER) == false) {
             return pirHeldReason(program, f.valType[value], PirHeldAs.PARAMETER)
         }
+        if (ptr_to_node(param).s2.equals("sink")) { return "a `sink` parameter" }
         l.typed[value] = param
         pirName(l, value, 0 - (i + 1))
         param = ptr_to_node(param).next

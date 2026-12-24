@@ -1,0 +1,295 @@
+// Reads and writes through borrowed values, and module-level numbers, for pir.lower. Each is
+// the walk's own emitter over values handed to it.
+
+import std.string
+import ast.nodes
+import ast.types
+import lexer.token
+import pir.types
+import pir.graph
+import pir.builder
+import pir.plan
+import pir.lower_state
+
+// Whether `value` is the parameter `argPtr` names. The walk's emitters look a borrowed
+// value's binding up by that name (a String's resolved bytes), and PIR makes no locals.
+private fn pirReadsParameter(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
+    let n = ptr_to_node(argPtr)
+    return f.valDef[value] < 0 and n.kind == NodeKind.IDENTIFIER_EXPR and n.s1.equals(f.valName[value])
+}
+
+// A borrowed String or struct can be named by its parameter or by the field it is read from,
+// and an array of the frame by the local holding it: the step that made it gave the value, so
+// no slot of that name is looked up. Nothing else that would need a local.
+public fn pirReadsBorrow(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
+    if (pirReadsParameter(f, value, argPtr)) { return true }
+    let node = f.valDef[value]
+    if (node < 0) { return false }
+    let kind = ptr_to_node(argPtr).kind
+    if (f.op[node] == PirOp.ARRAY or f.op[node] == PirOp.ARRAY_ZERO) {
+        // A local declared `[T]` holds a view built where it was declared, not the array.
+        let named = ptr_to_node(argPtr)
+        return kind == NodeKind.IDENTIFIER_EXPR and nodeHasType(named)
+            and nodeGetType(named).kind == TypeKind.ARRAY and nodeGetType(named).length > 0
+    }
+    return f.op[node] == PirOp.FIELD and kind == NodeKind.MEMBER_ACCESS_EXPR
+}
+
+private fn pirIsFieldResult(program: PirProgram, f: PirFunc, value: Int) -> Bool {
+    let kind = program.types.kind[f.valType[value]]
+    return kind == PirTypeKind.STRUCT or kind == PirTypeKind.STRING or pirHolds(program, f, value, PirHeldAs.COMPUTED)
+        or pirIsNumberCollection(program.types, f.valType[value])
+}
+
+// The assignment whose target is `target`: a store's node names what it writes, and the
+// walk's emitter takes the statement.
+private fn pirAssignmentTo(node: Ptr, target: Ptr) -> Ptr {
+    if (nodeIsNull(node)) { return ptr_null() }
+    let n = ptr_to_node(node)
+    if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and n.child1 == target) { return node }
+    let mut found = pirAssignmentTo(n.child1, target)
+    if (nodeIsNull(found)) { found = pirAssignmentTo(n.child2, target) }
+    if (nodeIsNull(found)) { found = pirAssignmentTo(n.child3, target) }
+    if (nodeIsNull(found)) { found = pirAssignmentTo(n.next, target) }
+    return found
+}
+
+// The object `node` reads or writes through: a borrowed struct, handed over for `objectPtr`.
+private fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, objectPtr: Ptr) -> Int {
+    let object = pirOperandAt(f, node, 0)
+    if (program.types.kind[f.valType[object]] != PirTypeKind.STRUCT or pirReadsBorrow(f, object, objectPtr) == false) {
+        pirRefuse(l, "a field of something that is no borrowed struct")
+        return 0
+    }
+    return pirOperandOf(program, f, l, object)
+}
+
+public fn pirLowerField(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.MEMBER_ACCESS_EXPR or nodeIsNull(written.child1)
+            or f.opCount[node] != 1 or f.resCount[node] != 1) {
+        pirRefuse(l, "a field read of another form")
+        return
+    }
+    let value = pirResultAt(f, node, 0)
+    if (pirIsFieldResult(program, f, value) == false) {
+        pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
+        return
+    }
+    let object = pirHandObject(program, f, l, node, written.child1)
+    if (l.ok == false) { return }
+    pirEmitStep(l, PirLowOp.ARG, written.child1, object, 0)
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}
+
+public fn pirLowerFieldSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let statement = pirAssignmentTo(l.body, f.nodeAst[node])
+    let target = ptr_to_node(f.nodeAst[node])
+    if (nodeIsNull(statement) or target.kind != NodeKind.MEMBER_ACCESS_EXPR
+            or f.opCount[node] != 2 or f.resCount[node] != 0) {
+        pirRefuse(l, "a field write of another form")
+        return
+    }
+    let written = ptr_to_node(statement)
+    let value = pirOperandAt(f, node, 1)
+    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
+        pirRefuse(l, "a field write of something but a number")
+        return
+    }
+    let object = pirHandObject(program, f, l, node, target.child1)
+    let operand = pirOperandOf(program, f, l, value)
+    if (l.ok == false) { return }
+    pirEmitStep(l, PirLowOp.ARG, target.child1, object, 0)
+    pirEmitStep(l, PirLowOp.ARG, written.child2, operand, 0)
+    pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
+}
+
+public fn pirLowerGlobal(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.IDENTIFIER_EXPR or f.resCount[node] != 1) {
+        pirRefuse(l, "a global read of another form")
+        return
+    }
+    let value = pirResultAt(f, node, 0)
+    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
+        pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
+        return
+    }
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}
+
+public fn pirLowerGlobalSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let statement = pirAssignmentTo(l.body, f.nodeAst[node])
+    if (nodeIsNull(statement) or f.opCount[node] != 1 or f.resCount[node] != 0) {
+        pirRefuse(l, "a global write of another form")
+        return
+    }
+    let written = ptr_to_node(statement)
+    let value = pirOperandAt(f, node, 0)
+    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
+        pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
+        return
+    }
+    let operand = pirOperandOf(program, f, l, value)
+    if (l.ok == false) { return }
+    pirEmitStep(l, PirLowOp.ARG, written.child2, operand, 0)
+    pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
+}
+
+// A borrowed collection of numbers, named by its parameter or field, that `node` reads or
+// writes. Inside a loop the walk hoists and versions these accesses, which PIR's loops do
+// not yet do, so there the function keeps the walk.
+private fn pirCollection(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, basePtr: Ptr) -> Int {
+    if (l.loopRegions.length > 0) {
+        pirRefuse(l, "a collection accessed in a loop")
+        return 0
+    }
+    let base = pirOperandAt(f, node, 0)
+    if (pirIsNumberCollection(program.types, f.valType[base]) == false or pirReadsBorrow(f, base, basePtr) == false) {
+        pirRefuse(l, "a collection that is no borrowed collection of numbers")
+        return 0
+    }
+    return pirOperandOf(program, f, l, base)
+}
+
+private fn pirIsElementCall(node: ASTNode, name: String, count: Int) -> Bool {
+    return node.kind == NodeKind.CALL_EXPR and nodeExists(node.child1) and nodeExists(node.child2)
+        and ptr_to_node(node.child1).s1.equals(name) and chainLength(node.child2) == count
+}
+
+public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    let mut basePtr = ptr_null()
+    let mut indexPtr = ptr_null()
+    if (written.kind == NodeKind.INDEX_EXPR) {
+        basePtr = written.child1
+        indexPtr = written.child2
+    } else if (pirIsElementCall(written, "list_get", 2)) {
+        basePtr = written.child2
+        indexPtr = ptr_to_node(basePtr).next
+    }
+    if (nodeIsNull(indexPtr) or f.opCount[node] != 2 or f.resCount[node] != 1) {
+        pirRefuse(l, "an element read of another form")
+        return
+    }
+    let value = pirResultAt(f, node, 0)
+    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
+        pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
+        return
+    }
+    let base = pirCollection(program, f, l, node, basePtr)
+    if (l.ok == false) { return }
+    let index = pirOperandOf(program, f, l, pirOperandAt(f, node, 1))
+    if (l.ok == false) { return }
+    pirEmitStep(l, PirLowOp.ARG, basePtr, base, 0)
+    pirEmitStep(l, PirLowOp.ARG, indexPtr, index, 0)
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}
+
+// `v[i] = x` on a Vec or a slice, which sema made a call, and on an array, which it did not.
+public fn pirLowerElementSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    let mut basePtr = ptr_null()
+    let mut indexPtr = ptr_null()
+    let mut valuePtr = ptr_null()
+    let mut statement = ptr_null()
+    if (written.kind == NodeKind.INDEX_EXPR) {
+        statement = pirAssignmentTo(l.body, f.nodeAst[node])
+        if (nodeExists(statement)) {
+            basePtr = written.child1
+            indexPtr = written.child2
+            valuePtr = ptr_to_node(statement).child2
+        }
+    } else if (pirIsElementCall(written, "list_set", 3) or pirIsElementCall(written, "slice_set", 3)) {
+        basePtr = written.child2
+        indexPtr = ptr_to_node(basePtr).next
+        valuePtr = ptr_to_node(indexPtr).next
+    }
+    if (nodeIsNull(valuePtr) or f.opCount[node] != 3 or f.resCount[node] != 0) {
+        pirRefuse(l, "an element write of another form")
+        return
+    }
+    let stored = pirOperandAt(f, node, 2)
+    if (pirHolds(program, f, stored, PirHeldAs.COMPUTED) == false) {
+        pirRefuseHeld(program, f, l, stored, PirHeldAs.COMPUTED)
+        return
+    }
+    let base = pirCollection(program, f, l, node, basePtr)
+    if (l.ok == false) { return }
+    let index = pirOperandOf(program, f, l, pirOperandAt(f, node, 1))
+    let value = pirOperandOf(program, f, l, stored)
+    if (l.ok == false) { return }
+    pirEmitStep(l, PirLowOp.ARG, basePtr, base, 0)
+    pirEmitStep(l, PirLowOp.ARG, indexPtr, index, 0)
+    pirEmitStep(l, PirLowOp.ARG, valuePtr, value, 0)
+    if (nodeExists(statement)) {
+        pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
+    } else {
+        pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
+    }
+}
+
+// `v.length` of a Vec, a `[T]` or a slice.
+public fn pirLowerLength(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.CALL_EXPR or nodeIsNull(written.child2) or f.opCount[node] != 1
+            or f.resCount[node] != 1) {
+        pirRefuse(l, "a length of another form")
+        return
+    }
+    let value = pirResultAt(f, node, 0)
+    let base = pirCollection(program, f, l, node, written.child2)
+    if (l.ok == false) { return }
+    pirEmitStep(l, PirLowOp.ARG, written.child2, base, 0)
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}
+
+// `[a, b, c]` of numbers, in the frame: the walk's emitter over the elements.
+public fn pirLowerArray(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.ARRAY_LITERAL_EXPR or f.resCount[node] != 1
+            or pirIsNumberCollection(program.types, f.valType[pirResultAt(f, node, 0)]) == false) {
+        pirRefuse(l, "an array of another form")
+        return
+    }
+    let mut elements: Vec<Ptr> = []
+    let mut operands: Vec<Int> = []
+    let mut element = written.child1
+    while (nodeExists(element)) {
+        if (operands.length >= f.opCount[node]) { break }
+        operands.push(pirOperandOf(program, f, l, pirOperandAt(f, node, operands.length)))
+        elements.push(element)
+        element = ptr_to_node(element).next
+        if (l.ok == false) { return }
+    }
+    if (nodeExists(element) or operands.length != f.opCount[node]) {
+        pirRefuse(l, "an array whose elements are not its operands")
+        return
+    }
+    for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, elements[i], operands[i], 0) }
+    let value = pirResultAt(f, node, 0)
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}
+
+// `let a: Array<T, N>` with no value: the zeroed frame storage the declaration makes.
+public fn pirLowerArrayZero(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.VARIABLE_DECL or nodeIsNull(written.child1) or f.resCount[node] != 1
+            or pirIsNumberCollection(program.types, f.valType[pirResultAt(f, node, 0)]) == false) {
+        pirRefuse(l, "a zeroed array of another form")
+        return
+    }
+    let annotation = ptr_to_node(written.child1)
+    if (annotation.i1 != 1 or nodeIsNull(annotation.child2)) {
+        pirRefuse(l, "a zeroed array of no stated length")
+        return
+    }
+    let value = pirResultAt(f, node, 0)
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.ARRAY_ZERO, f.nodeAst[node], 0, 0))
+}

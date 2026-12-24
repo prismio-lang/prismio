@@ -20,8 +20,30 @@ private fn pirIsNumber(types: PirTypes, valueType: Int) -> Bool {
         or kind == PirTypeKind.CHAR or kind == PirTypeKind.ENUM
 }
 
+// A number's `T?`, the pair `expect` and `unwrapOr` read.
+private fn pirIsNumberOptional(types: PirTypes, valueType: Int) -> Bool {
+    return types.kind[valueType] == PirTypeKind.OPTIONAL and types.child[valueType] >= 0
+        and pirIsNumber(types, types.child[valueType])
+}
+
+// A Vec, array or slice of numbers, which is only ever borrowed here.
+public fn pirIsNumberCollection(types: PirTypes, valueType: Int) -> Bool {
+    let kind = types.kind[valueType]
+    return (kind == PirTypeKind.VEC or kind == PirTypeKind.ARRAY or kind == PirTypeKind.SLICE)
+        and types.child[valueType] >= 0 and pirIsNumber(types, types.child[valueType])
+}
+
 public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
-    return pirIsNumber(program.types, valueType)
+    if (pirIsNumber(program.types, valueType)) { return true }
+    // A borrowed String is passed on and read, never made or kept.
+    let borrowed = program.types.kind[valueType] == PirTypeKind.STRING
+        or program.types.kind[valueType] == PirTypeKind.STRUCT or pirIsNumberCollection(program.types, valueType)
+    return match (heldAs) {
+        PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
+        PirHeldAs.CALL_RESULT => pirIsNumberOptional(program.types, valueType)
+        PirHeldAs.ARGUMENT => borrowed
+        _ => false
+    }
 }
 
 public fn pirHolds(program: PirProgram, f: PirFunc, value: Int, heldAs: PirHeldAs) -> Bool {
@@ -83,6 +105,8 @@ public struct PirLowering {
     public breakSlots: Vec<Int>,
     public breakMarks: Vec<Int>,
     public slots: Int,
+    // The function's block, where a store's statement is found.
+    public body: Ptr,
     public ok: Bool,
     // Why it was refused; "" while `ok`.
     public why: String
@@ -121,6 +145,13 @@ public fn pirLowerCompute(program: PirProgram, f: PirFunc, l: PirLowering, node:
     }
     let value = pirResultAt(f, node, 0)
     if (l.known[value]) { return }
+    // The operators on a `T?` are emitted from its two sides' syntax, not their values.
+    for k in 0..<f.opCount[node] {
+        if (program.types.kind[f.valType[pirOperandAt(f, node, k)]] == PirTypeKind.OPTIONAL) {
+            pirRefuse(l, "an operator on an optional")
+            return
+        }
+    }
     if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
         pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
         return
