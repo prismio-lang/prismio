@@ -1,5 +1,6 @@
 // Lowering statements, and the scope and region unwinding that leaving one implies.
 
+import ir.pir_body
 import symbols.bindings
 import symbols.type_registry
 import ast.nodes
@@ -1309,7 +1310,7 @@ private fn generateLoopCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int, flat:
     irLoopHeaderBoundActive = irLoopHeaderBoundList.equals("") == false
     irLoopEnter(stmt, entryLabel, endLabel)
     irLoopDepth = irLoopDepth + 1
-    generateBlock(ptr_to_node(stmt.child2))
+    irLoopBody(stmt, stmt.child2)
     irLoopDepth = irLoopDepth - 1
     irLoopExit()
 
@@ -1344,7 +1345,7 @@ private fn generateLoop(stmt: ASTNode) {
     ir_label_numbered(bodyLabel)
     irLoopHintsBegin(stmt, bodyLabel)
     irLoopEnter(stmt, bodyLabel, endLabel)
-    generateBlock(ptr_to_node(stmt.child1))
+    irLoopBody(stmt, stmt.child1)
     irLoopExit()
 
     if (ir_has_returned() == 0) { ir_br_numbered(bodyLabel) }
@@ -1352,6 +1353,11 @@ private fn generateLoop(stmt: ASTNode) {
     irLoopHintsEnd(stmt, bodyLabel)
 
     ir_label_numbered(endLabel)
+}
+
+// The body of one copy of a loop: the walk's block, or the steps PIR recorded for it.
+private fn irLoopBody(stmt: ASTNode, body: Ptr) {
+    if (irPirLoopBody(stmt) == false) { generateBlock(ptr_to_node(body)) }
 }
 
 // Every loop enters its body through here, so a label is recorded on the same
@@ -1405,12 +1411,16 @@ internal fn forIsGeneral(stmt: ASTNode) -> Bool {
 private fn generateFor(stmt: ASTNode) {
     // Scoped to the loop, matching sema.
     ir_scope_push()
-    ir_set_var_type(stmt.s1, "i32")
-    let loopVar = ir_get_var_slot(stmt.s1)
-    ir_alloca("i32", loopVar)
+    // The counter is declared before the bounds unless one of them names it: `for i in 0..<i`
+    // reads the outer `i`, as sema resolved it.
+    let bound = ptr_to_node(stmt.child2)
+    let late = irNodeMentionsName(stmt.child1, stmt.s1) or irNodeMentionsName(stmt.child2, stmt.s1)
+        or irNodeMentionsName(bound.next, stmt.s1)
+    let mut loopVar = ""
+    if (late == false) { loopVar = irDeclareCounter(stmt) }
 
     let startVal = generateExpression(ptr_to_node(stmt.child1))
-    ir_store("i32", startVal, loopVar)
+    if (late == false) { ir_store("i32", startVal, loopVar) }
 
     let endNode = ptr_to_node(stmt.child2)
     let endVal = generateExpression(endNode)
@@ -1421,6 +1431,11 @@ private fn generateFor(stmt: ASTNode) {
         stepVal = generateExpression(stepNode)
         stepIsLiteral = forStepIsLiteral(stepNode)
         if (stepIsLiteral == false) { generateForStepCheck(stepNode, stepVal) }
+    }
+
+    if (late) {
+        loopVar = irDeclareCounter(stmt)
+        ir_store("i32", startVal, loopVar)
     }
 
     let endLabel = ir_get_label()
@@ -1461,6 +1476,13 @@ private fn generateFor(stmt: ASTNode) {
 
     ir_label_numbered(endLabel)
     ir_scope_pop()
+}
+
+private fn irDeclareCounter(stmt: ASTNode) -> String {
+    ir_set_var_type(stmt.s1, "i32")
+    let slot = ir_get_var_slot(stmt.s1)
+    ir_alloca("i32", slot)
+    return slot
 }
 
 // One direction's preheader and copies. A loop whose direction is settled at run
@@ -1544,7 +1566,7 @@ private fn generateForCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int, endVal
     ir_label_numbered(bodyLabel)
     irLoopEnter(stmt, incrLabel, endLabel)   // continue jumps to the increment step
     irLoopDepth = irLoopDepth + 1
-    generateBlock(ptr_to_node(stmt.child3))
+    irLoopBody(stmt, stmt.child3)
     irLoopDepth = irLoopDepth - 1
     irLoopExit()
     if (ir_has_returned() == 0) { ir_br_numbered(incrLabel) }
@@ -1603,7 +1625,7 @@ private fn generateForGeneralCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int,
     irLoopHintsBegin(stmt, bodyLabel)
     irLoopEnter(stmt, latchLabel, endLabel)   // continue jumps to the latch
     irLoopDepth = irLoopDepth + 1
-    generateBlock(ptr_to_node(stmt.child3))
+    irLoopBody(stmt, stmt.child3)
     irLoopDepth = irLoopDepth - 1
     irLoopExit()
     if (ir_has_returned() == 0) { ir_br_numbered(latchLabel) }

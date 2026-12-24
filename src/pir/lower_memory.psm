@@ -57,7 +57,8 @@ private fn pirAssignmentTo(node: Ptr, target: Ptr) -> Ptr {
 // The object `node` reads or writes through: a borrowed struct, handed over for `objectPtr`.
 private fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, objectPtr: Ptr) -> Int {
     let object = pirOperandAt(f, node, 0)
-    if (program.types.kind[f.valType[object]] != PirTypeKind.STRUCT or pirReadsBorrow(f, object, objectPtr) == false) {
+    if (program.types.kind[f.valType[object]] != PirTypeKind.STRUCT
+            or (pirReadsBorrow(f, object, objectPtr) == false and pirReadsVersion(f, l, object, objectPtr) == false)) {
         pirRefuse(l, "a field of something that is no borrowed struct")
         return 0
     }
@@ -142,12 +143,13 @@ public fn pirLowerGlobalSet(program: PirProgram, f: PirFunc, l: PirLowering, nod
 // writes. Inside a loop the walk hoists and versions these accesses, which PIR's loops do
 // not yet do, so there the function keeps the walk.
 private fn pirCollection(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, basePtr: Ptr) -> Int {
-    if (l.loopRegions.length > 0) {
+    if (l.loopRegions.length > 0 and l.named == false) {
         pirRefuse(l, "a collection accessed in a loop")
         return 0
     }
     let base = pirOperandAt(f, node, 0)
-    if (pirIsNumberCollection(program.types, f.valType[base]) == false or pirReadsBorrow(f, base, basePtr) == false) {
+    if (pirIsNumberCollection(program.types, f.valType[base]) == false
+            or (pirReadsBorrow(f, base, basePtr) == false and pirReadsVersion(f, l, base, basePtr) == false)) {
         pirRefuse(l, "a collection that is no borrowed collection of numbers")
         return 0
     }
@@ -230,6 +232,27 @@ public fn pirLowerElementSet(program: PirProgram, f: PirFunc, l: PirLowering, no
     } else {
         pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
     }
+}
+
+// `v.push(x)` of a number onto a borrowed Vec, which sema made a call.
+public fn pirLowerPush(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (pirIsElementCall(written, "list_push", 2) == false or f.opCount[node] != 2 or f.resCount[node] != 0) {
+        pirRefuse(l, "a push of another form")
+        return
+    }
+    let stored = pirOperandAt(f, node, 1)
+    if (pirHolds(program, f, stored, PirHeldAs.COMPUTED) == false) {
+        pirRefuseHeld(program, f, l, stored, PirHeldAs.COMPUTED)
+        return
+    }
+    let base = pirCollection(program, f, l, node, written.child2)
+    if (l.ok == false) { return }
+    let value = pirOperandOf(program, f, l, stored)
+    if (l.ok == false) { return }
+    pirEmitStep(l, PirLowOp.ARG, written.child2, base, 0)
+    pirEmitStep(l, PirLowOp.ARG, ptr_to_node(written.child2).next, value, 0)
+    pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
 }
 
 // `v.length` of a Vec, a `[T]` or a slice.

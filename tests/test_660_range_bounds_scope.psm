@@ -1,0 +1,20 @@
+// A range's bounds are read before its counter exists: sema resolves them in the outer scope,
+// and codegen did not.
+
+fn upToOuter(i: Int) -> Int {
+    let mut total = 0
+    for i in 0..<i { total = total + i + 1 }
+    return total * 10 + i
+}
+
+fn fromOuter(i: Int) -> Int {
+    let mut total = 0
+    for i in i..i + 2 step i { total = total + i }
+    return total
+}
+
+@test
+fn boundsReadTheOuterName() {
+    assert(upToOuter(3) == 63, "a range bound read the counter")
+    assert(fromOuter(2) == 6, "a range bound read the counter")
+}

@@ -212,7 +212,7 @@ private fn viewsSlotOf(name: String) -> Int {
 
 // Whether a declaration of `name` has to keep its origin: something later in its block can
 // move or shorten a Vec, or the binding is stored into another one, which has to know.
-internal fn viewsDeclNeeds(stmt: ASTNode) -> Bool {
+public fn viewsDeclNeeds(stmt: ASTNode) -> Bool {
     let name = stmt.s1
     if (nodeExists(stmt.child2) and viewsIsView(ptr_to_node(stmt.child2))) {
         let boxed = viewsKindOf(ptr_to_node(stmt.child2)) == VIEW_BOXED

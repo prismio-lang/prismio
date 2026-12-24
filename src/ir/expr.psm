@@ -1186,7 +1186,7 @@ private fn irInitializerIsFresh(init: Ptr) -> Bool {
 }
 
 // Whether `name` appears anywhere under this statement or expression.
-private fn irNodeMentionsName(nodePtr: Ptr, name: String) -> Bool {
+internal fn irNodeMentionsName(nodePtr: Ptr, name: String) -> Bool {
     if (nodeIsNull(nodePtr)) { return false }
     let n = ptr_to_node(nodePtr)
     if (n.kind == NodeKind.IDENTIFIER_EXPR and n.s1.equals(name)) { return true }

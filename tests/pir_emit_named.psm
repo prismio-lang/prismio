@@ -4,7 +4,11 @@ import std.io
 import std.string
 
 fn make(n: Int) -> String {
-    return "n=".concat(n.toString())
+    return "long enough to be a heap string, n=".concat(n.toString())
+}
+
+fn measure(s: String) -> Int {
+    return s.length
 }
 
 fn twice(n: Int) -> Int {
@@ -65,6 +69,84 @@ fn traps(n: Int, d: Int) -> Int {
     return spare + text.length
 }
 
+fn loops(n: Int) -> Int {
+    let head = make(n)
+    let mut total = head.length
+    let mut i = 0
+    while (i < n and total < 1000) {
+        let step = make(i)
+        i = i + 1
+        if (i == 2) { continue }
+        if (i > 6) { break }
+        total = total + step.length + i
+    }
+    for k in 0..<n {
+        let inner = make(k)
+        if (k == 3 or k == 5) { continue }
+        total = total + twice(k) + inner.length
+    }
+    for k in n..0 step 2 {
+        total = total + k * measure(head)
+    }
+    return total
+}
+
+fn nested(n: Int) -> Int {
+    let head = make(n)
+    let mut found = 0
+    outer@ for a in 0..<n {
+        let left = make(a)
+        for b in 0..<n {
+            let right = make(b)
+            if (a * b > 6) { break@outer }
+            if (b > a) { continue@outer }
+            found = found + right.length + left.length
+        }
+    }
+    return found * 10 + head.length
+}
+
+fn outEarly(n: Int) -> Int {
+    let head = make(n)
+    let mut i = 0
+    loop {
+        let here = make(i)
+        if (i * i > n) { return here.length * 100 + head.length + i }
+        i = i + 1
+    }
+}
+
+fn picked(n: Int) -> Int {
+    let head = make(n)
+    let mut total = 0
+    for i in 0..<n {
+        match (i % 4) {
+            0 => {
+                let word = make(i)
+                total = total + word.length
+            }
+            1 => { continue }
+            2 => { total = total + 5 }
+            _ => {
+                if (total > 20) { break }
+                total = total + 1
+            }
+        }
+    }
+    let big = total > 10 and head.length > 2
+    if (big) { total = total + 1000 }
+    return total
+}
+
+fn shadowedCounter(i: Int) -> Int {
+    let head = make(i)
+    let mut total = 0
+    for i in 0..<i {
+        total = total + twice(i) + measure(head)
+    }
+    return total + i
+}
+
 fn main() -> Int {
     for n in 0..<8 {
         println(arithmetic(n).toString())
@@ -72,6 +154,11 @@ fn main() -> Int {
         println(shadowed(n).toString())
         println(early(n).toString())
         println(traps(n + 9, n + 1).toString())
+        println(loops(n).toString())
+        println(nested(n).toString())
+        println(outEarly(n * 7).toString())
+        println(picked(n * 3).toString())
+        println(shadowedCounter(n).toString())
     }
     return 0
 }

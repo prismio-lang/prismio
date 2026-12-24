@@ -1,0 +1,184 @@
+// Collections read and written in loops (`--pir-emit`, pir.lower): the walk emits each loop
+// with its guards and versions, and each copy's body comes from PIR.
+import std.io
+import std.string
+import std.process
+
+fn sum(v: Vec<Int>) -> Int {
+    let mut total = 0
+    let mut i = 0
+    while (i < v.length) {
+        total = total + v[i]
+        i = i + 1
+    }
+    return total * 10 + i
+}
+
+// The loop the walk may replace with one block fill, with the counter read after it.
+fn zero(inout v: Vec<Int>) -> Int {
+    let mut i = 0
+    while (i < v.length) {
+        v[i] = 0
+        i = i + 1
+    }
+    return i
+}
+
+// The same for a block copy.
+fn copyInto(inout out: Vec<Int>, v: Vec<Int>) -> Int {
+    let mut i = 0
+    while (i < v.length) {
+        out[i] = v[i]
+        i = i + 1
+    }
+    return i
+}
+
+fn pushAll(inout out: Vec<Int>, v: Vec<Int>) {
+    for i in 0..<v.length { out.push(v[i] + 1) }
+}
+
+fn descending(v: Vec<Int>) -> Int {
+    let mut total = 0
+    for i in v.length - 1..0 {
+        total = total * 3 + v[i]
+        total = total % 100003
+    }
+    return total
+}
+
+fn pairs(v: Vec<Int>) -> Int {
+    let mut total = 0
+    for x in v {
+        for y in v {
+            if (y > x) { continue }
+            if (y == 7) { break }
+            total = total + x * y
+        }
+    }
+    return total
+}
+
+fn sortInPlace(inout v: Vec<Int>) {
+    for i in 0..<v.length {
+        for j in 0..<v.length - 1 - i {
+            if (v[j] > v[j + 1]) {
+                let held = v[j]
+                v[j] = v[j + 1]
+                v[j + 1] = held
+            }
+        }
+    }
+}
+
+fn label(n: Int) -> String {
+    return "a label long enough to live on the heap, number ".concat(n.toString())
+}
+
+fn measure(s: String) -> Int {
+    return s.length
+}
+
+fn held(v: Vec<Int>) -> Int {
+    let head = label(v.length)
+    let mut total = 0
+    for i in 0..<v.length {
+        let word = label(v[i])
+        if (v[i] == 3) { continue }
+        if (v[i] > 6) { break }
+        total = total + measure(word) + measure(head)
+    }
+    return total
+}
+
+// Out of range at `limit == v.length + 1`, after what came before was printed.
+fn walkPast(v: Vec<Int>, limit: Int) -> Int {
+    let mut total = 0
+    let mut i = 0
+    while (i < limit) {
+        println("another step")
+        total = total + v[i]
+        i = i + 1
+    }
+    return total
+}
+
+// The body's first statements are plain numbers, with a test before any call or element.
+fn find(v: Vec<Int>, wanted: Int) -> Int {
+    let mut low = 0
+    let mut high = v.length - 1
+    while (low <= high) {
+        let mid = (low + high) / 2
+        if (v[mid] < wanted) {
+            low = mid + 1
+        } else if (v[mid] > wanted) {
+            high = mid - 1
+        } else {
+            return mid
+        }
+    }
+    return 0 - 1
+}
+
+fn scaled(inout v: Vec<Int>, by: Int) {
+    let mut i = 2
+    while (i < v.length) {
+        v[i] = v[i] * by
+        i = i + 2
+    }
+}
+
+fn sieve(inout flags: Vec<Int>) -> Int {
+    let mut count = 0
+    let mut p = 2
+    while (p < flags.length) {
+        if (flags[p] == 0) {
+            count = count + 1
+            let mut m = p * p
+            while (m < flags.length) {
+                flags[m] = 1
+                m = m + p
+            }
+        }
+        p = p + 1
+    }
+    return count * 1000 + p
+}
+
+fn digest(v: Vec<Int>) -> Int {
+    let mut line = 0
+    for x in v { line = (line * 31 + x) % 1000003 }
+    return line
+}
+
+fn main() -> Int {
+    let limit = if (process.args.count > 1) { process.args[1].parseIntOr(0) } else { 0 }
+    let mut v: Vec<Int> = []
+    for i in 0..<40 { v.push((i * 37 + 11) % 41) }
+    if (limit > 0) {
+        println(walkPast(v, limit).toString())
+        return 0
+    }
+    println(sum(v).toString())
+    println(descending(v).toString())
+    println(pairs(v).toString())
+    let mut small: Vec<Int> = []
+    for i in 0..<9 { small.push(i) }
+    println(held(small).toString())
+    let mut out: Vec<Int> = Vec<Int>.filled(v.length, 5)
+    println(copyInto(out, v).toString())
+    println(digest(out).toString())
+    println(zero(out).toString())
+    println(digest(out).toString())
+    pushAll(out, v)
+    println(digest(out).toString())
+    sortInPlace(v)
+    println(digest(v).toString())
+    println(find(v, 7).toString())
+    println(find(v, 1000).toString())
+    scaled(v, 3)
+    println(digest(v).toString())
+    let mut flags: Vec<Int> = Vec<Int>.filled(40000, 0)
+    println(sieve(flags).toString())
+    return 0
+}

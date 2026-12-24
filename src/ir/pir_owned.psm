@@ -29,7 +29,7 @@ internal fn irPirArgument(e: PirEmission, at: Ptr, value: String) {
 
 // What an exit released must be what the walk would: every binding from `floor`, newest
 // first, but the one in slot `keep`.
-private fn irPirCheckReleases(e: PirEmission, floor: Int, keep: String) {
+internal fn irPirCheckReleases(e: PirEmission, floor: Int, keep: String) {
     let mut at = 0
     let mut same = true
     for i in 0..<ir_drop_count(floor) {

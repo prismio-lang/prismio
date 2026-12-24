@@ -65,6 +65,10 @@ private fn pirLoadPorts(program: PirProgram, f: PirFunc, l: PirLowering, loopReg
 }
 
 private fn pirLowerLoop(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    if (l.named) {
+        pirLowerWalkLoop(program, f, l, node)
+        return
+    }
     let at = f.nodeAst[node]
     let written = ptr_to_node(at)
     let ranged = written.kind == NodeKind.FOR_STATEMENT
@@ -100,6 +104,10 @@ private fn pirLowerLoop(program: PirProgram, f: PirFunc, l: PirLowering, node: I
             l.nextSlots.push(-1)
             continue
         }
+        if (l.version[port] < 0) {
+            l.nextSlots.push(-1)
+            continue
+        }
         if (pirHolds(program, f, port, PirHeldAs.CARRIED) == false) {
             pirRefuseHeld(program, f, l, port, PirHeldAs.CARRIED)
             return
@@ -127,7 +135,7 @@ private fn pirLowerLoop(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     if (guard >= 0) { guardExit = pirGuardExit(f, guard) }
     for k in 0..<f.resCount[node] {
         let result = pirResultAt(f, node, k)
-        if (pirIsHidden(f, result)) {
+        if (pirIsHidden(f, result) or l.version[result] < 0) {
             l.breakSlots.push(-1)
             continue
         }
@@ -181,6 +189,129 @@ private fn pirLowerLoop(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     l.breakSlots.truncate(breakMark)
 }
 
+// A loop of a function that keeps names: the walk emits it, with its condition or bounds,
+// its guards and its versions, and each copy of its body is the steps between WALK_LOOP and
+// WALK_LOOP_END. The locals it carries are read from their slots.
+private fn pirLowerWalkLoop(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let at = f.nodeAst[node]
+    let written = ptr_to_node(at)
+    let ranged = written.kind == NodeKind.FOR_STATEMENT
+    if (ranged == false and written.kind != NodeKind.WHILE_STATEMENT and written.kind != NodeKind.LOOP_STATEMENT) {
+        pirRefuse(l, "a loop no statement writes")
+        return
+    }
+    if (pirLoopKeepsItsWalk(written)) {
+        pirRefuse(l, "a loop with a reused list or a view")
+        return
+    }
+    let loopRegion = f.nodeTarget[node]
+    let width = f.regPortCount[loopRegion]
+    if (width != f.opCount[node]) {
+        pirRefuse(l, "a loop whose ports are not its operands")
+        return
+    }
+    let guard = pirLoopGuard(f, loopRegion, at)
+    let mut enter = -1
+    let mut counterPort = -1
+    for k in 0..<width {
+        let port = f.ports[f.regPortStart[loopRegion] + k]
+        if (f.valName[port].equals("$more")) { enter = f.valDef[pirOperandAt(f, node, k)] }
+        if (f.valName[port].equals("$k")) { counterPort = port }
+    }
+    if (ranged and (guard < 0 or enter < 0 or counterPort < 0 or f.opCount[enter] != 4)) {
+        pirRefuse(l, "a range with no test")
+        return
+    }
+    // Bounds that are more than a name or a literal were computed here, and are handed to
+    // the walk, which evaluates each once.
+    if (ranged) {
+        let endNode = ptr_to_node(written.child2)
+        for k in 0..<width {
+            if (f.ports[f.regPortStart[loopRegion] + k] == counterPort) {
+                pirHandBound(program, f, l, written.child1, pirOperandAt(f, node, k))
+            }
+        }
+        pirHandBound(program, f, l, written.child2, pirOperandAt(f, enter, 1))
+        if (nodeExists(endNode.next)) { pirHandBound(program, f, l, endNode.next, pirOperandAt(f, enter, 3)) }
+    }
+    for k in 0..<width {
+        let port = f.ports[f.regPortStart[loopRegion] + k]
+        if (pirIsHidden(f, port) or l.version[port] < 0) { continue }
+        if (pirOwnedPort(program, f, l, port, pirOperandAt(f, node, k))) { continue }
+        if (l.ok == false) { return }
+        if (pirIsNamedLocal(program, f, l, port) == false) {
+            pirRefuseHeld(program, f, l, port, PirHeldAs.CARRIED)
+            return
+        }
+    }
+    if (l.ok == false) { return }
+
+    l.loopRegions.push(loopRegion)
+    let begin = pirEmitStep(l, PirLowOp.WALK_LOOP, at, 0, 0)
+    let mark = l.scoped.length
+    for k in 0..<width {
+        let port = f.ports[f.regPortStart[loopRegion] + k]
+        if (pirIsNamedLocal(program, f, l, port)) { pirLoadName(f, l, port) }
+    }
+    if (ranged) { pirName(l, counterPort, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0)) }
+    if (guard >= 0) { pirPassGuard(program, f, l, node, guard) }
+    if (l.ok == false) { return }
+    pirOwnedBodyOpen(l)
+    l.skipTo = guard
+    pirLowerRegion(program, f, l, loopRegion, 0, -1)
+    pirOwnedBodyClose(l)
+    pirForget(l, mark)
+    l.steps[begin].left = l.steps.length - begin - 1
+    pirEmitStep(l, PirLowOp.WALK_LOOP_END, at, 0, 0)
+    let _ = l.loopRegions.pop()
+    if (l.ok == false) { return }
+
+    for k in 0..<f.resCount[node] {
+        let result = pirResultAt(f, node, k)
+        if (pirIsHidden(f, result) or l.version[result] < 0) { continue }
+        if (pirOwnedResult(program, f, node, k)) {
+            pirAliasByName(f, l, node, result)
+            continue
+        }
+        if (pirIsNamedLocal(program, f, l, result) == false) {
+            pirRefuseHeld(program, f, l, result, PirHeldAs.CARRIED)
+            return
+        }
+        pirLoadName(f, l, result)
+    }
+}
+
+// The guard the walk tests passes the loop's locals on: what the body reads as its results
+// is each local as the body begins.
+private fn pirPassGuard(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, guard: Int) {
+    for k in 0..<f.resCount[guard] {
+        let result = pirResultAt(f, guard, k)
+        if (l.version[result] < 0) { continue }
+        if (pirOwnedResult(program, f, guard, k)) {
+            pirAliasByName(f, l, node, result)
+        } else if (pirIsNamedLocal(program, f, l, result)) {
+            pirLoadName(f, l, result)
+        }
+    }
+}
+
+// `value` is another name for the local the loop's port of the same name stands for.
+private fn pirAliasByName(f: PirFunc, l: PirLowering, node: Int, value: Int) {
+    let loopRegion = f.nodeTarget[node]
+    for p in 0..<f.regPortCount[loopRegion] {
+        let port = f.ports[f.regPortStart[loopRegion] + p]
+        if (f.valName[port].equals(f.valName[value])) { l.same[value] = l.same[port] }
+    }
+    pirOwnedMerged(l, value)
+}
+
+private fn pirHandBound(program: PirProgram, f: PirFunc, l: PirLowering, at: Ptr, value: Int) {
+    let kind = ptr_to_node(at).kind
+    if (kind == NodeKind.IDENTIFIER_EXPR or kind == NodeKind.LITERAL_EXPR or l.ok == false) { return }
+    let operand = pirOperandOf(program, f, l, value)
+    if (l.ok) { pirEmitStep(l, PirLowOp.ARG, at, operand, 0) }
+}
+
 // A range `for`, with a copy for each direction where only run time can tell.
 private fn pirLowerRange(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, guard: Int, enter: Int, counterPort: Int, counterSlot: Int, start: Int) {
     let at = f.nodeAst[node]
@@ -221,6 +352,13 @@ private fn pirLowerJump(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     while (depth >= 0 and l.loopRegions[depth] != f.nodeTarget[node]) { depth = depth - 1 }
     if (depth < 0) {
         pirRefuse(l, "a jump out of the region lowered")
+        return
+    }
+    if (l.named) {
+        pirOwnedJump(l, f.nodeAst[node], depth)
+        let mut out = 0
+        if (leaves) { out = 1 }
+        pirEmitStep(l, PirLowOp.JUMP, f.nodeAst[node], depth, out)
         return
     }
     let mut first = l.loopMarks[depth]
@@ -283,6 +421,11 @@ private fn pirLoadMerged(program: PirProgram, f: PirFunc, l: PirLowering, branch
             pirOwnedMerged(l, value)
             continue
         }
+        if (l.version[value] < 0) { continue }
+        if (pirIsNamedLocal(program, f, l, value)) {
+            pirLoadName(f, l, value)
+            continue
+        }
         if (nodeIsNull(l.typed[value]) or pirHolds(program, f, value, PirHeldAs.MERGED) == false) {
             pirRefuseHeld(program, f, l, value, PirHeldAs.MERGED)
             return
@@ -297,8 +440,6 @@ private fn pirLowerBranch(program: PirProgram, f: PirFunc, l: PirLowering, branc
     l.slots = l.slots + f.resCount[branch]
     if (written.kind == NodeKind.IF_STATEMENT) {
         pirLowerIf(program, f, l, branch, firstSlot)
-    } else if (l.named) {
-        pirRefuse(l, "kept names with a branch that is no `if`")
     } else if (written.kind == NodeKind.MATCH_STATEMENT) {
         pirLowerMatch(program, f, l, branch, firstSlot)
     } else if (written.kind == NodeKind.BINARY_EXPR and (written.s1.equals("and") or written.s1.equals("or"))) {
@@ -319,7 +460,7 @@ private fn pirLowerIf(program: PirProgram, f: PirFunc, l: PirLowering, branch: I
     }
     let condition = pirOperandOf(program, f, l, pirOperandAt(f, branch, 0))
     let mut second = 0
-    if (nodeExists(written.child3) or pirOwnedStored(program, f, branch) > 0) { second = 1 }
+    if (nodeExists(written.child3) or pirOwnedStored(program, f, l, branch) > 0) { second = 1 }
     pirEmitStep(l, PirLowOp.IF, f.nodeAst[branch], condition, second)
     pirLowerArm(program, f, l, arms[0], firstSlot, branch)
     pirEmitStep(l, PirLowOp.ELSE, f.nodeAst[branch], 0, second)
@@ -333,15 +474,17 @@ private fn pirLowerIf(program: PirProgram, f: PirFunc, l: PirLowering, branch: I
 private fn pirLowerShort(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, firstSlot: Int) {
     let at = f.nodeAst[branch]
     let arms = pirArmsOf(f, branch)
-    if (arms.length != 2 or f.resCount[branch] != 1) {
+    if (arms.length != 2 or pirOwnedStored(program, f, l, branch) != 1) {
         pirRefuse(l, "an `and` or `or` without two arms")
         return
     }
+    let mut at0 = 0
+    while (pirStoresResult(program, f, l, branch, at0) == false) { at0 = at0 + 1 }
     let left = pirOperandAt(f, branch, 0)
-    let result = pirResultAt(f, branch, 0)
+    let result = pirResultAt(f, branch, at0)
     let condition = pirOperandOf(program, f, l, left)
     l.typed[result] = at
-    pirStore(l, result, condition, firstSlot)
+    pirStore(l, result, condition, firstSlot + at0)
     let mut either = 0
     let mut taken = 0
     if (ptr_to_node(at).s1.equals("or")) {
@@ -387,11 +530,21 @@ private fn pirLowerMatch(program: PirProgram, f: PirFunc, l: PirLowering, branch
 
     let subject = pirOperandOf(program, f, l, selector)
     let mut own = 0
-    if (added and f.resCount[branch] > 0) { own = 1 }
+    if (added and pirOwnedStored(program, f, l, branch) > 0) { own = 1 }
+    // Sema found the patterns to cover the type, and a result is read after the arms: no
+    // path may reach that read past them all, where its slot was never stored.
+    let mut covered = 0
+    for k in 0..<f.resCount[branch] {
+        if (added == false and wildcard == false and written.i3 == 1 and pirStoresResult(program, f, l, branch, k)
+                and pirIsNamedLocal(program, f, l, pirResultAt(f, branch, k)) == false) {
+            covered = 1
+        }
+    }
+    if (covered == 1) { own = 2 }
     pirEmitStep(l, PirLowOp.MATCH_BEGIN, at, subject, own)
     for i in 0..<arms.length {
         // With nothing to store, falling through the added arm is falling to the end.
-        if (i >= sources.length and own == 0) { continue }
+        if (i >= sources.length and own != 1) { continue }
         let mut arm = at
         if (i < sources.length) { arm = sources[i] }
         let mut pattern = 0
@@ -406,7 +559,7 @@ private fn pirLowerMatch(program: PirProgram, f: PirFunc, l: PirLowering, branch
         pirLowerArm(program, f, l, arms[i], firstSlot, branch)
         pirEmitStep(l, PirLowOp.MATCH_ARM_END, arm, 0, 0)
     }
-    pirEmitStep(l, PirLowOp.MATCH_END, at, 0, 0)
+    pirEmitStep(l, PirLowOp.MATCH_END, at, covered, 0)
     pirLoadMerged(program, f, l, branch, firstSlot)
 }
 
@@ -418,6 +571,13 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
     if (branch >= 0) { from = branch }
     pirLowerWrites(program, f, l, reg, -1)
     let mut node = f.regHead[reg]
+    if (l.skipTo >= 0 and f.regKind[reg] == PirRegionKind.LOOP) {
+        from = l.skipTo
+        node = f.nodeNext[l.skipTo]
+        // What the body writes before anything on its spine follows the guard.
+        pirLowerWrites(program, f, l, reg, l.skipTo)
+        l.skipTo = -1
+    }
     while (node >= 0 and l.ok) {
         pirLowerTraps(program, f, l, reg, from, node)
         from = node
@@ -429,6 +589,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
                 let test = pirOperandOf(program, f, l, pirOperandAt(f, node, 0))
                 pirEmitStep(l, PirLowOp.TEST, f.nodeAst[node], test, 0)
             }
+        } else if (l.named and f.op[node] == PirOp.CALL and f.nodeName[node].equals("prismio_step_check")) {
+            // The walk's `for` checks it.
         } else if (f.op[node] == PirOp.CALL and f.opCount[node] == 1 and f.nodeName[node].equals("prismio_step_check")) {
             let checked = pirOperandOf(program, f, l, pirOperandAt(f, node, 0))
             pirEmitStep(l, PirLowOp.STEP_CHECK, f.nodeAst[node], checked, 0)
@@ -451,6 +613,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirLowerElement(program, f, l, node)
         } else if (f.op[node] == PirOp.ELEM_SET) {
             pirLowerElementSet(program, f, l, node)
+        } else if (f.op[node] == PirOp.PUSH) {
+            pirLowerPush(program, f, l, node)
         } else if (f.op[node] == PirOp.LENGTH) {
             pirLowerLength(program, f, l, node)
         } else if (f.op[node] == PirOp.EXPECT) {
@@ -464,6 +628,7 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             // The values an `inout` parameter is given back with are the pointer it came as.
             if (port == PirPort.RETURN as Int and f.hasResult == false) {
                 // Falling off the end is left to the function's own `ret void`.
+                pirOwnedVoidExit(l, f.nodeAst[node])
                 if (ptr_to_node(f.nodeAst[node]).kind == NodeKind.RETURN_STATEMENT) {
                     pirEmitStep(l, PirLowOp.RETURN_VOID, f.nodeAst[node], 0, 0)
                 }
@@ -474,7 +639,10 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
                 pirEmitStep(l, PirLowOp.RETURN, f.nodeAst[node], value, 0)
             } else if (port == PirPort.MERGE as Int and branch >= 0 and f.opCount[node] == f.resCount[branch]) {
                 for k in 0..<f.opCount[node] {
-                    if (pirOwnedResult(program, f, branch, k)) { continue }
+                    if (pirStoresResult(program, f, l, branch, k) == false
+                            or pirIsNamedLocal(program, f, l, pirResultAt(f, branch, k))) {
+                        continue
+                    }
                     let value = pirOperandAt(f, node, k)
                     let operand = pirOperandOf(program, f, l, value)
                     if (l.ok == false) { return }
@@ -504,7 +672,21 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
 }
 
 // The instructions of `f`, or why it is more than these slices cover.
-private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inout steps: Vec<PirLowStep>) -> String {
+// Whether an arm hands on, unchanged, what a branch outside it merged.
+private fn pirChainsMerges(f: PirFunc) -> Bool {
+    for reg in 0..<f.regKind.length {
+        if (f.regKind[reg] != PirRegionKind.ARM or f.regTail[reg] < 0) { continue }
+        let tail = f.regTail[reg]
+        if (f.op[tail] != PirOp.EXIT) { continue }
+        for k in 0..<f.opCount[tail] {
+            let def = f.valDef[pirOperandAt(f, tail, k)]
+            if (def >= 0 and f.op[def] == PirOp.BRANCH and f.nodeRegion[def] != reg) { return true }
+        }
+    }
+    return false
+}
+
+private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, named: Bool, inout steps: Vec<PirLowStep>) -> String {
     if (f.refusal.equals("") == false) { return "no PIR: ".concat(f.refusal) }
     let mut results = 0
     if (f.hasResult) { results = 1 }
@@ -537,16 +719,23 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
         nextSlots: [],
         breakSlots: [],
         breakMarks: [],
-        named: false,
+        named: named,
         owned: false,
         lets: [],
         letOf: HashMap<U64, Int>(),
-        binds: 0,
+        boundLets: [],
+        written: Vec<Bool>.filled(f.writes.ast.length, false),
+        writeFirst: [],
+        writeNext: [],
+        nameWrite: HashMap<String, Int>(),
+        loopBound: [],
+        skipTo: -1,
         boundValue: [],
         boundStep: [],
         scopeMarks: [],
         same: Vec<Int>.filled(f.valDef.length, -1),
         blocker: "".clone(),
+        version: Vec<Int>.filled(f.valDef.length, 0),
         slots: 0,
         body: decl.child2,
         ok: true,
@@ -562,6 +751,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
         if (ptr_to_node(param).s2.equals("sink")) { return "a `sink` parameter" }
         l.typed[value] = param
         pirName(l, value, 0 - (i + 1))
+        if (ptr_to_node(param).s2.equals("inout")) { pirMarkVersions(f, l, value, i, param) }
         param = ptr_to_node(param).next
     }
     pirOwnedPrepare(program, f, l, decl)
@@ -590,7 +780,18 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
         } else if (nodeIsAsync(decl)) {
             why = "an `async fn`"
         } else {
-            why = pirLowerFunction(program, decl, program.funcs[i], steps)
+            // One `if`'s result fed into the next is the walk's one slot: in slots of their
+            // own LLVM keeps a second compare and branch where the walk gets a select.
+            if (pirChainsMerges(program.funcs[i])) {
+                why = pirLowerFunction(program, decl, program.funcs[i], true, steps)
+                if (why.equals("") == false) { why = pirLowerFunction(program, decl, program.funcs[i], false, steps) }
+            } else {
+                why = pirLowerFunction(program, decl, program.funcs[i], false, steps)
+            }
+            // The walk hoists and versions a loop's accesses, by the names they read.
+            if (why.equals("a collection accessed in a loop")) {
+                why = pirLowerFunction(program, decl, program.funcs[i], true, steps)
+            }
         }
         if (why.equals("")) {
             pirPlanSteps(program.sources[i], steps)
