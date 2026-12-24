@@ -12,6 +12,7 @@ import ir.expr
 import ir.stmt
 import ir.module
 import ir.context
+import ir.handed
 import ir.pir_emission
 
 private fn pirSlotName(slot: Int) -> String {
@@ -146,17 +147,11 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 let _ = e.selectors.pop()
                 ir_label_numbered(endLabel)
             }
-            PirLowOp.ARG => {
-                e.argTypes.push(storageType(getExprType(node)))
-                e.argValues.push(pirStepValue(e, left))
-            }
-            // generateCall's ordinary path, where every argument is a number.
+            PirLowOp.ARG => { irHandOver(pirPlanStepAst(step), pirStepValue(e, left)) }
+            // The walk's own call emitter, over the arguments handed to it.
             PirLowOp.CALL => {
-                ir_call_begin()
-                for i in 0..<e.argValues.length { ir_call_arg(e.argTypes[i], e.argValues[i]) }
-                value = ir_get_temp_name(ir_call_end(storageType(getExprType(node)), node.s2))
-                e.argTypes = []
-                e.argValues = []
+                value = generateExpression(node)
+                irHandedClear()
             }
             // The labels and branches of generateIf.
             PirLowOp.IF => {

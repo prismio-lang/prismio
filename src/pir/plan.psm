@@ -44,7 +44,7 @@ private let mut pirPathSlot: HashMap<U64, String>
 public enum PirLowOp {
     // The operator `ast` writes, over `left` and `right`.
     COMPUTE,
-    // The call `ast` writes: each argument's value `left`, in order, then the call.
+    // The call `ast` writes: each argument's value `left` handed over, in order, then the call.
     ARG,
     CALL,
     // `if`, on the condition `left`; `right` is 1 where there is a second arm to emit.

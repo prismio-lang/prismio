@@ -24,9 +24,6 @@ public struct PirEmission {
     public defaults: Vec<Int>,
     public falls: Vec<Int>,
     public selectors: Vec<String>,
-    // The arguments of the call being gathered.
-    public argTypes: Vec<String>,
-    public argValues: Vec<String>,
     // The open `if`s' else and end labels, and the slot each number was given.
     public elses: Vec<Int>,
     public ends: Vec<Int>,
@@ -55,8 +52,6 @@ public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
         defaults: [],
         falls: [],
         selectors: [],
-        argTypes: [],
-        argValues: [],
         elses: [],
         ends: [],
         slots: HashMap<Int, String>(),

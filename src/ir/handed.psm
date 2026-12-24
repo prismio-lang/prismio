@@ -1,0 +1,26 @@
+// Operands PIR has already computed (ir.pir_body), by the node that writes each: where a
+// step hands them over, an expression's emitter takes the value instead of walking the
+// operand again. Empty except while one such step is being emitted.
+
+import std.map
+import std.string
+import std.sys
+import ast.nodes
+
+private let mut irHanded: HashMap<U64, String>
+private let mut irHandedCount = 0
+
+internal fn irHandOver(node: Ptr, value: String) {
+    if (irHandedCount == 0) { irHanded = HashMap<U64, String>() }
+    irHanded.insert(addressOf(node) as U64, value.clone())
+    irHandedCount = irHandedCount + 1
+}
+
+internal fn irHandedAny() -> Bool { return irHandedCount > 0 }
+
+// "" for a node nothing was handed over for.
+internal fn irHandedValue(node: Ptr) -> String {
+    return irHanded.getOr(addressOf(node) as U64, "".clone())
+}
+
+internal fn irHandedClear() { irHandedCount = 0 }
