@@ -1,0 +1,65 @@
+// `return s.substring(..)` of a local copies the text and releases the local. Under
+// `--verify` nothing is left over (tests/harness/pir.py).
+import std.string
+
+struct Holder { name: String }
+
+fn make(n: Int) -> String { return "a rather long prefix number ".concat(n.toString()) }
+
+fn long(n: Int) -> String {
+    let s = make(n)
+    return s.substring(2, 20)
+}
+
+fn short(n: Int) -> String {
+    let s = make(n)
+    return s.substring(2, 6)
+}
+
+fn oneArm(n: Int) -> String {
+    let s = make(n)
+    if (n > 1) { return s.substring(2, 20) }
+    return "none"
+}
+
+fn whole(n: Int) -> String {
+    let s = make(n)
+    if (n > 1) { return s }
+    return s.substring(0, 15)
+}
+
+// A view of a parameter is the caller's to keep alive, and is not copied.
+fn ofParameter(s: String) -> String { return s.substring(2, 20) }
+
+fn optional(n: Int) -> String? {
+    let s = make(n)
+    return s.substring(2, 20)
+}
+
+fn reassigned(n: Int) -> String {
+    let mut s = make(n)
+    s = make(n + 1)
+    return s.substring(2, 27)
+}
+
+fn inLoop(n: Int) -> String {
+    for i in 0..<n {
+        let s = make(i)
+        if (i == 2) { return s.substring(2, 27) }
+    }
+    return "none"
+}
+
+fn main() -> Int {
+    if (long(1) != "rather long prefix n") { return 1 }
+    if (short(1) != "rather") { return 2 }
+    if (oneArm(2) != "rather long prefix n" or oneArm(0) != "none") { return 3 }
+    if (whole(2).length != 29 or whole(0) != "a rather long p") { return 4 }
+    let text = make(7)
+    if (ofParameter(text) != "rather long prefix n") { return 5 }
+    let found = optional(1)
+    if (expect(found) != "rather long prefix n") { return 6 }
+    if (reassigned(1) != "rather long prefix number 2") { return 7 }
+    if (inLoop(4) != "rather long prefix number 2") { return 8 }
+    return 0
+}

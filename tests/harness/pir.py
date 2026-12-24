@@ -697,13 +697,13 @@ def run_pir_facts_rules_test():
 
 @harness_test(suite="pir")
 def run_walk_leak_fixtures_test():
-    """A fixture for a leak of the statements' walk ends with nothing live, with and without
-    `--pir-emit`.
+    """The fixtures for two leaks of the statements' walk end with nothing live, with and
+    without `--pir-emit`.
     """
     print(f"\n{BLUE}--- Running walk_leak_fixtures ---{RESET}")
     exe = scratch() / ("walk_leak" + (".exe" if platform.system() == "Windows" else ""))
     problems = []
-    for name in ("test_643_return_lends_temporary.psm",):
+    for name in ("test_643_return_lends_temporary.psm", "test_647_return_views_local.psm"):
         for emit in ([], ["--pir-emit"]):
             built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / name), "--verify", *emit,
                                  "-o", str(exe)])
@@ -722,5 +722,5 @@ def run_walk_leak_fixtures_test():
         for problem in problems:
             print(f"  {problem}")
         return False
-    print(f"{GREEN}[PASS] the fixture ends with nothing live{RESET}")
+    print(f"{GREEN}[PASS] the fixtures end with nothing live{RESET}")
     return True

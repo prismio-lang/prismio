@@ -1045,6 +1045,7 @@ internal struct PreparedReturn {
 // Emitted ahead of the drops, so a value copied out of a local is copied while it is alive.
 internal fn generateReturnValue(stmt: ASTNode) -> PreparedReturn {
     let mut retVal = irKeptString(ptr_to_node(stmt.child1), irGenerateStoredValue(ptr_to_node(stmt.child1)))
+    retVal = irReturnedText(ptr_to_node(stmt.child1), retVal)
     let mut retType = storageType(getExprType(ptr_to_node(stmt.child1)))
     // `-> String?` returning a String: the declared type is the ABI.
     if (nodeExists(irFunctionDecl) and isFatStringKey(retType)
