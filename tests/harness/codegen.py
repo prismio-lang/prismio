@@ -368,8 +368,10 @@ def run_pir_facts_edges_test():
     print(f"\n{BLUE}--- Running pir_facts_edges ---{RESET}")
     functions = ["addPastGuard", "subPastGuard", "countDown", "zeroTrip", "breakEarly",
                  "continueFirst", "oneArm", "stepOver", "rangeToMax", "rangeToMin",
-                 "remainders", "conditions"]
-    traps = ["add-past-max", "sub-past-min", "step-over-max", "one-arm"]
+                 "remainders", "conditions", "guardedSum", "divGuard", "remGuard", "nested",
+                 "stepUp", "stepDown", "staleTest", "matched", "useSeeded"]
+    traps = ["add-past-max", "sub-past-min", "step-over-max", "one-arm", "guard-wrap",
+             "div-guard", "rem-guard", "nested", "stale-test", "match-arm"]
     source = TEST_DIR / "test_681_pir_facts_edges.psm"
     expected = source.with_suffix(".out").read_text()
     problems = []

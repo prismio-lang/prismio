@@ -131,6 +131,83 @@ fn conditions(x: Int, y: Int) -> Int {
     return total
 }
 
+// `x + 1` may wrap, so it being below ten says nothing about `x`.
+fn guardedSum(x: Int) -> Int {
+    if (x + 1 < 10) { return x + 5 }
+    return 0
+}
+
+// A comparison of a quotient, and of a remainder, narrows the dividend only as far as
+// truncation toward zero allows.
+fn divGuard(x: Int) -> Int {
+    if (x / 10 < 5) { return x - 1 }
+    return 0
+}
+
+fn remGuard(x: Int) -> Int {
+    if (x % 10 == 3) { return x + 2147483640 }
+    return 0
+}
+
+// The inner body updates a local the outer loop carries.
+fn nested(start: Int) -> Int {
+    let mut total = start
+    for i in 0..<3 {
+        let mut j = 0
+        while (j < 2) {
+            total = total + 1
+            j = j + 1
+        }
+    }
+    return total
+}
+
+// Stepped ranges ending at the two ends of `Int`, with the counter summed only inside them.
+fn stepUp(from: Int) -> Int {
+    let mut total = 0
+    for i in from..2147483647 step 3 {
+        if (i < 2147483645) { total = (total + (i + 2) % 10) % 1000 }
+    }
+    return total
+}
+
+fn stepDown(from: Int) -> Int {
+    let mut total = 0
+    for i in from..-2147483647 - 1 step 3 {
+        if (i > -2147483646) { total = (total + (i - 2) % 10) % 1000 }
+    }
+    return total
+}
+
+// The comparison is kept in a local, and `i` moves on before it is tested.
+fn staleTest(x: Int, far: Int) -> Int {
+    let mut i = x
+    let small = i < 10
+    i = i + far
+    if (small) { return i + 1 }
+    return i
+}
+
+// Only some arms assign.
+fn matched(x: Int, k: Int) -> Int {
+    let mut y = x
+    match (k) {
+        0 => { y = 1 }
+        1 => {}
+        _ => { y = 2 }
+    }
+    return y + 1
+}
+
+// Every caller passes a literal, and the result of the one `return` is known.
+fn seeded(a: Int) -> Int { return a + 1 }
+
+fn useSeeded(n: Int) -> Int {
+    let mut total = 0
+    for i in 0..<n { total = total + seeded(3) + seeded(5) }
+    return total
+}
+
 fn main() -> Int {
     let one = process.args.count
     if (one > 1) {
@@ -140,8 +217,24 @@ fn main() -> Int {
         if (which.equals("sub-past-min")) { println(subPastGuard(-2147483647 - n).toString()) }
         if (which.equals("step-over-max")) { println(stepOver(2147483643 + n).toString()) }
         if (which.equals("one-arm")) { println(oneArm(2147483646 + n, false).toString()) }
+        if (which.equals("guard-wrap")) { println(guardedSum(2147483646 + n).toString()) }
+        if (which.equals("div-guard")) { println(divGuard(-2147483647 - n).toString()) }
+        if (which.equals("rem-guard")) { println(remGuard(12 + n).toString()) }
+        if (which.equals("nested")) { println(nested(2147483642 + n).toString()) }
+        if (which.equals("stale-test")) { println(staleTest(n, 2147483646 * n).toString()) }
+        if (which.equals("match-arm")) { println(matched(2147483646 + n, n).toString()) }
         return 1
     }
+    println(guardedSum(one * 3).toString())
+    println(divGuard(one * 30).toString())
+    println(remGuard(one + 2).toString())
+    println(nested(one * 7).toString())
+    println(stepUp(2147483627 + one).toString())
+    println(stepDown(-2147483627 - one).toString())
+    println(staleTest(one * 4, one * 100).toString())
+    println(matched(one * 40, one - 1).toString())
+    println(matched(one * 40, one).toString())
+    println(useSeeded(one * 3).toString())
     println(addPastGuard(one * 41).toString())
     println(subPastGuard(one * 41).toString())
     println(countDown(one * 100).toString())
