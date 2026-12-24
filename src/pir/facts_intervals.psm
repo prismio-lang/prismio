@@ -1,0 +1,205 @@
+// The interval domain of docs/PIR_PLAN.md §9.1: what a value of an integer type can be, the
+// transfer of each operator over it, and the state a path holds, one interval a cell.
+//
+// An interval is exact: an operation whose mathematical result does not fit its type answers
+// the whole type, never a clamped part of it, since the value wrapped.
+
+import ast.nodes
+import ast.types
+import std.string
+
+// What a value can be. `lo > hi` holds nothing: a cell no path has written.
+public struct PirInterval {
+    public lo: I64,
+    public hi: I64
+}
+
+// The facts on one path.
+internal struct PirEnv {
+    internal lo: Vec<I64>,
+    internal hi: Vec<I64>,
+    internal live: Bool
+}
+
+// Past what any tracked value reaches: an interval with an end out here says nothing. The
+// limit keeps every sum of two tracked ends, and every product it admits, inside an I64.
+internal fn pirFactLimit() -> I64 { return (1 as I64) << (61 as I64) }
+internal fn pirUnbounded() -> I64 { return (1 as I64) << (62 as I64) }
+
+public fn pirInterval(lo: I64, hi: I64) -> PirInterval { return PirInterval { lo: lo, hi: hi } }
+public fn pirUnknown() -> PirInterval { return pirInterval(0 - pirUnbounded(), pirUnbounded()) }
+internal fn pirNothing() -> PirInterval { return pirInterval(1 as I64, 0 as I64) }
+
+public fn pirBounded(v: PirInterval) -> Bool {
+    return v.lo <= v.hi and v.lo >= 0 - pirFactLimit() and v.hi <= pirFactLimit()
+}
+
+// The width of `t` if it is a type whose every value an I64 holds, or 0.
+internal fn pirTypeWidth(t: TypeInfo) -> Int {
+    if (t.kind != TypeKind.INT) { return 0 }
+    if (t.name.equals("I64")) { return 64 }
+    if (t.name.equals("Int") or t.name.equals("U32")) { return 32 }
+    if (t.name.equals("I16") or t.name.equals("U16")) { return 16 }
+    if (t.name.equals("I8") or t.name.equals("U8")) { return 8 }
+    return 0
+}
+
+internal fn pirTypeUnsigned(t: TypeInfo) -> Bool { return t.name.startsWith("U") }
+
+// Every value of the type of `n`: unknown for an I64 and for a type not tracked.
+internal fn pirTypeTop(n: ASTNode) -> PirInterval {
+    if (nodeHasType(n) == false) { return pirUnknown() }
+    let t = nodeGetType(n)
+    let width = pirTypeWidth(t)
+    if (width == 0 or width == 64) { return pirUnknown() }
+    let mut span = 1 as I64
+    for _ in 1..<width { span = span * (2 as I64) }
+    if (pirTypeUnsigned(t)) { return pirInterval(0 as I64, span * (2 as I64) - 1 as I64) }
+    return pirInterval(0 - span, span - 1 as I64)
+}
+
+// `exact`, a mathematical result, as a value of the type of `n`.
+internal fn pirFit(n: ASTNode, exact: PirInterval) -> PirInterval {
+    if (nodeHasType(n) == false or pirBounded(exact) == false) { return pirTypeTop(n) }
+    let width = pirTypeWidth(nodeGetType(n))
+    if (width == 0) { return pirUnknown() }
+    if (width == 64) { return exact }
+    let all = pirTypeTop(n)
+    if (exact.lo < all.lo or exact.hi > all.hi) { return all }
+    return exact
+}
+
+private fn pirLower(a: I64, b: I64) -> I64 {
+    if (a < b) { return a }
+    return b
+}
+
+private fn pirHigher(a: I64, b: I64) -> I64 {
+    if (a > b) { return a }
+    return b
+}
+
+private fn pirMagnitude(v: I64) -> I64 {
+    if (v < 0 as I64) { return 0 - v }
+    return v
+}
+
+private fn pirProduct(a: PirInterval, b: PirInterval) -> PirInterval {
+    let x = pirHigher(pirMagnitude(a.lo), pirMagnitude(a.hi))
+    let y = pirHigher(pirMagnitude(b.lo), pirMagnitude(b.hi))
+    if (y != 0 as I64 and x > pirFactLimit() / y) { return pirUnknown() }
+    let p1 = a.lo * b.lo
+    let p2 = a.lo * b.hi
+    let p3 = a.hi * b.lo
+    let p4 = a.hi * b.hi
+    return pirInterval(pirLower(pirLower(p1, p2), pirLower(p3, p4)),
+                       pirHigher(pirHigher(p1, p2), pirHigher(p3, p4)))
+}
+
+// `x % m` over divisors at 1 or above: below the largest of them in magnitude and no larger
+// than `x`'s, with `x`'s sign.
+private fn pirRemainder(a: PirInterval, b: PirInterval, unsigned: Bool) -> PirInterval {
+    let bound = b.hi - 1 as I64
+    let mut lo = 0 - bound
+    if (unsigned) { lo = 0 as I64 }
+    let out = pirInterval(lo, bound)
+    if (pirBounded(a) == false) { return out }
+    if (a.lo >= 0 as I64 and a.hi <= bound) { return a }
+    if (a.lo >= 0 as I64) { out.lo = 0 as I64 }
+    if (a.lo > out.lo and a.lo <= 0 as I64) { out.lo = a.lo }
+    if (a.hi < 0 as I64) {
+        out.hi = 0 as I64
+    } else if (a.hi < bound) {
+        out.hi = a.hi
+    }
+    return out
+}
+
+// The mathematical result of the operator `op` writes over `a` and `b`, or unknown. A shift
+// amount and a mask are the operand's one value.
+internal fn pirBinary(op: String, a: PirInterval, b: PirInterval, unsigned: Bool) -> PirInterval {
+    if (op.equals("&")) {
+        // A mask at zero or above clears the sign, whatever the other side is.
+        if (pirBounded(b) and b.lo == b.hi and b.lo >= 0 as I64) {
+            if (pirBounded(a) and a.lo >= 0 as I64) { return pirInterval(0 as I64, pirLower(a.hi, b.lo)) }
+            return pirInterval(0 as I64, b.lo)
+        }
+        if (pirBounded(a) and a.lo == a.hi and a.lo >= 0 as I64) {
+            if (pirBounded(b) and b.lo >= 0 as I64) { return pirInterval(0 as I64, pirLower(b.hi, a.lo)) }
+            return pirInterval(0 as I64, a.lo)
+        }
+        return pirUnknown()
+    }
+    if (op.equals("%")) {
+        if (pirBounded(b) == false or b.lo < 1 as I64) { return pirUnknown() }
+        return pirRemainder(a, b, unsigned)
+    }
+    if (pirBounded(a) == false or pirBounded(b) == false) { return pirUnknown() }
+    if (op.equals("+")) { return pirInterval(a.lo + b.lo, a.hi + b.hi) }
+    if (op.equals("-")) { return pirInterval(a.lo - b.hi, a.hi - b.lo) }
+    if (op.equals("*")) { return pirProduct(a, b) }
+    if (op.equals("/")) {
+        // Over divisors above zero, truncation is monotone and none overflows.
+        if (b.lo < 1 as I64) { return pirUnknown() }
+        return pirInterval(pirLower(a.lo / b.lo, a.lo / b.hi), pirHigher(a.hi / b.lo, a.hi / b.hi))
+    }
+    if (op.equals(">>")) {
+        if (b.lo != b.hi or b.lo < 0 as I64 or b.lo > 31 as I64 or a.lo < 0 as I64) { return pirUnknown() }
+        let mut divisor = 1 as I64
+        let mut k = 0 as I64
+        while (k < b.lo) {
+            divisor = divisor * (2 as I64)
+            k = k + 1 as I64
+        }
+        return pirInterval(a.lo / divisor, a.hi / divisor)
+    }
+    return pirUnknown()
+}
+
+// ---------------------------------------------------------------------------
+// States
+// ---------------------------------------------------------------------------
+
+internal fn pirEnvNew(cells: Int) -> PirEnv {
+    return PirEnv { lo: Vec<I64>.filled(cells, 1 as I64), hi: Vec<I64>.filled(cells, 0 as I64), live: true }
+}
+
+internal fn pirEnvCopy(e: PirEnv) -> PirEnv {
+    let out = pirEnvNew(e.lo.length)
+    pirEnvAssign(out, e)
+    return out
+}
+
+internal fn pirEnvAssign(into: PirEnv, from: PirEnv) {
+    for i in 0..<into.lo.length {
+        into.lo[i] = from.lo[i]
+        into.hi[i] = from.hi[i]
+    }
+    into.live = from.live
+}
+
+internal fn pirEnvGet(e: PirEnv, cell: Int) -> PirInterval { return pirInterval(e.lo[cell], e.hi[cell]) }
+
+internal fn pirEnvSet(e: PirEnv, cell: Int, v: PirInterval) {
+    e.lo[cell] = v.lo
+    e.hi[cell] = v.hi
+}
+
+// What holds where two paths meet. A path that does not arrive adds nothing.
+internal fn pirEnvJoin(into: PirEnv, other: PirEnv) {
+    if (other.live == false) { return }
+    if (into.live == false) {
+        pirEnvAssign(into, other)
+        return
+    }
+    for i in 0..<into.lo.length {
+        if (other.lo[i] > other.hi[i]) { continue }
+        if (into.lo[i] > into.hi[i]) {
+            into.lo[i] = other.lo[i]
+            into.hi[i] = other.hi[i]
+            continue
+        }
+        if (other.lo[i] < into.lo[i]) { into.lo[i] = other.lo[i] }
+        if (other.hi[i] > into.hi[i]) { into.hi[i] = other.hi[i] }
+    }
+}

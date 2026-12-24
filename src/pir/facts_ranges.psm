@@ -1,0 +1,833 @@
+// Intervals over a lowered function (docs/PIR_PLAN.md §9.1, §9.2), for `--pir-emit`: which of
+// its `+` and `-` cannot wrap, and what each `/` and `%` can be over.
+//
+// The walk is over the PIR-L instructions (pir.plan), which are what is emitted, in the order
+// it is emitted: a fact holds at an instruction because every path to it was walked. A value
+// is an instruction or a parameter and a merge or loop port is a slot; each is a cell of the
+// state. A condition narrows the cells it compares on the arm it guards. A loop's head is
+// widened from its entry until the back edges put nothing outside it, then narrowed once, and
+// only a head shown inductive is used.
+//
+// Facts are kept by the source node an instruction was written as, which is what the emitter
+// asks by. A node emitted more than once (both directions of a range) keeps what holds in
+// every copy.
+
+import ast.nodes
+import ast.types
+import lexer.token
+import pir.plan
+import pir.facts_intervals
+import std.string
+import std.sys
+import std.map
+
+// Rounds of a loop's head before its moving bounds jump to a threshold, and before they are
+// given up as the whole type; and the body walks one function may cost.
+const PIR_WIDEN_ROUND = 2
+const PIR_DROP_ROUND = 6
+const PIR_ROUND_CAP = 10
+const PIR_WALK_BUDGET = 3000
+
+// What a boolean value says when it holds: a comparison of two cells, or other booleans.
+public enum PirSays { NOTHING, COMPARE, BOTH, EITHER, NEGATED }
+
+public struct PirLoopPaths {
+    // What `continue` and `break` bring, from every one walked so far.
+    next: PirEnv,
+    left: PirEnv
+}
+
+private struct PirRangeWalk {
+    start: Int,
+    count: Int,
+    params: Int,
+    // By instruction: what it says, its two cells, and the operator of a comparison.
+    says: Vec<PirSays>,
+    first: Vec<Int>,
+    second: Vec<Int>,
+    compare: Vec<String>,
+    // By instruction: the slot a LOAD read, or -1; whether its `+`/`-` was exact.
+    loaded: Vec<Int>,
+    exact: Vec<Bool>,
+    // By cell: the node that types it, null where nothing does.
+    typed: Vec<Ptr>,
+    // By slot: what a condition's `and`/`or` left in it, as an instruction's `says`.
+    slotSays: Vec<PirSays>,
+    slotFirst: Vec<Int>,
+    slotSecond: Vec<Int>,
+    loops: Vec<PirLoopPaths>,
+    // What a loop's bounds may widen to: each literal and its negation, and one either side.
+    thresholds: Vec<I64>,
+    marking: Bool,
+    walks: Int
+}
+
+// ---------------------------------------------------------------------------
+// The facts of the function being emitted
+// ---------------------------------------------------------------------------
+
+private let mut pirFactsOn = false
+// By node address: 1 while every visit of the `+`/`-` was exact, else 0.
+private let mut pirExactAt: HashMap<U64, Int>
+// By node address, into the four bounds below: the hull of each `/` or `%`'s operands.
+private let mut pirDivisionAt: HashMap<U64, Int>
+private let mut pirDividendLo: Vec<I64>
+private let mut pirDividendHi: Vec<I64>
+private let mut pirDivisorLo: Vec<I64>
+private let mut pirDivisorHi: Vec<I64>
+// What the caller knows of the parameters and of call results, before the walk.
+private let mut pirSeedCell: Vec<Int>
+private let mut pirSeedLo: Vec<I64>
+private let mut pirSeedHi: Vec<I64>
+
+// Starts the facts of one lowered function. Seeds are added next, then pirFactsAnalyse.
+public fn pirFactsBegin() {
+    pirFactsOn = false
+    pirExactAt = HashMap<U64, Int>()
+    pirDivisionAt = HashMap<U64, Int>()
+    pirDividendLo = []
+    pirDividendHi = []
+    pirDivisorLo = []
+    pirDivisorHi = []
+    pirSeedCell = []
+    pirSeedLo = []
+    pirSeedHi = []
+}
+
+// Parameter `index` lies in [lo, hi] on every call.
+public fn pirFactsSeedParam(index: Int, lo: I64, hi: I64) {
+    pirSeedCell.push(0 - (index + 1))
+    pirSeedLo.push(lo)
+    pirSeedHi.push(hi)
+}
+
+// The call at instruction `step` of the function answers in [lo, hi].
+public fn pirFactsSeedCall(step: Int, lo: I64, hi: I64) {
+    pirSeedCell.push(step)
+    pirSeedLo.push(lo)
+    pirSeedHi.push(hi)
+}
+
+public fn pirFactsEnd() { pirFactsOn = false }
+public fn pirFactsActive() -> Bool { return pirFactsOn }
+
+// Whether the `+` or `-` written at `expr` cannot wrap.
+public fn pirFactsNoWrap(expr: Ptr) -> Bool {
+    return pirExactAt.getOr(addressOf(expr) as U64, 0) == 1
+}
+
+// What the `/` or `%` written at `expr` can be over; false when it was never reached.
+public fn pirFactsDivision(expr: Ptr, dividend: PirInterval, divisor: PirInterval) -> Bool {
+    let at = pirDivisionAt.getOr(addressOf(expr) as U64, -1)
+    if (at < 0) { return false }
+    dividend.lo = pirDividendLo[at]
+    dividend.hi = pirDividendHi[at]
+    divisor.lo = pirDivisorLo[at]
+    divisor.hi = pirDivisorHi[at]
+    return true
+}
+
+private fn pirNoteExact(expr: Ptr, exact: Bool) {
+    let key = addressOf(expr) as U64
+    let mut held = 0
+    if (exact and pirExactAt.getOr(key, 1) == 1) { held = 1 }
+    pirExactAt.set(key, held)
+}
+
+private fn pirNoteDivision(expr: Ptr, dividend: PirInterval, divisor: PirInterval) {
+    let key = addressOf(expr) as U64
+    let at = pirDivisionAt.getOr(key, -1)
+    if (at < 0) {
+        pirDivisionAt.set(key, pirDividendLo.length)
+        pirDividendLo.push(dividend.lo)
+        pirDividendHi.push(dividend.hi)
+        pirDivisorLo.push(divisor.lo)
+        pirDivisorHi.push(divisor.hi)
+        return
+    }
+    if (dividend.lo < pirDividendLo[at]) { pirDividendLo[at] = dividend.lo }
+    if (dividend.hi > pirDividendHi[at]) { pirDividendHi[at] = dividend.hi }
+    if (divisor.lo < pirDivisorLo[at]) { pirDivisorLo[at] = divisor.lo }
+    if (divisor.hi > pirDivisorHi[at]) { pirDivisorHi[at] = divisor.hi }
+}
+
+// ---------------------------------------------------------------------------
+// Cells
+// ---------------------------------------------------------------------------
+
+// The cell of an instruction's operand: parameters, then instructions, then slots.
+private fn pirCell(w: PirRangeWalk, operand: Int) -> Int {
+    if (operand < 0) { return 0 - operand - 1 }
+    return w.params + operand
+}
+
+private fn pirSlotCell(w: PirRangeWalk, slot: Int) -> Int { return w.params + w.count + slot }
+
+private fn pirCellTop(w: PirRangeWalk, cell: Int) -> PirInterval {
+    let typed = w.typed[cell]
+    if (nodeIsNull(typed)) { return pirUnknown() }
+    return pirTypeTop(ptr_to_node(typed))
+}
+
+// A cell's facts here, the whole of its type where no path wrote one.
+private fn pirRead(w: PirRangeWalk, env: PirEnv, cell: Int) -> PirInterval {
+    if (env.lo[cell] > env.hi[cell]) { return pirCellTop(w, cell) }
+    return pirEnvGet(env, cell)
+}
+
+private fn pirAt(w: PirRangeWalk, step: Int) -> ASTNode { return ptr_to_node(pirPlanStepAst(w.start + step)) }
+private fn pirOp(w: PirRangeWalk, step: Int) -> PirLowOp { return pirPlanStepOp(w.start + step) }
+private fn pirLeft(w: PirRangeWalk, step: Int) -> Int { return pirPlanStepLeft(w.start + step) }
+private fn pirRight(w: PirRangeWalk, step: Int) -> Int { return pirPlanStepRight(w.start + step) }
+
+// ---------------------------------------------------------------------------
+// Refinement
+// ---------------------------------------------------------------------------
+
+// Narrows `cell` to what it being in [lo, hi] leaves. Nothing left: no path comes here.
+private fn pirNarrow(w: PirRangeWalk, env: PirEnv, cell: Int, lo: I64, hi: I64) {
+    let typed = w.typed[cell]
+    if (nodeIsNull(typed)) { return }
+    let n = ptr_to_node(typed)
+    if (nodeHasType(n) == false or pirTypeWidth(nodeGetType(n)) == 0) { return }
+    let now = pirRead(w, env, cell)
+    if (lo > now.lo) { now.lo = lo }
+    if (hi < now.hi) { now.hi = hi }
+    if (now.lo > now.hi) {
+        env.live = false
+        return
+    }
+    pirEnvSet(env, cell, now)
+}
+
+// Whether no store to `slot` lies between the LOAD at `load` and `here`, so the slot still
+// holds what was read. A loop around `here` that the load is outside of stores it again
+// before the next time round, so the scan runs on to that loop's end.
+private fn pirSlotUnchanged(w: PirRangeWalk, load: Int, here: Int, slot: Int) -> Bool {
+    let mut depth = 0
+    let mut limit = here
+    let mut step = load + 1
+    while (step < w.count) {
+        let op = pirOp(w, step)
+        if (step > limit and depth <= 0) { return true }
+        if (op == PirLowOp.LOOP_BEGIN) { depth = depth + 1 }
+        if (op == PirLowOp.LOOP_END) { depth = depth - 1 }
+        if (op == PirLowOp.STORE and pirRight(w, step) == slot) { return false }
+        step = step + 1
+    }
+    return true
+}
+
+// Narrows the value in `cell` and what it was read or computed from: the slot it is still
+// in, `x` of an exact `x + k`, and the dividend of a `/` or `%` by a constant.
+private fn pirNarrowValue(w: PirRangeWalk, env: PirEnv, here: Int, cell: Int, lo: I64, hi: I64) {
+    pirNarrow(w, env, cell, lo, hi)
+    let step = cell - w.params
+    if (env.live == false or step < 0 or step >= w.count) { return }
+    let slot = w.loaded[step]
+    if (slot >= 0) {
+        if (pirSlotUnchanged(w, step, here, slot)) { pirNarrow(w, env, pirSlotCell(w, slot), lo, hi) }
+        return
+    }
+    if (pirOp(w, step) != PirLowOp.COMPUTE) { return }
+    let n = pirAt(w, step)
+    if (n.kind != NodeKind.BINARY_EXPR) { return }
+    if (n.s1.equals("+") or n.s1.equals("-")) {
+        if (w.exact[step] == false) { return }
+        let k = pirRead(w, env, pirCell(w, pirRight(w, step)))
+        if (pirBounded(k) == false or k.lo != k.hi) { return }
+        let mut shift = k.lo
+        if (n.s1.equals("-")) { shift = 0 - shift }
+        pirNarrowValue(w, env, here, pirCell(w, pirLeft(w, step)), lo - shift, hi - shift)
+        return
+    }
+    if (n.s1.equals("/") or n.s1.equals("%")) { pirNarrowDividend(w, env, here, step, cell) }
+}
+
+// For `y = a / c` with `a` at zero or above, `y` in [l, h] puts `a` in [l * c, h * c + c - 1].
+// For `x = a % c`, `a` is at least `x`, and an edge of `a` whose own remainder is outside
+// `x`'s interval moves to the nearest value whose remainder is inside it.
+private fn pirNarrowDividend(w: PirRangeWalk, env: PirEnv, here: Int, step: Int, cell: Int) {
+    let from = pirCell(w, pirLeft(w, step))
+    let divisor = pirRead(w, env, pirCell(w, pirRight(w, step)))
+    let known = pirRead(w, env, cell)
+    let dividend = pirRead(w, env, from)
+    if (pirBounded(dividend) == false or pirBounded(known) == false or dividend.lo < 0 as I64) { return }
+    if (pirBounded(divisor) == false or divisor.lo != divisor.hi or divisor.lo < 1 as I64) { return }
+    let c = divisor.lo
+    if (pirAt(w, step).s1.equals("/")) {
+        if (known.hi > pirFactLimit() / c - 1 as I64) { return }
+        pirNarrowValue(w, env, here, from, known.lo * c, known.hi * c + c - 1 as I64)
+        return
+    }
+    let mut lo = dividend.lo
+    let mut hi = dividend.hi
+    if (known.lo > lo) { lo = known.lo }
+    let top = hi % c
+    if (top > known.hi) { hi = hi - (top - known.hi) }
+    if (top < known.lo) { hi = hi - top - c + known.hi }
+    let bottom = lo % c
+    if (bottom < known.lo) { lo = lo + known.lo - bottom }
+    if (bottom > known.hi) { lo = lo + c - bottom + known.lo }
+    pirNarrowValue(w, env, here, from, lo, hi)
+}
+
+private fn pirNegated(op: String) -> String {
+    if (op.equals("<")) { return ">=" }
+    if (op.equals("<=")) { return ">" }
+    if (op.equals(">")) { return "<=" }
+    if (op.equals(">=")) { return "<" }
+    if (op.equals("==")) { return "!=" }
+    return "=="
+}
+
+// `edge`, moved one step by `step` when it is the excluded value.
+private fn pirPastEdge(edge: I64, excluded: I64, step: Int) -> I64 {
+    if (edge == excluded) { return edge + step as I64 }
+    return edge
+}
+
+private fn pirNarrowCompared(w: PirRangeWalk, env: PirEnv, here: Int, step: Int, holds: Bool) {
+    let mut op: String = w.compare[step]
+    if (holds == false) { op = pirNegated(op) }
+    let left = w.first[step]
+    let right = w.second[step]
+    let a = pirRead(w, env, left)
+    let b = pirRead(w, env, right)
+    if (pirBounded(a) == false and pirBounded(b) == false) { return }
+    // An end that is unknown narrows nothing: it is past every value on its own side.
+    if (op.equals("<")) {
+        pirNarrowValue(w, env, here, left, a.lo, b.hi - 1 as I64)
+        pirNarrowValue(w, env, here, right, a.lo + 1 as I64, b.hi)
+    } else if (op.equals("<=")) {
+        pirNarrowValue(w, env, here, left, a.lo, b.hi)
+        pirNarrowValue(w, env, here, right, a.lo, b.hi)
+    } else if (op.equals(">")) {
+        pirNarrowValue(w, env, here, left, b.lo + 1 as I64, a.hi)
+        pirNarrowValue(w, env, here, right, b.lo, a.hi - 1 as I64)
+    } else if (op.equals(">=")) {
+        pirNarrowValue(w, env, here, left, b.lo, a.hi)
+        pirNarrowValue(w, env, here, right, b.lo, a.hi)
+    } else if (op.equals("==")) {
+        pirNarrowValue(w, env, here, left, b.lo, b.hi)
+        pirNarrowValue(w, env, here, right, a.lo, a.hi)
+    } else {
+        // `!=` says something only of an interval whose edge is the other side's one value.
+        if (b.lo == b.hi) {
+            pirNarrowValue(w, env, here, left, pirPastEdge(a.lo, b.lo, 1), pirPastEdge(a.hi, b.lo, 0 - 1))
+        }
+        if (a.lo == a.hi) {
+            pirNarrowValue(w, env, here, right, pirPastEdge(b.lo, a.lo, 1), pirPastEdge(b.hi, a.lo, 0 - 1))
+        }
+    }
+}
+
+// Narrows `env` to the paths on which the boolean in `cell` is `holds`.
+private fn pirAssume(w: PirRangeWalk, env: PirEnv, here: Int, cell: Int, holds: Bool) {
+    let step = cell - w.params
+    if (env.live == false or step < 0 or step >= w.count) { return }
+    let says = w.says[step]
+    if (says == PirSays.COMPARE) {
+        pirNarrowCompared(w, env, here, step, holds)
+    } else if (says == PirSays.NEGATED) {
+        pirAssume(w, env, here, w.first[step], holds == false)
+    } else if ((says == PirSays.BOTH and holds) or (says == PirSays.EITHER and holds == false)) {
+        pirAssume(w, env, here, w.first[step], holds)
+        pirAssume(w, env, here, w.second[step], holds)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Transfer
+// ---------------------------------------------------------------------------
+
+// An integer literal's value, or unknown.
+private fn pirLiteral(n: ASTNode) -> PirInterval {
+    if (n.kind != NodeKind.LITERAL_EXPR or n.i1 != TokenType.NUMBER_LITERAL as Int) { return pirUnknown() }
+    let mut limit = 10
+    if (n.s1.startsWith("-")) { limit = 11 }
+    let value = n.s1.parseIntOr(0)
+    if (n.s1.length > limit or value != n.s1.parseIntOr(1)) { return pirUnknown() }
+    return pirInterval(value as I64, value as I64)
+}
+
+private fn pirIsComparison(op: String) -> Bool {
+    return op.equals("<") or op.equals("<=") or op.equals(">") or op.equals(">=")
+        or op.equals("==") or op.equals("!=")
+}
+
+// Whether `n` is of the signed type the marks are for.
+private fn pirIsInt(n: ASTNode) -> Bool {
+    if (nodeHasType(n) == false) { return false }
+    let t = nodeGetType(n)
+    return t.kind == TypeKind.INT and t.name.equals("Int")
+}
+
+private fn pirComputeBinary(w: PirRangeWalk, env: PirEnv, step: Int, n: ASTNode) -> PirInterval {
+    let left = pirCell(w, pirLeft(w, step))
+    let right = pirCell(w, pirRight(w, step))
+    if (pirIsComparison(n.s1)) {
+        w.says[step] = PirSays.COMPARE
+        w.first[step] = left
+        w.second[step] = right
+        w.compare[step] = n.s1.clone()
+        return pirUnknown()
+    }
+    let a = pirRead(w, env, left)
+    let b = pirRead(w, env, right)
+    let unsigned = nodeHasType(n) and pirTypeUnsigned(nodeGetType(n))
+    let exact = pirBinary(n.s1, a, b, unsigned)
+    let out = pirFit(n, exact)
+    let sum = n.s1.equals("+") or n.s1.equals("-")
+    let fits = pirBounded(exact) and out.lo == exact.lo and out.hi == exact.hi
+    w.exact[step] = sum and fits
+    if (w.marking and env.live) {
+        if (sum and pirIsInt(n)) { pirNoteExact(pirPlanStepAst(w.start + step), fits) }
+        if (n.s1.equals("/") or n.s1.equals("%")) {
+            // A dividend that may be anything its type holds is one nothing is known of:
+            // a form the type alone would allow is not a fact about this program.
+            let top = pirCellTop(w, left)
+            if (a.lo == top.lo and a.hi == top.hi) {
+                pirNoteDivision(pirPlanStepAst(w.start + step), pirUnknown(), b)
+            } else {
+                pirNoteDivision(pirPlanStepAst(w.start + step), a, b)
+            }
+        }
+    }
+    return out
+}
+
+private fn pirCompute(w: PirRangeWalk, env: PirEnv, step: Int) {
+    let n = pirAt(w, step)
+    let mut value = pirCellTop(w, w.params + step)
+    if (n.kind == NodeKind.BINARY_EXPR) {
+        value = pirComputeBinary(w, env, step, n)
+    } else if (n.kind == NodeKind.UNARY_EXPR) {
+        let operand = pirCell(w, pirLeft(w, step))
+        if (n.s1.equals("-")) {
+            let a = pirRead(w, env, operand)
+            if (pirBounded(a)) { value = pirFit(n, pirInterval(0 - a.hi, 0 - a.lo)) }
+        } else if (n.s1.equals("not") or n.s1.equals("!")) {
+            w.says[step] = PirSays.NEGATED
+            w.first[step] = operand
+        }
+    } else if (n.kind == NodeKind.CAST_EXPR) {
+        let a = pirRead(w, env, pirCell(w, pirLeft(w, step)))
+        value = pirFit(n, a)
+    } else if (n.kind == NodeKind.LITERAL_EXPR) {
+        let literal = pirLiteral(n)
+        if (pirBounded(literal)) { value = pirFit(n, literal) }
+    }
+    pirEnvSet(env, w.params + step, value)
+}
+
+// A call's result: what the caller seeded, or anything of its type.
+private fn pirCallResult(w: PirRangeWalk, env: PirEnv, step: Int) {
+    let cell = w.params + step
+    pirEnvSet(env, cell, pirCellTop(w, cell))
+    for i in 0..<pirSeedCell.length {
+        if (pirSeedCell[i] == step) { pirEnvSet(env, cell, pirInterval(pirSeedLo[i], pirSeedHi[i])) }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The walk
+// ---------------------------------------------------------------------------
+
+// Walks from `step` to the instruction that closes the region it is in, which it answers.
+private fn pirWalk(w: PirRangeWalk, env: PirEnv, step: Int) -> Int {
+    let mut at = step
+    while (at < w.count) {
+        let op = pirOp(w, at)
+        if (op == PirLowOp.ELSE or op == PirLowOp.END_IF or op == PirLowOp.SHORT_END
+                or op == PirLowOp.MATCH_ARM or op == PirLowOp.MATCH_ARM_END or op == PirLowOp.MATCH_END
+                or op == PirLowOp.LOOP_TAIL or op == PirLowOp.LOOP_END or op == PirLowOp.FOR_UP
+                or op == PirLowOp.FOR_HEAD or op == PirLowOp.FOR_TAIL) {
+            return at
+        }
+        if (op == PirLowOp.IF) {
+            at = pirWalkIf(w, env, at)
+        } else if (op == PirLowOp.SHORT) {
+            at = pirWalkShort(w, env, at)
+        } else if (op == PirLowOp.MATCH_BEGIN) {
+            at = pirWalkMatch(w, env, at)
+        } else if (op == PirLowOp.LOOP_BEGIN) {
+            at = pirWalkLoop(w, env, at)
+        } else {
+            pirWalkOne(w, env, at)
+        }
+        at = at + 1
+    }
+    return at
+}
+
+// One instruction that opens no region.
+private fn pirWalkOne(w: PirRangeWalk, env: PirEnv, at: Int) {
+    let op = pirOp(w, at)
+    let left = pirLeft(w, at)
+    let right = pirRight(w, at)
+    if (op == PirLowOp.COMPUTE) {
+        pirCompute(w, env, at)
+    } else if (op == PirLowOp.CALL) {
+        pirCallResult(w, env, at)
+    } else if (op == PirLowOp.STORE) {
+        pirEnvSet(env, pirSlotCell(w, right), pirRead(w, env, pirCell(w, left)))
+        w.slotSays[right] = PirSays.NOTHING
+    } else if (op == PirLowOp.LOAD) {
+        pirEnvSet(env, w.params + at, pirRead(w, env, pirSlotCell(w, left)))
+        w.loaded[at] = left
+        w.says[at] = w.slotSays[left]
+        w.first[at] = w.slotFirst[left]
+        w.second[at] = w.slotSecond[left]
+    } else if (op == PirLowOp.TEST) {
+        let condition = pirCell(w, left)
+        let out = pirEnvCopy(env)
+        pirAssume(w, out, at, condition, false)
+        pirEnvJoin(w.loops[w.loops.length - 1].left, out)
+        pirAssume(w, env, at, condition, true)
+    } else if (op == PirLowOp.JUMP) {
+        if (right == 1) {
+            pirEnvJoin(w.loops[left].left, env)
+        } else {
+            pirEnvJoin(w.loops[left].next, env)
+        }
+        env.live = false
+    } else if (op == PirLowOp.STEP_CHECK) {
+        // It fails the program otherwise.
+        pirNarrow(w, env, pirCell(w, left), 1 as I64, pirUnbounded())
+    } else if (op == PirLowOp.RETURN or op == PirLowOp.UNREACHABLE) {
+        env.live = false
+    }
+}
+
+private fn pirWalkIf(w: PirRangeWalk, env: PirEnv, at: Int) -> Int {
+    let condition = pirCell(w, pirLeft(w, at))
+    let other = pirEnvCopy(env)
+    pirAssume(w, env, at, condition, true)
+    let second = pirWalk(w, env, at + 1)
+    pirAssume(w, other, at, condition, false)
+    let end = pirWalk(w, other, second + 1)
+    pirEnvJoin(env, other)
+    return end
+}
+
+// `a and b`, `a or b`: the right side runs where the left does not decide.
+private fn pirWalkShort(w: PirRangeWalk, env: PirEnv, at: Int) -> Int {
+    let condition = pirCell(w, pirLeft(w, at))
+    let either = pirRight(w, at) == 1
+    let decided = pirEnvCopy(env)
+    pirAssume(w, decided, at, condition, either)
+    pirAssume(w, env, at, condition, either == false)
+    let end = pirWalk(w, env, at + 1)
+    pirEnvJoin(env, decided)
+    // The slot the left side was stored in holds the whole expression from here.
+    if (pirOp(w, at - 1) != PirLowOp.STORE) { return end }
+    let slot = pirRight(w, at - 1)
+    let mut taken = end - 1
+    while (taken > at and (pirOp(w, taken) != PirLowOp.STORE or pirRight(w, taken) != slot)) { taken = taken - 1 }
+    if (taken == at) { return end }
+    if (either) {
+        w.slotSays[slot] = PirSays.EITHER
+    } else {
+        w.slotSays[slot] = PirSays.BOTH
+    }
+    w.slotFirst[slot] = condition
+    w.slotSecond[slot] = pirCell(w, pirLeft(w, taken))
+    return end
+}
+
+private fn pirWalkMatch(w: PirRangeWalk, env: PirEnv, at: Int) -> Int {
+    let out = pirEnvCopy(env)
+    out.live = false
+    let mut wildcard = false
+    let mut step = at + 1
+    while (pirOp(w, step) != PirLowOp.MATCH_END) {
+        if (pirOp(w, step) != PirLowOp.MATCH_ARM) {
+            pirWalkOne(w, env, step)
+            step = step + 1
+            continue
+        }
+        let pattern = pirAt(w, step)
+        if (pattern.kind == NodeKind.MATCH_STATEMENT or pattern.s1.equals("_")) { wildcard = true }
+        let arm = pirEnvCopy(env)
+        let end = pirWalk(w, arm, step + 1)
+        pirEnvJoin(out, arm)
+        step = end + 1
+    }
+    // With no arm for it, a value no pattern takes falls through.
+    if (wildcard == false) { pirEnvJoin(out, env) }
+    pirEnvAssign(env, out)
+    return step
+}
+
+// ---------------------------------------------------------------------------
+// Loops
+// ---------------------------------------------------------------------------
+
+// One walk of a loop's body from `head`, into `back` what comes round to the head and into
+// `left` what leaves. Answers the instruction that closes the body.
+private fn pirRound(w: PirRangeWalk, head: PirEnv, body: Int, back: PirEnv, left: PirEnv) -> Int {
+    let cells = head.lo.length
+    let paths = PirLoopPaths { next: pirEnvNew(cells), left: pirEnvNew(cells) }
+    paths.next.live = false
+    paths.left.live = false
+    w.loops.push(paths)
+    let env = pirEnvCopy(head)
+    w.walks = w.walks + 1
+    let end = pirWalk(w, env, body)
+    let depth = w.loops.length - 1
+    pirEnvAssign(back, w.loops[depth].next)
+    pirEnvJoin(back, env)
+    pirEnvAssign(left, w.loops[depth].left)
+    w.loops.truncate(depth)
+    return end
+}
+
+// Whether a head holds what one loop reads from the last: a parameter, an instruction before
+// it, or a slot. A value the body makes is made again each time round.
+private fn pirCarried(w: PirRangeWalk, cell: Int, body: Int) -> Bool {
+    return cell < w.params + body or cell >= w.params + w.count
+}
+
+// The head for the next round: where the loop was entered, and what came back.
+private fn pirHead(w: PirRangeWalk, entry: PirEnv, back: PirEnv, body: Int, pinned: Int, held: PirInterval) -> PirEnv {
+    let out = pirEnvCopy(entry)
+    pirEnvJoin(out, back)
+    for cell in 0..<out.lo.length {
+        if (pirCarried(w, cell, body) == false) {
+            out.lo[cell] = 1 as I64
+            out.hi[cell] = 0 as I64
+        }
+    }
+    if (pinned >= 0) { pirEnvSet(out, pinned, held) }
+    return out
+}
+
+private fn pirWithin(inner: PirEnv, outer: PirEnv) -> Bool {
+    if (inner.live == false) { return true }
+    for i in 0..<inner.lo.length {
+        if (inner.lo[i] > inner.hi[i]) { continue }
+        if (outer.lo[i] > outer.hi[i] or inner.lo[i] < outer.lo[i] or inner.hi[i] > outer.hi[i]) { return false }
+    }
+    return true
+}
+
+// Moves each bound of `next` that left `head` to the nearest threshold past it, or to its
+// type's edge; after PIR_DROP_ROUND rounds, straight to the edge.
+private fn pirWiden(w: PirRangeWalk, head: PirEnv, next: PirEnv, round: Int) {
+    for cell in 0..<head.lo.length {
+        if (next.lo[cell] > next.hi[cell] or head.lo[cell] > head.hi[cell]) { continue }
+        let top = pirCellTop(w, cell)
+        if (next.lo[cell] < head.lo[cell]) {
+            let mut best = top.lo
+            if (round < PIR_DROP_ROUND) {
+                for t in w.thresholds {
+                    if (t <= next.lo[cell] and t > best) { best = t }
+                }
+            }
+            next.lo[cell] = best
+        }
+        if (next.hi[cell] > head.hi[cell]) {
+            let mut best = top.hi
+            if (round < PIR_DROP_ROUND) {
+                for t in w.thresholds {
+                    if (t >= next.hi[cell] and t < best) { best = t }
+                }
+            }
+            next.hi[cell] = best
+        }
+    }
+}
+
+// Every carried cell anything may be: inductive whatever the body does.
+private fn pirGiveUp(w: PirRangeWalk, head: PirEnv, body: Int, pinned: Int, held: PirInterval) {
+    for cell in 0..<head.lo.length {
+        if (pirCarried(w, cell, body)) { pirEnvSet(head, cell, pirCellTop(w, cell)) }
+    }
+    if (pinned >= 0) { pirEnvSet(head, pinned, held) }
+}
+
+// The facts at the head of a loop entered with `entry`, whose body starts at `body`.
+private fn pirInvariant(w: PirRangeWalk, entry: PirEnv, body: Int, pinned: Int, held: PirInterval) -> PirEnv {
+    let marking = w.marking
+    w.marking = false
+    let cells = entry.lo.length
+    let back = pirEnvNew(cells)
+    let left = pirEnvNew(cells)
+    let start = pirEnvCopy(entry)
+    if (pinned >= 0) { pirEnvSet(start, pinned, held) }
+    let mut head = pirHead(w, start, start, body, pinned, held)
+    let mut stable = false
+    for round in 0..<PIR_ROUND_CAP {
+        if (w.walks >= PIR_WALK_BUDGET) { break }
+        pirRound(w, head, body, back, left)
+        let next = pirHead(w, start, back, body, pinned, held)
+        if (pirWithin(next, head)) {
+            stable = true
+            break
+        }
+        if (round >= PIR_WIDEN_ROUND) { pirWiden(w, head, next, round) }
+        pirEnvJoin(next, head)
+        if (pinned >= 0) { pirEnvSet(next, pinned, held) }
+        head = next
+    }
+    if (stable == false) {
+        pirGiveUp(w, head, body, pinned, held)
+    } else if (w.walks < PIR_WALK_BUDGET) {
+        // One step down, kept only if it is inductive too.
+        pirRound(w, head, body, back, left)
+        let lower = pirHead(w, start, back, body, pinned, held)
+        if (pirWithin(lower, head)) {
+            pirRound(w, lower, body, back, left)
+            if (pirWithin(pirHead(w, start, back, body, pinned, held), lower)) { head = lower }
+        }
+    }
+    w.marking = marking
+    return head
+}
+
+// A `while` or `loop`, or both copies of a range `for`; answers its LOOP_END.
+private fn pirWalkLoop(w: PirRangeWalk, env: PirEnv, at: Int) -> Int {
+    let cells = env.lo.length
+    let back = pirEnvNew(cells)
+    let left = pirEnvNew(cells)
+    if (pirOp(w, at + 1) == PirLowOp.LOOP_HEAD) {
+        let head = pirInvariant(w, env, at + 2, -1, pirNothing())
+        let tail = pirRound(w, head, at + 2, back, left)
+        pirEnvAssign(env, left)
+        return tail + 1
+    }
+    let written = pirAt(w, at)
+    let mut step = at + 1
+    let entry = pirEnvCopy(env)
+    let out = pirEnvNew(cells)
+    out.live = false
+    let mut end = -1
+    let mut direction = -1
+    while (pirOp(w, step) != PirLowOp.LOOP_END) {
+        let op = pirOp(w, step)
+        if (op == PirLowOp.FOR_BOUNDS) {
+            end = pirCell(w, pirLeft(w, step))
+        } else if (op == PirLowOp.FOR_HEAD) {
+            let slot = pirSlotCell(w, pirLeft(w, step))
+            let down = pirRight(w, step) == 1
+            let first = pirRead(w, entry, slot)
+            let last = pirRead(w, entry, end)
+            // The excluded end is left out; a step only skips values.
+            let mut edge = 0 as I64
+            if (written.i1 != 1) { edge = 1 as I64 }
+            let held = pirCellTop(w, w.params + step)
+            if (pirBounded(first) and pirBounded(last)) {
+                if (down) {
+                    held.lo = last.lo + edge
+                    held.hi = first.hi
+                } else {
+                    held.lo = first.lo
+                    held.hi = last.hi - edge
+                }
+            }
+            let body = step + 1
+            let entered = pirEnvCopy(entry)
+            // No value in range: the body never runs.
+            if (held.lo > held.hi) { entered.live = false }
+            let counted = pirEnvCopy(entry)
+            pirEnvSet(counted, w.params + step, held)
+            let head = pirInvariant(w, counted, body, slot, held)
+            pirEnvSet(head, w.params + step, held)
+            head.live = entered.live
+            let tail = pirRound(w, head, body, back, left)
+            // Out at the head when no iteration remains, or by `break`.
+            let after = pirEnvCopy(entry)
+            pirEnvJoin(after, head)
+            pirEnvJoin(after, left)
+            pirEnvJoin(out, after)
+            step = tail
+        } else if (op != PirLowOp.FOR_SPLIT and op != PirLowOp.FOR_UP and op != PirLowOp.FOR_TAIL) {
+            pirWalkOne(w, entry, step)
+        }
+        step = step + 1
+    }
+    pirEnvAssign(env, out)
+    return step
+}
+
+// ---------------------------------------------------------------------------
+// A function
+// ---------------------------------------------------------------------------
+
+private fn pirSlots(start: Int, count: Int) -> Int {
+    let mut slots = 0
+    for step in start..<start + count {
+        let op = pirPlanStepOp(step)
+        let mut slot = -1
+        if (op == PirLowOp.STORE) { slot = pirPlanStepRight(step) }
+        if (op == PirLowOp.LOAD or op == PirLowOp.FOR_HEAD) { slot = pirPlanStepLeft(step) }
+        if (slot >= slots) { slots = slot + 1 }
+    }
+    return slots
+}
+
+// Which node types each cell: a parameter's declared type, what an instruction is written
+// as, and for a slot what is stored in it.
+private fn pirTypeCells(w: PirRangeWalk, params: Vec<Ptr>) {
+    for i in 0..<params.length {
+        let param = ptr_to_node(params[i])
+        w.typed[i] = param.child1
+    }
+    for step in 0..<w.count {
+        let op = pirOp(w, step)
+        let ast = pirPlanStepAst(w.start + step)
+        if (op == PirLowOp.COMPUTE or op == PirLowOp.CALL or op == PirLowOp.LOAD) { w.typed[w.params + step] = ast }
+        if (op == PirLowOp.STORE) { w.typed[pirSlotCell(w, pirRight(w, step))] = ast }
+        if (op == PirLowOp.FOR_HEAD) {
+            let slot = pirSlotCell(w, pirLeft(w, step))
+            w.typed[w.params + step] = w.typed[slot]
+        }
+        if (op == PirLowOp.COMPUTE) {
+            let literal = pirLiteral(pirAt(w, step))
+            if (pirBounded(literal)) {
+                // Both signs: a remainder of a signed value is as far below zero as above.
+                for d in 0..<3 {
+                    w.thresholds.push(literal.lo + (d - 1) as I64)
+                    w.thresholds.push(0 - literal.lo + (d - 1) as I64)
+                }
+            }
+        }
+    }
+}
+
+// The facts of lowered function `lowered`, whose parameters are `params`, for the emitter.
+public fn pirFactsAnalyse(lowered: Int, params: Vec<Ptr>) {
+    let start = pirPlanStepStart(lowered)
+    let count = pirPlanStepEnd(lowered) - start
+    let slots = pirSlots(start, count)
+    let cells = params.length + count + slots
+    let w = PirRangeWalk {
+        start: start,
+        count: count,
+        params: params.length,
+        says: Vec<PirSays>.filled(count, PirSays.NOTHING),
+        first: Vec<Int>.filled(count, -1),
+        second: Vec<Int>.filled(count, -1),
+        compare: Vec<String>.filled(count, ""),
+        loaded: Vec<Int>.filled(count, -1),
+        exact: Vec<Bool>.filled(count, false),
+        typed: Vec<Ptr>.filled(cells, ptr_null()),
+        slotSays: Vec<PirSays>.filled(slots, PirSays.NOTHING),
+        slotFirst: Vec<Int>.filled(slots, -1),
+        slotSecond: Vec<Int>.filled(slots, -1),
+        loops: [],
+        thresholds: [0 as I64],
+        marking: true,
+        walks: 0
+    }
+    pirTypeCells(w, params)
+    let env = pirEnvNew(cells)
+    for i in 0..<params.length { pirEnvSet(env, i, pirCellTop(w, i)) }
+    for i in 0..<pirSeedCell.length {
+        let cell = pirSeedCell[i]
+        if (cell < 0) { pirEnvSet(env, 0 - cell - 1, pirInterval(pirSeedLo[i], pirSeedHi[i])) }
+    }
+    pirWalk(w, env, 0)
+    pirFactsOn = true
+}
