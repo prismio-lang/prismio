@@ -8,6 +8,7 @@
 import std.string
 import std.sys
 import ast.nodes
+import pir.facts_names
 
 public enum PirOp {
     CONST,
@@ -194,6 +195,7 @@ public struct PirFunc {
     public verPrev: Vec<Int>,
 
     public stores: PirStores,
+    public followed: PirNames,
 
     // The interning tables of the pure graph and of places.
     cons: HashMap<String, Int>,
@@ -220,6 +222,7 @@ public fn pirFuncNew(name: String, file: Int, line: Int, library: Bool) -> PirFu
         placeKind: [], placeType: [], placeName: [], verPlace: [], verDef: [], verPrev: [],
         stores: PirStores { old: [], new: [], after: [], name: [], ast: [], ending: [], pinned: [],
                            bare: [], delayed: [], holders: [] },
+        followed: pirNamesNew(),
         cons: HashMap<String, Int>(),
         placeIds: HashMap<String, Int>()
     }

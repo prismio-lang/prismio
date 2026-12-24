@@ -33,6 +33,8 @@ import common.source_files
 import std.io
 import std.process
 import std.string
+import pir.facts_reductions
+import std.sys
 
 let mut reductionsStrict = false
 // 0 until asked, then 1 for off and 2 for on.
@@ -73,8 +75,31 @@ internal fn reductionsAnalyse(func: ASTNode) -> Int {
         w.bind(param.s1, false)
         p = param.next
     }
+    reductionsShadowSites = []
     w.visitChain(func.child2)
+    reductionsShadow(func)
     return w.pass
+}
+
+let mut reductionsShadowSites: Vec<Ptr>
+
+private fn reductionsShadow(func: ASTNode) {
+    if (process.env("PRISMIO_REDUCTION_SHADOW") == none) { return }
+    let mut sites: Vec<Ptr> = []
+    pirReductionSitesOf(node_to_ptr(func), sites)
+    let mut pir = HashMap<U64, Int>()
+    for site in sites { pir.insert(addressOf(site) as U64, 1) }
+    let mut ast = HashMap<U64, Int>()
+    for site in reductionsShadowSites { ast.insert(addressOf(site) as U64, 1) }
+    let mut wrong = false
+    for site in sites { if (ast.contains(addressOf(site) as U64) == false) { wrong = true } }
+    for site in reductionsShadowSites { if (pir.contains(addressOf(site) as U64) == false) { wrong = true } }
+    let mut verdict = "agree".clone()
+    if (wrong) { verdict = "DIFFER".clone() }
+    if (sites.length > 0 or reductionsShadowSites.length > 0) {
+        eprint("reduction shadow ".concat(verdict, " ast=", reductionsShadowSites.length.toString(), " pir=", sites.length.toString(),
+            " ", diag_file_path(func.file), ":", func.line.toString(), "\n"))
+    }
 }
 
 // Whether `pass` found this `+` or `-` to update a loop reduction.
@@ -253,6 +278,7 @@ impl ReductionWalk {
     private fn mark(self, site: Ptr) {
         if (ir_reassoc_of(site) == self.pass) { return }
         ir_reassoc_mark(site, self.pass)
+        reductionsShadowSites.push(site)
         if (reductionsTracing()) {
             let n = ptr_to_node(site)
             eprint("float reduction: ".concat(diag_file_path(n.file), ":", n.line.toString(), "\n"))

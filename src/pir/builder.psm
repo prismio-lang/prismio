@@ -16,11 +16,13 @@
 import std.string
 import ast.nodes
 import ast.types
+import ast.float_width
 import ast.fn_attrs
 import common.source_files
 import pir.types
 import pir.graph
 import pir.state
+import pir.facts_names
 import pir.expr
 import pir.memory
 import pir.branch
@@ -66,6 +68,9 @@ internal struct PirScope {
     internal values: Vec<Int>,
     internal declared: Vec<Int>,
     internal live: Vec<Bool>,
+    // The followed binding (pir.facts_names) of each local, 0 where it is not followed.
+    internal bindings: Vec<Int>,
+    internal followed: PirNames,
     // Indices of the `inout` parameters, whose final values leave through the return port.
     internal inouts: Vec<Int>,
     internal reg: Int,
@@ -214,6 +219,7 @@ public fn pirBuildFunction(program: PirProgram, index: Int) -> PirFunc {
             pirRefuse(s, "loop state did not settle")
         }
         f.refusal = s.refusal.clone()
+        f.followed = s.followed
         return f
     }
 }
@@ -234,6 +240,8 @@ private fn pirScopeNew() -> PirScope {
         values: [],
         declared: [],
         live: [],
+        bindings: [],
+        followed: pirNamesNew(),
         inouts: [],
         reg: 0,
         done: false,
@@ -316,6 +324,14 @@ internal fn pirDeclare(s: PirScope, name: String, value: Int, declared: Int, liv
     s.values.push(value)
     s.declared.push(declared)
     s.live.push(live)
+    s.bindings.push(0)
+    pirNamesDeclare(s.followed, name)
+}
+
+// The local just declared is a float `let`, whose loop reductions pir.facts_reductions finds.
+internal fn pirFollow(s: PirScope) {
+    s.followed.bindings = s.followed.bindings + 1
+    s.bindings[s.bindings.length - 1] = s.followed.bindings
 }
 
 internal fn pirScopeTruncate(s: PirScope, mark: Int) {
@@ -323,6 +339,7 @@ internal fn pirScopeTruncate(s: PirScope, mark: Int) {
     s.values.truncate(mark)
     s.declared.truncate(mark)
     s.live.truncate(mark)
+    s.bindings.truncate(mark)
 }
 
 // The innermost local called `name`, or -1.
@@ -377,7 +394,13 @@ internal fn pirBlock(program: PirProgram, f: PirFunc, s: PirScope, block: ASTNod
 
 internal fn pirStatement(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode) {
     match (stmt.kind) {
-        NodeKind.VARIABLE_DECL => { pirLet(program, f, s, stmt) }
+        NodeKind.VARIABLE_DECL => {
+            let declared = s.names.length
+            pirLet(program, f, s, stmt)
+            if (s.names.length > declared and nodeHasType(stmt) and floatKeyValid(typeIrKey(nodeGetType(stmt)))) {
+                pirFollow(s)
+            }
+        }
         NodeKind.ASSIGNMENT_STATEMENT => { pirAssign(program, f, s, stmt) }
         NodeKind.EXPRESSION_STATEMENT => {
             let expr = ptr_to_node(stmt.child1)
@@ -496,6 +519,7 @@ private fn pirAssign(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode
     f.stores.bare.push(false)
     s.values[local] = value
     s.live[local] = true
+    pirNamesStore(s.followed, s.bindings[local], s.names[local], stmt)
 }
 
 // ---------------------------------------------------------------------------
