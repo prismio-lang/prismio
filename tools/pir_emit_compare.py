@@ -9,7 +9,9 @@ Each program is built to `-O3` IR twice and each function compared with its valu
 labels and metadata numbers renamed in order of appearance, so "0 differ" means the same
 instructions in the same order. It reports how many functions were lowered, which programs
 build in only one of the two, and the functions that differ. LLVM orders phis by how blocks
-were built, so functions that match but for phi or operand order are only counted. `--why` adds why the others
+were built, so functions that match but for phi or operand order are only counted. Functions with the same
+instructions in another order, as when a literal's fields are computed before it is
+allocated, are counted apart and named with `--moved`. `--why` adds why the others
 were refused, most frequent first. `--raw` compares the IR before optimisation.
 
 A refused function is emitted by the statements' walk and so compares equal: **read the
@@ -101,7 +103,7 @@ def build(compiler, source, flags, out):
 def one(source, args, scratch):
     work = tempfile.mkdtemp(dir=scratch)
     level = [] if args.raw or args.against else ["-O3"]
-    result = {"source": os.path.relpath(source, REPO), "lowered": 0, "why": [], "differ": [], "renamed": 0, "broken": ""}
+    result = {"source": os.path.relpath(source, REPO), "lowered": 0, "why": [], "differ": [], "renamed": 0, "moved": [], "broken": ""}
     if args.against:
         for flag in ([], ["--pir-emit"]):
             texts = []
@@ -129,6 +131,9 @@ def one(source, args, scratch):
             if name in before and name in after and shape(before[name]) == shape(after[name]):
                 result["renamed"] += 1
                 continue
+            if name in before and name in after and sorted(shape(before[name])) == sorted(shape(after[name])):
+                result["moved"].append(name)
+                continue
             sizes = (len(before.get(name, [])), len(after.get(name, [])))
             result["differ"].append(f"{name} ({sizes[0]} -> {sizes[1]} lines)")
     return result
@@ -140,6 +145,7 @@ def main():
     parser.add_argument("--against")
     parser.add_argument("--raw", action="store_true")
     parser.add_argument("--why", action="store_true")
+    parser.add_argument("--moved", action="store_true")
     parser.add_argument("--min-lowered", type=int, default=0)
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("programs", nargs="*")
@@ -168,6 +174,12 @@ def main():
     renamed = sum(r["renamed"] for r in results)
     if renamed:
         print(f"{renamed} more functions have the same instructions with phis or operands in another order")
+    moved = [(r["source"], name) for r in results for name in r["moved"]]
+    if moved:
+        print(f"{len(moved)} more functions have the same instructions in another order")
+    if args.moved:
+        for source, name in moved:
+            print(f"  moved {source}: {name}")
     for r in broken:
         print(f"  BROKEN {r['source']}: {r['broken']}")
     for r in differ:
