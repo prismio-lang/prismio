@@ -1,0 +1,163 @@
+// test: suite=codegen tags=pir
+// expect-output: test_681_pir_facts_edges.out
+
+// The edges of the interval facts `--pir-emit` marks arithmetic from (pir/facts_ranges.psm).
+// A `+` or `-` marked when it can wrap, or a `%` reduced when its dividend is past the form's
+// range, changes an answer or loses a trap here. tests/harness/codegen.py builds this with
+// and without the flag, checks that each function was lowered, and compares.
+//
+// Arguments are derived from the argument count, so no caller's literal bounds a parameter.
+
+import std.io
+import std.process
+
+// The second `+` is reached only at the largest value.
+fn addPastGuard(x: Int) -> Int {
+    if (x < 2147483647) { return x + 1 }
+    return x + 1
+}
+
+fn subPastGuard(x: Int) -> Int {
+    if (x > -2147483647 - 1) { return x - 1 }
+    return x - 1
+}
+
+// A counter going down by three, and a remainder of it.
+fn countDown(top: Int) -> Int {
+    let mut i = top
+    let mut total = 0
+    while (i > 0) {
+        total = total + i % 7
+        i = i - 3
+    }
+    return total + i
+}
+
+// The body never runs for a start at or above zero, and `i + 1` runs after it either way.
+fn zeroTrip(start: Int) -> Int {
+    let mut i = start
+    while (i < 0) {
+        i = i + 1
+    }
+    return i + 1
+}
+
+// Left by `break` before the condition fails.
+fn breakEarly(limit: Int) -> Int {
+    let mut i = 0
+    let mut last = 0
+    while (i < limit) {
+        if (i == 5) { break }
+        last = i % 3 + last
+        i = i + 1
+    }
+    return last + i
+}
+
+// Two ways back to the head, one ahead of the step.
+fn continueFirst(limit: Int) -> Int {
+    let mut i = 0
+    let mut seen = 0
+    while (i < limit) {
+        if (i % 3 == 0) {
+            i = i + 2
+            continue
+        }
+        seen = (seen + i) % 11
+        i = i + 1
+    }
+    return seen + i
+}
+
+// `x` is bounded in one arm only, so what follows both is not.
+fn oneArm(x: Int, small: Bool) -> Int {
+    let mut y = x
+    if (small) {
+        y = x % 100
+    }
+    return y + 1
+}
+
+// `i + 2` passes the largest value when the start is odd against it; the `break` ends the
+// wrapped loop when nothing traps.
+fn stepOver(start: Int) -> Int {
+    let mut i = start
+    let mut turns = 0
+    while (i < 2147483647) {
+        i = i + 2
+        turns = turns + 1
+        if (i < 0) { break }
+    }
+    return turns
+}
+
+// The counter reaches the largest value, and a sum of it is taken only below that.
+fn rangeToMax(from: Int) -> Int {
+    let mut total = 0
+    for i in from..2147483647 {
+        if (i < 2147483647) {
+            total = (total + (i + 1) % 10) % 1000
+        }
+    }
+    return total
+}
+
+// A range that runs down, to the smallest value.
+fn rangeToMin(from: Int) -> Int {
+    let mut total = 0
+    for i in from..-2147483647 - 1 {
+        if (i > -2147483647 - 1) {
+            total = (total + (i - 1) % 10) % 1000
+        }
+    }
+    return total
+}
+
+// Dividends on both sides of zero, each side of the step forms' ranges.
+fn remainders(x: Int) -> Int {
+    let a = x % 5
+    let b = (a + 4) % 7
+    let c = (a - 9) % 7
+    let d = (a + a) % 5
+    return b * 10000 + c * 100 + d
+}
+
+// Both sides of an `and` narrow; neither side of an `or` does when it holds.
+fn conditions(x: Int, y: Int) -> Int {
+    let mut total = 0
+    if (x >= 0 and x < 10) { total = total + (x + 1) }
+    if (x > 100 or y > 100) { total = total + (x % 9) }
+    if (not (y < 0)) { total = total + (y % 13) }
+    return total
+}
+
+fn main() -> Int {
+    let one = process.args.count
+    if (one > 1) {
+        let which = process.args[1]
+        let n = one - 1
+        if (which.equals("add-past-max")) { println(addPastGuard(2147483646 + n).toString()) }
+        if (which.equals("sub-past-min")) { println(subPastGuard(-2147483647 - n).toString()) }
+        if (which.equals("step-over-max")) { println(stepOver(2147483643 + n).toString()) }
+        if (which.equals("one-arm")) { println(oneArm(2147483646 + n, false).toString()) }
+        return 1
+    }
+    println(addPastGuard(one * 41).toString())
+    println(subPastGuard(one * 41).toString())
+    println(countDown(one * 100).toString())
+    println(zeroTrip(one - 5).toString())
+    println(zeroTrip(one + 5).toString())
+    println(breakEarly(one * 20).toString())
+    println(breakEarly(one - 1).toString())
+    println(continueFirst(one * 20).toString())
+    println(oneArm(one * 1234, true).toString())
+    println(oneArm(one * 1234, false).toString())
+    println(stepOver(2147483640 + one).toString())
+    println(rangeToMax(2147483640 + one - 1).toString())
+    println(rangeToMin(-2147483640 - one + 1).toString())
+    println(remainders(one * 13).toString())
+    println(remainders(0 - one * 13).toString())
+    println(conditions(one * 3, one * 500).toString())
+    println(conditions(one * 300, 0 - one * 7).toString())
+    return 0
+}
