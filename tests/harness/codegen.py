@@ -3578,6 +3578,7 @@ def run_pir_facts_values_test():
         ("test_689_pir_ptr.psm", ["count", "lineOf", "setLine", "childNamed", "label", "sumLines", "walked", "lastOf"]),
         ("test_690_pir_optionals.psm",
          ["wrap", "positive", "orNine", "pass", "passNone", "orElse", "isSet", "missing", "hasText", "held", "main"]),
+        ("test_691_pir_inout.psm", ["bumped", "twice", "viaSet"]),
     )
     problems = []
     for name, functions in programs:

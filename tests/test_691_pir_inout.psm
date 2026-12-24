@@ -1,0 +1,43 @@
+// An `inout` parameter passed on to another call is read by its name, so the callee writes
+// the caller's own slot. The harness asserts the names pir.lower took.
+
+struct Counter {
+    public total: Int,
+    public calls: Int,
+}
+
+fn bump(inout c: Counter, by: Int) {
+    c.total = c.total + by
+    c.calls = c.calls + 1
+}
+
+fn bumped(inout c: Counter, by: Int) -> Int {
+    bump(c, by)
+    return c.total
+}
+
+fn twice(inout c: Counter) {
+    bump(c, 2)
+    bump(c, 3)
+}
+
+fn setFirst(inout v: Vec<Int>, x: Int) -> Int {
+    let old = v[0]
+    v[0] = x
+    return old
+}
+
+fn viaSet(inout v: Vec<Int>, x: Int) -> Int {
+    let was = setFirst(v, x)
+    return was + v[0]
+}
+
+fn main() -> Int {
+    let mut c = Counter { total: 0, calls: 0 }
+    twice(c)
+    if (c.total != 5 or c.calls != 2) { return 1 }
+    if (bumped(c, 4) != 9 or c.calls != 3) { return 2 }
+    let mut v: Vec<Int> = [7, 8]
+    if (viaSet(v, 1) != 8 or v[0] != 1) { return 3 }
+    return 0
+}

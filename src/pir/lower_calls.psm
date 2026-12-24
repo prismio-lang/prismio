@@ -119,7 +119,7 @@ public fn pirResultIsHeld(program: PirProgram, f: PirFunc, l: PirLowering, node:
 // or of a builtin `pirTakesValues` names.
 public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
-    if (written.kind != NodeKind.CALL_EXPR or written.i2 == 1 or nodeIsNull(written.child1) or f.resCount[node] > 1) {
+    if (written.kind != NodeKind.CALL_EXPR or written.i2 == 1 or nodeIsNull(written.child1)) {
         pirRefuse(l, "a call of an unnamed callee")
         return
     }
@@ -145,7 +145,10 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         paramPtr = decl.child1
         declared = true
     }
-    if (pirResultIsHeld(program, f, l, node) == false) { return }
+    // After what the call answers come the values its `inout` arguments are given back as.
+    let answers = if (nodeGetType(written).kind == TypeKind.VOID) { 0 } else { 1 }
+    if (answers == 1 and pirResultIsHeld(program, f, l, node) == false) { return }
+    let mut given = answers
 
     let mut operands: Vec<Int> = []
     let mut args: Vec<Ptr> = []
@@ -158,23 +161,47 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         }
         if (declared) {
             let param = ptr_to_node(paramPtr)
-            if (param.s2.equals("inout") or param.s2.equals("sink")
+            if (param.s2.equals("sink")
                     or (nodeExists(param.child1) and ptr_to_node(param.child1).s2.equals("consume"))) {
                 pirRefuse(l, "an `inout` or `sink` argument")
                 return
             }
             paramPtr = param.next
+            if (param.s2.equals("inout")) {
+                // Our own `inout` parameter passed on: the walk reads it by name, and what
+                // comes back is the same slot.
+                let mut passedOn = position < f.opCount[node] and given < f.resCount[node]
+                if (passedOn) {
+                    let operand = pirOperandAt(f, node, position)
+                    passedOn = (pirReadsVersion(f, l, operand, argPtr) or pirReadsParameter(f, operand, argPtr))
+                        and l.version[pirResultAt(f, node, given)] < 0
+                }
+                if (passedOn == false) {
+                    pirRefuse(l, "an `inout` argument that is no `inout` parameter")
+                    return
+                }
+                given = given + 1
+                position = position + 1
+                argPtr = ptr_to_node(argPtr).next
+                continue
+            }
         }
         pirLowerArgument(program, f, l, node, position, argPtr, args, operands)
         if (l.ok == false) { return }
         position = position + 1
         argPtr = ptr_to_node(argPtr).next
     }
-    if ((declared and nodeExists(paramPtr)) or position != f.opCount[node]) {
+    if ((declared and nodeExists(paramPtr)) or position != f.opCount[node] or given != f.resCount[node]) {
         pirRefuse(l, "a call whose arguments are not its operands")
         return
     }
-    pirLowerHanded(f, l, node, args, operands)
+    for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, args[i], operands[i], 0) }
+    let step = pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
+    if (answers == 1 and f.resCount[node] > 0) {
+        let value = pirResultAt(f, node, 0)
+        l.typed[value] = f.nodeAst[node]
+        pirName(l, value, step)
+    }
 }
 
 // `expect(o)` on a number's `T?`: the walk's emitter, over the value.
