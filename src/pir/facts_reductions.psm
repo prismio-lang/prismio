@@ -27,10 +27,9 @@ public fn pirReductionsReset() {
 }
 
 public fn pirReductionsOf(f: PirFunc, decl: Ptr) {
-    let names = f.followed
-    if (names.loopStart.length == 0) { return }
+    if (f.followed.loopStart.length == 0) { return }
     let first = pirReductionSites.length
-    for at in 0..<names.loopStart.length { pirReductionLoop(names, at) }
+    for at in 0..<f.followed.loopStart.length { pirReductionLoop(f.followed, at) }
     if (pirReductionSites.length == first) { return }
     pirReductionStart.insert(addressOf(decl) as U64, first)
     pirReductionEnd.insert(addressOf(decl) as U64, pirReductionSites.length)

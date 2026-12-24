@@ -70,7 +70,6 @@ internal struct PirScope {
     internal live: Vec<Bool>,
     // The followed binding (pir.facts_names) of each local, 0 where it is not followed.
     internal bindings: Vec<Int>,
-    internal followed: PirNames,
     // Indices of the `inout` parameters, whose final values leave through the return port.
     internal inouts: Vec<Int>,
     internal reg: Int,
@@ -219,7 +218,6 @@ public fn pirBuildFunction(program: PirProgram, index: Int) -> PirFunc {
             pirRefuse(s, "loop state did not settle")
         }
         f.refusal = s.refusal.clone()
-        f.followed = s.followed
         return f
     }
 }
@@ -241,7 +239,6 @@ private fn pirScopeNew() -> PirScope {
         declared: [],
         live: [],
         bindings: [],
-        followed: pirNamesNew(),
         inouts: [],
         reg: 0,
         done: false,
@@ -302,7 +299,7 @@ private fn pirBuildSignature(program: PirProgram, f: PirFunc, s: PirScope, func:
             s.inouts.push(s.names.length)
             f.returnTypes.push(paramType)
         }
-        pirDeclare(s, param.s1, value, paramType, true)
+        pirDeclare(f, s, param.s1, value, paramType, true)
         p = param.next
     }
 }
@@ -319,19 +316,19 @@ internal fn pirRefuse(s: PirScope, reason: String) {
 
 internal fn pirOk(s: PirScope) -> Bool { return s.refusal.equals("") }
 
-internal fn pirDeclare(s: PirScope, name: String, value: Int, declared: Int, live: Bool) {
+internal fn pirDeclare(f: PirFunc, s: PirScope, name: String, value: Int, declared: Int, live: Bool) {
     s.names.push(name.clone())
     s.values.push(value)
     s.declared.push(declared)
     s.live.push(live)
     s.bindings.push(0)
-    pirNamesDeclare(s.followed, name)
+    pirNamesDeclare(f.followed, name)
 }
 
 // The local just declared is a float `let`, whose loop reductions pir.facts_reductions finds.
-internal fn pirFollow(s: PirScope) {
-    s.followed.bindings = s.followed.bindings + 1
-    s.bindings[s.bindings.length - 1] = s.followed.bindings
+internal fn pirFollow(f: PirFunc, s: PirScope) {
+    f.followed.bindings = f.followed.bindings + 1
+    s.bindings[s.bindings.length - 1] = f.followed.bindings
 }
 
 internal fn pirScopeTruncate(s: PirScope, mark: Int) {
@@ -398,7 +395,7 @@ internal fn pirStatement(program: PirProgram, f: PirFunc, s: PirScope, stmt: AST
             let declared = s.names.length
             pirLet(program, f, s, stmt)
             if (s.names.length > declared and nodeHasType(stmt) and floatKeyValid(typeIrKey(nodeGetType(stmt)))) {
-                pirFollow(s)
+                pirFollow(f, s)
             }
         }
         NodeKind.ASSIGNMENT_STATEMENT => { pirAssign(program, f, s, stmt) }
@@ -448,10 +445,10 @@ private fn pirLet(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode) {
             let zero = pirNodeNew(f, PirOp.ARRAY_ZERO, "", stmt)
             pirAppend(f, s.reg, zero)
             let value = pirResult(f, zero, declared, pirFreshMode(program, declared), "")
-            pirDeclare(s, stmt.s1, value, declared, true)
+            pirDeclare(f, s, stmt.s1, value, declared, true)
             return
         }
-        pirDeclare(s, stmt.s1, -1, declared, false)
+        pirDeclare(f, s, stmt.s1, -1, declared, false)
         return
     }
     // Built before the name is declared, so `let x = x + 1` reads the outer `x`.
@@ -461,12 +458,12 @@ private fn pirLet(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode) {
     // A call that answers nothing (`let _ = greet()`): the name holds no value, as one
     // declared without any.
     if (value < 0) {
-        pirDeclare(s, stmt.s1, -1, declared, false)
+        pirDeclare(f, s, stmt.s1, -1, declared, false)
         return
     }
     value = pirBind(program, f, s, value, declared, source)
     if (f.valBinding[value].equals("")) { f.valBinding[value] = stmt.s1.clone() }
-    pirDeclare(s, stmt.s1, value, declared, true)
+    pirDeclare(f, s, stmt.s1, value, declared, true)
 }
 
 // `value` as it enters a binding of type `declared`: an array whose elements own
@@ -519,7 +516,7 @@ private fn pirAssign(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode
     f.stores.bare.push(false)
     s.values[local] = value
     s.live[local] = true
-    pirNamesStore(s.followed, s.bindings[local], s.names[local], stmt)
+    pirNamesStore(f.followed, s.bindings[local], s.names[local], stmt)
 }
 
 // ---------------------------------------------------------------------------

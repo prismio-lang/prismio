@@ -63,15 +63,15 @@ private fn pirAssigned(program: PirProgram, head: Ptr, names: HashMap<String, In
 }
 
 internal fn pirWhile(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode) {
-    let followed = pirNamesEnterLoop(s.followed, s.names, s.bindings)
+    let followed = pirNamesEnterLoop(f.followed, s.names, s.bindings)
     pirLoop(program, f, s, stmt, stmt.child1, ptr_to_node(stmt.child2), -1)
-    pirNamesLeaveLoop(s.followed, followed)
+    pirNamesLeaveLoop(f.followed, followed)
 }
 
 internal fn pirLoopForever(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode) {
-    let followed = pirNamesEnterLoop(s.followed, s.names, s.bindings)
+    let followed = pirNamesEnterLoop(f.followed, s.names, s.bindings)
     pirLoop(program, f, s, stmt, ptr_null(), ptr_to_node(stmt.child1), -1)
-    pirNamesLeaveLoop(s.followed, followed)
+    pirNamesLeaveLoop(f.followed, followed)
 }
 
 private fn pirRange(f: PirFunc, name: String, operands: Vec<Int>, valueType: Int, at: ASTNode) -> Int {
@@ -84,7 +84,7 @@ internal fn pirFor(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode) 
         return
     }
     // Entered before the range is built: a name the range reads is one the loop reads.
-    let followed = pirNamesEnterLoop(s.followed, s.names, s.bindings)
+    let followed = pirNamesEnterLoop(f.followed, s.names, s.bindings)
     let body = ptr_to_node(stmt.child3)
     let assigned = HashMap<String, Int>()
     pirAssigned(program, stmt.child3, assigned)
@@ -133,14 +133,14 @@ internal fn pirFor(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode) 
     // Hidden locals, under names no source can spell: the counter and whether it is in
     // range, which the loop carries, and the three it reads.
     let mark = s.names.length
-    pirDeclare(s, "$k", start, intType, true)
-    pirDeclare(s, "$more", more, boolType, true)
-    pirDeclare(s, "$end", end, intType, true)
-    pirDeclare(s, "$step", step, intType, true)
-    pirDeclare(s, "$down", down, boolType, true)
+    pirDeclare(f, s, "$k", start, intType, true)
+    pirDeclare(f, s, "$more", more, boolType, true)
+    pirDeclare(f, s, "$end", end, intType, true)
+    pirDeclare(f, s, "$step", step, intType, true)
+    pirDeclare(f, s, "$down", down, boolType, true)
     pirLoop(program, f, s, stmt, ptr_null(), body, mark)
     if (s.done == false) { pirScopeTruncate(s, mark) }
-    pirNamesLeaveLoop(s.followed, followed)
+    pirNamesLeaveLoop(f.followed, followed)
 }
 
 // The branch at a loop's head: go on, or leave the loop.
@@ -305,7 +305,7 @@ private fn pirLoop(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode, 
     if (counter >= 0 and pirOk(s)) { pirGuard(program, f, s, s.values[counter + 1], stmt) }
     if (pirOk(s) and s.done == false) {
         let inner = s.names.length
-        if (counter >= 0) { pirDeclare(s, stmt.s1, s.values[counter], s.declared[counter], true) }
+        if (counter >= 0) { pirDeclare(f, s, stmt.s1, s.values[counter], s.declared[counter], true) }
         pirBlock(program, f, s, body)
         pirScopeTruncate(s, inner)
         if (pirOk(s) and s.done == false) { pirLeave(program, f, s, depth, false, stmt) }

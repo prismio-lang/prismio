@@ -1,0 +1,169 @@
+// Which float updates are a loop's reductions, where the rule turns on a name rather
+// than a value: a copy of the accumulator, a read by the range or the condition, a
+// binding of the same name. The codegen harness reads the IR, function by function.
+// test: suite=codegen tags=pir
+
+import std.io
+import std.string
+
+fn total(n: Int, step: Float) -> Float {
+    let mut sum = 0.0
+    for i in 0..<n {
+        sum += step
+    }
+    return sum
+}
+
+fn dead(n: Int, step: Float) -> Float {
+    let mut sum = 0.0
+    for i in 0..<n {
+        sum += step
+        let seen = sum
+    }
+    return sum
+}
+
+fn twice(n: Int, step: Float) -> Float {
+    let mut sum = 0.0
+    for i in 0..<n {
+        sum += step
+        let probe = sum + step
+    }
+    return sum
+}
+
+fn moved(n: Int, step: Float) -> Float {
+    let mut sum = 0.0
+    for i in 0..<n {
+        let t = sum
+        sum = t + step
+    }
+    return sum
+}
+
+fn inRange(n: Int, step: Float) -> Float {
+    let mut sum = 4.0
+    for i in 0..<(sum as Int) {
+        sum += step
+    }
+    return sum
+}
+
+fn inCondition(n: Int, step: Float) -> Float {
+    let mut sum = 0.0
+    while (sum < 10.0) {
+        sum += step
+    }
+    return sum
+}
+
+fn doubled(n: Int, step: Float) -> Float {
+    let mut sum = 1.0
+    for i in 0..<n {
+        sum = sum + sum
+    }
+    return sum
+}
+
+fn chained(n: Int, step: Float) -> Float {
+    let mut sum = 1.0
+    for i in 0..<n {
+        sum = (sum + step) + step
+    }
+    return sum
+}
+
+fn several(n: Int, step: Float) -> Float {
+    let mut a = 0.0
+    let mut b = 0.0
+    for i in 0..<n {
+        a += step
+        b -= step
+        if (i > 3) {
+            a += 1.0
+        }
+        b += 2.0
+    }
+    return a + b
+}
+
+fn inner(n: Int, step: Float) -> Float {
+    let mut a = 0.0
+    let mut last = 0.0
+    for i in 0..<n {
+        for j in 0..<n {
+            a += step
+        }
+        last = a
+    }
+    return a + last
+}
+
+fn nested(n: Int, step: Float) -> Float {
+    let mut a = 0.0
+    for i in 0..<n {
+        for j in 0..<n {
+            a += step
+        }
+        a += step
+    }
+    return a
+}
+
+fn shadowed(n: Int, step: Float) -> Float {
+    let mut a = 0.0
+    for i in 0..<n {
+        a += step
+        if (i > 1) {
+            let a = 1.0
+            println(a.toString())
+        }
+    }
+    return a
+}
+
+fn shadowedByFor(n: Int, step: Float) -> Float {
+    let mut a = 0.0
+    for i in 0..<n {
+        a += step
+        for a in 0..<2 {
+            println(a.toString())
+        }
+    }
+    return a
+}
+
+fn parameter(n: Int, step: Float) -> Float {
+    let mut copy = step
+    let mut p = 0.0
+    for i in 0..<n {
+        p += copy
+        copy += 1.0
+    }
+    return p + copy
+}
+
+fn labelled(n: Int, step: Float) -> Float {
+    let mut a = 0.0
+    loop {
+        a += step
+        if (a > 10.0) {
+            break
+        }
+    }
+    let mut b = 0.0
+    let mut i = 0
+    while (i < n) {
+        b += step
+        i += 1
+    }
+    return a + b
+}
+
+fn main() -> Int {
+    let mut v = total(10, 0.5) + dead(10, 0.5) + twice(10, 0.5) + moved(10, 0.5) + inRange(10, 0.5)
+    v += inCondition(10, 0.5) + doubled(3, 0.5) + chained(3, 0.5) + several(10, 0.5) + inner(3, 0.5)
+    v += nested(3, 0.5) + shadowed(3, 0.5) + shadowedByFor(3, 0.5) + parameter(3, 0.5) + labelled(3, 0.5)
+    if (v < 0.0) { println(v.toString()) }
+    return 0
+}

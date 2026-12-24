@@ -462,7 +462,7 @@ private fn pirBinders(program: PirProgram, f: PirFunc, s: PirScope, arm: ASTNode
         let operands: Vec<Int> = [object]
         let place = pirFieldPlace(program, f, objectType, field)
         let value = pirReadNode(program, f, s, PirOp.FIELD, field, operands, place, valueType, binder)
-        pirDeclare(s, binder.s1, value, valueType, true)
+        pirDeclare(f, s, binder.s1, value, valueType, true)
         index = index + 1
         p = binder.next
     }
