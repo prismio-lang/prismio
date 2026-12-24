@@ -117,7 +117,11 @@ public struct PirLowering {
     public owned: Bool,
     public lets: Vec<Ptr>,
     public letOf: HashMap<U64, Int>,
-    public binds: Int,
+    public boundLets: Vec<Int>,
+    // Which of the builder's writes a step has replayed, and for each open loop how many
+    // bindings were in scope as its body began.
+    public written: Vec<Bool>,
+    public loopBound: Vec<Int>,
     public boundValue: Vec<Int>,
     public boundStep: Vec<Int>,
     public scopeMarks: Vec<Int>,

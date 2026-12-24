@@ -104,7 +104,13 @@ public enum PirLowOp {
     BIND,
     RELEASE,
     RETURN_VALUE,
-    OWNED_RETURN
+    OWNED_RETURN,
+    // Kept names in a loop: each copy of its body, with the scope and the loop entry the walk
+    // makes, and a `for`'s counter declared under its name in the slot `left` stands for.
+    BODY_BEGIN,
+    BODY_END,
+    COUNTER_BEGIN,
+    COUNTER_END
 }
 
 public struct PirLowStep {

@@ -88,9 +88,22 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
                 pirScanBlock(program, l, stmt.child3)
             }
         }
+    } else if (stmt.kind == NodeKind.WHILE_STATEMENT) {
+        pirScanBlock(program, l, stmt.child2)
+    } else if (stmt.kind == NodeKind.FOR_STATEMENT) {
+        pirScanBlock(program, l, stmt.child3)
+    } else if (stmt.kind == NodeKind.LOOP_STATEMENT) {
+        pirScanBlock(program, l, stmt.child1)
+    } else if (stmt.kind == NodeKind.MATCH_STATEMENT) {
+        let mut arm = stmt.child2
+        while (nodeExists(arm)) {
+            pirScanBlock(program, l, ptr_to_node(arm).child2)
+            arm = ptr_to_node(arm).next
+        }
     } else if (stmt.kind != NodeKind.RETURN_STATEMENT and stmt.kind != NodeKind.EXPRESSION_STATEMENT
+            and stmt.kind != NodeKind.BREAK_STATEMENT and stmt.kind != NodeKind.CONTINUE_STATEMENT
             and l.blocker.equals("")) {
-        l.blocker = "a statement other than `let`, `if`, `return`, a call or a number assignment".clone()
+        l.blocker = "a statement that assigns or declares what is no number".clone()
     }
 }
 
@@ -135,7 +148,46 @@ public fn pirOwnedPorts(program: PirProgram, f: PirFunc, l: PirLowering, branch:
     }
 }
 
-// Whether the branch's `k`th result is an owned local coming back out of its arms, which
+// An owned local a loop reads is a port of it, and another name for the binding outside:
+// whether `port` is one, entered with `value`.
+public fn pirOwnedPort(program: PirProgram, f: PirFunc, l: PirLowering, port: Int, value: Int) -> Bool {
+    if (l.named == false or pirIsOwnedValue(program, f, port) == false) { return false }
+    let same = pirSameAs(l, value)
+    if (l.known[same] == false or pirBindingOf(l, same) < 0) {
+        pirRefuse(l, "a loop's owned value that is not one outer local")
+        return false
+    }
+    l.same[port] = same
+    l.typed[port] = l.typed[same]
+    pirName(l, port, l.made[same])
+    return true
+}
+
+// A loop's guard passes each owned local through the arm that goes on: its results are
+// those locals' other names.
+public fn pirOwnedGuard(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, arm: Int) {
+    if (l.named == false) { return }
+    pirOwnedPorts(program, f, l, branch, arm)
+    let mut exit = f.regHead[arm]
+    while (exit >= 0 and f.nodeNext[exit] >= 0) { exit = f.nodeNext[exit] }
+    if (exit < 0 or f.opCount[exit] != f.resCount[branch]) {
+        pirRefuse(l, "a guard that passes an owned value another way")
+        return
+    }
+    for k in 0..<f.resCount[branch] {
+        let result = pirResultAt(f, branch, k)
+        if (l.ok == false or pirIsOwnedValue(program, f, result) == false) { continue }
+        let same = pirSameAs(l, pirOperandAt(f, exit, k))
+        if (l.known[same] == false) {
+            pirRefuse(l, "a guard that passes an owned value another way")
+            return
+        }
+        l.same[result] = same
+        pirOwnedMerged(l, result)
+    }
+}
+
+// Whether the `k`th result of the branch or loop is an owned local coming back out of its arms, which
 // takes no slot: the binding holds it.
 public fn pirOwnedResult(program: PirProgram, f: PirFunc, branch: Int, k: Int) -> Bool {
     return pirIsOwnedValue(program, f, pirResultAt(f, branch, k))
@@ -158,7 +210,7 @@ public fn pirOwnedMerged(l: PirLowering, result: Int) {
     pirName(l, result, l.made[same])
 }
 
-private fn pirReleaseFrom(l: PirLowering, at: Ptr, mark: Int, carried: Int) {
+public fn pirReleaseFrom(l: PirLowering, at: Ptr, mark: Int, carried: Int) {
     let mut i = l.boundValue.length
     while (i > mark) {
         i = i - 1
@@ -218,6 +270,7 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
     let stmt = ptr_to_node(at)
     let mut named = at
     if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT) { named = stmt.child1 }
+    l.written[write] = true
     if (pirBindsNumber(program, ptr_to_node(named)) == false) { return }
     let value = f.writes.value[write]
     if (nodeExists(stmt.child2)) {
@@ -262,7 +315,30 @@ public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     let step = pirEmitStep(l, PirLowOp.BIND, l.lets[decl], l.made[value], 0)
     l.boundValue.push(value)
     l.boundStep.push(step)
-    l.binds = l.binds + 1
+    // A loop emitted once for each direction binds its `let`s in each copy.
+    if (l.boundLets.contains(decl) == false) { l.boundLets.push(decl) }
+}
+
+// One copy of a loop's body, in a scope of its own.
+public fn pirOwnedBodyOpen(l: PirLowering, at: Ptr) {
+    if (l.named == false) { return }
+    l.scopeMarks.push(l.boundValue.length)
+    l.loopBound.push(l.boundValue.length)
+    pirEmitStep(l, PirLowOp.BODY_BEGIN, at, 0, 0)
+}
+
+public fn pirOwnedBodyClose(l: PirLowering, at: Ptr) {
+    if (l.named == false) { return }
+    let mark = expect(l.scopeMarks.pop())
+    let _ = l.loopBound.pop()
+    l.boundValue.truncate(mark)
+    l.boundStep.truncate(mark)
+    pirEmitStep(l, PirLowOp.BODY_END, at, 0, 0)
+}
+
+// What `break` or `continue` to the loop `depth` levels in releases on its way.
+public fn pirOwnedJump(l: PirLowering, at: Ptr, depth: Int) {
+    if (l.named) { pirReleaseFrom(l, at, l.loopBound[depth], -1) }
 }
 
 // A drop pir.drops placed at a last use. The walk's scope releases the binding, by what
@@ -272,5 +348,9 @@ public fn pirOwnedDrop(f: PirFunc, l: PirLowering, node: Int) -> Bool {
 }
 
 public fn pirOwnedFinish(l: PirLowering) {
-    if (l.owned and l.binds != l.lets.length) { pirRefuse(l, "a `let` no step binds") }
+    if (l.owned and l.boundLets.length != l.lets.length) { pirRefuse(l, "a `let` no step binds") }
+    if (l.named == false) { return }
+    for done in l.written {
+        if (done == false) { pirRefuse(l, "a write no step reaches") }
+    }
 }

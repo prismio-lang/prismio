@@ -250,7 +250,12 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 let _ = e.upLabels.pop()
                 let _ = e.increments.pop()
             }
+            PirLowOp.BODY_BEGIN => { irPirBodyBegin(e, node) }
+            PirLowOp.BODY_END => { irPirBodyEnd(e) }
+            PirLowOp.COUNTER_BEGIN => { irPirCounterBegin(e, node, left) }
+            PirLowOp.COUNTER_END => { ir_scope_pop() }
             PirLowOp.JUMP => {
+                if (e.scoped) { irPirCheckReleases(e, e.floors[left], "") }
                 ir_br_numbered(if (right == 1) { e.loopEnds[left] } else { e.conts[left] })
                 ir_set_returned()
             }

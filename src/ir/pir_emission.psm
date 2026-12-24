@@ -44,6 +44,8 @@ public struct PirEmission {
     // a `return` made ready before its releases.
     public scoped: Bool,
     public released: Vec<String>,
+    // Of each open loop body, the floor its droppable bindings start at.
+    public floors: Vec<Int>,
     public returnValue: String,
     public returnType: String
 }
@@ -73,6 +75,7 @@ public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
         increments: [],
         scoped: false,
         released: [],
+        floors: [],
         returnValue: "".clone(),
         returnType: "".clone()
     }

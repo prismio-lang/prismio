@@ -1357,14 +1357,14 @@ private fn generateLoop(stmt: ASTNode) {
 // Every loop enters its body through here, so a label is recorded on the same
 // stack entry the unlabelled break and continue read: `outer@ while` and
 // `outer@ for` differ only in which labels they pass.
-private fn irLoopEnter(stmt: ASTNode, continueLabel: Int, breakLabel: Int) {
+internal fn irLoopEnter(stmt: ASTNode, continueLabel: Int, breakLabel: Int) {
     ir_loop_push(continueLabel, breakLabel)
     ir_drop_barrier_push()
     let body = ptr_to_node(loopBodyOf(stmt))
     if (body.s1.equals("") == false) { ir_loop_label(body.s1) }
 }
 
-private fn irLoopExit() {
+internal fn irLoopExit() {
     ir_drop_barrier_pop()
     ir_loop_pop()
 }

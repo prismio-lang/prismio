@@ -29,7 +29,7 @@ internal fn irPirArgument(e: PirEmission, at: Ptr, value: String) {
 
 // What an exit released must be what the walk would: every binding from `floor`, newest
 // first, but the one in slot `keep`.
-private fn irPirCheckReleases(e: PirEmission, floor: Int, keep: String) {
+internal fn irPirCheckReleases(e: PirEmission, floor: Int, keep: String) {
     let mut at = 0
     let mut same = true
     for i in 0..<ir_drop_count(floor) {
@@ -47,6 +47,31 @@ private fn irPirCheckReleases(e: PirEmission, floor: Int, keep: String) {
 internal fn irPirScopeEnd(e: PirEmission) {
     if (ir_has_returned() == 0) { irPirCheckReleases(e, ir_scope_drop_floor(), "") }
     ir_scope_pop()
+}
+
+internal fn irPirBodyBegin(e: PirEmission, stmt: ASTNode) {
+    irLoopEnter(stmt, e.conts[e.conts.length - 1], e.loopEnds[e.loopEnds.length - 1])
+    irLoopDepth = irLoopDepth + 1
+    irPirScopeBegin(e)
+    e.floors.push(ir_scope_drop_floor())
+}
+
+internal fn irPirBodyEnd(e: PirEmission) {
+    irPirScopeEnd(e)
+    let _ = e.floors.pop()
+    irLoopDepth = irLoopDepth - 1
+    irLoopExit()
+}
+
+// The walk's declaration of a `for`'s counter, taking over from the slot `slot` stands for.
+internal fn irPirCounterBegin(e: PirEmission, stmt: ASTNode, slot: Int) {
+    let start = ir_get_temp_name(ir_load("i32", e.slots.getOr(slot, "")))
+    ir_scope_push()
+    ir_set_var_type(stmt.s1, "i32")
+    let named = ir_get_var_slot(stmt.s1)
+    ir_alloca("i32", named)
+    ir_store("i32", start, named)
+    e.slots.set(slot, named)
 }
 
 // The walk's declaration, given the value of its initialiser. Answers the binding's slot.

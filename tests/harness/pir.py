@@ -515,7 +515,9 @@ def run_pir_emit_owned_test():
                                          "unsafeBlock__Int", "bothReturn__Int", "nestedBoth__Int",
                                          "shadow__Int", "outOfArm__Int")),
                 ("pir_emit_named.psm", ("arithmetic__Int", "branches__Int", "shadowed__Int",
-                                         "early__Int", "traps__Int_Int")))
+                                         "early__Int", "traps__Int_Int",
+                                         "loops__Int", "nested__Int", "outEarly__Int",
+                                         "picked__Int", "shadowedCounter__Int")))
     problems = []
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)
