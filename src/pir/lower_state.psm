@@ -34,9 +34,28 @@ public fn pirIsNumberCollection(types: PirTypes, valueType: Int) -> Bool {
         and types.child[valueType] >= 0 and pirIsNumber(types, types.child[valueType])
 }
 
+// A Vec, array or slice whose elements are read where they are: numbers, Strings and structs.
+public fn pirIsBorrowedCollection(types: PirTypes, valueType: Int) -> Bool {
+    let kind = types.kind[valueType]
+    if ((kind == PirTypeKind.VEC or kind == PirTypeKind.ARRAY or kind == PirTypeKind.SLICE) == false
+            or types.child[valueType] < 0) {
+        return false
+    }
+    let element = types.kind[types.child[valueType]]
+    return pirIsNumber(types, types.child[valueType]) or element == PirTypeKind.STRING or element == PirTypeKind.STRUCT
+}
+
+// A Vec a call can hand this function to own: of numbers, Strings or structs.
+public fn pirIsMadeCollection(types: PirTypes, valueType: Int) -> Bool {
+    return types.kind[valueType] == PirTypeKind.VEC and types.child[valueType] >= 0
+        and (pirIsNumber(types, types.child[valueType]) or types.kind[types.child[valueType]] == PirTypeKind.STRING
+            or types.kind[types.child[valueType]] == PirTypeKind.STRUCT)
+}
+
 // A value a release is owed for: what a call or a literal makes of one is bound to its
 // `let` and released where the walk releases it (pir.lower_owned).
 public fn pirIsOwnedType(types: PirTypes, valueType: Int) -> Bool {
+    if (pirIsMadeCollection(types, valueType)) { return true }
     return match (types.kind[valueType]) {
         PirTypeKind.STRING => true
         PirTypeKind.STRUCT => true
@@ -48,7 +67,7 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
     if (pirIsNumber(program.types, valueType)) { return true }
     let owned = pirIsOwnedType(program.types, valueType)
     let borrowed = owned or program.types.kind[valueType] == PirTypeKind.DYN
-        or pirIsNumberCollection(program.types, valueType)
+        or pirIsBorrowedCollection(program.types, valueType)
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.CALL_RESULT => owned or pirIsNumberOptional(program.types, valueType)
@@ -148,6 +167,8 @@ public struct PirLowering {
     public pending: Vec<Int>,
     public disposed: Vec<Int>,
     public discarded: HashMap<U64, Int>,
+    // The `[]` of each `let` a loop keeps its list for: the walk's `let` makes it.
+    public keptInits: HashMap<U64, Int>,
     public lentAt: HashMap<U64, Int>,
     public returned: HashMap<U64, Int>,
     public returnedAll: HashMap<U64, Int>,

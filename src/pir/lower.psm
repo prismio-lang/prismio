@@ -203,10 +203,6 @@ private fn pirLowerWalkLoop(program: PirProgram, f: PirFunc, l: PirLowering, nod
         pirRefuse(l, "a loop no statement writes")
         return
     }
-    if (pirLoopKeepsItsWalk(written)) {
-        pirRefuse(l, "a loop with a reused list or a view")
-        return
-    }
     let loopRegion = f.nodeTarget[node]
     let width = f.regPortCount[loopRegion]
     if (width != f.opCount[node]) {
@@ -598,6 +594,13 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
     let mut spawned = 0 - 1
     let outer = l.open.length
     while (node >= 0 and l.ok) {
+        // A field's lifetime handed to its holder is a fact the walk's releases follow. Its node
+        // is numbered after what follows it, so it is passed over before the traps.
+        if (f.op[node] == PirOp.DELEGATE) {
+            pirLowerWrites(program, f, l, reg, node)
+            node = f.nodeNext[node]
+            continue
+        }
         pirLowerTraps(program, f, l, reg, from, node)
         from = node
         if (pirLowerDispatch(f, l, node, outer)) {
@@ -634,6 +637,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         } else if (f.op[node] == PirOp.CALL and ptr_to_node(f.nodeAst[node]).kind == NodeKind.DYN_CALL) {
             pirLowerDynCall(program, f, l, node)
             pirOwnedCall(program, f, l, node)
+        } else if (f.op[node] == PirOp.CALL and pirOwnedKept(program, f, l, node)) {
+            // Bound with no value of its own.
         } else if (f.op[node] == PirOp.CALL) {
             pirLowerCall(program, f, l, node)
             pirOwnedCall(program, f, l, node)
@@ -744,7 +749,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
         let param = ptr_to_node(p)
         if (param.s2.equals("inout")) {
             if (given >= f.returnTypes.length or (program.types.kind[f.returnTypes[given]] != PirTypeKind.STRUCT
-                    and pirIsNumberCollection(program.types, f.returnTypes[given]) == false)) {
+                    and pirIsBorrowedCollection(program.types, f.returnTypes[given]) == false)) {
                 return "an `inout` parameter"
             }
             given = given + 1
@@ -786,6 +791,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
         pending: [],
         disposed: [],
         discarded: HashMap<U64, Int>(),
+        keptInits: HashMap<U64, Int>(),
         lentAt: HashMap<U64, Int>(),
         returned: HashMap<U64, Int>(),
         returnedAll: HashMap<U64, Int>(),
@@ -834,6 +840,15 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
     return l.why.clone()
 }
 
+private fn pirBreaksWhile(decl: ASTNode) -> Bool {
+    return astAnyChain(decl.child2, |n: ASTNode| pirIsBrokenWhile(n))
+}
+
+private fn pirIsBrokenWhile(n: ASTNode) -> Bool {
+    return n.kind == NodeKind.WHILE_STATEMENT
+        and astAnyChain(n.child2, |inner: ASTNode| inner.kind == NodeKind.BREAK_STATEMENT)
+}
+
 // Records the instructions of every function of `program` these slices cover. With
 // `explain`, says for each other one what stopped it.
 public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
@@ -844,7 +859,9 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
         let mut steps: Vec<PirLowStep> = []
         // One `if`'s result fed into the next is the walk's one slot: in slots of their
         // own LLVM keeps a second compare and branch where the walk gets a select.
-        if (pirChainsMerges(program.funcs[i])) {
+        // A `while` left by a `break` too: LLVM finds its trip count, and so a closed form,
+        // only where each turn reads and writes the locals as the walk does.
+        if (pirChainsMerges(program.funcs[i]) or pirBreaksWhile(decl)) {
             why = pirLowerFunction(program, decl, program.funcs[i], true, steps)
             if (why.equals("") == false) { why = pirLowerFunction(program, decl, program.funcs[i], false, steps) }
         } else {

@@ -1,0 +1,115 @@
+// Borrowed Vecs of Strings and structs under `--pir-emit`: elements read where they lie,
+// fields of an element, swaps, and `inout` Vecs passed through branches and loops.
+import std.io
+import std.string
+
+struct Item {
+    name: String,
+    size: Int
+}
+
+fn label(n: Int) -> String {
+    return "a label long enough to live on the heap, number ".concat(n.toString())
+}
+
+fn measure(s: String) -> Int {
+    return s.length
+}
+
+fn lengths(v: Vec<String>) -> Int {
+    let mut total = 0
+    for i in 0..<v.length {
+        total = total + measure(v[i])
+    }
+    return total
+}
+
+fn first(v: Vec<String>) -> Int {
+    if (v.length == 0) { return 0 }
+    return measure(v[0]) + v[0].length
+}
+
+fn sizes(items: Vec<Item>) -> Int {
+    let mut total = 0
+    let mut i = 0
+    while (i < items.length) {
+        total = total + items[i].size * 3 + items[i].name.length
+        i = i + 1
+    }
+    return total
+}
+
+fn weigh(item: Item) -> Int {
+    return item.size + item.name.length
+}
+
+fn weights(items: Vec<Item>) -> Int {
+    let mut total = 0
+    for i in 0..<items.length { total = total + weigh(items[i]) }
+    return total
+}
+
+fn backwards(inout v: Vec<Item>) {
+    let mut lo = 0
+    let mut hi = v.length - 1
+    while (lo < hi) {
+        v.swap(lo, hi)
+        lo = lo + 1
+        hi = hi - 1
+    }
+}
+
+fn sortNames(inout v: Vec<String>) {
+    for i in 1..<v.length {
+        let mut j = i
+        while (j > 0 and measure(v[j]) < measure(v[j - 1])) {
+            v.swap(j, j - 1)
+            j = j - 1
+        }
+    }
+}
+
+fn swapEnds(inout v: Vec<String>, when: Bool) {
+    if (when and v.length > 1) { v.swap(0, v.length - 1) }
+}
+
+// An element bound to a local and read through it: its field, and as an argument.
+fn pivots(items: Vec<Item>) -> Int {
+    let mut total = 0
+    let mut i = 0
+    while (i < items.length) {
+        let pivot = items[i]
+        total = total + pivot.size + weigh(pivot)
+        i = i + 1
+    }
+    return total
+}
+
+fn words(v: Vec<String>) -> Int {
+    let mut total = 0
+    for i in 0..<v.length {
+        let word = v[i]
+        total = total + measure(word) + word.length
+    }
+    return total
+}
+
+fn main() -> Int {
+    let mut names: Vec<String> = []
+    for i in 0..<12 { names.push(label((i * 7919) % 100000)) }
+    let mut items: Vec<Item> = []
+    for i in 0..<9 { items.push(Item { name: label(i * i * i), size: i }) }
+    println(lengths(names).toString())
+    println(first(names).toString())
+    println(sizes(items).toString())
+    println(weights(items).toString())
+    println(pivots(items).toString())
+    println(words(names).toString())
+    backwards(items)
+    println(items[0].size.toString())
+    sortNames(names)
+    swapEnds(names, true)
+    println(names[0])
+    println(names[names.length - 1])
+    return 0
+}

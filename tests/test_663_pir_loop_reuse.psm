@@ -1,0 +1,86 @@
+// Loops that keep a list for their next iteration, and loops holding a view of an element,
+// under `--pir-emit`: every way out of them releases what the walk releases.
+import std.io
+import std.string
+
+struct Item {
+    name: String,
+    size: Int
+}
+
+fn label(n: Int) -> String {
+    return "a label long enough to live on the heap, number ".concat(n.toString())
+}
+
+fn total(v: Vec<Int>) -> Int {
+    let mut sum = 0
+    for x in v { sum = sum * 31 + x }
+    return sum
+}
+
+fn rows(n: Int) -> Int {
+    let mut sum = 0
+    for i in 0..<n {
+        let mut row: Vec<Int> = []
+        for j in 0..<i { row.push(j * j) }
+        sum = sum + total(row) + row.length
+    }
+    return sum
+}
+
+fn leaves(n: Int, stop: Int) -> Int {
+    let before = label(n)
+    let mut sum = 0
+    let mut i = 0
+    while (i < n) {
+        let mut row: Vec<Int> = []
+        i = i + 1
+        row.push(i)
+        if (i == 3) { continue }
+        if (i == stop) { return sum + before.length }
+        if (i == 9) { break }
+        sum = sum + total(row)
+    }
+    return sum + before.length
+}
+
+fn nested(n: Int, stop: Int) -> Int {
+    let mut sum = 0
+    for i in 0..<n {
+        let mut outerRow: Vec<Int> = []
+        outerRow.push(i)
+        let head = label(i)
+        for j in 0..<n {
+            let mut innerRow: Vec<Int> = []
+            innerRow.push(j + i)
+            if (j > i) { break }
+            if (i * j == stop) { return sum + head.length + total(innerRow) }
+            sum = sum + total(innerRow) + head.length
+        }
+        sum = sum + total(outerRow)
+    }
+    return sum
+}
+
+// The element read before a store into its own Vec is the one the store replaced.
+fn views(inout items: Vec<Item>) -> Int {
+    let mut sum = 0
+    for i in 0..<items.length {
+        let pivot = items[i]
+        if (i == 2) { items[i] = Item { name: label(i), size: 100 } }
+        sum = sum + pivot.size + pivot.name.length
+    }
+    return sum + items[2].size
+}
+
+fn main() -> Int {
+    println(rows(20).toString())
+    println(leaves(12, 100).toString())
+    println(leaves(12, 5).toString())
+    println(nested(8, 100).toString())
+    println(nested(8, 6).toString())
+    let mut items: Vec<Item> = []
+    for i in 0..<9 { items.push(Item { name: label(i * i * i), size: i }) }
+    println(views(items).toString())
+    return 0
+}

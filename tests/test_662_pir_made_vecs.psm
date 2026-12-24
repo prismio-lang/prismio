@@ -1,0 +1,198 @@
+// Vecs a function makes under `--pir-emit`: built, pushed to, stored into, returned, passed
+// on and released where the walk releases them.
+import std.io
+import std.string
+
+fn squares(n: Int) -> Vec<Int> {
+    let mut out: Vec<Int> = []
+    for i in 0..<n { out.push(i * i) }
+    return out
+}
+
+fn filled(n: Int) -> Vec<Int> {
+    let mut out = Vec<Int>.filled(n, 3)
+    for i in 0..<n { out[i] = out[i] + i }
+    return out
+}
+
+fn sized(n: Int) -> Vec<Int> {
+    let mut out = Vec<Int>.withCapacity(n)
+    let mut i = 0
+    while (i < n) {
+        out.push(n - i)
+        i = i + 1
+    }
+    return out
+}
+
+fn total(v: Vec<Int>) -> Int {
+    let mut sum = 0
+    for x in v { sum = sum * 31 + x }
+    return sum
+}
+
+fn scratch(n: Int) -> Int {
+    let a = squares(n)
+    let b = filled(n)
+    if (n > 5) {
+        let c = sized(n)
+        return total(a) + total(b) + total(c)
+    }
+    return total(a) - total(b)
+}
+
+fn inArms(n: Int, which: Bool) -> Int {
+    let mut v: Vec<Int> = []
+    if (which) {
+        v.push(n)
+    } else {
+        v.push(n + 1)
+        v.push(n + 2)
+    }
+    return total(v)
+}
+
+fn perTurn(n: Int) -> Int {
+    let mut sum = 0
+    for i in 0..<n {
+        let row = squares(i)
+        if (i == 3) { continue }
+        if (i == 7) { break }
+        sum = sum + total(row) + row.length
+    }
+    return sum
+}
+
+fn temporaries(n: Int) -> Int {
+    return total(squares(n)) + total(filled(n))
+}
+
+fn picked(which: Bool, v: Vec<Int>) -> Int {
+    let mine = squares(4)
+    if (which) { return total(mine) + v.length }
+    return total(v)
+}
+
+fn sieve(n: Int) -> Int {
+    let mut flags = Vec<Int>.filled(n, 0)
+    let mut count = 0
+    let mut p = 2
+    while (p < n) {
+        if (flags[p] == 0) {
+            count = count + 1
+            let mut m = p + p
+            while (m < n) {
+                flags[m] = 1
+                m = m + p
+            }
+        }
+        p = p + 1
+    }
+    return count
+}
+
+fn words(text: String) -> Int {
+    let parts = text.splitWhitespace()
+    let mut length = 0
+    for i in 0..<parts.length { length = length * 7 + parts[i].length }
+    return length + parts.length
+}
+
+fn passedOn(text: String) -> Vec<String> {
+    let parts = text.splitWhitespace()
+    return parts
+}
+
+struct Item {
+    name: String,
+    size: Int
+}
+
+fn label(n: Int) -> String {
+    return "a label long enough to live on the heap, number ".concat(n.toString())
+}
+
+fn labels(n: Int) -> Vec<String> {
+    let mut out: Vec<String> = []
+    for i in 0..<n { out.push(label(i)) }
+    return out
+}
+
+fn items(n: Int) -> Vec<Item> {
+    let mut out: Vec<Item> = []
+    for i in 0..<n { out.push(Item { name: label(i), size: i }) }
+    return out
+}
+
+fn overwritten(n: Int) -> Int {
+    let mut names = labels(n)
+    let mut all = items(n)
+    for i in 0..<n {
+        names[i] = label(i * 1000)
+        all[i] = Item { name: label(i * 2000), size: i * 2 }
+    }
+    let mut sum = 0
+    for i in 0..<n { sum = sum + names[i].length + all[i].name.length + all[i].size }
+    return sum
+}
+
+fn turns(n: Int, stop: Int) -> Int {
+    let mut sum = 0
+    for i in 0..<n {
+        let mut row = items(i)
+        row.push(Item { name: label(i), size: 1 })
+        if (i == 2) { continue }
+        if (i == stop) { return sum + row.length }
+        if (i == 7) { break }
+        sum = sum + row.length + row[0].name.length
+    }
+    return sum
+}
+
+fn grid(n: Int) -> Int {
+    let mut sum = 0
+    for i in 0..<n {
+        let mut rows: Vec<Vec<Int>> = []
+        rows.push([i])
+        sum = sum + rows.length
+    }
+    return sum
+}
+
+// An element kept inline: the walk builds what is pushed in place.
+struct Spot {
+    x: Int,
+    y: Int
+}
+
+fn spots(n: Int) -> Int {
+    let mut all: Vec<Spot> = []
+    for i in 0..<n { all.push(Spot { x: i, y: i * i }) }
+    all[0] = Spot { x: 7, y: 9 }
+    let mut sum = 0
+    for i in 0..<all.length { sum = sum + all[i].x * 100 + all[i].y }
+    return sum
+}
+
+fn main() -> Int {
+    println(spots(5).toString())
+    println(scratch(4).toString())
+    println(scratch(9).toString())
+    println(inArms(5, true).toString())
+    println(inArms(5, false).toString())
+    println(perTurn(12).toString())
+    println(temporaries(6).toString())
+    let shared = sized(8)
+    println(picked(true, shared).toString())
+    println(picked(false, shared).toString())
+    println(sieve(30000).toString())
+    let line = "the quick brown fox jumps over a remarkably lazy and very sleepy dog today"
+    println(words(line).toString())
+    let back = passedOn(line)
+    println(back.length.toString())
+    println(overwritten(6).toString())
+    println(turns(10, 100).toString())
+    println(turns(10, 4).toString())
+    println(grid(3).toString())
+    return 0
+}
