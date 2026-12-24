@@ -1,0 +1,58 @@
+// Owned locals assigned again under `--pir-emit`: in a branch, in a loop, from a literal and
+// from a call (tests/harness/pir.py).
+import std.string
+
+struct Tally { count: Int, label: String }
+
+fn make(n: Int) -> String { return "a rather long prefix number ".concat(n.toString()) }
+
+fn appended(n: Int) -> Int {
+    let mut out = ""
+    for i in 0..<n {
+        out = out.concat("another piece of the line ")
+    }
+    return out.length
+}
+
+fn chosen(n: Int) -> String {
+    let mut out = make(n)
+    if (n > 3) {
+        out = make(n + 1)
+    } else if (n > 1) {
+        out = "a literal long enough to be kept"
+    }
+    return out
+}
+
+fn replaced(n: Int) -> Int {
+    let mut out = make(n)
+    out = make(n + 1)
+    out = out.concat("!")
+    return out.length
+}
+
+fn tallied(n: Int) -> Int {
+    let mut t = Tally { count: 0, label: "none" }
+    for i in 0..<n {
+        t = Tally { count: t.count + i, label: "some" }
+    }
+    return t.count
+}
+
+fn inRegion(n: Int) -> Int {
+    let mut total = 0
+    region scratch {
+        let s = make(n)
+        total = s.length
+    }
+    return total
+}
+
+fn main() -> Int {
+    if (appended(3) != 78) { return 1 }
+    if (chosen(1).length != 29 or chosen(2).length != 32 or chosen(4).length != 29) { return 2 }
+    if (replaced(1) != 30) { return 3 }
+    if (tallied(4) != 6) { return 4 }
+    if (inRegion(1) != 29) { return 5 }
+    return 0
+}

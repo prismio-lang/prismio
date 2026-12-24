@@ -2,6 +2,7 @@
 // handed the fields PIR computed, and the result is owned like a call's (pir.lower_owned).
 
 import std.string
+import std.sys
 import ast.nodes
 import pir.types
 import pir.graph
@@ -66,7 +67,17 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         return
     }
     for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, values[i], operands[i], 0) }
+    if (l.assigned.contains(addressOf(at) as U64)) {
+        l.deferred.insert(addressOf(at) as U64, 1)
+        return
+    }
     let result = pirResultAt(f, node, 0)
     l.typed[result] = at
+    // A `let`'s literal is made by the declaration, which decides where it lives: a binding
+    // that also holds heap values raises it there.
+    if (l.letOf.contains(addressOf(at) as U64)) {
+        pirName(l, result, pirEmitStep(l, PirLowOp.NOTHING, at, 0, 0))
+        return
+    }
     pirName(l, result, pirEmitStep(l, PirLowOp.CALL, at, 0, 0))
 }

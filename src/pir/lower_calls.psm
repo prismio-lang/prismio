@@ -2,6 +2,7 @@
 // their operands as values, and the checks that fail the program.
 
 import std.string
+import std.sys
 import ast.nodes
 import ast.types
 import lexer.token
@@ -54,6 +55,11 @@ public fn pirIsLiteralConst(f: PirFunc, node: Int) -> Bool {
 // if it has one.
 public fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, operands: Vec<Int>) {
     for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, args[i], operands[i], 0) }
+    // An assigned value is made by the assignment, from the arguments handed over here.
+    if (l.assigned.contains(addressOf(f.nodeAst[node]) as U64)) {
+        l.deferred.insert(addressOf(f.nodeAst[node]) as U64, 1)
+        return
+    }
     let step = pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
     if (f.resCount[node] == 1) {
         let value = pirResultAt(f, node, 0)
