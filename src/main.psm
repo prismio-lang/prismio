@@ -740,6 +740,9 @@ private fn parseBuildCliRequest(command: String, path: String, startIndex: Int, 
         } else if (optionId.equals("pir-coverage")) {
             req.options.pirCoverage = true
             parser.advance()
+        } else if (optionId.equals("pir-emit")) {
+            req.options.pirEmit = true
+            parser.advance()
         } else if (optionId.equals("pir-run")) {
             req.options.pirRun = true
             parser.advance()

@@ -1598,7 +1598,15 @@ Decided in 0.3 and not to be reopened without a measurement:
 
 ## 22 · Open questions for the maintainer
 
-1. **The gate for stage B.** CLAUDE.md requires byte-identical output for a behaviour-preserving
+1. **The gate for stage B. Decided 2026-12-24: the measured change proposed here.** Work starts with emission
+   (P9) of straight-line leaf functions; the range facts (P8) follow once emission can read them.
+
+   **P9, first slice (2026-12-24).** `--pir-emit` (a developer flag, off by default; not the `--pir=emit` of
+   §20) lowers straight-line leaf functions over numbers to a list of steps (`src/pir/lower.psm`) that codegen
+   emits with the operator emitters the statements' walk uses (`src/ir/pir_body.psm`). Over every program of
+   `tests/` and the hosted benchmarks it lowered 668 functions, and the `-O3` IR of all 496 programs that build
+   is the same as without it, apart from value names (locals take no stack slot, so later slot names count
+   differently). Not yet: branches, loops, calls, anything that owns memory, debug builds. CLAUDE.md requires byte-identical output for a behaviour-preserving
    change. Emitting from PIR changes temporaries' names and order even where it changes nothing
    else, so per-node-kind byte identity (the first plan's gate) is probably unreachable. A proposal:
    stage B is a *measured change*, gated by the suite, the sanitizer gate, the interpreter agreeing,

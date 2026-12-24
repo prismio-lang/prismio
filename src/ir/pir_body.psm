@@ -1,0 +1,46 @@
+// The body of a function PIR lowered (pir.lower, `--pir-emit`): its steps in order, each
+// through the same emitter the statements' walk uses, then the return.
+
+import std.string
+import ast.nodes
+import pir.plan
+import ir.expr
+import ir.module
+import ir.context
+
+private fn pirStepValue(operand: Int, params: Vec<String>, values: Vec<String>) -> String {
+    if (operand < 0) { return params[0 - operand - 1].clone() }
+    return values[operand].clone()
+}
+
+internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
+    let mut params: Vec<String> = []
+    let mut p = func.child1
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        params.push("%p_".concat(param.s1))
+        p = param.next
+    }
+
+    let start = pirPlanStepStart(lowered)
+    let mut values: Vec<String> = []
+    for step in start..<pirPlanStepEnd(lowered) {
+        let node = ptr_to_node(pirPlanStepAst(step))
+        let mut left = ""
+        let mut right = ""
+        if (node.kind != NodeKind.LITERAL_EXPR) {
+            left = pirStepValue(pirPlanStepLeft(step), params, values)
+        }
+        if (node.kind == NodeKind.BINARY_EXPR) {
+            right = pirStepValue(pirPlanStepRight(step), params, values)
+        }
+        let value = match (node.kind) {
+            NodeKind.BINARY_EXPR => emitBinary(node, left, right)
+            NodeKind.UNARY_EXPR => emitUnary(node, left)
+            NodeKind.CAST_EXPR => emitCast(node, left)
+            _ => generateExpression(node)
+        }
+        values.push(value)
+    }
+    ir_ret(retStore, pirStepValue(pirPlanStepResult(lowered), params, values))
+}

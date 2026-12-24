@@ -1,0 +1,53 @@
+// Straight-line leaf functions over numbers, one of each operator: what `--pir-emit` lowers.
+// Built twice by the pir harness, which holds the two runs to the same output; the last
+// call traps.
+
+import std.io
+import std.string
+
+fn arith(a: Int, b: Int) -> Int {
+    let s = a + b
+    let d = s - a * 3
+    let q = d / (b + 1)
+    let r = d % 7
+    return q * r + (-a)
+}
+fn bits(a: Int, b: Int) -> Int {
+    let x = (a & b) | (a ^ 1234)
+    return (x << 3) + (x >> 2) + ~x
+}
+fn unsignedOps(a: U32, b: U32) -> U32 { return (a / b) + (a % b) + (a >> 1) }
+fn floats(a: Float, b: Float) -> Float {
+    let m = a * b - a / b
+    return -m + m % 2.0
+}
+fn compare(a: Int, b: Int) -> Bool { return !(a < b) == (a >= b) }
+fn fcompare(a: Float) -> Bool { return a != a }
+fn casts(a: Int, f: Float) -> Float { return (a as Float) + f + ((f as Int) as Float) }
+fn narrow(a: Int) -> Int { return (a as I8) as Int }
+fn constant() -> Int { return 40 + 2 }
+fn chain(a: Int) -> Int {
+    let mut x = a
+    x = x + 1
+    x = x * x
+    return x
+}
+fn divide(a: Int, b: Int) -> Int {
+    let unused = a / b
+    return a
+}
+
+fn main() -> Int {
+    println(arith(17, 5).toString())
+    println(bits(99, 1023).toString())
+    println(unsignedOps(4000000000 as U32, 7 as U32).toString())
+    println(floats(7.5, 2.0).toString())
+    println(compare(1, 2).toString())
+    println(fcompare(1.5).toString())
+    println(casts(3, 2.75).toString())
+    println(narrow(200).toString())
+    println(constant().toString())
+    println(chain(4).toString())
+    println(divide(1, 0).toString())
+    return 0
+}

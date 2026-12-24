@@ -4706,8 +4706,11 @@ private fn generateIndex(expr: ASTNode) -> String {
 
 private fn generateCast(expr: ASTNode) -> String {
     let source = ptr_to_node(expr.child1)
-    let val = generateExpression(source)
+    return emitCast(expr, generateExpression(source))
+}
 
+internal fn emitCast(expr: ASTNode, val: String) -> String {
+    let source = ptr_to_node(expr.child1)
     let fromT = nodeGetType(source)
     let toT = nodeGetType(expr)
     let fromKey = typeIrKey(fromT)
@@ -5114,7 +5117,11 @@ private fn generateAddressOf(place: ASTNode) -> String {
 private fn generateUnary(expr: ASTNode) -> String {
     let operandNode = ptr_to_node(expr.child1)
     if (semaRefIsAddressOf(expr)) { return generateAddressOf(operandNode) }
-    let operandVal = generateExpression(operandNode)
+    return emitUnary(expr, generateExpression(operandNode))
+}
+
+internal fn emitUnary(expr: ASTNode, operandVal: String) -> String {
+    let operandNode = ptr_to_node(expr.child1)
     let uop = expr.s1
 
     if (uop.equals("!")) {
@@ -5403,8 +5410,13 @@ private fn generateBinary(expr: ASTNode) -> String {
     }
 
     let leftVal = generateExpression(ptr_to_node(expr.child1))
-    let mut rightVal = generateExpression(ptr_to_node(expr.child2))
+    let rightVal = generateExpression(ptr_to_node(expr.child2))
+    return emitBinary(expr, leftVal, rightVal)
+}
 
+// The operator of a `BINARY_EXPR` over operands already emitted.
+internal fn emitBinary(expr: ASTNode, leftVal: String, shifted: String) -> String {
+    let mut rightVal = shifted.clone()
     let op = expr.s1
     let mut tempId = 0
     let leftNode = ptr_to_node(expr.child1)

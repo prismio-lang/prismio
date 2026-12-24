@@ -24,6 +24,7 @@ import sema.enum_discriminants
 import aif.model
 import pir.plan
 import std.string
+import ir.pir_body
 import std.io
 import aifcore.dispositions
 import aifcore.layout_search
@@ -483,7 +484,13 @@ private fn generateFunction(func: ASTNode) {
             irReductionPass = reductionsAnalyse(func)
         }
 
-        generateBlock(ptr_to_node(func.child2))
+        // Statement by statement, unless PIR lowered this one.
+        let lowered = pirPlanStepsOf(node_to_ptr(func))
+        if (lowered >= 0 and viewParams.length == 0) {
+            generatePirBody(func, lowered, retSigType)
+        } else {
+            generateBlock(ptr_to_node(func.child2))
+        }
         irNowrapPass = 0
         irReductionPass = 0
         irFunctionBody = ptr_null()

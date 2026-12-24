@@ -1,0 +1,87 @@
+// The first slice of PIR-L (docs/PIR_PLAN.md §12, P9): a straight-line leaf function over
+// numbers, as the list of steps codegen emits in place of its statements. Off unless the
+// build asks (`--pir-emit`).
+
+import std.string
+import ast.nodes
+import ast.fn_attrs
+import pir.types
+import pir.graph
+import pir.builder
+import pir.plan
+
+private fn pirIsNumber(types: PirTypes, valueType: Int) -> Bool {
+    let kind = types.kind[valueType]
+    return kind == PirTypeKind.INT or kind == PirTypeKind.FLOAT or kind == PirTypeKind.BOOL
+        or kind == PirTypeKind.CHAR
+}
+
+// Whether the node is written as the operator codegen would emit for it.
+private fn pirWrittenAs(op: PirOp, node: ASTNode) -> Bool {
+    if (op == PirOp.CONST) { return node.kind == NodeKind.LITERAL_EXPR }
+    if (op == PirOp.UNARY) { return node.kind == NodeKind.UNARY_EXPR }
+    if (op == PirOp.BINARY) { return node.kind == NodeKind.BINARY_EXPR }
+    if (op == PirOp.CAST) { return node.kind == NodeKind.CAST_EXPR }
+    return false
+}
+
+// The steps of `f`, or false where it is more than this slice covers. A step's operand is
+// the index of an earlier step, or `-(parameter + 1)`.
+private fn pirLowerLeaf(program: PirProgram, f: PirFunc, inout steps: Vec<PirLowStep>, inout result: Vec<Int>) -> Bool {
+    if (f.refusal.equals("") == false or f.regKind.length != 1) { return false }
+    if (f.hasResult == false or f.returnTypes.length != 1) { return false }
+    if (pirIsNumber(program.types, f.returnTypes[0]) == false) { return false }
+
+    // For each value, the step that makes it, or the parameter it is.
+    let mut made: Vec<Int> = Vec<Int>.filled(f.valDef.length, 0)
+    let mut known: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
+    for i in 0..<f.regPortCount[0] {
+        let value = f.ports[f.regPortStart[0] + i]
+        if (pirIsNumber(program.types, f.valType[value]) == false) { return false }
+        made[value] = 0 - (i + 1)
+        known[value] = true
+    }
+
+    let mut returned = false
+    // Node ids are handed out in source order, so an operand's node is always earlier.
+    for node in 0..<f.op.length {
+        if (returned) { return false }
+        if (f.op[node] == PirOp.EXIT) {
+            if (f.nodePort[node] != PirPort.RETURN as Int or f.opCount[node] != 1) { return false }
+            let value = pirOperandAt(f, node, 0)
+            if (known[value] == false) { return false }
+            result.push(made[value])
+            returned = true
+            continue
+        }
+        let written = ptr_to_node(f.nodeAst[node])
+        if (pirWrittenAs(f.op[node], written) == false or f.resCount[node] != 1) { return false }
+        let value = pirResultAt(f, node, 0)
+        if (pirIsNumber(program.types, f.valType[value]) == false or f.opCount[node] > 2) { return false }
+        let mut operands: Vec<Int> = [0, 0]
+        for i in 0..<f.opCount[node] {
+            let operand = pirOperandAt(f, node, i)
+            if (known[operand] == false) { return false }
+            operands[i] = made[operand]
+        }
+        made[value] = steps.length
+        known[value] = true
+        steps.push(PirLowStep { ast: f.nodeAst[node], left: operands[0], right: operands[1] })
+    }
+    return returned
+}
+
+// Records the steps of every function of `program` this slice covers.
+public fn pirLowerLeaves(program: PirProgram) -> Int {
+    let mut lowered = 0
+    for i in 0..<program.funcs.length {
+        let decl = ptr_to_node(program.sources[i])
+        if (decl.s1.equals("main") or nodeIsAsync(decl)) { continue }
+        let mut steps: Vec<PirLowStep> = []
+        let mut result: Vec<Int> = []
+        if (pirLowerLeaf(program, program.funcs[i], steps, result) == false) { continue }
+        pirPlanSteps(program.sources[i], steps, result[0])
+        lowered = lowered + 1
+    }
+    return lowered
+}

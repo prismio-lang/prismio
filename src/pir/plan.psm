@@ -38,6 +38,49 @@ private let mut pirPathCount = 0
 private let mut pirKeptBy: HashMap<U64, U64>
 private let mut pirPathSlot: HashMap<U64, String>
 
+// The functions codegen emits from PIR (pir.lower): the steps of each, by its declaration.
+public struct PirLowStep {
+    public ast: Ptr,
+    public left: Int,
+    public right: Int
+}
+
+private let mut pirStepsOf: HashMap<U64, Int>
+private let mut pirStepCount = 0
+private let mut pirSteps: Vec<PirLowStep>
+private let mut pirStepStart: Vec<Int>
+private let mut pirStepEnd: Vec<Int>
+private let mut pirStepResult: Vec<Int>
+
+public fn pirPlanSteps(decl: Ptr, steps: Vec<PirLowStep>, result: Int) {
+    if (pirStepCount == 0) {
+        pirStepsOf = HashMap<U64, Int>()
+        pirSteps = []
+        pirStepStart = []
+        pirStepEnd = []
+        pirStepResult = []
+    }
+    pirStepsOf.insert(addressOf(decl) as U64, pirStepCount)
+    pirStepStart.push(pirSteps.length)
+    for step in steps { pirSteps.push(PirLowStep { ast: step.ast, left: step.left, right: step.right }) }
+    pirStepEnd.push(pirSteps.length)
+    pirStepResult.push(result)
+    pirStepCount = pirStepCount + 1
+}
+
+// Which of the lowered functions `decl` is, or -1.
+public fn pirPlanStepsOf(decl: Ptr) -> Int {
+    if (pirStepCount == 0) { return -1 }
+    return pirStepsOf.getOr(addressOf(decl) as U64, -1)
+}
+
+public fn pirPlanStepStart(lowered: Int) -> Int { return pirStepStart[lowered] }
+public fn pirPlanStepEnd(lowered: Int) -> Int { return pirStepEnd[lowered] }
+public fn pirPlanStepResult(lowered: Int) -> Int { return pirStepResult[lowered] }
+public fn pirPlanStepAst(step: Int) -> Ptr { return pirSteps[step].ast }
+public fn pirPlanStepLeft(step: Int) -> Int { return pirSteps[step].left }
+public fn pirPlanStepRight(step: Int) -> Int { return pirSteps[step].right }
+
 public fn pirPlanArmDrop(made: Ptr) {
     if (pirArmDropCount == 0) { pirArmDrops = HashMap<U64, Int>() }
     let key = addressOf(made) as U64
@@ -254,6 +297,7 @@ public fn pirPlanCovers(decl: Ptr) -> Bool {
 }
 
 public fn pirPlanReset() {
+    pirStepCount = 0
     pirReplaced = HashMap<String, Int>()
     pirReplacedCount = 0
     pirCovered = HashMap<U64, Int>()

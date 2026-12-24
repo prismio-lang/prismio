@@ -30,6 +30,7 @@ import build.BUILD_VERSION
 from lexer import { scanner, token, identifier_security }
 from driver import { imports, workload, prune }
 import pir.run
+import pir.lower
 import pir.builder
 import pir.plan
 import common.native
@@ -72,6 +73,8 @@ public struct CompileOptions {
     public emitPir: String,
     // `--pir-coverage`: report how much of the program PIR can build.
     public pirCoverage: Bool,
+    // `--pir-emit`: emit what PIR can lower (pir.lower) from PIR.
+    public pirEmit: Bool,
     // `--pir-run`: interpret the program over PIR instead of emitting it.
     public pirRun: Bool,
     // `prismio test`: keep the `@test` functions and generate the `main` that runs them.
@@ -95,6 +98,7 @@ public fn compileOptions() -> CompileOptions {
         quiet: false,
         emitPir: "".clone(),
         pirCoverage: false,
+        pirEmit: false,
         pirRun: false,
         testMode: false,
         runDirectory: "".clone()
@@ -689,6 +693,10 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     reductionsSetStrict(options.strictFloat)
 
     diag_progress("generating IR")
+    // A debug build keeps the statements' walk, which declares their locals.
+    if (options.pirEmit and options.debug == false and options.debugInfo == false) {
+        println("pir emit: ".concat(pirLowerLeaves(planned[0]).toString(), " function(s)"))
+    }
     generateModule(mergedAst)
     // An `@symbol` that names a function declared another way.
     if (diag_error_count() > 0) {
