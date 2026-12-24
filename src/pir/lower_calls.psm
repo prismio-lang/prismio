@@ -1,0 +1,67 @@
+// Calls, for pir.lower.
+
+import std.string
+import ast.nodes
+import ast.fn_attrs
+import pir.types
+import pir.graph
+import pir.builder
+import pir.plan
+import pir.lower_state
+
+// The callee names codegen's walk takes for itself before it emits an ordinary call.
+private fn pirIsBuiltinName(name: String) -> Bool {
+    if (name.startsWith("__builtin_") or name.startsWith("list_") or name.startsWith("chan_")) { return true }
+    return name.equals("drop") or name.equals("soa") or name.equals("aos") or name.equals("data_len")
+        or name.equals("slice_len") or name.equals("slice_set") or name.equals("str_with_capacity")
+        or name.equals("expect") or name.equals("unwrapOr")
+}
+
+// A call of a Prismio function that takes numbers by value and answers one.
+public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.CALL_EXPR or written.s2.equals("") or written.i2 == 1
+            or nodeIsNull(written.child1) or f.resCount[node] != 1) {
+        pirRefuse(l, "a call of an unnamed callee")
+        return
+    }
+    let declIndex = program.declBySymbol.getOr(written.s2.clone(), -1)
+    if (declIndex < 0 or pirIsBuiltinName(ptr_to_node(written.child1).s1)) {
+        pirRefuse(l, "a callee codegen or the C runtime supplies")
+        return
+    }
+    let decl = ptr_to_node(program.declNodes[declIndex])
+    let value = pirResultAt(f, node, 0)
+    if (decl.kind != NodeKind.FUNCTION or nodeIsAsync(decl)
+            or pirHolds(program, f, value, PirHeldAs.CALL_RESULT) == false) {
+        pirRefuseHeld(program, f, l, value, PirHeldAs.CALL_RESULT)
+        return
+    }
+
+    let mut operands: Vec<Int> = []
+    let mut args: Vec<Ptr> = []
+    let mut paramPtr = decl.child1
+    let mut argPtr = written.child2
+    while (nodeExists(argPtr) and nodeExists(paramPtr)) {
+        let param = ptr_to_node(paramPtr)
+        if (operands.length >= f.opCount[node] or param.s2.equals("inout") or param.s2.equals("sink")) {
+            pirRefuse(l, "an `inout` or `sink` argument")
+            return
+        }
+        let operand = pirOperandAt(f, node, operands.length)
+        if (pirHolds(program, f, operand, PirHeldAs.ARGUMENT) == false) {
+            pirRefuseHeld(program, f, l, operand, PirHeldAs.ARGUMENT)
+            return
+        }
+        operands.push(pirOperandOf(program, f, l, operand))
+        args.push(argPtr)
+        paramPtr = param.next
+        argPtr = ptr_to_node(argPtr).next
+    }
+    if (nodeExists(argPtr) or nodeExists(paramPtr) or operands.length != f.opCount[node]) { pirRefuse(l, "a call whose arguments are not its operands") }
+    if (l.ok == false) { return }
+
+    for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, args[i], operands[i], 0) }
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}

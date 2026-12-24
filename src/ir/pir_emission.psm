@@ -1,0 +1,75 @@
+// What emitting one lowered function keeps open while its instructions run
+// (ir.pir_body), and the values they made.
+
+import std.string
+import std.map
+import ast.nodes
+import ast.types
+import symbols.bindings
+import ir.bridge
+import ir.context
+
+public struct PirEmission {
+    // The function's parameters, and what each instruction so far made.
+    public params: Vec<Ptr>,
+    public values: Vec<String>,
+    // The open `and`s and `or`s' end labels.
+    public shorts: Vec<Int>,
+    // The open `match`es: end label, whether it is a `switch`, the next case label of one,
+    // and in a compare chain the block the open arm's test falls to, or 0.
+    public matchEnds: Vec<Int>,
+    public switches: Vec<Bool>,
+    public cases: Vec<Int>,
+    public nextCase: Vec<Int>,
+    public defaults: Vec<Int>,
+    public falls: Vec<Int>,
+    public selectors: Vec<String>,
+    // The open `if`s' else and end labels, and the slot each number was given.
+    public elses: Vec<Int>,
+    public ends: Vec<Int>,
+    public slots: HashMap<Int, String>,
+    // The open loops: end label, where `continue` goes, and where the back branch goes.
+    public loopEnds: Vec<Int>,
+    public conts: Vec<Int>,
+    public headers: Vec<Int>,
+    // Of each open range `for`: its bounds, the other direction's label, and the block the
+    // general form's latch goes on to. Per loop, since a nested one has its own.
+    public endValues: Vec<String>,
+    public stepValues: Vec<String>,
+    public upLabels: Vec<Int>,
+    public increments: Vec<Int>
+}
+
+public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
+    return PirEmission {
+        params: params,
+        values: [],
+        shorts: [],
+        matchEnds: [],
+        switches: [],
+        cases: [],
+        nextCase: [],
+        defaults: [],
+        falls: [],
+        selectors: [],
+        elses: [],
+        ends: [],
+        slots: HashMap<Int, String>(),
+        loopEnds: [],
+        conts: [],
+        headers: [],
+        endValues: [],
+        stepValues: [],
+        upLabels: [],
+        increments: []
+    }
+}
+
+// An earlier instruction's value, or a parameter read from its slot as the statements' walk
+// reads it: LLVM bounds what is loaded better than what is passed straight through.
+public fn pirStepValue(e: PirEmission, operand: Int) -> String {
+    if (operand >= 0) { return e.values[operand].clone() }
+    let param = ptr_to_node(e.params[0 - operand - 1])
+    let store = storageType(mapTypeNode(ptr_to_node(param.child1)))
+    return ir_get_temp_name(ir_load(store, ir_get_var_slot(param.s1)))
+}

@@ -19,6 +19,7 @@ import common.int_builtins
 import common.mem_builtins
 import std.string
 import aif.model
+import ir.handed
 import ir.numeric
 import ir.shared_slots
 import ast.float_width
@@ -7931,6 +7932,10 @@ private fn generateCall(expr: ASTNode) -> String {
 // and the only thing below it was this function's `0`. Each extracted arm ends
 // on that same `0` where it can be reached.
 internal fn generateExpression(expr: ASTNode) -> String {
+    if (irHandedAny()) {
+        let handed = irHandedValue(node_to_ptr(expr))
+        if (handed.equals("") == false) { return handed }
+    }
     match (expr.kind) {
         NodeKind.LITERAL_EXPR => { return generateLiteral(expr) }
 
