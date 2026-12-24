@@ -12,6 +12,7 @@ import common.diag_codes
 import common.source_files
 import common.library_emission
 import pir.graph
+import pir.facts_reductions
 import aifcore.param_views
 import pir.builder
 import pir.summaries
@@ -107,6 +108,8 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, repla
         // Over the rewritten function the pass finds nothing new to take, only what it declines.
         if (report) { pirTakeAtLastUse(program, program.funcs[i], declined) }
     }
+    pirReductionsReset()
+    for i in 0..<program.funcs.length { pirReductionsOf(program.funcs[i], program.sources[i]) }
     pirMarkTaskResults(program, signed[signed.length - 1])
     pirRecordParts(program, signed[0])
     if (report) {

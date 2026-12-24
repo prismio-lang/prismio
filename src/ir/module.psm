@@ -23,6 +23,7 @@ import sema.symbols
 import sema.enum_discriminants
 import aif.model
 import pir.plan
+import pir.facts_ranges
 import std.string
 import ir.pir_body
 import std.io
@@ -487,7 +488,9 @@ private fn generateFunction(func: ASTNode) {
         // Statement by statement, unless PIR lowered this one.
         let lowered = pirPlanStepsOf(node_to_ptr(func))
         if (lowered >= 0 and viewParams.length == 0) {
+            if (irFunctionPinsLocals == false) { paramRangesAnalysePir(func, lowered) }
             generatePirBody(func, lowered, retSigType)
+            pirFactsEnd()
         } else {
             generateBlock(ptr_to_node(func.child2))
         }

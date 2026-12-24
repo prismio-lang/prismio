@@ -1,0 +1,107 @@
+// Float loop reductions, from the builder's record (pir.facts_names). The rule is
+// ir/reductions.psm's: a float `let` a loop's entry sees, which inside the loop, its
+// condition and range included, is only ever the target and left operand of
+// `x = x + e`, `x = x - e`, `x += e` or `x -= e` with a float result, and whose name
+// is bound nowhere inside.
+//
+// Answers, per function, the right side of each such update: ir/reductions.psm marks them.
+
+import ast.nodes
+import ast.types
+import ast.float_width
+import std.string
+import std.sys
+import pir.graph
+import pir.facts_names
+
+// Set by pirReductionsReset, which runs before any use.
+let mut pirReductionSites: Vec<Ptr>
+// By function declaration, where its sites begin and end.
+let mut pirReductionStart: HashMap<U64, Int>
+let mut pirReductionEnd: HashMap<U64, Int>
+
+public fn pirReductionsReset() {
+    pirReductionSites = []
+    pirReductionStart = HashMap<U64, Int>()
+    pirReductionEnd = HashMap<U64, Int>()
+}
+
+public fn pirReductionsOf(f: PirFunc, decl: Ptr) {
+    if (f.followed.loopStart.length == 0) { return }
+    let first = pirReductionSites.length
+    for at in 0..<f.followed.loopStart.length { pirReductionLoop(f.followed, at) }
+    if (pirReductionSites.length == first) { return }
+    pirReductionStart.insert(addressOf(decl) as U64, first)
+    pirReductionEnd.insert(addressOf(decl) as U64, pirReductionSites.length)
+}
+
+// Appends the sites of `decl` to `sites`, a loop before the loops inside it. A site two
+// nested loops reduce is answered twice.
+public fn pirReductionSitesOf(decl: Ptr, inout sites: Vec<Ptr>) {
+    let key = addressOf(decl) as U64
+    let first = pirReductionStart.getOr(key, -1)
+    if (first < 0) { return }
+    for i in first..<pirReductionEnd.getOr(key, first) { sites.push(pirReductionSites[i]) }
+}
+
+// The right side of `assignment` when it has the shape of an update of its target by a
+// float, or null.
+private fn pirReductionUpdate(assignment: ASTNode) -> Ptr {
+    if (nodeIsNull(assignment.child1) or nodeIsNull(assignment.child2)) { return ptr_null() }
+    let target = ptr_to_node(assignment.child1)
+    let value = ptr_to_node(assignment.child2)
+    if (value.kind != NodeKind.BINARY_EXPR) { return ptr_null() }
+    if (value.s1.equals("+") == false and value.s1.equals("-") == false) { return ptr_null() }
+    if (nodeIsNull(value.child1) or nodeIsNull(value.child2)) { return ptr_null() }
+    let left = ptr_to_node(value.child1)
+    if (left.kind != NodeKind.IDENTIFIER_EXPR or left.s1.equals(target.s1) == false) { return ptr_null() }
+    if (nodeHasType(value) == false or floatKeyValid(typeIrKey(nodeGetType(value))) == false) {
+        return ptr_null()
+    }
+    return assignment.child2
+}
+
+private fn pirReductionLoop(names: PirNames, at: Int) {
+    let start = names.loopStart[at]
+    let end = names.loopEnd[at]
+
+    // The reads an update makes of its own target.
+    let mut own = HashMap<U64, Int>()
+    for i in start..<end {
+        if (names.kind[i] != PirNameEvent.STORE) { continue }
+        let value = pirReductionUpdate(ptr_to_node(names.ast[i]))
+        if (nodeIsNull(value)) { continue }
+        own.insert(addressOf(ptr_to_node(value).child1) as U64, 1)
+    }
+
+    let mut reducing = HashMap<Int, Int>()
+    for k in names.seenStart[at]..<names.seenEnd[at] {
+        let binding = names.seenBinding[k]
+        let mut reduces = true
+        for i in start..<end {
+            match (names.kind[i]) {
+                PirNameEvent.DECLARE => {
+                    if (names.name[i].equals(names.seenName[k])) { reduces = false }
+                }
+                PirNameEvent.READ => {
+                    if (names.binding[i] == binding and own.contains(addressOf(names.ast[i]) as U64) == false) {
+                        reduces = false
+                    }
+                }
+                PirNameEvent.STORE => {
+                    if (names.binding[i] == binding and nodeIsNull(pirReductionUpdate(ptr_to_node(names.ast[i])))) {
+                        reduces = false
+                    }
+                }
+            }
+            if (reduces == false) { break }
+        }
+        if (reduces) { reducing.insert(binding, 1) }
+    }
+
+    // In source order, whichever binding each updates.
+    for i in start..<end {
+        if (names.kind[i] != PirNameEvent.STORE or reducing.contains(names.binding[i]) == false) { continue }
+        pirReductionSites.push(pirReductionUpdate(ptr_to_node(names.ast[i])))
+    }
+}

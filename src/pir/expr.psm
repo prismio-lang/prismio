@@ -17,6 +17,7 @@ import ast.vtables
 import pir.types
 import pir.graph
 import pir.state
+import pir.facts_names
 import pir.builder
 import pir.memory
 import pir.branch
@@ -92,6 +93,7 @@ private fn pirIdentifier(program: PirProgram, f: PirFunc, s: PirScope, node: AST
         pirRefuse(s, "use of a local with no value")
         return -1
     }
+    pirNamesRead(f.followed, s.bindings[local], node)
     let value = s.values[local]
     // Sema's move mark. A view is never moved out of, whatever the mark says.
     if (node.i3 == 1 and f.valMode[value] == PirMode.OWN) { s.live[local] = false }

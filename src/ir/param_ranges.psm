@@ -29,6 +29,8 @@
 // `seed = next(seed)` keeps `seed` in range round any loop, and the range goes back into
 // `next`'s own parameter on the next round, which is what bounds the product inside it.
 
+import pir.plan
+import pir.facts_ranges
 import ast.nodes
 import ast.types
 import ast.fn_attrs
@@ -325,6 +327,30 @@ internal fn paramRangesEntry(func: ASTNode) -> NowrapFacts {
         p = param.next
     }
     return facts
+}
+
+// The facts of the lowered function `func`, for the emitter to ask until pirFactsEnd:
+// what every caller passes and every call answers, as the table has them.
+internal fn paramRangesAnalysePir(func: ASTNode, lowered: Int) {
+    pirFactsBegin()
+    let symbol = functionSymbolName(func)
+    let mut params: Vec<Ptr> = []
+    let mut p = func.child1
+    while (nodeExists(p)) {
+        let key = paramRangeKey(symbol, params.length)
+        if (ir_range_known(key)) { pirFactsSeedParam(params.length, ir_range_lo(key), ir_range_hi(key)) }
+        params.push(p)
+        p = ptr_to_node(p).next
+    }
+    let start = pirPlanStepStart(lowered)
+    for step in start..<pirPlanStepEnd(lowered) {
+        if (pirPlanStepOp(step) != PirLowOp.CALL) { continue }
+        let call = ptr_to_node(pirPlanStepAst(step))
+        if (call.s2.equals("") or nowrapIsFactType(call) == false) { continue }
+        let key = returnRangeKey(call.s2)
+        if (ir_range_known(key)) { pirFactsSeedCall(step - start, ir_range_lo(key), ir_range_hi(key)) }
+    }
+    pirFactsAnalyse(lowered, params)
 }
 
 // Tells LLVM the range of the parameter just declared, the `index`th of `func`.

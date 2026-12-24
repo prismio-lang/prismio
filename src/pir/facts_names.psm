@@ -1,0 +1,100 @@
+// What the graph does not keep and a fact about a *name* needs: which binding a loop
+// reads, stores and declares. PIR values carry no names, so `sum += step` and the same
+// loop with `let seen = sum` build one graph; the builder records the difference here.
+//
+// Only float `let` bindings are followed, and only inside a loop that can see one, so a
+// function with none records nothing. pir/facts_reductions.psm reads the record.
+
+import ast.nodes
+
+public enum PirNameEvent {
+    // A name bound again inside a followed loop.
+    DECLARE,
+    READ,
+    STORE
+}
+
+public struct PirNames {
+    // The events in source order: what, the binding (0 for a DECLARE), the name bound,
+    // and the identifier or assignment.
+    public kind: Vec<PirNameEvent>,
+    public binding: Vec<Int>,
+    public name: Vec<String>,
+    public ast: Vec<Ptr>,
+
+    // The followed loops in the order they are entered: the events inside each, and the
+    // bindings its entry sees, `first` and `last` exclusive into the columns below.
+    public loopStart: Vec<Int>,
+    public loopEnd: Vec<Int>,
+    public seenStart: Vec<Int>,
+    public seenEnd: Vec<Int>,
+    public seenBinding: Vec<Int>,
+    public seenName: Vec<String>,
+
+    public bindings: Int,
+    public open: Int
+}
+
+public fn pirNamesNew() -> PirNames {
+    return PirNames {
+        kind: [], binding: [], name: [], ast: [],
+        loopStart: [], loopEnd: [], seenStart: [], seenEnd: [], seenBinding: [], seenName: [],
+        bindings: 0, open: 0
+    }
+}
+
+private fn pirNamesEvent(names: PirNames, kind: PirNameEvent, binding: Int, name: String, ast: Ptr) {
+    names.kind.push(kind)
+    names.binding.push(binding)
+    names.name.push(name.clone())
+    names.ast.push(ast)
+}
+
+public fn pirNamesDeclare(names: PirNames, name: String) {
+    if (names.open > 0) { pirNamesEvent(names, PirNameEvent.DECLARE, 0, name, ptr_null()) }
+}
+
+public fn pirNamesRead(names: PirNames, binding: Int, read: ASTNode) {
+    if (names.open > 0 and binding > 0) {
+        pirNamesEvent(names, PirNameEvent.READ, binding, read.s1, node_to_ptr(read))
+    }
+}
+
+public fn pirNamesStore(names: PirNames, binding: Int, name: String, assignment: ASTNode) {
+    if (names.open > 0 and binding > 0) {
+        pirNamesEvent(names, PirNameEvent.STORE, binding, name, node_to_ptr(assignment))
+    }
+}
+
+// Enters a loop whose entry sees `bindings[i]` as `scope[i]`, outermost first. Answers
+// what pirNamesLeaveLoop takes, or -1 when nothing in sight is followed.
+public fn pirNamesEnterLoop(names: PirNames, scope: Vec<String>, bindings: Vec<Int>) -> Int {
+    if (names.bindings == 0) { return -1 }
+    let first = names.seenBinding.length
+    let mut hidden = HashMap<String, Int>()
+    let mut i = scope.length - 1
+    while (i >= 0) {
+        if (hidden.contains(scope[i].clone()) == false) {
+            hidden.insert(scope[i].clone(), 1)
+            if (bindings[i] > 0) {
+                names.seenBinding.push(bindings[i])
+                names.seenName.push(scope[i].clone())
+            }
+        }
+        i = i - 1
+    }
+    if (names.seenBinding.length == first) { return -1 }
+    let at = names.loopStart.length
+    names.loopStart.push(names.kind.length)
+    names.loopEnd.push(names.kind.length)
+    names.seenStart.push(first)
+    names.seenEnd.push(names.seenBinding.length)
+    names.open = names.open + 1
+    return at
+}
+
+public fn pirNamesLeaveLoop(names: PirNames, at: Int) {
+    if (at < 0) { return }
+    names.loopEnd[at] = names.kind.length
+    names.open = names.open - 1
+}

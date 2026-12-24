@@ -320,6 +320,101 @@ def run_proved_index_nsw_test():
     return True
 
 
+@harness_test(suite="codegen", reads=["tests/test_680_reduction_names.psm"])
+def run_reduction_names_test():
+    """A reduction is a fact about a name, not a value (pir/facts_reductions.psm).
+
+    Several of test_680's functions build the same PIR graph as a neighbour and
+    differ only in which name is read: each must keep its answer.
+    """
+    print(f"\n{BLUE}--- Running reduction_names ---{RESET}")
+    reductions = {"total", "several", "inner", "nested", "parameter", "labelled"}
+    sequential = {"dead", "twice", "moved", "inRange", "inCondition", "doubled", "chained",
+                  "shadowed", "shadowedByFor"}
+    problems = []
+    with tempfile.TemporaryDirectory(prefix="prismio-reduction-names-") as tmp:
+        ir_path = Path(tmp) / "names.ll"
+        built = subprocess.run([str(PRISMIO_EXE), "build", str(TEST_DIR / "test_680_reduction_names.psm"),
+                                "-o", str(ir_path)], cwd=PROJECT_ROOT, capture_output=True,
+                               text=True, encoding="utf-8", errors="replace")
+        if built.returncode != 0:
+            print(f"{RED}[FAIL] reduction names: {built.stdout} {built.stderr}{RESET}")
+            return False
+        ir = ir_path.read_text()
+    for name in sorted(reductions | sequential):
+        match = re.search(rf'^define [^\n]*@{name}__[^\n]*\n(.*?)^}}', ir, re.MULTILINE | re.DOTALL)
+        if not match:
+            problems.append(f"missing function {name}")
+        elif ("reassoc" in match.group(1)) != (name in reductions):
+            problems.append(f"{name}: expected {'a' if name in reductions else 'no'} reassoc mark")
+    if problems:
+        print(f"{RED}[FAIL] reduction names{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] a reduction is found by name{RESET}")
+    return True
+
+
+@harness_test(suite="codegen", reads=["tests/test_681_pir_facts_edges.psm",
+                                      "tests/test_681_pir_facts_edges.out"])
+def run_pir_facts_edges_test():
+    """The interval facts `--pir-emit` marks arithmetic from, at their edges.
+
+    test_681 is built with and without the flag, each with and without
+    `--overflow-checks`: the output is the same, and each argument that overflows
+    traps in the same words both ways. Each function has to be one PIR lowered.
+    """
+    print(f"\n{BLUE}--- Running pir_facts_edges ---{RESET}")
+    functions = ["addPastGuard", "subPastGuard", "countDown", "zeroTrip", "breakEarly",
+                 "continueFirst", "oneArm", "stepOver", "rangeToMax", "rangeToMin",
+                 "remainders", "conditions", "guardedSum", "divGuard", "remGuard", "nested",
+                 "stepUp", "stepDown", "staleTest", "matched", "useSeeded"]
+    traps = ["add-past-max", "sub-past-min", "step-over-max", "one-arm", "guard-wrap",
+             "div-guard", "rem-guard", "nested", "stale-test", "match-arm"]
+    source = TEST_DIR / "test_681_pir_facts_edges.psm"
+    expected = source.with_suffix(".out").read_text()
+    problems = []
+
+    def run(command):
+        return subprocess.run(command, cwd=PROJECT_ROOT, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+
+    with tempfile.TemporaryDirectory(prefix="prismio-pir-facts-") as tmp:
+        for checks in [[], ["--overflow-checks"]]:
+            seen = {}
+            for label, flags in [("walk", []), ("pir", ["--pir-emit", "--pir-coverage"])]:
+                name = label + ("-checked" if checks else "")
+                program = Path(tmp) / name
+                built = run([str(PRISMIO_EXE), "build", str(source), "-o", str(program)]
+                            + flags + checks)
+                if built.returncode != 0:
+                    print(f"{RED}[FAIL] pir facts edges: {built.stdout} {built.stderr}{RESET}")
+                    return False
+                if label == "pir":
+                    for function in functions:
+                        if not re.search(rf"^pir lowered: {function}__", built.stdout, re.MULTILINE):
+                            problems.append(f"{name}: {function} was not lowered")
+                ran = run([str(program)])
+                if ran.returncode != 0 or ran.stdout != expected:
+                    problems.append(f"{name}: exit {ran.returncode}, output {ran.stdout!r}")
+                for trap in traps:
+                    trapped = run([str(program), trap])
+                    seen[(label, trap)] = (trapped.returncode, trapped.stdout, trapped.stderr)
+                    if checks and "integer overflow" not in trapped.stderr:
+                        problems.append(f"{name}: {trap} did not trap")
+            for trap in traps:
+                if seen[("walk", trap)] != seen[("pir", trap)]:
+                    problems.append(f"{trap}{' checked' if checks else ''}: the flag changed it")
+    if problems:
+        print(f"{RED}[FAIL] pir facts edges{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] the interval facts hold at their edges{RESET}")
+    return True
+
+
 @harness_test(suite="codegen",
               reads=["std/internal/format/float.psm", "tests/test_386_float_reductions.psm"])
 def run_float_reductions_test():

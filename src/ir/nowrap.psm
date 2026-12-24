@@ -46,6 +46,8 @@ import common.source_files
 import std.map
 import std.string
 import common.lang_items
+import pir.facts_intervals
+import pir.facts_ranges
 
 const NOWRAP_RECORD = 0
 const NOWRAP_MARK = 1
@@ -218,6 +220,8 @@ private fn nowrapWalkNew(func: ASTNode, inout sites: NowrapCallSites) -> NowrapW
 
 // Whether `expr`, a `+` or `-`, is one the active pass proved cannot wrap.
 internal fn nowrapImplied(expr: ASTNode) -> Bool {
+    // A function emitted from PIR is asked of the facts read off its instructions.
+    if (pirFactsActive()) { return pirFactsNoWrap(node_to_ptr(expr)) }
     if (irNowrapPass == 0) { return false }
     return ir_nowrap_of(node_to_ptr(expr)) == irNowrapPass
 }
@@ -1717,34 +1721,48 @@ private fn nowrapMarkRemainder(w: NowrapWalk, f: NowrapFacts, e: ASTNode) {
     if (w.mode != NOWRAP_MARK) { return }
     if (e.s1.equals("%") == false and e.s1.equals("/") == false) { return }
     if (nowrapIsSignedDivision(e) == false) { return }
-    // A divisor the facts put at 1 or above, or at -2 or below, is neither of the two
-    // that need a check. A form below, which says more, takes its place.
-    if (nowrapInterval(w, f, e.child2) and (w.lo >= 1 as I64 or w.hi <= -2 as I64)) {
-        ir_rem_form_mark(node_to_ptr(e), w.pass, REM_SAFE_DIVISOR)
+    let divisor = pirUnknown()
+    if (nowrapInterval(w, f, e.child2)) {
+        divisor.lo = w.lo
+        divisor.hi = w.hi
     }
-    if (nowrapInterval(w, f, e.child1) == false) { return }
-    let aLo = w.lo
-    let aHi = w.hi
+    let dividend = pirUnknown()
+    if (nowrapInterval(w, f, e.child1)) {
+        dividend.lo = w.lo
+        dividend.hi = w.hi
+    }
+    let form = nowrapDivisionForm(e, dividend, divisor)
+    if (form != REM_KEEP) { ir_rem_form_mark(node_to_ptr(e), w.pass, form) }
+}
+
+// The form a signed `%` or `/` takes on operands in these intervals, either of which may
+// be unknown. A divisor at 1 or above, or at -2 or below, is neither of the two that need
+// a check; a form that says more takes that one's place.
+private fn nowrapDivisionForm(e: ASTNode, dividend: PirInterval, divisor: PirInterval) -> Int {
+    let mut form = REM_KEEP
+    if (pirBounded(divisor) and (divisor.lo >= 1 as I64 or divisor.hi <= -2 as I64)) { form = REM_SAFE_DIVISOR }
+    if (pirBounded(dividend) == false) { return form }
     let m = remainderDivisor(e)
     if (m >= 2) {
-        let form = remainderForm(aLo, aHi, m)
-        if (form != REM_KEEP) {
-            ir_rem_form_mark(node_to_ptr(e), w.pass, form)
-            return
-        }
-        let reduced = mersenneForm(aLo, aHi, m)
-        if (reduced != REM_KEEP) {
-            ir_rem_form_mark(node_to_ptr(e), w.pass, reduced)
-            return
-        }
+        let stepped = remainderForm(dividend.lo, dividend.hi, m)
+        if (stepped != REM_KEEP) { return stepped }
+        let reduced = mersenneForm(dividend.lo, dividend.hi, m)
+        if (reduced != REM_KEEP) { return reduced }
     }
-    if (aLo < 0 as I64) { return }
-    if (nowrapInterval(w, f, e.child2) == false or w.lo < 1 as I64) { return }
-    ir_rem_form_mark(node_to_ptr(e), w.pass, REM_UNSIGNED)
+    if (dividend.lo < 0 as I64) { return form }
+    if (pirBounded(divisor) == false or divisor.lo < 1 as I64) { return form }
+    return REM_UNSIGNED
 }
 
 // The form the active pass gave a `%`, or REM_KEEP.
 internal fn nowrapRemainderForm(expr: ASTNode) -> Int {
+    if (pirFactsActive()) {
+        let dividend = pirUnknown()
+        let divisor = pirUnknown()
+        if (nowrapIsSignedDivision(expr) == false
+                or pirFactsDivision(node_to_ptr(expr), dividend, divisor) == false) { return REM_KEEP }
+        return nowrapDivisionForm(expr, dividend, divisor)
+    }
     if (irNowrapPass == 0) { return REM_KEEP }
     return ir_rem_form_of(node_to_ptr(expr), irNowrapPass)
 }
