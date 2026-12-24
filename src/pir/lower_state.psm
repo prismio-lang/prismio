@@ -121,6 +121,12 @@ public struct PirLowering {
     // Which of the builder's writes a step has replayed, and for each open loop how many
     // bindings were in scope as its body began.
     public written: Vec<Bool>,
+    // The writes indexed, in a function that keeps names, so no lookup scans them all: the
+    // first one at each region's head and then after each node, the next one at the same
+    // place, and the first one of each name.
+    public writeFirst: Vec<Int>,
+    public writeNext: Vec<Int>,
+    public nameWrite: HashMap<String, Int>,
     public loopBound: Vec<Int>,
     // The guard the loop region about to be lowered starts after, or -1.
     public skipTo: Int,

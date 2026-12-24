@@ -111,6 +111,7 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
 public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl: ASTNode) {
     pirScanBlock(program, l, decl.child2)
     if (l.owned) { l.named = true }
+    if (l.named) { pirIndexWrites(f, l) }
     if (l.named and l.blocker.equals("") == false) { pirRefuse(l, "kept names with ".concat(l.blocker)) }
 }
 
@@ -274,13 +275,38 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
     pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
 }
 
+// Where `writeFirst` keeps the writes that follow `after` on region `reg`'s spine.
+private fn pirWritePlace(f: PirFunc, reg: Int, after: Int) -> Int {
+    if (after < 0) { return reg }
+    return f.regKind.length + after
+}
+
+// Indexes the builder's writes by where they stand and by the name they give.
+private fn pirIndexWrites(f: PirFunc, l: PirLowering) {
+    let count = f.writes.ast.length
+    l.writeFirst = Vec<Int>.filled(f.regKind.length + f.op.length, -1)
+    l.writeNext = Vec<Int>.filled(count, -1)
+    // Backwards, so each chain and each name starts at the earliest write.
+    let mut i = count - 1
+    while (i >= 0) {
+        let place = pirWritePlace(f, f.writes.reg[i], f.writes.after[i])
+        l.writeNext[i] = l.writeFirst[place]
+        l.writeFirst[place] = i
+        let stmt = ptr_to_node(f.writes.ast[i])
+        let mut name = stmt.s1
+        if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT) { name = ptr_to_node(stmt.child1).s1 }
+        l.nameWrite.insert(name, i)
+        i = i - 1
+    }
+}
+
 // The writes of region `reg` that follow `after` on its spine.
 public fn pirLowerWrites(program: PirProgram, f: PirFunc, l: PirLowering, reg: Int, after: Int) {
     if (l.named == false) { return }
-    for i in 0..<f.writes.ast.length {
-        if (l.ok and f.writes.reg[i] == reg and f.writes.after[i] == after) {
-            pirLowerWrite(program, f, l, i)
-        }
+    let mut i = l.writeFirst[pirWritePlace(f, reg, after)]
+    while (i >= 0 and l.ok) {
+        if (f.writes.reg[i] == reg) { pirLowerWrite(program, f, l, i) }
+        i = l.writeNext[i]
     }
 }
 
@@ -307,29 +333,24 @@ public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     if (l.boundLets.contains(decl) == false) { l.boundLets.push(decl) }
 }
 
-// The statement that names the local `name` and has its type: a `let` or an assignment of it.
-public fn pirNameNode(f: PirFunc, name: String) -> Ptr {
-    for at in f.writes.ast {
-        let stmt = ptr_to_node(at)
-        if (stmt.kind == NodeKind.VARIABLE_DECL) {
-            if (stmt.s1.equals(name)) { return at }
-        } else if (ptr_to_node(stmt.child1).s1.equals(name)) {
-            return at
-        }
-    }
-    return ptr_null()
+// The statement that names the local `name` and has its type: the first `let` or assignment
+// of it.
+private fn pirNameNode(f: PirFunc, l: PirLowering, name: String) -> Ptr {
+    let write = l.nameWrite.getOr(name, -1)
+    if (write < 0) { return ptr_null() }
+    return f.writes.ast[write]
 }
 
 // Whether `value` is a number local under its own name, so its slot is where it is kept.
 public fn pirIsNamedLocal(program: PirProgram, f: PirFunc, l: PirLowering, value: Int) -> Bool {
     if (l.named == false or pirIsNumber(program.types, f.valType[value]) == false) { return false }
     let name = f.valName[value]
-    return name.equals("") == false and name.startsWith("$") == false and nodeExists(pirNameNode(f, name))
+    return name.equals("") == false and name.startsWith("$") == false and nodeExists(pirNameNode(f, l, name))
 }
 
 // Reads the local `value` is named for, as `value`.
 public fn pirLoadName(f: PirFunc, l: PirLowering, value: Int) {
-    let at = pirNameNode(f, f.valName[value])
+    let at = pirNameNode(f, l, f.valName[value])
     l.typed[value] = at
     if (ptr_to_node(at).kind == NodeKind.ASSIGNMENT_STATEMENT) { l.typed[value] = ptr_to_node(at).child1 }
     pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
