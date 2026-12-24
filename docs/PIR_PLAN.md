@@ -1634,7 +1634,7 @@ Decided in 0.3 and not to be reopened without a measurement:
    payloads is a struct). Computed patterns other than a name are refused. 1418 functions lowered and no new
    `-O3` difference in the corpus. A probe of chained `and`/`or` does differ: PIR hands `t = 0` on as a value,
    so `t + 1` folds while building and `-O3` chooses branches over selects; its machine code is 11
-   instructions smaller. Not yet: `extern` and `Void` callees, payload `match`, `??`, `and`/`or`, anything that owns memory, debug builds. CLAUDE.md requires byte-identical output for a behaviour-preserving
+   instructions smaller. Not yet: `extern` and `Void` callees, payload `match`, `??`, anything that owns memory, debug builds. CLAUDE.md requires byte-identical output for a behaviour-preserving
    change. Emitting from PIR changes temporaries' names and order even where it changes nothing
    else, so per-node-kind byte identity (the first plan's gate) is probably unreachable. A proposal:
    stage B is a *measured change*, gated by the suite, the sanitizer gate, the interpreter agreeing,
