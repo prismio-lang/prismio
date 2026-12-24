@@ -11,6 +11,7 @@ import pir.graph
 import pir.builder
 import pir.plan
 import pir.lower_state
+import pir.lower_memory
 import aifcore.arenas
 import common.float_builtins
 import common.int_builtins
@@ -75,13 +76,6 @@ private fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>,
     }
 }
 
-// Whether `value` is the parameter `argPtr` names. The walk's emitters look a borrowed
-// argument's binding up by that name (a String's resolved bytes), and PIR makes no locals.
-private fn pirReadsParameter(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
-    let n = ptr_to_node(argPtr)
-    return f.valDef[value] < 0 and n.kind == NodeKind.IDENTIFIER_EXPR and n.s1.equals(f.valName[value])
-}
-
 // The argument `argPtr`, operand `position` of `node`: computed and listed to be handed
 // over, unless it is a literal String.
 private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, position: Int, argPtr: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
@@ -91,8 +85,9 @@ private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, nod
         pirRefuseHeld(program, f, l, operand, PirHeldAs.ARGUMENT)
         return
     }
-    if (program.types.kind[f.valType[operand]] == PirTypeKind.STRING and pirReadsParameter(f, operand, argPtr) == false) {
-        pirRefuse(l, "a String argument that is no parameter")
+    let kind = program.types.kind[f.valType[operand]]
+    if ((kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT) and pirReadsBorrow(f, operand, argPtr) == false) {
+        pirRefuse(l, "a borrowed argument that is no parameter or field")
         return
     }
     let made = pirOperandOf(program, f, l, operand)

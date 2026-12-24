@@ -192,6 +192,10 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 value = ir_get_temp_name(ir_load(store, e.slots.getOr(left, "")))
             }
             PirLowOp.RETURN => { ir_ret(retStore, pirStepValue(e, left)) }
+            PirLowOp.STATEMENT => {
+                generateStatement(node)
+                irHandedClear()
+            }
             PirLowOp.RETURN_VOID => {
                 ir_ret_void()
                 ir_set_returned()

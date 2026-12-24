@@ -68,6 +68,8 @@ public enum PirLowOp {
     UNREACHABLE,
     // A written `return` of a `Void` function.
     RETURN_VOID,
+    // The statement `ast` writes, over the values handed to it.
+    STATEMENT,
     // A loop: its end label, then `while` and `loop`'s head, test and back branch. `JUMP`
     // goes to the loop `left` levels out from the function, to its end when `right` is 1.
     LOOP_BEGIN,

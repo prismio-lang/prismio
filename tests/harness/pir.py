@@ -444,6 +444,11 @@ _PIR_MEMORY_FIXTURES = {
          "chosen__String_Int", "length__String", "byteAt__String_Int", "charAt__String_Int",
          "compare__String_String", "startsWith__String_String"],
         [[], ["a"], ["aa"]]),
+    "pir_emit_structs.psm": (
+        ["read__Struct_Point", "wide__Struct_Point", "named__Struct_Point", "write__Struct_Point_Int",
+         "chain__Struct_Point_Int", "bump__Struct_Point", "spin__Struct_Point_Int",
+         "divide__Struct_Point_Int"],
+        [[], ["a"]]),
 }
 
 

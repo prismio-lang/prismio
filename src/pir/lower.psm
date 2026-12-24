@@ -11,6 +11,7 @@ import pir.builder
 import pir.plan
 import pir.lower_state
 import pir.lower_calls
+import pir.lower_memory
 import ir.stmt
 
 // The nodes of `region` that may trap and were built before `before`: they float, and
@@ -421,18 +422,27 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirEmitStep(l, PirLowOp.STEP_CHECK, f.nodeAst[node], checked, 0)
         } else if (f.op[node] == PirOp.CALL) {
             pirLowerCall(program, f, l, node)
+        } else if (f.op[node] == PirOp.FIELD) {
+            pirLowerField(program, f, l, node)
+        } else if (f.op[node] == PirOp.FIELD_SET) {
+            pirLowerFieldSet(program, f, l, node)
+        } else if (f.op[node] == PirOp.GLOBAL) {
+            pirLowerGlobal(program, f, l, node)
+        } else if (f.op[node] == PirOp.GLOBAL_SET) {
+            pirLowerGlobalSet(program, f, l, node)
         } else if (f.op[node] == PirOp.EXPECT) {
             pirLowerPresence(program, f, l, node)
         } else if (f.op[node] == PirOp.BRANCH) {
             pirLowerBranch(program, f, l, node)
         } else if (f.op[node] == PirOp.EXIT) {
             let port = f.nodePort[node]
-            if (port == PirPort.RETURN as Int and f.hasResult == false and f.opCount[node] == 0) {
+            // The values an `inout` parameter is given back with are the pointer it came as.
+            if (port == PirPort.RETURN as Int and f.hasResult == false) {
                 // Falling off the end is left to the function's own `ret void`.
                 if (ptr_to_node(f.nodeAst[node]).kind == NodeKind.RETURN_STATEMENT) {
                     pirEmitStep(l, PirLowOp.RETURN_VOID, f.nodeAst[node], 0, 0)
                 }
-            } else if (port == PirPort.RETURN as Int and f.opCount[node] == 1) {
+            } else if (port == PirPort.RETURN as Int and f.opCount[node] >= 1) {
                 let value = pirOperandOf(program, f, l, pirOperandAt(f, node, 0))
                 pirEmitStep(l, PirLowOp.RETURN, f.nodeAst[node], value, 0)
             } else if (port == PirPort.MERGE as Int and branch >= 0 and f.opCount[node] == f.resCount[branch]) {
@@ -468,7 +478,19 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
     if (f.refusal.equals("") == false) { return "no PIR: ".concat(f.refusal) }
     let mut results = 0
     if (f.hasResult) { results = 1 }
-    if (f.returnTypes.length != results) { return "an `inout` parameter" }
+    let mut given = results
+    let mut p = decl.child1
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        if (param.s2.equals("inout")) {
+            if (given >= f.returnTypes.length or program.types.kind[f.returnTypes[given]] != PirTypeKind.STRUCT) {
+                return "an `inout` parameter"
+            }
+            given = given + 1
+        }
+        p = param.next
+    }
+    if (f.returnTypes.length != given) { return "results the source does not write" }
     if (f.hasResult and pirHoldsType(program, f.returnTypes[0], PirHeldAs.RETURNED) == false) {
         return pirHeldReason(program, f.returnTypes[0], PirHeldAs.RETURNED)
     }
@@ -485,6 +507,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
         breakSlots: [],
         breakMarks: [],
         slots: 0,
+        body: decl.child2,
         ok: true,
         why: "".clone()
     }

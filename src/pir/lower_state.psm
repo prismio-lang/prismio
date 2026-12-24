@@ -30,6 +30,7 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
     if (pirIsNumber(program.types, valueType)) { return true }
     // A borrowed String is passed on and read, never made or kept.
     let borrowed = program.types.kind[valueType] == PirTypeKind.STRING
+        or program.types.kind[valueType] == PirTypeKind.STRUCT
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.CALL_RESULT => pirIsNumberOptional(program.types, valueType)
@@ -97,6 +98,8 @@ public struct PirLowering {
     public breakSlots: Vec<Int>,
     public breakMarks: Vec<Int>,
     public slots: Int,
+    // The function's block, where a store's statement is found.
+    public body: Ptr,
     public ok: Bool,
     // Why it was refused; "" while `ok`.
     public why: String

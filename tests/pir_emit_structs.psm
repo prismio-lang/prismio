@@ -1,0 +1,58 @@
+// Borrowed structs and module-level numbers `--pir-emit` lowers: reading fields, storing
+// number fields through `inout`, reading and writing globals. main picks the case that runs.
+
+import std.io
+import std.string
+import std.process
+
+struct Inner { a: Int, b: U8 }
+struct Point { x: Int, y: I64, inner: Inner, name: String }
+
+let mut total = 0
+let mut ticks: I64 = 0 as I64
+let limit = 10
+
+fn read(p: Point) -> Int { return p.x + p.inner.a + (p.inner.b as Int) }
+fn wide(p: Point) -> I64 { return p.y * (2 as I64) }
+fn named(p: Point) -> Int { return p.name.length * 100 + p.name.byteAt(0) }
+fn write(inout p: Point, v: Int) {
+    p.x = v
+    p.x += 2
+    p.inner.a = v * 3
+    p.y = p.y + (v as I64)
+}
+fn chain(p: Point, depth: Int) -> Int {
+    if (depth == 0) { return read(p) }
+    return chain(p, depth - 1) + p.x
+}
+fn bump(p: Point) -> Int {
+    total = total + p.x
+    total += 1
+    ticks = ticks + (1 as I64)
+    return total + limit
+}
+fn spin(p: Point, n: Int) -> Int {
+    let mut i = 0
+    while (i < n) {
+        total += p.inner.a
+        i = i + 1
+    }
+    return total
+}
+fn divide(p: Point, by: Int) -> Int { return p.x / by }
+
+fn main() -> Int {
+    let mode = if (process.args.count > 1) { process.args[1].length } else { 0 }
+    let mut p = Point { x: 1, y: 2 as I64, inner: Inner { a: 3, b: 4 as U8 }, name: "point" }
+    println(read(p).toString())
+    write(p, 5)
+    println(read(p).toString())
+    println(wide(p).toString())
+    println(named(p).toString())
+    println(chain(p, 3).toString())
+    println(bump(p).toString())
+    println(spin(p, 20).toString())
+    println((total + (ticks as Int)).toString())
+    if (mode == 1) { println(divide(p, 0).toString()) }
+    return 0
+}
