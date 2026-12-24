@@ -1,4 +1,4 @@
-// The first slices of PIR-L (docs/PIR_PLAN.md §12, P9): a leaf function over numbers, as the instructions codegen emits in place of its statements. Off unless the
+// The first slices of PIR-L (docs/PIR_PLAN.md §12, P9): a function over numbers, as the instructions codegen emits in place of its statements. Off unless the
 // build asks (`--pir-emit`).
 
 import std.string
@@ -347,6 +347,63 @@ private fn pirLowerJump(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     pirEmitStep(l, PirLowOp.JUMP, f.nodeAst[node], depth, right)
 }
 
+// The callee names codegen's walk takes for itself before it emits an ordinary call.
+private fn pirIsBuiltinName(name: String) -> Bool {
+    if (name.startsWith("__builtin_") or name.startsWith("list_") or name.startsWith("chan_")) { return true }
+    return name.equals("drop") or name.equals("soa") or name.equals("aos") or name.equals("data_len")
+        or name.equals("slice_len") or name.equals("slice_set") or name.equals("str_with_capacity")
+        or name.equals("expect") or name.equals("unwrapOr")
+}
+
+// A call of a Prismio function that takes numbers by value and answers one.
+private fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.CALL_EXPR or written.s2.equals("") or written.i2 == 1
+            or nodeIsNull(written.child1) or f.resCount[node] != 1) {
+        l.ok = false
+        return
+    }
+    let declIndex = program.declBySymbol.getOr(written.s2.clone(), -1)
+    if (declIndex < 0 or pirIsBuiltinName(ptr_to_node(written.child1).s1)) {
+        l.ok = false
+        return
+    }
+    let decl = ptr_to_node(program.declNodes[declIndex])
+    let value = pirResultAt(f, node, 0)
+    if (decl.kind != NodeKind.FUNCTION or nodeIsAsync(decl)
+            or pirIsNumber(program.types, f.valType[value]) == false) {
+        l.ok = false
+        return
+    }
+
+    let mut operands: Vec<Int> = []
+    let mut args: Vec<Ptr> = []
+    let mut paramPtr = decl.child1
+    let mut argPtr = written.child2
+    while (nodeExists(argPtr) and nodeExists(paramPtr)) {
+        let param = ptr_to_node(paramPtr)
+        if (operands.length >= f.opCount[node] or param.s2.equals("inout") or param.s2.equals("sink")) {
+            l.ok = false
+            return
+        }
+        let operand = pirOperandAt(f, node, operands.length)
+        if (pirIsNumber(program.types, f.valType[operand]) == false) {
+            l.ok = false
+            return
+        }
+        operands.push(pirOperandOf(program, f, l, operand))
+        args.push(argPtr)
+        paramPtr = param.next
+        argPtr = ptr_to_node(argPtr).next
+    }
+    if (nodeExists(argPtr) or nodeExists(paramPtr) or operands.length != f.opCount[node]) { l.ok = false }
+    if (l.ok == false) { return }
+
+    for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, args[i], operands[i], 0) }
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}
+
 private fn pirLowerBranch(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int) {
     let written = ptr_to_node(f.nodeAst[branch])
     if (written.kind != NodeKind.IF_STATEMENT) {
@@ -409,6 +466,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         } else if (f.op[node] == PirOp.CALL and f.opCount[node] == 1 and f.nodeName[node].equals("prismio_step_check")) {
             let checked = pirOperandOf(program, f, l, pirOperandAt(f, node, 0))
             pirEmitStep(l, PirLowOp.STEP_CHECK, f.nodeAst[node], checked, 0)
+        } else if (f.op[node] == PirOp.CALL) {
+            pirLowerCall(program, f, l, node)
         } else if (f.op[node] == PirOp.BRANCH) {
             pirLowerBranch(program, f, l, node)
         } else if (f.op[node] == PirOp.EXIT) {

@@ -1621,7 +1621,12 @@ Decided in 0.3 and not to be reopened without a measurement:
    where it stands (`pirKeepSites`), since no-wrap marks and trap lines belong to the place. 1014 functions
    lowered. After `-O3` no function's instructions differ but for one `samesign` flag in `test_288`; in the
    benchmark suite's machine code one function differs (16 instructions fewer), timed at 15.26 against
-   15.27 ms. Not yet: calls, `match`, `and`/`or`, anything that owns memory, debug builds. CLAUDE.md requires byte-identical output for a behaviour-preserving
+   15.27 ms.
+
+   **Fourth slice, the same day: calls.** A call of a Prismio function that takes numbers by value and answers
+   one: its arguments, then the call, as `generateCall`'s ordinary path emits them. A callee name the walk
+   takes for a builtin first is refused. 1258 functions lowered; the `-O3` comparison and the benchmark
+   suite's machine code are as after the third slice. Not yet: `extern` and `Void` callees, `match`, `and`/`or`, anything that owns memory, debug builds. CLAUDE.md requires byte-identical output for a behaviour-preserving
    change. Emitting from PIR changes temporaries' names and order even where it changes nothing
    else, so per-node-kind byte identity (the first plan's gate) is probably unreachable. A proposal:
    stage B is a *measured change*, gated by the suite, the sanitizer gate, the interpreter agreeing,

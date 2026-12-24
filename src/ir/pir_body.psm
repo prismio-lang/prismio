@@ -34,6 +34,9 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
         p = ptr_to_node(p).next
     }
 
+    // The arguments of the call being gathered.
+    let mut argTypes: Vec<String> = []
+    let mut argValues: Vec<String> = []
     let start = pirPlanStepStart(lowered)
     let mut values: Vec<String> = []
     // The open `if`s' else and end labels, and the slot each number was given.
@@ -66,6 +69,18 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 } else {
                     value = generateExpression(node)
                 }
+            }
+            PirLowOp.ARG => {
+                argTypes.push(storageType(getExprType(node)))
+                argValues.push(pirStepValue(left, params, values))
+            }
+            // generateCall's ordinary path, where every argument is a number.
+            PirLowOp.CALL => {
+                ir_call_begin()
+                for i in 0..<argValues.length { ir_call_arg(argTypes[i], argValues[i]) }
+                value = ir_get_temp_name(ir_call_end(storageType(getExprType(node)), node.s2))
+                argTypes = []
+                argValues = []
             }
             // The labels and branches of generateIf.
             PirLowOp.IF => {
