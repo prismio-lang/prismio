@@ -18,11 +18,6 @@ import pir.plan
 import pir.lower_state
 import ir.views
 
-// A value a release is owed for.
-public fn pirIsOwnedType(types: PirTypes, valueType: Int) -> Bool {
-    return types.kind[valueType] == PirTypeKind.STRING
-}
-
 private fn pirIsOwnedValue(program: PirProgram, f: PirFunc, value: Int) -> Bool {
     return pirIsOwnedType(program.types, f.valType[value])
 }
@@ -90,6 +85,14 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
         if (pirIsTextLiteral(n.child1)) { l.returned.insert(addressOf(n.child1) as U64, 1) }
         l.lentAt.insert(addressOf(n.child1) as U64, 1)
     }
+    if (n.kind == NodeKind.STRUCT_LITERAL_EXPR) {
+        // What a field is given may be a temporary the literal takes over.
+        let mut field = n.child1
+        while (nodeExists(field)) {
+            l.lentAt.insert(addressOf(ptr_to_node(field).child1) as U64, 1)
+            field = ptr_to_node(field).next
+        }
+    }
     if (n.kind == NodeKind.CALL_EXPR) {
         let mut arg = n.child2
         while (nodeExists(arg)) {
@@ -120,18 +123,28 @@ private fn pirBindsNumber(program: PirProgram, node: ASTNode) -> Bool {
     return pirTypeIsValid(program.types, id) and pirIsNumber(program.types, id)
 }
 
+// Whether `node` makes a value of its own, which a `let` takes.
+private fn pirIsMade(node: Ptr) -> Bool {
+    let kind = ptr_to_node(node).kind
+    return kind == NodeKind.CALL_EXPR or kind == NodeKind.STRUCT_LITERAL_EXPR or pirIsTextLiteral(node)
+}
+
+private fn pirBindsOwned(program: PirProgram, node: ASTNode) -> Bool {
+    if (nodeHasType(node) == false) { return false }
+    let id = pirTypeIntern(program.types, nodeGetType(node))
+    return pirTypeIsValid(program.types, id) and pirIsOwnedType(program.types, id)
+}
+
 private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     let stmt = ptr_to_node(at)
     if (stmt.kind == NodeKind.VARIABLE_DECL) {
         // A binding the walk declares where the call or literal that initialises it is emitted.
         if (pirBindsNumber(program, stmt)) {
             // Emitted from the builder's record of the write (pirLowerWrite).
-        } else if (nodeExists(stmt.child2)
-                and (ptr_to_node(stmt.child2).kind == NodeKind.CALL_EXPR or pirIsTextLiteral(stmt.child2))) {
+        } else if (nodeExists(stmt.child2) and pirIsMade(stmt.child2)) {
             l.letOf.insert(addressOf(stmt.child2) as U64, l.lets.length)
             l.lets.push(at)
-            let init = ptr_to_node(stmt.child2)
-            if (nodeHasType(init) and nodeGetType(init).kind == TypeKind.STRING) { l.owned = true }
+            if (pirBindsOwned(program, ptr_to_node(stmt.child2))) { l.owned = true }
         } else if (l.blocker.equals("")) {
             l.blocker = "a `let` no call or literal initialises that is no number".clone()
         }
