@@ -574,7 +574,7 @@ def run_pir_emit_versions_test():
     lowered = ("sum__List_Int", "zero__List_Int", "copyInto__List_Int_List_Int",
                "pushAll__List_Int_List_Int", "descending__List_Int", "pairs__List_Int",
                "sortInPlace__List_Int", "held__List_Int", "walkPast__List_Int_Int",
-               "scaled__List_Int_Int", "sieve__List_Int", "digest__List_Int")
+               "scaled__List_Int_Int", "sieve__List_Int", "digest__List_Int", "find__List_Int_Int")
     problems = []
     for checks in ([], ["--overflow-checks"], ["--verify"]):
         runs = []

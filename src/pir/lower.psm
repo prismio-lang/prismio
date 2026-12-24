@@ -564,6 +564,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
     if (l.skipTo >= 0 and f.regKind[reg] == PirRegionKind.LOOP) {
         from = l.skipTo
         node = f.nodeNext[l.skipTo]
+        // What the body writes before anything on its spine follows the guard.
+        pirLowerWrites(program, f, l, reg, l.skipTo)
         l.skipTo = -1
     }
     while (node >= 0 and l.ok) {
