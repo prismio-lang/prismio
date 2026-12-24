@@ -582,9 +582,7 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
         let decl = ptr_to_node(program.sources[i])
         let mut why = ""
         let mut steps: Vec<PirLowStep> = []
-        if (decl.s1.equals("main")) {
-            why = "`main`"
-        } else if (nodeIsAsync(decl)) {
+        if (nodeIsAsync(decl)) {
             why = "an `async fn`"
         } else {
             why = pirLowerFunction(program, decl, program.funcs[i], steps)
