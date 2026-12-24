@@ -1,0 +1,39 @@
+// A run of `if`s on a String, from PIR: the same switch the walk makes, with statements on
+// either side of it.
+// test: suite=codegen tags=pir
+
+import std.string
+
+let mut asked = 0
+
+fn code(name: String) -> Int {
+    asked = asked + 1
+    if (name.equals("cat")) { return 1 }
+    if (name.equals("car")) { return 2 }
+    if (name.equals("cap")) { return 3 }
+    if (name.equals("alpha_dispatch_01")) { return 11 }
+    if (name.equals("bravo_dispatch_02")) { return -12 }
+    asked = asked + 100
+    return 0
+}
+
+fn label(name: String) -> String {
+    if (name.equals("a")) { return "first" }
+    if (name.equals("b")) { return "second" }
+    if (name.equals("c")) { return "third" }
+    if (name.equals("d")) { return "a fourth that is too long to be inline" }
+    return "none"
+}
+
+fn main() -> Int {
+    if (code("cat") != 1) { return 1 }
+    if (code("cap") != 3) { return 2 }
+    if (code("alpha_dispatch_01") != 11) { return 3 }
+    if (code("bravo_dispatch_02") != -12) { return 4 }
+    if (code("cow") != 0) { return 5 }
+    if (label("b").length != 6) { return 6 }
+    if (label("d").length != 38) { return 7 }
+    if (label("z").length != 4) { return 8 }
+    if (asked != 105) { return 9 }
+    return 0
+}

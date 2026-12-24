@@ -15,7 +15,6 @@ import pir.lower_memory
 import pir.lower_owned
 import common.float_builtins
 import common.int_builtins
-import ir.stmt
 
 // The callee names codegen's walk takes for itself before it emits an ordinary call.
 private fn pirIsBuiltinName(name: String) -> Bool {
@@ -41,12 +40,11 @@ private fn pirTakesValues(name: String) -> Bool {
 }
 
 // Whether codegen makes of some block in `decl`'s body more than its statements, which the
-// lowering does not yet follow: a `scope` block, or a String dispatch.
+// lowering does not yet follow: a `scope` block.
 public fn pirBodyNeedsWalk(node: Ptr) -> Bool {
     if (nodeIsNull(node)) { return false }
     let n = ptr_to_node(node)
     if (n.kind == NodeKind.REGION_STATEMENT and n.i3 == 1) { return true }
-    if (n.kind == NodeKind.BLOCK and irBlockDispatches(n)) { return true }
     return pirBodyNeedsWalk(n.child1) or pirBodyNeedsWalk(n.child2) or pirBodyNeedsWalk(n.child3)
         or pirBodyNeedsWalk(n.next)
 }

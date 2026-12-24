@@ -201,7 +201,7 @@ private fn generatePayloadBinders(arm: ASTNode, structName: String, scrutVal: St
 // body makes reordering the mutually-exclusive tests semantics-preserving.
 // The subject is returned as the capability token for the chain, or empty when
 // this statement is not an optimisable arm.
-private fn stringDispatchSubject(stmt: ASTNode) -> String {
+public fn stringDispatchSubject(stmt: ASTNode) -> String {
     if (stmt.kind != NodeKind.IF_STATEMENT or nodeExists(stmt.child3)
         or nodeIsNull(stmt.child1) or nodeIsNull(stmt.child2)) {
         return ""
@@ -238,7 +238,7 @@ private fn stringDispatchLiteral(stmt: ASTNode) -> ASTNode {
     return ptr_to_node(subject.next)
 }
 
-private fn stringDispatchCount(firstPtr: Ptr, subject: String) -> Int {
+public fn stringDispatchCount(firstPtr: Ptr, subject: String) -> Int {
     let mut count = 0
     let mut current = firstPtr
     while (nodeExists(current)) {
@@ -248,18 +248,6 @@ private fn stringDispatchCount(firstPtr: Ptr, subject: String) -> Int {
         current = ptr_to_node(current).next
     }
     return count
-}
-
-// Whether `block` holds a run of `if`s that becomes a switch on a String's length
-// (generateBlock), which no other way of emitting a function reproduces.
-public fn irBlockDispatches(block: ASTNode) -> Bool {
-    let mut stmtPtr = block.child1
-    while (nodeExists(stmtPtr)) {
-        let subject = stringDispatchSubject(ptr_to_node(stmtPtr))
-        if (subject.equals("") == false and stringDispatchCount(stmtPtr, subject) >= 4) { return true }
-        stmtPtr = ptr_to_node(stmtPtr).next
-    }
-    return false
 }
 
 private fn stringDispatchLengthSeen(lengths: Vec<Int>, wanted: Int) -> Bool {
@@ -339,7 +327,7 @@ private fn generateStringDispatchCandidates(firstPtr: Ptr, count: Int,
 // LLVM receives the case set as an integer switch, so dense lengths become a
 // jump table. Within a bucket the original source order is retained and only
 // literals of the already-matched length need content comparisons.
-private fn generateStringDispatch(firstPtr: Ptr, count: Int) -> Ptr {
+internal fn generateStringDispatch(firstPtr: Ptr, count: Int) -> Ptr {
     let first = ptr_to_node(firstPtr)
     let firstCond = ptr_to_node(first.child1)
     let firstSubject = ptr_to_node(firstCond.child2)

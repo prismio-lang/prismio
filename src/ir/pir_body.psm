@@ -379,6 +379,7 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
             }
             PirLowOp.UNCHECKED_BEGIN => { irUncheckedDepth = irUncheckedDepth + 1 }
             PirLowOp.UNCHECKED_END => { irUncheckedDepth = irUncheckedDepth - 1 }
+            PirLowOp.DISPATCH => { let _ = generateStringDispatch(pirPlanStepAst(step), right) }
         }
         e.values.push(value)
     }

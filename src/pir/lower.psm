@@ -427,6 +427,10 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
     while (node >= 0 and l.ok) {
         pirLowerTraps(program, f, l, reg, from, node)
         from = node
+        if (pirLowerDispatch(f, l, node, outer)) {
+            node = f.nodeNext[node]
+            continue
+        }
         if (f.op[node] == PirOp.EXIT) {
             pirRegionsExit(l, f.nodeAst[node], outer)
         } else {
@@ -536,7 +540,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
     if (f.hasResult and pirHoldsType(program, f.returnTypes[0], PirHeldAs.RETURNED) == false) {
         return pirHeldReason(program, f.returnTypes[0], PirHeldAs.RETURNED)
     }
-    if (pirBodyNeedsWalk(decl.child2)) { return "a `scope` block or a String dispatch" }
+    if (pirBodyNeedsWalk(decl.child2)) { return "a `scope` block" }
     let l = PirLowering {
         steps: [],
         made: Vec<Int>.filled(f.valDef.length, 0),
@@ -564,6 +568,11 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
         bracketParent: [],
         bracketOf: HashMap<U64, Int>(),
         open: [],
+        runFirst: [],
+        runCount: [],
+        runOf: HashMap<U64, Int>(),
+        run: 0 - 1,
+        runsEmitted: [],
         ok: true,
         why: "".clone()
     }

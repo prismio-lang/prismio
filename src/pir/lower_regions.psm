@@ -1,5 +1,6 @@
-// What codegen puts around statements and PIR has no node for, for pir.lower: `region`
-// blocks, the arenas the analysis placed, and the statements whose indexes are unchecked.
+// What codegen makes of statements that PIR has no node for, for pir.lower: `region`
+// blocks, the arenas the analysis placed, the statements whose indexes are unchecked, and
+// the runs of `if`s that become one switch on a String.
 //
 // Each is a bracket over a part of the source. PIR flattens the blocks, so the brackets are
 // rebuilt here: every node of the body is mapped to the innermost one around it, and the
@@ -11,10 +12,12 @@ import std.map
 import std.sys
 import ast.nodes
 import ast.tags
+import pir.graph
 import pir.plan
 import pir.lower_state
 import aifcore.arenas
 import aifcore.extents
+import ir.stmt
 
 private fn pirBracketNew(l: PirLowering, at: Ptr, arena: Bool, parent: Int) -> Int {
     let id = l.bracketAt.length
@@ -44,10 +47,29 @@ private fn pirMapBlock(l: PirLowering, block: Ptr, around: Int) {
     pirMapBracket(l, block, whole)
     let mut range = 0 - 1
     let mut index = 0
+    // How much of a run of `if`s remains to be mapped to it. A block with a narrowed arena
+    // takes them one by one, as generateBlock does.
+    let mut inRun = 0
     let mut p = written.child1
     while (nodeExists(p)) {
         if (index == first) { range = pirBracketNew(l, block, true, whole) }
+        if (inRun == 0 and first < 0) {
+            let subject = stringDispatchSubject(ptr_to_node(p))
+            if (subject.equals("") == false) {
+                let count = stringDispatchCount(p, subject)
+                if (count >= 4) {
+                    inRun = count
+                    l.run = l.runFirst.length
+                    l.runFirst.push(p)
+                    l.runCount.push(count)
+                }
+            }
+        }
         pirMapStatement(l, p, if (index >= first and index <= last and range >= 0) { range } else { whole })
+        if (inRun > 0) {
+            inRun = inRun - 1
+            if (inRun == 0) { l.run = 0 - 1 }
+        }
         index = index + 1
         p = ptr_to_node(p).next
     }
@@ -71,6 +93,7 @@ private fn pirMapStatement(l: PirLowering, at: Ptr, around: Int) {
         inside = pirBracketNew(l, at, true, around)
     }
     pirMapBracket(l, at, inside)
+    if (l.run >= 0) { l.runOf.insert(addressOf(at) as U64, l.run) }
     pirMapList(l, n.child1, inside)
     pirMapList(l, n.child2, inside)
     pirMapList(l, n.child3, inside)
@@ -141,4 +164,45 @@ public fn pirRegionsExit(l: PirLowering, at: Ptr, floor: Int) {
     } else {
         pirRegionsClose(l, floor)
     }
+}
+
+// Every arm of the run has to mean the same read from its slots as from PIR's values: it
+// returns something written out in full.
+private fn pirRunReturnsLiterals(l: PirLowering, run: Int) -> Bool {
+    let mut p = l.runFirst[run]
+    repeat(l.runCount[run]) {
+        let only = ptr_to_node(ptr_to_node(ptr_to_node(p).child2).child1)
+        let mut value = only.child1
+        if (nodeExists(value) and ptr_to_node(value).kind == NodeKind.UNARY_EXPR) { value = ptr_to_node(value).child1 }
+        if (nodeExists(value) and ptr_to_node(value).kind != NodeKind.LITERAL_EXPR) { return false }
+        p = ptr_to_node(p).next
+    }
+    return true
+}
+
+// Whether `node` of the spine belongs to a run, which its first node emits whole. The walk
+// reads the subject from its slot, so it has to be a parameter nothing has assigned.
+public fn pirLowerDispatch(f: PirFunc, l: PirLowering, node: Int, floor: Int) -> Bool {
+    if (l.runFirst.length == 0 or nodeIsNull(f.nodeAst[node])) { return false }
+    let run = l.runOf.getOr(addressOf(f.nodeAst[node]) as U64, 0 - 1)
+    if (run < 0) { return false }
+    if (f.op[node] == PirOp.CALL and f.opCount[node] > 0) {
+        let subject = pirOperandAt(f, node, 0)
+        let mut parameter = false
+        for i in 0..<f.regPortCount[0] {
+            if (f.ports[f.regPortStart[0] + i] == subject) { parameter = true }
+        }
+        if (parameter == false) { pirRefuse(l, "a String dispatch on what is no parameter") }
+    }
+    if (f.op[node] == PirOp.BRANCH and f.resCount[node] > 0) { pirRefuse(l, "a String dispatch whose arms merge a value") }
+    while (l.runsEmitted.length <= run) { l.runsEmitted.push(false) }
+    if (l.runsEmitted[run]) { return true }
+    l.runsEmitted[run] = true
+    if (pirRunReturnsLiterals(l, run) == false) {
+        pirRefuse(l, "a String dispatch whose arms return computed values")
+        return true
+    }
+    pirRegionsAt(l, l.runFirst[run], floor)
+    pirEmitStep(l, PirLowOp.DISPATCH, l.runFirst[run], 0, l.runCount[run])
+    return true
 }

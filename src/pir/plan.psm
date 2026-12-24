@@ -109,7 +109,9 @@ public enum PirLowOp {
     REGION_BEGIN,
     REGION_END,
     UNCHECKED_BEGIN,
-    UNCHECKED_END
+    UNCHECKED_END,
+    // The `right` `if`s from the statement `ast` on, as one switch on a String.
+    DISPATCH
 }
 
 public struct PirLowStep {
