@@ -430,6 +430,12 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirLowerGlobal(program, f, l, node)
         } else if (f.op[node] == PirOp.GLOBAL_SET) {
             pirLowerGlobalSet(program, f, l, node)
+        } else if (f.op[node] == PirOp.ELEM) {
+            pirLowerElement(program, f, l, node)
+        } else if (f.op[node] == PirOp.ELEM_SET) {
+            pirLowerElementSet(program, f, l, node)
+        } else if (f.op[node] == PirOp.LENGTH) {
+            pirLowerLength(program, f, l, node)
         } else if (f.op[node] == PirOp.EXPECT) {
             pirLowerPresence(program, f, l, node)
         } else if (f.op[node] == PirOp.BRANCH) {
@@ -483,7 +489,8 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
     while (nodeExists(p)) {
         let param = ptr_to_node(p)
         if (param.s2.equals("inout")) {
-            if (given >= f.returnTypes.length or program.types.kind[f.returnTypes[given]] != PirTypeKind.STRUCT) {
+            if (given >= f.returnTypes.length or (program.types.kind[f.returnTypes[given]] != PirTypeKind.STRUCT
+                    and pirIsNumberCollection(program.types, f.returnTypes[given]) == false)) {
                 return "an `inout` parameter"
             }
             given = given + 1
@@ -494,7 +501,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, inou
     if (f.hasResult and pirHoldsType(program, f.returnTypes[0], PirHeldAs.RETURNED) == false) {
         return pirHeldReason(program, f.returnTypes[0], PirHeldAs.RETURNED)
     }
-    if (pirBodyNeedsWalk(decl.child2)) { return "a region, an arena or a String dispatch" }
+    if (pirBodyNeedsWalk(decl.child2)) { return "a region, an arena, an unchecked block or a String dispatch" }
     let l = PirLowering {
         steps: [],
         made: Vec<Int>.filled(f.valDef.length, 0),

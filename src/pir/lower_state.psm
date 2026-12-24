@@ -26,11 +26,18 @@ private fn pirIsNumberOptional(types: PirTypes, valueType: Int) -> Bool {
         and pirIsNumber(types, types.child[valueType])
 }
 
+// A Vec, array or slice of numbers, which is only ever borrowed here.
+public fn pirIsNumberCollection(types: PirTypes, valueType: Int) -> Bool {
+    let kind = types.kind[valueType]
+    return (kind == PirTypeKind.VEC or kind == PirTypeKind.ARRAY or kind == PirTypeKind.SLICE)
+        and types.child[valueType] >= 0 and pirIsNumber(types, types.child[valueType])
+}
+
 public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
     if (pirIsNumber(program.types, valueType)) { return true }
     // A borrowed String is passed on and read, never made or kept.
     let borrowed = program.types.kind[valueType] == PirTypeKind.STRING
-        or program.types.kind[valueType] == PirTypeKind.STRUCT
+        or program.types.kind[valueType] == PirTypeKind.STRUCT or pirIsNumberCollection(program.types, valueType)
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.CALL_RESULT => pirIsNumberOptional(program.types, valueType)

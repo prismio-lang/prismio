@@ -5,6 +5,7 @@ import std.string
 import ast.nodes
 import ast.types
 import ast.fn_attrs
+import ast.tags
 import lexer.token
 import pir.types
 import pir.graph
@@ -37,7 +38,7 @@ private fn pirTakesValues(name: String) -> Bool {
         or name.equals("__builtin_target_arch") or name.equals("__builtin_target_env")
         or name.equals("__builtin_string_len") or name.equals("__builtin_string_byte_at")
         or name.equals("__builtin_string_eq") or name.equals("__builtin_string_compare")
-        or name.equals("__builtin_console_write")
+        or name.equals("__builtin_console_write") or name.equals("__builtin_array_len")
 }
 
 // Whether codegen makes of some block in `decl`'s body more than its statements, which PIR
@@ -46,6 +47,10 @@ private fn pirTakesValues(name: String) -> Bool {
 public fn pirBodyNeedsWalk(node: Ptr) -> Bool {
     if (nodeIsNull(node)) { return false }
     let n = ptr_to_node(node)
+    // `@unchecked` and `unsafe` change what an index emits, from the statement it is under.
+    if ((n.kind == NodeKind.WHILE_STATEMENT or n.kind == NodeKind.LOOP_STATEMENT or n.kind == NodeKind.FOR_STATEMENT)
+            and tagsLoopUnchecked(ptr_to_node(loopBodyOf(n)))) { return true }
+    if (n.kind == NodeKind.IF_STATEMENT and nodeExists(n.child2) and tagsBlockUnchecked(ptr_to_node(n.child2))) { return true }
     if (n.kind == NodeKind.REGION_STATEMENT) { return true }
     if (n.kind == NodeKind.BLOCK and (aif_auto_arena_at_node(node) == 1 or irBlockDispatches(n))) { return true }
     return pirBodyNeedsWalk(n.child1) or pirBodyNeedsWalk(n.child2) or pirBodyNeedsWalk(n.child3)
@@ -86,7 +91,8 @@ private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, nod
         return
     }
     let kind = program.types.kind[f.valType[operand]]
-    if ((kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT) and pirReadsBorrow(f, operand, argPtr) == false) {
+    if ((kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT or pirIsNumberCollection(program.types, f.valType[operand]))
+            and pirReadsBorrow(f, operand, argPtr) == false) {
         pirRefuse(l, "a borrowed argument that is no parameter or field")
         return
     }
