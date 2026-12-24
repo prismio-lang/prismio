@@ -21,8 +21,7 @@ import ir.views
 
 // A value a release is owed for.
 public fn pirIsOwnedType(types: PirTypes, valueType: Int) -> Bool {
-    if (types.kind[valueType] == PirTypeKind.STRING) { return true }
-    return types.kind[valueType] == PirTypeKind.VEC and pirIsNumberCollection(types, valueType)
+    return types.kind[valueType] == PirTypeKind.STRING or pirIsMadeCollection(types, valueType)
 }
 
 private fn pirIsOwnedValue(program: PirProgram, f: PirFunc, value: Int) -> Bool {

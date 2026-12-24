@@ -45,6 +45,12 @@ public fn pirIsBorrowedCollection(types: PirTypes, valueType: Int) -> Bool {
     return pirIsNumber(types, types.child[valueType]) or element == PirTypeKind.STRING or element == PirTypeKind.STRUCT
 }
 
+// A Vec a call can hand this function to own: of numbers, or of Strings.
+public fn pirIsMadeCollection(types: PirTypes, valueType: Int) -> Bool {
+    return types.kind[valueType] == PirTypeKind.VEC and types.child[valueType] >= 0
+        and (pirIsNumber(types, types.child[valueType]) or types.kind[types.child[valueType]] == PirTypeKind.STRING)
+}
+
 public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
     if (pirIsNumber(program.types, valueType)) { return true }
     // A String a call makes is owned (pir.lower_owned); any other here is borrowed.
@@ -52,8 +58,8 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
     let borrowed = text or program.types.kind[valueType] == PirTypeKind.STRUCT
         or program.types.kind[valueType] == PirTypeKind.DYN
         or pirIsBorrowedCollection(program.types, valueType)
-    // A Vec of numbers a call makes is owned, as a String is.
-    let made = text or (program.types.kind[valueType] == PirTypeKind.VEC and pirIsNumberCollection(program.types, valueType))
+    // A Vec a call makes is owned, as a String is.
+    let made = text or pirIsMadeCollection(program.types, valueType)
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.CALL_RESULT => made or pirIsNumberOptional(program.types, valueType)

@@ -91,6 +91,18 @@ fn sieve(n: Int) -> Int {
     return count
 }
 
+fn words(text: String) -> Int {
+    let parts = text.splitWhitespace()
+    let mut length = 0
+    for i in 0..<parts.length { length = length * 7 + parts[i].length }
+    return length + parts.length
+}
+
+fn passedOn(text: String) -> Vec<String> {
+    let parts = text.splitWhitespace()
+    return parts
+}
+
 fn main() -> Int {
     println(scratch(4).toString())
     println(scratch(9).toString())
@@ -102,5 +114,9 @@ fn main() -> Int {
     println(picked(true, shared).toString())
     println(picked(false, shared).toString())
     println(sieve(30000).toString())
+    let line = "the quick brown fox jumps over a remarkably lazy and very sleepy dog today"
+    println(words(line).toString())
+    let back = passedOn(line)
+    println(back.length.toString())
     return 0
 }
