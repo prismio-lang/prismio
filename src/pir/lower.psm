@@ -531,10 +531,20 @@ private fn pirLowerMatch(program: PirProgram, f: PirFunc, l: PirLowering, branch
     let subject = pirOperandOf(program, f, l, selector)
     let mut own = 0
     if (added and pirOwnedStored(program, f, l, branch) > 0) { own = 1 }
+    // Sema found the patterns to cover the type, and a result is read after the arms: no
+    // path may reach that read past them all, where its slot was never stored.
+    let mut covered = 0
+    for k in 0..<f.resCount[branch] {
+        if (added == false and wildcard == false and written.i3 == 1 and pirStoresResult(program, f, l, branch, k)
+                and pirIsNamedLocal(program, f, l, pirResultAt(f, branch, k)) == false) {
+            covered = 1
+        }
+    }
+    if (covered == 1) { own = 2 }
     pirEmitStep(l, PirLowOp.MATCH_BEGIN, at, subject, own)
     for i in 0..<arms.length {
         // With nothing to store, falling through the added arm is falling to the end.
-        if (i >= sources.length and own == 0) { continue }
+        if (i >= sources.length and own != 1) { continue }
         let mut arm = at
         if (i < sources.length) { arm = sources[i] }
         let mut pattern = 0
@@ -549,7 +559,7 @@ private fn pirLowerMatch(program: PirProgram, f: PirFunc, l: PirLowering, branch
         pirLowerArm(program, f, l, arms[i], firstSlot, branch)
         pirEmitStep(l, PirLowOp.MATCH_ARM_END, arm, 0, 0)
     }
-    pirEmitStep(l, PirLowOp.MATCH_END, at, 0, 0)
+    pirEmitStep(l, PirLowOp.MATCH_END, at, covered, 0)
     pirLoadMerged(program, f, l, branch, firstSlot)
 }
 
@@ -662,6 +672,20 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
 }
 
 // The instructions of `f`, or why it is more than these slices cover.
+// Whether an arm hands on, unchanged, what a branch outside it merged.
+private fn pirChainsMerges(f: PirFunc) -> Bool {
+    for reg in 0..<f.regKind.length {
+        if (f.regKind[reg] != PirRegionKind.ARM or f.regTail[reg] < 0) { continue }
+        let tail = f.regTail[reg]
+        if (f.op[tail] != PirOp.EXIT) { continue }
+        for k in 0..<f.opCount[tail] {
+            let def = f.valDef[pirOperandAt(f, tail, k)]
+            if (def >= 0 and f.op[def] == PirOp.BRANCH and f.nodeRegion[def] != reg) { return true }
+        }
+    }
+    return false
+}
+
 private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, named: Bool, inout steps: Vec<PirLowStep>) -> String {
     if (f.refusal.equals("") == false) { return "no PIR: ".concat(f.refusal) }
     let mut results = 0
@@ -753,7 +777,14 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
         } else if (nodeIsAsync(decl)) {
             why = "an `async fn`"
         } else {
-            why = pirLowerFunction(program, decl, program.funcs[i], false, steps)
+            // One `if`'s result fed into the next is the walk's one slot: in slots of their
+            // own LLVM keeps a second compare and branch where the walk gets a select.
+            if (pirChainsMerges(program.funcs[i])) {
+                why = pirLowerFunction(program, decl, program.funcs[i], true, steps)
+                if (why.equals("") == false) { why = pirLowerFunction(program, decl, program.funcs[i], false, steps) }
+            } else {
+                why = pirLowerFunction(program, decl, program.funcs[i], false, steps)
+            }
             // The walk hoists and versions a loop's accesses, by the names they read.
             if (why.equals("a collection accessed in a loop")) {
                 why = pirLowerFunction(program, decl, program.funcs[i], true, steps)

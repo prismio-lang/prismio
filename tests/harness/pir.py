@@ -608,3 +608,33 @@ def run_pir_emit_versions_test():
         return False
     print(f"{GREEN}[PASS] versioned loops over PIR bodies behave as the walk's{RESET}")
     return True
+
+
+@harness_test(suite="pir")
+def run_pir_emit_covered_match_test():
+    """A `match` that covers its enum has no way past its arms (PIR_PLAN, P9).
+
+    The result's slot is stored only in the arms, so a fall-through edge would read it unset.
+    Under `--pir-emit` that edge is `unreachable`.
+    """
+    print(f"\n{BLUE}--- Running pir_emit_covered_match ---{RESET}")
+    out = scratch() / "pir_covered_match.ll"
+    source = str(TEST_DIR / "test_170_match_switch.psm")
+    built = run_command([str(PRISMIO_EXE), "build", source, "--pir-emit", "--pir-coverage", "-o", str(out)])
+    problems = []
+    if built.returncode != 0:
+        problems.append(f"did not build: {elide_middle((built.stdout or '') + (built.stderr or ''))}")
+    else:
+        if "pir lowered: turn__Enum_Dir" not in (built.stdout or "").splitlines():
+            problems.append("turn__Enum_Dir was not lowered")
+        body = re.search(r"^define [^\n]*@turn__Enum_Dir\(.*?^}", out.read_text(), re.M | re.S)
+        if body is None or "unreachable" not in body.group(0):
+            problems.append("turn__Enum_Dir has no unreachable default")
+    cleanup_files(out)
+    if problems:
+        print(f"{RED}[FAIL] pir_emit_covered_match{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] a covered match reads no unset result{RESET}")
+    return True

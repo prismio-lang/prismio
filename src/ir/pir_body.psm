@@ -124,7 +124,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                         }
                         armPtr = arm.next
                     }
-                    if (right == 1) { otherwise = ir_get_label() }
+                    if (right != 0) { otherwise = ir_get_label() }
                     let switchId = ir_switch_begin_typed(scrutType, subject, otherwise, patterns.length)
                     for i in 0..<patterns.length {
                         ir_switch_case_value(switchId, scrutType, patterns[i], e.cases[first + i])
@@ -176,8 +176,15 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             PirLowOp.MATCH_END => {
                 let endLabel = expect(e.matchEnds.pop())
                 let switched = expect(e.switches.pop())
+                // Where the patterns cover the type, no value takes the way past them all.
+                if (left == 1 and switched) {
+                    ir_label_numbered(e.defaults[e.defaults.length - 1])
+                    ir_unreachable()
+                }
                 // A chain whose last arm was not a wildcard is still in an open block.
-                if (switched == false and e.falls[e.falls.length - 1] != 0) { ir_br_numbered(endLabel) }
+                if (switched == false and e.falls[e.falls.length - 1] != 0) {
+                    if (left == 1) { ir_unreachable() } else { ir_br_numbered(endLabel) }
+                }
                 let _ = e.falls.pop()
                 let _ = e.nextCase.pop()
                 let _ = e.defaults.pop()
