@@ -9,6 +9,7 @@ import ast.types
 import pir.plan
 import ir.bridge
 import ir.expr
+import ir.stmt
 import ir.module
 import ir.context
 
@@ -39,6 +40,16 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
     let mut elses: Vec<Int> = []
     let mut ends: Vec<Int> = []
     let mut slots = HashMap<Int, String>()
+    // The open loops: end label, where `continue` goes, and where the back branch goes.
+    let mut loopEnds: Vec<Int> = []
+    let mut conts: Vec<Int> = []
+    let mut headers: Vec<Int> = []
+    // Of each open range `for`: its bounds, the other direction's label, and the block the
+    // general form's latch goes on to. Per loop, since a nested one has its own.
+    let mut endValues: Vec<String> = []
+    let mut stepValues: Vec<String> = []
+    let mut upLabels: Vec<Int> = []
+    let mut increments: Vec<Int> = []
     for step in start..<pirPlanStepEnd(lowered) {
         let node = ptr_to_node(pirPlanStepAst(step))
         let left = pirPlanStepLeft(step)
@@ -95,6 +106,152 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 value = ir_get_temp_name(ir_load(store, slots.getOr(left, "")))
             }
             PirLowOp.RETURN => { ir_ret(retStore, pirStepValue(left, params, values)) }
+            PirLowOp.UNREACHABLE => {
+                ir_unreachable()
+                ir_set_returned()
+            }
+            PirLowOp.LOOP_BEGIN => {
+                loopEnds.push(ir_get_label())
+                conts.push(0)
+                headers.push(0)
+                endValues.push("".clone())
+                stepValues.push("".clone())
+                upLabels.push(0)
+                increments.push(0)
+            }
+            PirLowOp.LOOP_HEAD => {
+                let header = ir_get_label()
+                conts[conts.length - 1] = header
+                headers[headers.length - 1] = header
+                ir_br_numbered(header)
+                ir_label_numbered(header)
+                irLoopHintsBegin(node, header)
+            }
+            PirLowOp.TEST => {
+                let bodyLabel = ir_get_label()
+                ir_cond_br_numbered(pirStepValue(left, params, values), bodyLabel, loopEnds[loopEnds.length - 1])
+                ir_label_numbered(bodyLabel)
+            }
+            PirLowOp.LOOP_TAIL => {
+                let header = headers[headers.length - 1]
+                if (ir_has_returned() == 0) { ir_br_numbered(header) }
+                ir_clear_returned()
+                irLoopHintsEnd(node, header)
+            }
+            PirLowOp.LOOP_END => {
+                ir_clear_returned()
+                ir_label_numbered(expect(loopEnds.pop()))
+                let _ = conts.pop()
+                let _ = headers.pop()
+                let _ = endValues.pop()
+                let _ = stepValues.pop()
+                let _ = upLabels.pop()
+                let _ = increments.pop()
+            }
+            PirLowOp.JUMP => {
+                ir_br_numbered(if (right == 1) { loopEnds[left] } else { conts[left] })
+                ir_set_returned()
+            }
+            PirLowOp.STEP_CHECK => { generateForStepCheck(node, pirStepValue(left, params, values)) }
+            PirLowOp.FOR_BOUNDS => {
+                endValues[endValues.length - 1] = pirStepValue(left, params, values)
+                let mut stride = "1".clone()
+                if (nodeExists(ptr_to_node(node.child2).next)) { stride = pirStepValue(right, params, values) }
+                stepValues[stepValues.length - 1] = stride
+            }
+            // generateFor's choice: the descending copy first.
+            PirLowOp.FOR_SPLIT => {
+                let upLabel = ir_get_label()
+                upLabels[upLabels.length - 1] = upLabel
+                let downLabel = ir_get_label()
+                let first = pirStepValue(left, params, values)
+                ir_cond_br_numbered(ir_get_temp_name(ir_icmp_sle("i32", first, endValues[endValues.length - 1])), upLabel, downLabel)
+                ir_label_numbered(downLabel)
+            }
+            PirLowOp.FOR_UP => { ir_label_numbered(upLabels[upLabels.length - 1]) }
+            // The blocks of generateForCopy and generateForGeneralCopy.
+            PirLowOp.FOR_HEAD => {
+                let counter = slots.getOr(left, "")
+                let endValue = endValues[endValues.length - 1].clone()
+                let down = right == 1
+                let entry = ir_get_label()
+                ir_br_numbered(entry)
+                let bodyLabel = ir_get_label()
+                if (down == false and forIsGeneral(node) == false) {
+                    let latch = ir_get_label()
+                    conts[conts.length - 1] = latch
+                    headers[headers.length - 1] = entry
+                    ir_label_numbered(entry)
+                    irLoopHintsBegin(node, entry)
+                    let index = ir_get_temp_name(ir_load("i32", counter))
+                    ir_cond_br_numbered(ir_get_temp_name(ir_icmp_slt("i32", index, endValue)),
+                                        bodyLabel, loopEnds[loopEnds.length - 1])
+                    ir_label_numbered(bodyLabel)
+                } else {
+                    let latch = ir_get_label()
+                    increments[increments.length - 1] = ir_get_label()
+                    conts[conts.length - 1] = latch
+                    headers[headers.length - 1] = bodyLabel
+                    ir_label_numbered(entry)
+                    let first = ir_get_temp_name(ir_load("i32", counter))
+                    let included = node.i1 == 1
+                    let mut test = 0
+                    if (down and included) {
+                        test = ir_icmp_sge("i32", first, endValue)
+                    } else if (down) {
+                        test = ir_icmp_sgt("i32", first, endValue)
+                    } else if (included) {
+                        test = ir_icmp_sle("i32", first, endValue)
+                    } else {
+                        test = ir_icmp_slt("i32", first, endValue)
+                    }
+                    ir_cond_br_numbered(ir_get_temp_name(test), bodyLabel, loopEnds[loopEnds.length - 1])
+                    ir_label_numbered(bodyLabel)
+                    irLoopHintsBegin(node, bodyLabel)
+                }
+                value = ir_get_temp_name(ir_load("i32", counter))
+            }
+            PirLowOp.FOR_TAIL => {
+                let counter = slots.getOr(left, "")
+                let endValue = endValues[endValues.length - 1].clone()
+                let stepValue = stepValues[stepValues.length - 1].clone()
+                let increment = increments[increments.length - 1]
+                let down = right == 1
+                let header = headers[headers.length - 1]
+                let cont = conts[conts.length - 1]
+                if (ir_has_returned() == 0) { ir_br_numbered(cont) }
+                ir_clear_returned()
+                ir_label_numbered(cont)
+                let current = ir_get_temp_name(ir_load("i32", counter))
+                if (down == false and forIsGeneral(node) == false) {
+                    ir_store("i32", ir_get_temp_name(ir_add_nsw("i32", current, "1")), counter)
+                } else {
+                    let mut distance = 0
+                    if (down) {
+                        distance = ir_sub("i32", current, endValue)
+                    } else {
+                        distance = ir_sub("i32", endValue, current)
+                    }
+                    let remaining = ir_get_temp_name(distance)
+                    let mut more = 0
+                    if (node.i1 == 1) {
+                        more = ir_icmp_uge("i32", remaining, stepValue)
+                    } else {
+                        more = ir_icmp_ugt("i32", remaining, stepValue)
+                    }
+                    ir_cond_br_numbered(ir_get_temp_name(more), increment, loopEnds[loopEnds.length - 1])
+                    ir_label_numbered(increment)
+                    let mut next = 0
+                    if (down) {
+                        next = ir_sub_nsw("i32", current, stepValue)
+                    } else {
+                        next = ir_add_nsw("i32", current, stepValue)
+                    }
+                    ir_store("i32", ir_get_temp_name(next), counter)
+                }
+                ir_br_numbered(header)
+                irLoopHintsEnd(node, header)
+            }
         }
         values.push(value)
     }

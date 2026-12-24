@@ -1,0 +1,106 @@
+// Number functions with `while`, `loop` and `for`, the shapes `--pir-emit` lowers: `break`
+// and `continue`, labelled ones, ranges in both directions and with steps, nested ranges,
+// and a division nothing reads. Built twice by the pir harness; the last call traps.
+
+import std.io
+import std.string
+
+fn sumTo(n: Int) -> Int {
+    let mut total = 0
+    let mut i = 0
+    while (i < n) {
+        i = i + 1
+        if (i == 3) { continue }
+        if (i > 8) { break }
+        total = total + i
+    }
+    return total
+}
+fn forever(n: Int) -> Int {
+    let mut i = 0
+    let mut seen = 0
+    loop {
+        i = i + 1
+        if (i >= n) {
+            seen = i * 2
+            break
+        }
+    }
+    return seen + i
+}
+fn counted(n: Int) -> Int {
+    let mut t = 0
+    for i in 0..<n { t = t + i * i }
+    for i in 0..n { t = t + i }
+    for i in 0..<n step 3 { t = t + i }
+    for i in n..0 { t = t * 2 + i }
+    return t
+}
+fn either(a: Int, b: Int, s: Int) -> Int {
+    let mut t = 0
+    for i in a..b step s {
+        if (i == 4) { continue }
+        t = t * 3 + i
+        if (t > 1000) { break }
+    }
+    return t
+}
+fn nested(n: Int) -> Int {
+    let mut hits = 0
+    outer@ for i in 0..<n {
+        let mut j = 0
+        while (j < n) {
+            j = j + 1
+            if (j > i) { continue@outer }
+            if (i + j > 9) { break@outer }
+            hits = hits + i * j
+        }
+    }
+    return hits
+}
+fn firstDivisor(n: Int) -> Int {
+    let mut d = 2
+    while (d * d <= n) {
+        if (n % d == 0) { return d }
+        d = d + 1
+    }
+    return n
+}
+fn allReturn(n: Int) -> Int {
+    loop {
+        if (n > 0) { return 1 } else { return 2 }
+    }
+}
+fn unread(a: Int, b: Int) -> Int {
+    let mut i = 0
+    while (i < 3) {
+        let never = a / b
+        i = i + 1
+    }
+    return i
+}
+fn grid(a: Int, b: Int, s: Int) -> Int {
+    let mut t = 0
+    for i in a..b step s {
+        for j in b..a {
+            for k in 0..<3 {
+                if (k == 2) { continue }
+                t = (t * 7 + i + j * 3 + k) % 10007
+            }
+        }
+        for j in 0..i step 2 { t = t + j }
+        t = t + 1
+    }
+    return t
+}
+fn main() -> Int {
+    for i in -2..<12 {
+        println(sumTo(i).toString().concat(" ", forever(i).toString(), " ", counted(i).toString()))
+        println(either(i, 7, 1).toString().concat(" ", either(7, i, 2).toString(), " ", nested(i).toString()))
+        println(firstDivisor(i + 20).toString().concat(" ", allReturn(i).toString()))
+    }
+    println(grid(0, 9, 2).toString().concat(" ", grid(9, 0, 3).toString(), " ", grid(-4, 4, 1).toString()))
+    println(unread(1, 1).toString())
+    println(unread(1, 0).toString())
+    return 0
+}

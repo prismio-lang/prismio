@@ -1296,11 +1296,11 @@ private fn irLoopHinted(stmt: ASTNode) -> Bool {
     return tagsLoopUnroll(body) != 0 or tagsLoopVectorWidth(body) != 0 or tagsLoopInterleave(body) != 0
 }
 
-private fn irLoopHintsBegin(stmt: ASTNode, header: Int) {
+internal fn irLoopHintsBegin(stmt: ASTNode, header: Int) {
     if (irLoopHinted(stmt)) { ir_loop_hints_begin(header) }
 }
 
-private fn irLoopHintsEnd(stmt: ASTNode, header: Int) {
+internal fn irLoopHintsEnd(stmt: ASTNode, header: Int) {
     if (irLoopHinted(stmt) == false) { return }
     let body = ptr_to_node(loopBodyOf(stmt))
     ir_loop_hints_end(header, tagsLoopUnroll(body), tagsLoopVectorWidth(body), tagsLoopInterleave(body))
@@ -1341,7 +1341,7 @@ private fn irLoopExit() {
 
 // Whether a `for` needs the general lowering below rather than the plain
 // counted one: an included end, or any step.
-private fn forIsGeneral(stmt: ASTNode) -> Bool {
+internal fn forIsGeneral(stmt: ASTNode) -> Bool {
     if (stmt.i1 == 1) { return true }
     return nodeExists(ptr_to_node(stmt.child2).next)
 }
@@ -1465,7 +1465,7 @@ private fn generateForDirection(stmt: ASTNode, endLabel: Int, plain: String, end
 
 // Which way the loop counts, where the source settles it: 1 up, -1 down, 0 when
 // only its values at run time can say.
-private fn forDirection(stmt: ASTNode) -> Int {
+public fn forDirection(stmt: ASTNode) -> Int {
     if (stmt.i2 == 1) { return 1 }
     let start = ptr_to_node(stmt.child1)
     let end = ptr_to_node(stmt.child2)
@@ -1531,13 +1531,13 @@ private fn generateForCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int, endVal
 
 // Sema has refused a literal step that is not positive, so only a computed one
 // needs testing at run time.
-private fn forStepIsLiteral(stepNode: ASTNode) -> Bool {
+internal fn forStepIsLiteral(stepNode: ASTNode) -> Bool {
     return stepNode.kind == NodeKind.LITERAL_EXPR and stepNode.i1 == TokenType.NUMBER_LITERAL as Int
 }
 
 // A computed step of zero or less is a run-time error, reported where the loop
 // is entered: the step is a distance, and no distance of zero reaches an end.
-private fn generateForStepCheck(stepNode: ASTNode, stepVal: String) {
+internal fn generateForStepCheck(stepNode: ASTNode, stepVal: String) {
     let file = ir_get_temp_name(ir_const_cstring(diag_file_path(stepNode.file)))
     ir_call_begin()
     ir_call_arg("i32", stepVal)

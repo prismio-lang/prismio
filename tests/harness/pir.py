@@ -378,7 +378,8 @@ def run_pir_coverage_test():
     return True
 
 
-@harness_test(suite="pir", reads=["tests/pir_emit_leaves.psm", "tests/pir_emit_branches.psm"])
+@harness_test(suite="pir", reads=["tests/pir_emit_leaves.psm", "tests/pir_emit_branches.psm",
+                  "tests/pir_emit_loops.psm"])
 def run_pir_emit_test():
     """`--pir-emit` (PIR_PLAN, P9): the number functions come from PIR and behave as before.
 
@@ -387,7 +388,8 @@ def run_pir_emit_test():
     print(f"\n{BLUE}--- Running pir_emit ---{RESET}")
     exe_suffix = ".exe" if platform.system() == "Windows" else ""
     problems = []
-    for name, lowered in (("pir_emit_leaves.psm", 11), ("pir_emit_branches.psm", 7)):
+    for name, lowered in (("pir_emit_leaves.psm", 11), ("pir_emit_branches.psm", 7),
+                          ("pir_emit_loops.psm", 9)):
         source = str(TEST_DIR / name)
         for checks in ([], ["--overflow-checks"]):
             outputs = []

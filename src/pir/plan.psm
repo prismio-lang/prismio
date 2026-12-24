@@ -51,7 +51,25 @@ public enum PirLowOp {
     // A merged local: `left` into slot `right`, then slot `left` read back. `ast` has its type.
     STORE,
     LOAD,
-    RETURN
+    RETURN,
+    UNREACHABLE,
+    // A loop: its end label, then `while` and `loop`'s head, test and back branch. `JUMP`
+    // goes to the loop `left` levels out from the function, to its end when `right` is 1.
+    LOOP_BEGIN,
+    LOOP_HEAD,
+    TEST,
+    LOOP_TAIL,
+    LOOP_END,
+    JUMP,
+    // A range `for`: the step's run-time check, the end and step, the two-way choice of
+    // direction, and each copy's head and latch over the counter in slot `left`, counting
+    // down when `right` is 1.
+    STEP_CHECK,
+    FOR_BOUNDS,
+    FOR_SPLIT,
+    FOR_UP,
+    FOR_HEAD,
+    FOR_TAIL
 }
 
 public struct PirLowStep {

@@ -1,5 +1,4 @@
-// The first slices of PIR-L (docs/PIR_PLAN.md §12, P9): a leaf function over numbers, with
-// no loop, as the instructions codegen emits in place of its statements. Off unless the
+// The first slices of PIR-L (docs/PIR_PLAN.md §12, P9): a leaf function over numbers, as the instructions codegen emits in place of its statements. Off unless the
 // build asks (`--pir-emit`).
 
 import std.string
@@ -9,6 +8,7 @@ import pir.types
 import pir.graph
 import pir.builder
 import pir.plan
+import ir.stmt
 
 private fn pirIsNumber(types: PirTypes, valueType: Int) -> Bool {
     let kind = types.kind[valueType]
@@ -35,6 +35,13 @@ private struct PirLowering {
     // The values named since the outermost open arm began: forgotten as each arm closes,
     // since what one arm emits does not dominate the next.
     scoped: Vec<Int>,
+    // The loops open around the region being lowered, outermost first: each one's region,
+    // and the slots its `next` and its `break` store into, -1 for a range's own locals.
+    loopRegions: Vec<Int>,
+    loopMarks: Vec<Int>,
+    nextSlots: Vec<Int>,
+    breakSlots: Vec<Int>,
+    breakMarks: Vec<Int>,
     slots: Int,
     ok: Bool
 }
@@ -96,6 +103,250 @@ private fn pirLowerTraps(program: PirProgram, f: PirFunc, l: PirLowering, reg: I
     }
 }
 
+// A range's counter and its companions are the loop's own; no source can spell them.
+private fn pirIsHidden(f: PirFunc, value: Int) -> Bool {
+    return f.valName[value].startsWith("$")
+}
+
+private fn pirStore(l: PirLowering, value: Int, operand: Int, slot: Int) {
+    if (nodeIsNull(l.typed[value])) {
+        l.ok = false
+        return
+    }
+    pirEmitStep(l, PirLowOp.STORE, l.typed[value], operand, slot)
+}
+
+private fn pirForget(l: PirLowering, mark: Int) {
+    while (l.scoped.length > mark) {
+        let value = expect(l.scoped.pop())
+        l.known[value] = false
+    }
+}
+
+// The branch at the head of a `while` or a range `for`, or -1: its false arm breaks.
+private fn pirLoopGuard(f: PirFunc, loopRegion: Int, written: Ptr) -> Int {
+    let mut node = f.regHead[loopRegion]
+    while (node >= 0) {
+        if (f.op[node] == PirOp.BRANCH and f.nodeAst[node] == written) { return node }
+        node = f.nodeNext[node]
+    }
+    return -1
+}
+
+// The exit of the guard's false arm: what each of the loop's results is when it ends.
+private fn pirGuardExit(f: PirFunc, guard: Int) -> Int {
+    let mut arm = -1
+    for reg in 0..<f.regKind.length {
+        if (f.regKind[reg] == PirRegionKind.ARM and f.regNode[reg] == guard) { arm = reg }
+    }
+    if (arm < 0) { return -1 }
+    let mut node = f.regHead[arm]
+    while (node >= 0 and f.nodeNext[node] >= 0) { node = f.nodeNext[node] }
+    return node
+}
+
+// The loop's carried locals, read from their slots at the head of the body.
+private fn pirLoadPorts(program: PirProgram, f: PirFunc, l: PirLowering, loopRegion: Int) {
+    let first = l.loopMarks[l.loopMarks.length - 1]
+    for k in 0..<f.regPortCount[loopRegion] {
+        let port = f.ports[f.regPortStart[loopRegion] + k]
+        if (l.nextSlots[first + k] < 0) { continue }
+        pirName(l, port, pirEmitStep(l, PirLowOp.LOAD, l.typed[port], l.nextSlots[first + k], 0))
+    }
+}
+
+private fn pirLowerLoop(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let at = f.nodeAst[node]
+    let written = ptr_to_node(at)
+    let ranged = written.kind == NodeKind.FOR_STATEMENT
+    if (ranged == false and written.kind != NodeKind.WHILE_STATEMENT and written.kind != NodeKind.LOOP_STATEMENT) {
+        l.ok = false
+        return
+    }
+    let loopRegion = f.nodeTarget[node]
+    let width = f.regPortCount[loopRegion]
+    if (width != f.opCount[node]) {
+        l.ok = false
+        return
+    }
+
+    // The range, read off the loop's `enter` test before anything is emitted.
+    let mut start = 0
+    let mut counterSlot = -1
+    let mut enter = -1
+    let mut counterPort = -1
+
+    let depth = l.loopRegions.length
+    l.loopRegions.push(loopRegion)
+    l.loopMarks.push(l.nextSlots.length)
+    l.breakMarks.push(l.breakSlots.length)
+    let nextMark = l.nextSlots.length
+    let breakMark = l.breakSlots.length
+
+    for k in 0..<width {
+        let port = f.ports[f.regPortStart[loopRegion] + k]
+        let value = pirOperandAt(f, node, k)
+        if (f.valName[port].equals("$more")) { enter = f.valDef[value] }
+        if (pirIsHidden(f, port) and f.valName[port].equals("$k") == false) {
+            l.nextSlots.push(-1)
+            continue
+        }
+        if (pirIsNumber(program.types, f.valType[port]) == false) {
+            l.ok = false
+            return
+        }
+        let operand = pirOperandOf(program, f, l, value)
+        if (l.ok == false) { return }
+        l.typed[port] = l.typed[value]
+        if (f.valName[port].equals("$k")) {
+            // The counter is stored once, and only its own head and latch move it.
+            counterPort = port
+            counterSlot = l.slots
+            start = operand
+            l.nextSlots.push(-1)
+        } else {
+            l.nextSlots.push(l.slots)
+        }
+        pirStore(l, value, operand, l.slots)
+        l.slots = l.slots + 1
+    }
+
+    // Where a loop has a guard, leaving by its test leaves each result where the local
+    // already is, so the two share a slot.
+    let guard = pirLoopGuard(f, loopRegion, at)
+    let mut guardExit = -1
+    if (guard >= 0) { guardExit = pirGuardExit(f, guard) }
+    for k in 0..<f.resCount[node] {
+        let result = pirResultAt(f, node, k)
+        if (pirIsHidden(f, result)) {
+            l.breakSlots.push(-1)
+            continue
+        }
+        if (guardExit < 0) {
+            l.breakSlots.push(l.slots)
+            l.slots = l.slots + 1
+            continue
+        }
+        let held = pirOperandAt(f, guardExit, k)
+        let mut slot = -1
+        for p in 0..<width {
+            if (f.ports[f.regPortStart[loopRegion] + p] == held) { slot = l.nextSlots[nextMark + p] }
+        }
+        if (slot < 0) {
+            l.ok = false
+            return
+        }
+        l.breakSlots.push(slot)
+        l.typed[result] = l.typed[held]
+    }
+
+    if (ranged) {
+        pirLowerRange(program, f, l, node, guard, enter, counterPort, counterSlot, start)
+    } else {
+        pirEmitStep(l, PirLowOp.LOOP_BEGIN, at, 0, 0)
+        let mark = l.scoped.length
+        pirEmitStep(l, PirLowOp.LOOP_HEAD, at, 0, 0)
+        pirLoadPorts(program, f, l, loopRegion)
+        pirLowerRegion(program, f, l, loopRegion, 0, -1)
+        pirForget(l, mark)
+        pirEmitStep(l, PirLowOp.LOOP_TAIL, at, 0, 0)
+    }
+    if (l.ok == false) { return }
+    pirEmitStep(l, PirLowOp.LOOP_END, at, 0, 0)
+
+    for k in 0..<f.resCount[node] {
+        let result = pirResultAt(f, node, k)
+        let slot = l.breakSlots[breakMark + k]
+        if (slot < 0) { continue }
+        if (nodeIsNull(l.typed[result]) or pirIsNumber(program.types, f.valType[result]) == false) {
+            l.ok = false
+            return
+        }
+        pirName(l, result, pirEmitStep(l, PirLowOp.LOAD, l.typed[result], slot, 0))
+    }
+
+    l.loopRegions.truncate(depth)
+    l.loopMarks.truncate(depth)
+    l.breakMarks.truncate(depth)
+    l.nextSlots.truncate(nextMark)
+    l.breakSlots.truncate(breakMark)
+}
+
+// A range `for`, with a copy for each direction where only run time can tell.
+private fn pirLowerRange(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, guard: Int, enter: Int, counterPort: Int, counterSlot: Int, start: Int) {
+    let at = f.nodeAst[node]
+    let written = ptr_to_node(at)
+    if (guard < 0 or enter < 0 or counterPort < 0 or f.opCount[enter] != 4) {
+        l.ok = false
+        return
+    }
+    let loopRegion = f.nodeTarget[node]
+    let endNode = ptr_to_node(written.child2)
+    let end = pirOperandOf(program, f, l, pirOperandAt(f, enter, 1))
+    let mut step = 0
+    if (nodeExists(endNode.next)) { step = pirOperandOf(program, f, l, pirOperandAt(f, enter, 3)) }
+    if (l.ok == false) { return }
+
+    pirEmitStep(l, PirLowOp.LOOP_BEGIN, at, 0, 0)
+    pirEmitStep(l, PirLowOp.FOR_BOUNDS, at, end, step)
+    let direction = forDirection(written)
+    if (direction == 0) { pirEmitStep(l, PirLowOp.FOR_SPLIT, at, start, end) }
+    let mut copies: Vec<Int> = []
+    if (direction == 0 or direction < 0) { copies.push(1) }
+    if (direction >= 0) { copies.push(0) }
+    for c in 0..<copies.length {
+        if (c == 1) { pirEmitStep(l, PirLowOp.FOR_UP, at, 0, 0) }
+        let mark = l.scoped.length
+        pirName(l, counterPort, pirEmitStep(l, PirLowOp.FOR_HEAD, at, counterSlot, copies[c]))
+        pirLoadPorts(program, f, l, loopRegion)
+        pirLowerRegion(program, f, l, loopRegion, 0, -1)
+        pirForget(l, mark)
+        if (l.ok == false) { return }
+        pirEmitStep(l, PirLowOp.FOR_TAIL, at, counterSlot, copies[c])
+    }
+}
+
+// `next` and `break`: what the loop's slots take, then the jump.
+private fn pirLowerJump(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, leaves: Bool) {
+    let mut depth = l.loopRegions.length - 1
+    while (depth >= 0 and l.loopRegions[depth] != f.nodeTarget[node]) { depth = depth - 1 }
+    if (depth < 0) {
+        l.ok = false
+        return
+    }
+    let mut first = l.loopMarks[depth]
+    if (leaves) { first = l.breakMarks[depth] }
+    let mut values: Vec<Int> = []
+    let mut operands: Vec<Int> = []
+    let mut slots: Vec<Int> = []
+    for k in 0..<f.opCount[node] {
+        let mut slot = -1
+        if (leaves) {
+            slot = l.breakSlots[first + k]
+        } else {
+            slot = l.nextSlots[first + k]
+        }
+        if (slot < 0) { continue }
+        let value = pirOperandAt(f, node, k)
+        operands.push(pirOperandOf(program, f, l, value))
+        values.push(value)
+        slots.push(slot)
+        if (l.ok == false) { return }
+    }
+    let owner = f.regNode[f.nodeTarget[node]]
+    let mut next = 0
+    for k in 0..<f.opCount[node] {
+        // What `break` carries out is what types a result no guard does.
+        if (leaves == false or l.breakSlots[first + k] < 0) { continue }
+        l.typed[pirResultAt(f, owner, k)] = l.typed[values[next]]
+        next = next + 1
+    }
+    for i in 0..<values.length { pirStore(l, values[i], operands[i], slots[i]) }
+    let mut right = 0
+    if (leaves) { right = 1 }
+    pirEmitStep(l, PirLowOp.JUMP, f.nodeAst[node], depth, right)
+}
+
 private fn pirLowerBranch(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int) {
     let written = ptr_to_node(f.nodeAst[branch])
     if (written.kind != NodeKind.IF_STATEMENT) {
@@ -123,10 +374,7 @@ private fn pirLowerBranch(program: PirProgram, f: PirFunc, l: PirLowering, branc
         let mark = l.scoped.length
         if (arm == 1) { pirEmitStep(l, PirLowOp.ELSE, f.nodeAst[branch], 0, second) }
         pirLowerRegion(program, f, l, arms[arm], firstSlot, branch)
-        while (l.scoped.length > mark) {
-            let value = expect(l.scoped.pop())
-            l.known[value] = false
-        }
+        pirForget(l, mark)
     }
     pirEmitStep(l, PirLowOp.END_IF, f.nodeAst[branch], 0, 0)
 
@@ -150,7 +398,18 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
     while (node >= 0 and l.ok) {
         pirLowerTraps(program, f, l, reg, from, node)
         from = node
-        if (f.op[node] == PirOp.BRANCH) {
+        if (f.op[node] == PirOp.LOOP) {
+            pirLowerLoop(program, f, l, node)
+        } else if (f.op[node] == PirOp.BRANCH and f.regKind[reg] == PirRegionKind.LOOP and f.nodeAst[node] == f.nodeAst[f.regNode[reg]]) {
+            // The guard: a `while` tests its condition here, a range in its head.
+            if (ptr_to_node(f.nodeAst[node]).kind == NodeKind.WHILE_STATEMENT) {
+                let test = pirOperandOf(program, f, l, pirOperandAt(f, node, 0))
+                pirEmitStep(l, PirLowOp.TEST, f.nodeAst[node], test, 0)
+            }
+        } else if (f.op[node] == PirOp.CALL and f.opCount[node] == 1 and f.nodeName[node].equals("prismio_step_check")) {
+            let checked = pirOperandOf(program, f, l, pirOperandAt(f, node, 0))
+            pirEmitStep(l, PirLowOp.STEP_CHECK, f.nodeAst[node], checked, 0)
+        } else if (f.op[node] == PirOp.BRANCH) {
             pirLowerBranch(program, f, l, node)
         } else if (f.op[node] == PirOp.EXIT) {
             let port = f.nodePort[node]
@@ -169,7 +428,11 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
                     l.typed[pirResultAt(f, branch, k)] = l.typed[value]
                     pirEmitStep(l, PirLowOp.STORE, l.typed[value], operand, firstSlot + k)
                 }
-            } else if (port != PirPort.UNREACHABLE as Int) {
+            } else if (port == PirPort.NEXT as Int or port == PirPort.BREAK as Int) {
+                pirLowerJump(program, f, l, node, port == PirPort.BREAK as Int)
+            } else if (port == PirPort.UNREACHABLE as Int) {
+                pirEmitStep(l, PirLowOp.UNREACHABLE, f.nodeAst[node], 0, 0)
+            } else {
                 l.ok = false
             }
         } else {
@@ -184,16 +447,17 @@ private fn pirLowerLeaf(program: PirProgram, decl: ASTNode, f: PirFunc, inout st
     if (f.refusal.equals("") == false) { return false }
     if (f.hasResult == false or f.returnTypes.length != 1) { return false }
     if (pirIsNumber(program.types, f.returnTypes[0]) == false) { return false }
-    for reg in 0..<f.regKind.length {
-        if (f.regKind[reg] == PirRegionKind.LOOP) { return false }
-    }
-
     let l = PirLowering {
         steps: [],
         made: Vec<Int>.filled(f.valDef.length, 0),
         known: Vec<Bool>.filled(f.valDef.length, false),
         typed: Vec<Ptr>.filled(f.valDef.length, ptr_null()),
         scoped: [],
+        loopRegions: [],
+        loopMarks: [],
+        nextSlots: [],
+        breakSlots: [],
+        breakMarks: [],
         slots: 0,
         ok: true
     }

@@ -107,7 +107,8 @@ internal fn pirCompute(program: PirProgram, f: PirFunc, s: PirScope, op: PirOp, 
     }
     if (pure) {
         let mut anchor = -1
-        if (traps) { anchor = s.reg }
+        // Kept sites (`--pir-emit`) stay where they are written, as a trapping one does.
+        if (traps or (pirKeepsSites() and (op == PirOp.BINARY or op == PirOp.UNARY or op == PirOp.CAST))) { anchor = s.reg }
         return pirPure(f, op, name, operands, valueType, anchor, at)
     }
 

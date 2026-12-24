@@ -33,6 +33,7 @@ import pir.run
 import pir.lower
 import pir.builder
 import pir.plan
+import pir.graph
 import common.native
 import common.diag_codes
 import common.build_deps
@@ -513,6 +514,10 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
 
     // The stage-A plan (docs/PIR_PLAN.md §20) is made before the analysis, which reads
     // it: a read that moves its value out is no view of what it was read from.
+    // A debug build keeps the statements' walk, which declares their locals. Set before
+    // PIR is built: what is emitted from it is built another way.
+    let pirEmitting = options.pirEmit and options.debug == false and options.debugInfo == false
+    pirKeepSites(pirEmitting)
     pirPlanReset()
     let mut planned: Vec<PirProgram> = []
     diag_progress("planning moves at last use")
@@ -693,8 +698,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     reductionsSetStrict(options.strictFloat)
 
     diag_progress("generating IR")
-    // A debug build keeps the statements' walk, which declares their locals.
-    if (options.pirEmit and options.debug == false and options.debugInfo == false) {
+    if (pirEmitting) {
         println("pir emit: ".concat(pirLowerLeaves(planned[0]).toString(), " function(s)"))
     }
     generateModule(mergedAst)

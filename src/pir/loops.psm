@@ -118,7 +118,9 @@ internal fn pirFor(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode) 
     } else {
         down = pirRange(f, "down", bounds, boolType, stmt)
     }
-    let first: Vec<Int> = [start, end, down]
+    let mut first: Vec<Int> = [start, end, down]
+    // `--pir-emit` reads the range off this node, the step included.
+    if (pirKeepsSites()) { first.push(step) }
     let more = pirRange(f, test, first, boolType, stmt)
 
     // Hidden locals, under names no source can spell: the counter and whether it is in

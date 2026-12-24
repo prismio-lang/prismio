@@ -1612,8 +1612,16 @@ Decided in 0.3 and not to be reopened without a measurement:
    codegen executes a flat list (`IF`, `ELSE`, `END_IF`, a slot per merged local). 880 functions lowered; the
    unoptimised IR of 475 programs is now byte for byte the same, and after `-O3` only the two copies of one
    benchmark function differ beyond names, in the order of two instructions. A parameter must be read from its
-   slot, not passed straight on: with the latter LLVM lost a result range in `test_11`. Not yet: loops, calls,
-   `match`, `and`/`or`, anything that owns memory, debug builds. CLAUDE.md requires byte-identical output for a behaviour-preserving
+   slot, not passed straight on: with the latter LLVM lost a result range in `test_11`.
+
+   **Third slice, the same day: `while`, `loop`, range `for`, `break` and `continue`.** Each carried local has a
+   slot; a guarded loop's result shares it, so leaving by the test stores nothing. A range `for` emits the
+   blocks of `generateForCopy` and `generateForGeneralCopy` from PIR's `enter` test, with a copy for each
+   direction where only run time can tell. While emitting, PIR keeps one node per written operator, anchored
+   where it stands (`pirKeepSites`), since no-wrap marks and trap lines belong to the place. 1014 functions
+   lowered. After `-O3` no function's instructions differ but for one `samesign` flag in `test_288`; in the
+   benchmark suite's machine code one function differs (16 instructions fewer), timed at 15.26 against
+   15.27 ms. Not yet: calls, `match`, `and`/`or`, anything that owns memory, debug builds. CLAUDE.md requires byte-identical output for a behaviour-preserving
    change. Emitting from PIR changes temporaries' names and order even where it changes nothing
    else, so per-node-kind byte identity (the first plan's gate) is probably unreachable. A proposal:
    stage B is a *measured change*, gated by the suite, the sanitizer gate, the interpreter agreeing,

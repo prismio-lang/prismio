@@ -6,6 +6,7 @@
 // nodes have no region and are hash-consed per function.
 
 import std.string
+import std.sys
 import ast.nodes
 
 public enum PirOp {
@@ -346,6 +347,14 @@ public fn pirPortNew(f: PirFunc, reg: Int, valueType: Int, mode: PirMode, name: 
     return id
 }
 
+private let mut pirSitesKept = false
+
+// `--pir-emit` emits from the graph, so each place the source writes an operator stays a
+// node of its own: what codegen reads off the syntax (no-wrap marks, a trap's line)
+// belongs to that place, and it runs where it is written whether or not it is read.
+public fn pirKeepSites(keep: Bool) { pirSitesKept = keep }
+public fn pirKeepsSites() -> Bool { return pirSitesKept }
+
 // The value of a pure node: one node per (op, name, operands, type). Every operand must
 // be a copy value, which is what makes sharing one node between uses sound.
 //
@@ -355,6 +364,7 @@ public fn pirPure(f: PirFunc, op: PirOp, name: String, operands: Vec<Int>, value
     let mut key = (op as Int).toString().concat(":", valueType.toString(), ":", operands.length.toString())
     for operand in operands { key = key.concat(",", operand.toString()) }
     key = key.concat(":", anchor.toString(), ":", name)
+    if (pirSitesKept) { key = key.concat("@", (addressOf(node_to_ptr(ast)) as U64).toString()) }
     let found = f.cons.getOr(key, -1)
     if (found >= 0) { return found }
 
