@@ -79,6 +79,19 @@ refusal.
 Not followed at all: a call through a function value, a function with no body in the program, and a value put into a
 container and read back out.
 
+### A `sink` parameter passed through another `sink` call is released twice
+
+Found 2026-12-25 and re-run that day; it predates the PIR emission work and is the same with and without
+`--pir-emit`. `--verify` reports one violation:
+
+```
+fn back(sink s: String) -> String { return s }
+fn take(sink s: String) -> Int { return s.length }
+fn g(sink s: String) -> Int { return take(back(s)) }    // `s` of more than twelve bytes
+```
+
+`g` still releases `s` on its way out, though `back` took it and handed it to `take`.
+
 ### A Vec or struct put in a second holder can be released by both
 
 2026-12-23, the same on 0.4.0 before `handed_moves.psm`; AddressSanitizer reports each at scope end, and `--verify`
@@ -201,6 +214,13 @@ result's owner before the copy existed. A direct return, a struct field and an o
 `strClone` by sema and release. Likewise, a global given a call's result is given a copy whenever the callee may hand
 an argument back and an argument may be someone else's text; where that call built new text, the original is leaked.
 `materialise` as a PIR node, with the callee's signature, would own both.
+
+### A second temporary after a call in the same statement is not released
+
+`let n = measure(make(1)) + measure(same(make(2)))`, where `same` returns its parameter, leaks the second `make`
+(re-run 2026-12-25). `irHoistOne` binds a temporary ahead of the statement only where nothing before it has an
+effect. A temporary lent inside a `return` of a reference leaks for a related reason: the returned value could be a
+part of it, so only a `return` of a number binds it.
 
 ### A module-level value releases nothing
 

@@ -1524,8 +1524,9 @@ In order:
    **`.plib` and bracketing.** Without `expect`'s opacity, the opt-in emitter once bracketed precompiled
    `Rng.seeded`. Probed on 2026-12-22: precompiled code allocates through `rt_alloc`, which honours the caller's
    arena hint, and the ledger shows no violation; the two paths behave alike. No guard was added.
-4. **P8, the fact engine**, one domain at a time, each byte for byte against its AST pass before that pass is
-   deleted.
+4. **P8, the fact engine**, and **P9, emission from PIR**: in progress together since 2026-12-24, on a branch and
+   behind `--pir-emit` (§20.6). The byte-for-byte bar below was replaced for both: with the flag off nothing moves,
+   and with it on the change is measured (§20.6, how it is checked).
 5. **Compile cost, last:** bring the default under +5% compile instructions over `--pir=off` (+7.9% on
    2026-12-08). It shipped at +8.7% (§20.4). A measured change, gated like any codegen change. In 0.3's profile the PIR build alone (138 ms) was
    over budget, so tuning the passes cannot do it; build PIR for fewer functions:
@@ -1582,6 +1583,73 @@ Decided in 0.3 and not to be reopened without a measurement:
   says is held (another holder may exist), a result with no allocation site, a container whose
   element release is unknown, a local allocation returned under another name, and a field read off a
   temporary or a `Vec` literal in an arm.
+
+### 20.6 · P8 and P9: emitting from PIR (2026-12-25)
+
+`--pir-emit` (off by default) emits every function `src/pir/lower*.psm` covers from its graph and leaves the rest to
+the statements' walk, one function at a time. `--pir-coverage` says why each other one was refused.
+
+| | Lowered | Refused |
+|---|---:|---:|
+| `src/main.psm` | 4,314 | 2,162 |
+| `tests/`, the hosted benchmarks and the probes (597 programs) | 13,175 | see `tools/pir_emit_compare.py --why` |
+
+**How it works.**
+
+- Lowering turns a graph into flat steps (`PirLowOp`, `src/pir/plan.psm`), which `src/ir/pir_body.psm` runs. It
+  happens inside `generateModule`, after borrowed temporaries are given their bindings, so it reads what codegen will
+  emit.
+- A step may *hand over* a computed value (`src/ir/handed.psm`): the walk's emitter for a call, a store or a literal
+  then finds its operand already made. That is how most forms are covered without a second emitter.
+- `pirHolds` is the one place that says which types a value may have in each position, and `pirIsOwnedType` which of
+  them are owed a release.
+- A function that owns memory, or reads a collection in a loop, keeps its source scopes and names. Its `let`s are
+  declared by the walk's own code, each exit has explicit releases, and `irPirCheckReleases` fails the build when they
+  are not exactly the scope's drop list.
+- In such a function the walk emits each loop (guards, versions, kept lists) and takes every copy's body from PIR's
+  steps.
+- `region`, `scope`, placed arenas and unchecked blocks have no node in the graph. `src/pir/lower_regions.psm`
+  rebuilds them from the source; a region node in PIR-H would remove that.
+
+**P8.** Interval facts are computed over the steps, not the graph (`src/pir/facts_ranges.psm`): steps are what is
+emitted, in order. The transfer rules are in `src/pir/facts_rules.psm`, shared with `nowrap`, and
+`tests/probes/facts_rules_check.psm` checks each one exhaustively over small intervals. A function with a loop the walk
+emits, or a local read back by name, still uses the AST walk's marks. `nowrap`'s walk cannot be deleted until PIR has
+facts for such a loop's condition and bounds, and a range that covers every write to a named local.
+
+**What a new form has to respect.** Each of these was a bug first:
+
+- Where the walk adds a release or picks an allocation that no step knows of (a temporary field of a frame struct, a
+  release at the end of a block, a literal its `let` raises to the heap), refuse or leave the statement to the walk.
+- A `let` the walk builds itself, such as an element read or a loop's kept `[]`, takes no value from PIR.
+- A struct pushed into a `Vec` that stores its elements inline must not be built first.
+- An arena around a whole block opens before the block's scope and closes after it.
+- A nested literal's arguments wait for the outermost literal: a call step between them clears what was handed over.
+- The first result of a call may be an `inout` argument given back rather than its answer, and a struct from an
+  `alias` extern is lent, not owned.
+- A `while` left by a `break` keeps names, or LLVM loses its closed form.
+
+**How it is checked.** `tools/pir_emit_compare.py` compares the IR after `-O3` per function, `--against <old>` compares
+flag-off IR with an older compiler, `pir_impact/audit.py --build-flag=--pir-emit` compares the ledgers, and
+`tools/sanitizer_smoke.py --build-flag=--pir-emit` runs AddressSanitizer. On the branch at this date: 0 violations and
+equal leaks with and without the flag, 0 sanitizer failures, and a compiler built through `--pir-emit` emits the same
+IR for `src/main.psm`, with the flag and without it. 67 programs hold a function that differs beyond order.
+`fibonacci` runs 3.9x faster, because the facts reach the remainders in its loop; every other hosted benchmark that
+needs no input file is within noise. Building `src/main.psm` with the flag takes 2.0% more instructions and 11% more
+peak memory. **Not run on it: the full suite, `verify`, the gate and the benchmark harness.**
+
+**Left, in order.**
+
+1. The largest refusals: `Vec`, `String` and map values read out of a field or computed (about 700 first refusals in the
+   compiler), an owned result nothing binds (251), owned stores into a field or a global (222), an `inout` argument that
+   is a local (93 there, 267 in the corpus), a `let` of another name (`let b = a`), optionals that are not a number's,
+   and `list_truncate`, `list_reserve` and `__builtin_cstring_at`.
+2. `join`, kept task handles, channels and closure creation.
+3. Facts for loops the walk emits, then loops and their versions as steps of their own.
+4. Debug builds.
+5. `--pir-emit` as the default, with the full suite, `verify`, benchmarks and the gate; then delete the statements' walk
+   and the AST range passes.
+6. P10, PIR in `.plib`: waits on question 4 of §22.
 
 ## 21 · Alternatives considered and rejected
 
