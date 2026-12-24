@@ -14,6 +14,7 @@ import ir.module
 import ir.context
 import ir.handed
 import ir.pir_emission
+import ir.pir_owned
 
 private fn pirSlotName(slot: Int) -> String {
     return "pir.".concat(slot.toString())
@@ -147,7 +148,7 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 let _ = e.selectors.pop()
                 ir_label_numbered(endLabel)
             }
-            PirLowOp.ARG => { irHandOver(pirPlanStepAst(step), pirStepValue(e, left)) }
+            PirLowOp.ARG => { irPirArgument(e, pirPlanStepAst(step), pirStepValue(e, left)) }
             // The walk's own call emitter, over the arguments handed to it.
             PirLowOp.CALL => {
                 value = generateExpression(node)
@@ -338,6 +339,12 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 ir_br_numbered(header)
                 irLoopHintsEnd(node, header)
             }
+            PirLowOp.SCOPE_BEGIN => { irPirScopeBegin(e) }
+            PirLowOp.SCOPE_END => { irPirScopeEnd(e) }
+            PirLowOp.BIND => { value = irPirBind(pirPlanStepAst(step), pirStepValue(e, left)) }
+            PirLowOp.RELEASE => { irPirRelease(e, e.values[left]) }
+            PirLowOp.RETURN_VALUE => { irPirReturnValue(e, node, pirStepValue(e, left)) }
+            PirLowOp.OWNED_RETURN => { irPirOwnedReturn(e, node) }
         }
         e.values.push(value)
     }

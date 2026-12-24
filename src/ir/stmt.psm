@@ -1036,8 +1036,8 @@ internal fn returnKeptSlot(stmt: ASTNode) -> String {
 }
 
 internal struct PreparedReturn {
-    value: String,
-    valueType: String
+    public value: String,
+    public valueType: String
 }
 
 // The value a `return` with an expression hands out, converted to what the function declares.

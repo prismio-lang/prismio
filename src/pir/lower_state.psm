@@ -2,6 +2,7 @@
 // operand each value has, and which values this lowering can hold where.
 
 import std.string
+import std.map
 import ast.nodes
 import pir.types
 import pir.graph
@@ -21,6 +22,9 @@ private fn pirIsNumber(types: PirTypes, valueType: Int) -> Bool {
 }
 
 public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
+    if (program.types.kind[valueType] == PirTypeKind.STRING) {
+        return heldAs == PirHeldAs.RETURNED or heldAs == PirHeldAs.CALL_RESULT or heldAs == PirHeldAs.ARGUMENT
+    }
     return pirIsNumber(program.types, valueType)
 }
 
@@ -82,6 +86,20 @@ public struct PirLowering {
     public nextSlots: Vec<Int>,
     public breakSlots: Vec<Int>,
     public breakMarks: Vec<Int>,
+    // Owned values (pir.lower_owned): whether the function owns any; its `let`s and which
+    // each initialiser belongs to; how many were bound, and those in scope, oldest first,
+    // with the step that bound each; the bound count as each open scope began; and for each
+    // value the one it is another name of, or -1.
+    public owned: Bool,
+    public lets: Vec<Ptr>,
+    public letOf: HashMap<U64, Int>,
+    public binds: Int,
+    public boundValue: Vec<Int>,
+    public boundStep: Vec<Int>,
+    public scopeMarks: Vec<Int>,
+    public same: Vec<Int>,
+    // The first thing met that an owning function is not lowered with, or "".
+    public blocker: String,
     public slots: Int,
     public ok: Bool,
     // Why it was refused; "" while `ok`.

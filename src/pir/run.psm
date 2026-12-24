@@ -160,7 +160,7 @@ private fn pirPlanSettleNode(f: PirFunc, settle: Int) {
 
 private fn pirRaiseFindings(report: PirReport) {
     for finding in report.findings {
-        diag_error_code(DIAG_DRIVER_PIR_REJECTED, "PIR verification failed (a compiler bug): ".concat(finding))
+        pirRejected(finding)
     }
 }
 

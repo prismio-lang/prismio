@@ -8,6 +8,8 @@
 import std.string
 import std.sys
 import ast.nodes
+import common.diagnostics
+import common.diag_codes
 
 private let mut pirTaken: HashMap<U64, Int>
 private let mut pirTakenCount = 0
@@ -37,6 +39,11 @@ private let mut pirPathMade: HashMap<U64, Int>
 private let mut pirPathCount = 0
 private let mut pirKeptBy: HashMap<U64, U64>
 private let mut pirPathSlot: HashMap<U64, String>
+
+// PIR disagreeing with itself or with codegen: a bug here, never in the program.
+public fn pirRejected(what: String) {
+    diag_error_code(DIAG_DRIVER_PIR_REJECTED, "PIR verification failed (a compiler bug): ".concat(what))
+}
 
 // The functions codegen emits from PIR (pir.lower): the instructions of each, by its
 // declaration. An operand is the index of an earlier instruction of the function, or
@@ -82,7 +89,16 @@ public enum PirLowOp {
     FOR_SPLIT,
     FOR_UP,
     FOR_HEAD,
-    FOR_TAIL
+    FOR_TAIL,
+    // Owned values: a scope, the walk's declaration `ast` of the value `left`, the release
+    // of what step `left` bound, and a `return` in two halves around the releases: the
+    // value `left` made ready, then `ret` of what step `left` made.
+    SCOPE_BEGIN,
+    SCOPE_END,
+    BIND,
+    RELEASE,
+    RETURN_VALUE,
+    OWNED_RETURN
 }
 
 public struct PirLowStep {
