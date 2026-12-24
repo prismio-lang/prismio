@@ -166,6 +166,8 @@ public struct PirLowering {
     public pending: Vec<Int>,
     public disposed: Vec<Int>,
     public discarded: HashMap<U64, Int>,
+    // The `[]` of each `let` a loop keeps its list for: the walk's `let` makes it.
+    public keptInits: HashMap<U64, Int>,
     public lentAt: HashMap<U64, Int>,
     public returned: HashMap<U64, Int>,
     public returnedAll: HashMap<U64, Int>,

@@ -17,7 +17,7 @@ import pir.builder
 import pir.plan
 import pir.lower_state
 import pir.lower_memory
-import ir.views
+import ir.loop_reuse
 
 private fn pirIsOwnedValue(program: PirProgram, f: PirFunc, value: Int) -> Bool {
     return pirIsOwnedType(program.types, f.valType[value])
@@ -142,6 +142,18 @@ private fn pirBindsOwned(program: PirProgram, node: ASTNode) -> Bool {
     return pirTypeIsValid(program.types, id) and pirIsOwnedType(program.types, id)
 }
 
+// The lists this loop's direct `let`s keep for the next iteration.
+private fn pirScanKept(l: PirLowering, stmt: ASTNode) {
+    let body = loopBodyOf(stmt)
+    if (nodeIsNull(body) or ptr_to_node(body).kind != NodeKind.BLOCK) { return }
+    let mut p = ptr_to_node(body).child1
+    while (nodeExists(p)) {
+        let decl = ptr_to_node(p)
+        if (loopReuseCandidate(decl)) { l.keptInits.insert(addressOf(decl.child2) as U64, 1) }
+        p = decl.next
+    }
+}
+
 private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     let stmt = ptr_to_node(at)
     if (stmt.kind == NodeKind.VARIABLE_DECL) {
@@ -169,10 +181,13 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
             }
         }
     } else if (stmt.kind == NodeKind.WHILE_STATEMENT) {
+        pirScanKept(l, stmt)
         pirScanBlock(program, l, stmt.child2)
     } else if (stmt.kind == NodeKind.FOR_STATEMENT) {
+        pirScanKept(l, stmt)
         pirScanBlock(program, l, stmt.child3)
     } else if (stmt.kind == NodeKind.LOOP_STATEMENT) {
+        pirScanKept(l, stmt)
         pirScanBlock(program, l, stmt.child1)
     } else if (stmt.kind == NodeKind.MATCH_STATEMENT) {
         let mut arm = stmt.child2
@@ -495,6 +510,24 @@ public fn pirOwnedConst(f: PirFunc, l: PirLowering, node: Int) {
     if (decl >= 0 and l.owned) { pirBind(l, decl, value, made) }
 }
 
+// The `[]` a loop's reusing `let` takes: the walk's `let` fetches the kept list or makes one
+// (ir/loop_reuse.psm), so there is no call to emit, only the binding.
+public fn pirOwnedKept(f: PirFunc, l: PirLowering, node: Int) -> Bool {
+    let at = f.nodeAst[node]
+    if (l.ok == false or l.owned == false or l.keptInits.contains(addressOf(at) as U64) == false
+            or f.resCount[node] != 1) {
+        return false
+    }
+    let decl = l.letOf.getOr(addressOf(at) as U64, -1)
+    if (decl < 0) { return false }
+    let value = pirResultAt(f, node, 0)
+    l.typed[value] = at
+    let made = pirEmitStep(l, PirLowOp.NOTHING, at, 0, 0)
+    pirName(l, value, made)
+    pirBind(l, decl, value, made)
+    return true
+}
+
 private fn pirBind(l: PirLowering, decl: Int, value: Int, made: Int) {
     let step = pirEmitStep(l, PirLowOp.BIND, l.lets[decl], made, 0)
     l.boundValue.push(value)
@@ -539,23 +572,6 @@ public fn pirOwnedBodyClose(l: PirLowering, at: Ptr) {
     let _ = l.loopBound.pop()
     l.boundValue.truncate(mark)
     l.boundStep.truncate(mark)
-}
-
-// A `let` in a loop whose list the walk reuses, or that holds a view of one: not lowered.
-public fn pirLoopKeepsItsWalk(stmt: ASTNode) -> Bool {
-    let mut body = stmt.child2
-    if (stmt.kind == NodeKind.FOR_STATEMENT) { body = stmt.child3 }
-    if (stmt.kind == NodeKind.LOOP_STATEMENT) { body = stmt.child1 }
-    let mut p = ptr_to_node(body).child1
-    while (nodeExists(p)) {
-        let inner = ptr_to_node(p)
-        if (inner.kind == NodeKind.VARIABLE_DECL
-                and (viewsDeclNeeds(inner) or (nodeHasType(inner) and nodeGetType(inner).kind == TypeKind.LIST))) {
-            return true
-        }
-        p = inner.next
-    }
-    return false
 }
 
 // What `break` or `continue` to the loop `depth` levels in releases on its way.

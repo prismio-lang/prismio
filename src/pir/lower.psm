@@ -203,10 +203,6 @@ private fn pirLowerWalkLoop(program: PirProgram, f: PirFunc, l: PirLowering, nod
         pirRefuse(l, "a loop no statement writes")
         return
     }
-    if (pirLoopKeepsItsWalk(written)) {
-        pirRefuse(l, "a loop with a reused list or a view")
-        return
-    }
     let loopRegion = f.nodeTarget[node]
     let width = f.regPortCount[loopRegion]
     if (width != f.opCount[node]) {
@@ -634,6 +630,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         } else if (f.op[node] == PirOp.CALL and ptr_to_node(f.nodeAst[node]).kind == NodeKind.DYN_CALL) {
             pirLowerDynCall(program, f, l, node)
             pirOwnedCall(program, f, l, node)
+        } else if (f.op[node] == PirOp.CALL and pirOwnedKept(f, l, node)) {
+            // Bound with no value of its own.
         } else if (f.op[node] == PirOp.CALL) {
             pirLowerCall(program, f, l, node)
             pirOwnedCall(program, f, l, node)
@@ -786,6 +784,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
         pending: [],
         disposed: [],
         discarded: HashMap<U64, Int>(),
+        keptInits: HashMap<U64, Int>(),
         lentAt: HashMap<U64, Int>(),
         returned: HashMap<U64, Int>(),
         returnedAll: HashMap<U64, Int>(),
