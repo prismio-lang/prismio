@@ -1,0 +1,65 @@
+// test: cache=never
+// A socket closed through one handle while a task waits on it through another: the task goes
+// on with an error, from the plain thread and from a task, and the number serves again.
+// Nothing here has a timeout, so a missed wake-up hangs.
+import std.io
+import std.net
+import std.mem
+import std.task.runtime
+import std.time
+
+async fn reading(sink conn: TcpStream) {
+    let mut buffer = Buffer(8)
+    match await conn.read(buffer) {
+        Result.Ok(n) => println("read ".concat(n.toString()))
+        Result.Err(_) => println("read ended")
+    }
+}
+
+async fn closing(sink conn: TcpStream) {
+    await pause(20)
+    conn.close()
+}
+
+async fn exchange(sink a: TcpStream, sink b: TcpStream) {
+    let out = Buffer.fromString("abc")
+    if let Result.Err(_) = await a.writeAll(out, 3) { println("write failed") }
+    let mut buffer = Buffer(8)
+    if let Result.Ok(n) = await b.read(buffer) { println("again ".concat(n.toString())) }
+    a.close()
+    b.close()
+}
+
+fn main() {
+    let runtime = Runtime()
+    if let Result.Ok(server) = TcpListener.bind("127.0.0.1", 0) {
+        let port = server.port()
+        for round in 0..<3 {
+            if let Result.Ok(a) = join TcpStream.connect("127.0.0.1", port) {
+                if let Result.Ok(b) = join server.accept() {
+                    scope(runtime) {
+                        spawn reading(b.clone())
+                        join pause(20)
+                        b.close()
+                    }
+                    a.close()
+                }
+            }
+            if let Result.Ok(a) = join TcpStream.connect("127.0.0.1", port) {
+                if let Result.Ok(b) = join server.accept() {
+                    scope(runtime) {
+                        spawn reading(b.clone())
+                        spawn closing(b.clone())
+                    }
+                    a.close()
+                }
+            }
+            if let Result.Ok(a) = join TcpStream.connect("127.0.0.1", port) {
+                if let Result.Ok(b) = join server.accept() {
+                    scope(runtime) { spawn exchange(a.clone(), b.clone()) }
+                }
+            }
+        }
+        server.close()
+    }
+}

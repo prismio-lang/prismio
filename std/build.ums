@@ -26,6 +26,7 @@ targets {
             "map.*",
             "math",
             "mem",
+            "net",
             "platform",
             "process",
             "random",

@@ -1,0 +1,120 @@
+// test: cache=never
+// TCP over loopback: timeouts, a closed peer, refusals, a connection that floods beside a
+// quiet task, and the same operations with no Runtime at all.
+import std.io
+import std.net
+import std.mem
+import std.time
+import std.task.runtime
+
+fn why(e: NetError) -> String {
+    return match e {
+        NetError.TimedOut => "timed out"
+        NetError.Refused => "refused"
+        NetError.Reset => "reset"
+        NetError.BadAddress => "bad address"
+        NetError.AddressInUse => "in use"
+        _ => "other"
+    }
+}
+
+async fn slowPeer(port: Int) {
+    if let Result.Ok(conn) = await TcpStream.connect("127.0.0.1", port) {
+        await pause(150)
+        let out = Buffer.fromString("late")
+        if let Result.Err(e) = await conn.writeAll(out, out.length) { println("late write ".concat(why(e))) }
+        await pause(50)
+        conn.close()
+    }
+}
+
+async fn lateReader(sink conn: TcpStream) {
+    let mut buffer = Buffer(16)
+    let first = await conn.read(buffer, timeout = Duration.fromMillis(20))
+    match first {
+        Result.Ok(n) => println("read ".concat(n.toString()))
+        Result.Err(e) => println("first ".concat(why(e)))
+    }
+    if let Result.Ok(n) = await conn.read(buffer, timeout = Duration.fromSeconds(5)) {
+        println("then ".concat(n.toString()))
+    }
+    if let Result.Ok(n) = await conn.read(buffer, timeout = Duration.fromSeconds(5)) {
+        println("closed ".concat(n.toString()))
+    }
+    conn.close()
+}
+
+async fn flood(sink conn: TcpStream) {
+    let chunk = Buffer(4096)
+    let mut sent = 0
+    while let Result.Ok(n) = await conn.writeAll(chunk, chunk.length, timeout = Duration.fromMillis(200)) {
+        sent = sent + 1
+        if (sent == 20000) { break }
+    }
+    conn.close()
+}
+
+async fn drain(sink conn: TcpStream) {
+    let mut buffer = Buffer(4096)
+    let mut total = 0 as I64
+    while let Result.Ok(n) = await conn.read(buffer) {
+        if (n == 0) { break }
+        total = total + (n as I64)
+    }
+    println("drained ".concat(total.toString()))
+    conn.close()
+}
+
+async fn ticker() {
+    for i in 0..<3 { await pause(1) }
+    println("ticker ran")
+}
+
+async fn failures(port: Int) {
+    if let Result.Err(e) = await TcpStream.connect("127.0.0.1", 1) { println("connect ".concat(why(e))) }
+    if let Result.Err(e) = await TcpStream.connect("localhost", port) { println("name ".concat(why(e))) }
+    if let Result.Err(e) = TcpListener.bind("127.0.0.1", port) { println("bind ".concat(why(e))) }
+}
+
+fn main() {
+    if let Result.Ok(server) = TcpListener.bind("127.0.0.1", 0) {
+        let port = server.port()
+        if let Result.Err(e) = join server.accept(timeout = Duration.fromMillis(10)) {
+            println("accept ".concat(why(e)))
+        }
+        let runtime = Runtime()
+        scope(runtime) {
+            spawn slowPeer(port)
+            if let Result.Ok(conn) = join server.accept() { spawn lateReader(conn.clone()) }
+        }
+        scope(runtime) { spawn failures(port) }
+        scope(runtime) {
+            if let Result.Ok(a) = join TcpStream.connect("127.0.0.1", port) {
+                if let Result.Ok(b) = join server.accept() {
+                    spawn drain(b.clone())
+                    spawn ticker()
+                    spawn flood(a.clone())
+                }
+            }
+        }
+        server.close()
+    }
+    // With no runtime at all: a thread waits.
+    if let Result.Ok(server) = TcpListener.bind("::1", 0) {
+        let port = server.port()
+        if let Result.Ok(a) = join TcpStream.connect("::1", port) {
+            if let Result.Ok(b) = join server.accept() {
+                let mut buffer = Buffer(8)
+                if let Result.Err(e) = join b.read(buffer, timeout = Duration.fromMillis(10)) {
+                    println("plain ".concat(why(e)))
+                }
+                let out = Buffer.fromString("plain")
+                let w = join a.writeAll(out, out.length)
+                if let Result.Ok(n) = join b.read(buffer) { println("plain read ".concat(n.toString())) }
+                a.close()
+                b.close()
+            }
+        }
+        server.close()
+    }
+}

@@ -134,6 +134,10 @@
         <span class="suite-tab-name">Freestanding</span>
         <span class="suite-tab-sub">Prismio · C · Rust with no operating system</span>
       </button>
+      <button class="suite-tab" role="tab" id="tab-net" data-suite="net" aria-controls="suite-net" aria-selected="false">
+        <span class="suite-tab-name">Tasks</span>
+        <span class="suite-tab-sub">Prismio · C++ · Go · Tokio async tasks</span>
+      </button>
     </nav>
   </div>
 
@@ -271,6 +275,47 @@
 
    </div>
 
+   <div id="suite-net" class="suite-panel" role="tabpanel" aria-labelledby="tab-net" hidden>
+    <section class="section-wrap">
+      <div class="section-head">
+        <h2 class="section-title">What a task costs</h2>
+        <p class="section-sub" id="net-run"></p>
+      </div>
+      <div class="table-container"><div class="table-scroll">
+        <table><thead><tr id="net-time-head"></tr></thead><tbody id="net-time"></tbody></table>
+      </div></div>
+    </section>
+    <section class="section-wrap">
+      <div class="section-head">
+        <h2 class="section-title">Memory per sleeping task</h2>
+        <p class="section-sub">The slope of peak memory over many tasks asleep at once, in bytes. Lower is better.</p>
+      </div>
+      <div class="table-container"><div class="table-scroll">
+        <table><thead><tr id="net-mem-head"></tr></thead><tbody id="net-mem"></tbody></table>
+      </div></div>
+    </section>
+    <section class="section-wrap" id="net-echo-wrap" hidden>
+      <div class="section-head">
+        <h2 class="section-title">TCP echo</h2>
+        <p class="section-sub">Each server echoes on one thread (Prismio accepts on a second), 64-byte messages over loopback. At 100 connections the servers are about 93% busy; at 1 and 10,000 the load generator sets the pace, so compare server CPU per request. Lower CPU, p99 and memory are better. Run <code>python3 benchmarks/net/echo.py</code> to measure again.</p>
+      </div>
+      <div class="table-container"><div class="table-scroll">
+        <table><thead><tr id="net-echo-head"></tr></thead><tbody id="net-echo"></tbody></table>
+      </div></div>
+    </section>
+    <section class="section-wrap">
+      <div class="section-head">
+        <h2 class="section-title">How to read this</h2>
+        <p class="section-sub">
+          The first two tables are scheduler costs, with no sockets. A Prismio, Go or Tokio switch is a
+          yield; the C++ arm goes through its timer heap and a lock. Tokio's spawn goes through a
+          <code>JoinSet</code>, which keeps a handle per task. Go's awaited child is a plain, non-inlined function call, and Tokio's is compiled into its caller; the await row is one that does not suspend (one that does costs Prismio about 3.6 ns). The memory row is equal sleeps, Prismio's best case.
+          Run <code>python3 benchmarks/net/run.py</code> to measure again.
+        </p>
+      </div>
+    </section>
+   </div>
+
    <div id="suite-freestanding" class="suite-panel" role="tabpanel" aria-labelledby="tab-freestanding" hidden>
     <section class="hero-section">
       <div class="hero-content">
@@ -395,6 +440,7 @@
     const hasHosted = Boolean(suites.hosted && suites.hosted.benchmarks);
     const report = hasHosted ? suites.hosted : {benchmarks: [], runs: 0};
     const fsReport = suites.freestanding && suites.freestanding.benchmarks ? suites.freestanding : null;
+    const netReport = bundle.net && bundle.net.time ? bundle.net : null;
     let activeSuite = "hosted";
     const languages = ["prismio", "cpp", "rust"];
     const labels = {prismio: "Prismio", cpp: "C++", rust: "Rust"};
@@ -1442,22 +1488,52 @@
     }));
 
     // ------------------------------------------------------------------ tabs
+    // Task costs (benchmarks/net/run.py).
+    if (netReport) {
+      const names = {prismio: "Prismio", cpp: "C++", go: "Go", tokio: "Tokio"};
+      const arms = Object.keys(names).filter(a => netReport.memory[a]);
+      const head = first => `<th>${first}</th>` + arms.map(a => `<th class="text-right">${names[a]}</th>`).join("");
+      const row = (label, value) => `<tr><td>${label}</td>` + arms.map(a =>
+        `<td class="text-right ${a === "prismio" ? "num-p" : "num-c"}">${value(a)}</td>`).join("") + "</tr>";
+      document.querySelector("#net-run").textContent =
+        `Median nanoseconds per operation over ${netReport.runs} runs, load average ${netReport.load[0].toFixed(1)}. Lower is better.`;
+      document.querySelector("#net-time-head").innerHTML = head("Workload");
+      document.querySelector("#net-time").innerHTML = Object.entries(netReport.time).map(
+        ([label, byArm]) => row(label, a => byArm[a] ? byArm[a].ns.toFixed(1) : "–")).join("");
+      document.querySelector("#net-mem-head").innerHTML = head("Measure");
+      document.querySelector("#net-mem").innerHTML =
+        row("bytes per task", a => Math.round(netReport.memory[a].bytes_per_task).toLocaleString());
+      if (netReport.echo) {
+        document.querySelector("#net-echo-wrap").hidden = false;
+        document.querySelector("#net-echo-head").innerHTML = head("Connections and measure");
+        const measures = [["requests/s", r => Math.round(r.requests_per_second).toLocaleString()],
+          ["server CPU µs/request", r => r.cpu_us.toFixed(2)], ["p99 µs", r => Math.round(r.p99_us).toLocaleString()],
+          ["resident MB", r => (r.rss / 1e6).toFixed(1)]];
+        document.querySelector("#net-echo").innerHTML = Object.entries(netReport.echo.echo).flatMap(([count, byArm]) =>
+          measures.map(([label, show]) => row(`${count}: ${label}`, a => byArm[a] ? show(byArm[a]) : "–"))).join("");
+      }
+    }
+
     function selectSuite(name, remember) {
       if (name === "freestanding" && !fsReport) name = "hosted";
+      if (name === "net" && !netReport) name = "hosted";
       if (name === "hosted" && !hasHosted && fsReport) name = "freestanding";
       activeSuite = name;
       document.querySelectorAll(".suite-tab").forEach(tab => tab.setAttribute("aria-selected", String(tab.dataset.suite === name)));
       document.querySelector("#suite-hosted").hidden = name !== "hosted";
       document.querySelector("#suite-freestanding").hidden = name !== "freestanding";
+      document.querySelector("#suite-net").hidden = name !== "net";
       document.querySelector("#footer-verified").textContent = name === "freestanding"
         ? "All freestanding workloads verified with identical canonical checksums across Prismio, C and Rust."
+        : name === "net" ? "Task costs are timings only; no checksums are compared."
         : "All implemented benchmarks verified with identical canonical checksums across all 3 languages.";
       if (remember) history.replaceState(null, "", name === "hosted" ? location.pathname + location.search : "#" + name);
     }
     document.querySelectorAll(".suite-tab").forEach(tab => {
-      const available = tab.dataset.suite === "hosted" ? hasHosted : Boolean(fsReport);
+      const available = tab.dataset.suite === "hosted" ? hasHosted
+        : tab.dataset.suite === "net" ? Boolean(netReport) : Boolean(fsReport);
       tab.disabled = !available;
-      if (!available) tab.title = tab.dataset.suite === "hosted" ? "No hosted results in this file" : "No freestanding results in this file: run the suite with QEMU, lld and the Rust source installed";
+      if (!available) tab.title = tab.dataset.suite === "net" ? "No task results: run benchmarks/net/run.py" : tab.dataset.suite === "hosted" ? "No hosted results in this file" : "No freestanding results in this file: run the suite with QEMU, lld and the Rust source installed";
       tab.addEventListener("click", () => selectSuite(tab.dataset.suite, true));
     });
     document.querySelector("#suite-tabs").addEventListener("keydown", e => {
@@ -1477,8 +1553,8 @@
       updateFilters();
     }
     renderFreestanding();
-    selectSuite(location.hash === "#freestanding" ? "freestanding" : "hosted", false);
-    window.addEventListener("hashchange", () => selectSuite(location.hash === "#freestanding" ? "freestanding" : "hosted", false));
+    selectSuite(["#freestanding", "#net"].includes(location.hash) ? location.hash.slice(1) : "hosted", false);
+    window.addEventListener("hashchange", () => selectSuite(["#freestanding", "#net"].includes(location.hash) ? location.hash.slice(1) : "hosted", false));
   </script>
 </body>
 </html>

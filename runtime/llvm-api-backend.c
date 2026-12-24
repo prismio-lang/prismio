@@ -1555,8 +1555,10 @@ void ir_function_body_start(void) {
 // src/ir/fn_attributes.psm, so a new marker is a line there and nothing here. A name
 // this LLVM does not know is skipped, as ir_function_naked does.
 static void coro_set_pause(const char *symbol);
+static void coro_set_readiness(const char *symbol);
 
 void ir_coro_pause(const char *symbol) { coro_set_pause(symbol); }
+void ir_coro_readiness(const char *symbol) { coro_set_readiness(symbol); }
 
 void ir_function_attribute(const char *name) {
     if (!g_function || !name) return;
@@ -8111,14 +8113,16 @@ static void dump_bad_module(void) {
  * `pause`) and the ones spawned on a Runtime each get a second body:
  *
  *   f$co(args) -> frame    the function as an LLVM switched-resume coroutine,
- *                          suspended at entry. Its promise is {waiter, scope, result}.
+ *                          suspended at entry. Its promise is {link, result}, where
+ *                          `link` is who is told at the end: the awaiting frame, or
+ *                          a spawned task's scope with the low bit set, or nothing.
  *   f(args) -> result      what plain code calls: it drives f$co on this thread.
  *
  * Inside an f$co, a call to another of them transfers to the child and back
  * (symmetric transfer), so a chain of awaits does not grow the stack. A module with
  * nothing that suspends is left as it was. */
 
-#define CORO_PROMISE_ALIGN 16
+#define CORO_DRIVEN 2 /* a link: plain code drives this one and reads the result */
 
 typedef struct {
     LLVMValueRef *at;
@@ -8130,12 +8134,14 @@ typedef struct {
     LLVMContextRef c;
     LLVMBuilderRef b;
     LLVMTypeRef i1, i8, i32, ptr, tok, size;
-    LLVMValueRef alloc_fn, free_fn, identity, resume, destroy;
+    LLVMValueRef alloc_fn, free_fn, identity, back, resume, destroy;
     CoroList plain, co; /* parallel: f and its f$co */
+    char *cyclic;       /* parallel too: whether its awaits can reach a cycle */
     /* the coroutine being built */
     LLVMValueRef fn, id, hdl, prom;
     LLVMTypeRef promise, result;
     LLVMBasicBlockRef suspend_ret, cleanup, final;
+    LLVMValueRef answer, answered; /* what the ramp returns: the frame, and the result */
 } Coro;
 
 static void coro_push(CoroList *l, LLVMValueRef v) {
@@ -8165,15 +8171,28 @@ static int coro_named(LLVMValueRef f, const char *name) {
 
 /* `std.task.runtime.pause`, the one suspension there is. The frontend says which
  * symbol it is: a program's own `pause` is an ordinary function. */
-static char g_coro_pause[FN_NAME_LEN];
+/* The suspension points: `pause` and `readiness` of std.task.runtime. A call to one inside
+ * a coroutine becomes a call that records the frame, followed by a suspend. */
+static char g_coro_pause[FN_NAME_LEN], g_coro_readiness[FN_NAME_LEN];
 
-static int coro_is_pause(LLVMValueRef f) {
+static int coro_named_as(LLVMValueRef f, const char *symbol) {
     size_t n;
-    return f && g_coro_pause[0] && strcmp(LLVMGetValueName2(f, &n), g_coro_pause) == 0;
+    return f && symbol[0] && strcmp(LLVMGetValueName2(f, &n), symbol) == 0;
+}
+
+/* The runtime call that stands for suspension point `f`, or NULL. */
+static const char *coro_suspension(LLVMValueRef f) {
+    if (coro_named_as(f, g_coro_pause)) return "prismio_aio_suspend_sleep";
+    if (coro_named_as(f, g_coro_readiness)) return "prismio_aio_suspend_ready";
+    return NULL;
 }
 
 static void coro_set_pause(const char *symbol) {
     snprintf(g_coro_pause, sizeof(g_coro_pause), "%s", symbol);
+}
+
+static void coro_set_readiness(const char *symbol) {
+    snprintf(g_coro_readiness, sizeof(g_coro_readiness), "%s", symbol);
 }
 
 static int coro_is_async(LLVMValueRef f) {
@@ -8200,32 +8219,59 @@ static LLVMValueRef coro_intr(Coro *s, const char *name, LLVMTypeRef *ov, size_t
 
 static LLVMValueRef coro_false(Coro *s) { return LLVMConstInt(s->i1, 0, 0); }
 
+/* What a ramp answers: the frame and nothing, or no frame and the result, when the body
+ * ended without suspending. */
+static LLVMTypeRef coro_started_type(Coro *s, LLVMTypeRef result) {
+    LLVMTypeRef fields[2] = { s->ptr, result };
+    unsigned n = LLVMGetTypeKind(result) == LLVMVoidTypeKind ? 1 : 2;
+    return LLVMStructTypeInContext(s->c, fields, n, 0);
+}
+
 static LLVMValueRef coro_field(Coro *s, LLVMTypeRef promise, LLVMValueRef p, unsigned i) {
     return LLVMBuildStructGEP2(s->b, promise, p, i, "co.field");
 }
 
 static LLVMTypeRef coro_promise_type(Coro *s, LLVMTypeRef result) {
-    LLVMTypeRef fields[3] = { s->ptr, s->ptr, result };
-    unsigned n = LLVMGetTypeKind(result) == LLVMVoidTypeKind ? 2 : 3;
+    LLVMTypeRef fields[2] = { s->ptr, result };
+    unsigned n = LLVMGetTypeKind(result) == LLVMVoidTypeKind ? 1 : 2;
     return LLVMStructTypeInContext(s->c, fields, n, 0);
 }
 
-static LLVMValueRef coro_promise_of(Coro *s, LLVMValueRef h) {
-    LLVMValueRef a[3] = { h, LLVMConstInt(s->i32, CORO_PROMISE_ALIGN, 0), coro_false(s) };
+/* No more than the result needs: the frame's size class is what a task costs. */
+static unsigned coro_promise_align(Coro *s, LLVMTypeRef result) {
+    LLVMTargetDataRef data = LLVMGetModuleDataLayout(s->m);
+    return LLVMABIAlignmentOfType(data, coro_promise_type(s, result));
+}
+
+static LLVMValueRef coro_promise_of(Coro *s, LLVMValueRef h, LLVMTypeRef result) {
+    LLVMValueRef a[3] = { h, LLVMConstInt(s->i32, coro_promise_align(s, result), 0),
+                          coro_false(s) };
     return coro_intr(s, "llvm.coro.promise", NULL, 0, a, 3);
 }
 
+/* The block the builder is in goes to the ramp's return: with the frame, or without one and
+ * with the result. Two phis rather than one of a struct, which jump threading leaves alone. */
+static void coro_answer(Coro *s, LLVMValueRef frame, LLVMValueRef value) {
+    LLVMBasicBlockRef from = LLVMGetInsertBlock(s->b);
+    LLVMAddIncoming(s->answer, &frame, &from, 1);
+    if (!s->answered) return;
+    if (!value) value = LLVMGetPoison(s->result);
+    LLVMAddIncoming(s->answered, &value, &from, 1);
+}
+
 /* Suspend at the builder's position, continuing in `resume`; `to` transfers there. */
-static void coro_suspend(Coro *s, LLVMValueRef to, int final, LLVMBasicBlockRef resume) {
+static void coro_suspend(Coro *s, LLVMValueRef to, LLVMValueRef pick, int final,
+                         LLVMBasicBlockRef resume) {
     LLVMValueRef save = LLVMConstNull(s->tok);
     if (to) {
         LLVMValueRef h = s->hdl;
         save = coro_intr(s, "llvm.coro.save", NULL, 0, &h, 1);
-        LLVMValueRef a[3] = { to, s->hdl, s->identity };
+        LLVMValueRef a[3] = { to, s->hdl, pick };
         coro_intr(s, "llvm.coro.await.suspend.handle", NULL, 0, a, 3);
     }
     LLVMValueRef a[2] = { save, LLVMConstInt(s->i1, final, 0) };
     LLVMValueRef r = coro_intr(s, "llvm.coro.suspend", NULL, 0, a, 2);
+    coro_answer(s, s->hdl, NULL);
     LLVMValueRef sw = LLVMBuildSwitch(s->b, r, s->suspend_ret, 2);
     LLVMAddCase(sw, LLVMConstInt(s->i8, 0, 0), resume);
     LLVMAddCase(sw, LLVMConstInt(s->i8, 1, 0), s->cleanup);
@@ -8282,7 +8328,7 @@ static LLVMBasicBlockRef coro_split_after(Coro *s, LLVMValueRef at) {
 
 static int coro_suspends_at(Coro *s, LLVMValueRef inst) {
     LLVMValueRef f = coro_callee(inst);
-    return f && (coro_is_pause(f) || coro_find(&s->plain, f) >= 0);
+    return f && (coro_suspension(f) || coro_find(&s->plain, f) >= 0);
 }
 
 /* An arena is a per-thread stack, so one left open across a suspension would be
@@ -8328,15 +8374,22 @@ static int coro_arena_open_at_suspend(Coro *s, LLVMValueRef fn) {
 static LLVMValueRef coro_clone(Coro *s, LLVMValueRef f) {
     LLVMTypeRef type = LLVMGlobalGetValueType(f);
     unsigned n = LLVMCountParamTypes(type);
-    LLVMTypeRef *params = (LLVMTypeRef *)malloc((n ? n : 1) * sizeof(*params));
+    LLVMTypeRef *params = (LLVMTypeRef *)malloc((n + 1) * sizeof(*params));
     LLVMGetParamTypes(type, params);
+    params[n] = s->i1; /* eager: run to the first suspension at once */
     size_t len;
     const char *name = LLVMGetValueName2(f, &len);
     char *made = (char *)malloc(len + 4);
     memcpy(made, name, len);
     memcpy(made + len, "$co", 4);
-    LLVMValueRef g = LLVMAddFunction(s->m, made, LLVMFunctionType(s->ptr, params, n, 0));
+    LLVMValueRef g = LLVMAddFunction(s->m, made, LLVMFunctionType(
+        coro_started_type(s, LLVMGetReturnType(type)), params, n + 1, 0));
     LLVMSetLinkage(g, LLVMInternalLinkage);
+    /* An await transfers by tail call, which WebAssembly has only as a feature: without it
+     * a deep recursive await overflows. */
+    if (ir_target_is_explicit() && strncmp(ir_target_triple(), "wasm32", 6) == 0)
+        LLVMAddAttributeAtIndex(g, LLVMAttributeFunctionIndex,
+            LLVMCreateStringAttribute(s->c, "target-features", 15, "+tail-call", 10));
     tmp_free(made);
     tmp_free(params);
 
@@ -8372,27 +8425,118 @@ static LLVMValueRef coro_clone(Coro *s, LLVMValueRef f) {
     return g;
 }
 
-/* A call inside a coroutine to another: create the child, transfer to it, and on
- * the way back read its result and destroy it. */
+/* The index of an async function, or of its coroutine body; -1 for any other. */
+static long coro_index(Coro *s, LLVMValueRef f) {
+    long at = coro_find(&s->plain, f);
+    return at >= 0 ? at : coro_find(&s->co, f);
+}
+
+/* Marks every function whose awaits can reach a cycle. Taking away, again and again, those
+ * whose every callee is already clear leaves exactly these. */
+static void coro_mark_cycles(Coro *s) {
+    size_t n = s->co.count;
+    s->cyclic = (char *)malloc(n);
+    memset(s->cyclic, 1, n);
+    for (int changed = 1; changed;) {
+        changed = 0;
+        for (size_t i = n; i-- > 0;) {
+            if (!s->cyclic[i]) continue;
+            int clear = 1;
+            LLVMValueRef fn = s->co.at[i];
+            for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(fn); bb && clear;
+                 bb = LLVMGetNextBasicBlock(bb))
+                for (LLVMValueRef v = LLVMGetFirstInstruction(bb); v; v = LLVMGetNextInstruction(v)) {
+                    LLVMValueRef callee = coro_callee(v);
+                    long at = callee ? coro_index(s, callee) : -1;
+                    if (at >= 0 && s->cyclic[at]) { clear = 0; break; }
+                }
+            if (clear) { s->cyclic[i] = 0; changed = 1; }
+        }
+    }
+}
+
+/* Whether `from` can come to await `to`, through any chain of awaits. */
+static int coro_reaches(Coro *s, long from, long to) {
+    char *seen = (char *)calloc(s->co.count, 1);
+    long *work = (long *)malloc(s->co.count * sizeof(*work));
+    size_t n = 0;
+    int found = 0;
+    work[n++] = from;
+    seen[from] = 1;
+    while (n && !found) {
+        LLVMValueRef fn = s->co.at[work[--n]];
+        for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(fn); bb; bb = LLVMGetNextBasicBlock(bb))
+            for (LLVMValueRef v = LLVMGetFirstInstruction(bb); v; v = LLVMGetNextInstruction(v)) {
+                LLVMValueRef callee = coro_callee(v);
+                long at = callee ? coro_index(s, callee) : -1;
+                if (at == to) found = 1;
+                if (at >= 0 && !seen[at]) { seen[at] = 1; work[n++] = at; }
+            }
+    }
+    tmp_free(seen);
+    tmp_free(work);
+    return found;
+}
+
+/* Reads a finished child's result and destroys it. */
+static LLVMValueRef coro_take(Coro *s, LLVMValueRef child, LLVMValueRef theirs, LLVMTypeRef result) {
+    LLVMValueRef value = NULL;
+    if (LLVMGetTypeKind(result) != LLVMVoidTypeKind)
+        value = LLVMBuildLoad2(s->b, result, coro_field(s, coro_promise_type(s, result), theirs, 1),
+                               "co.result");
+    coro_intr(s, "llvm.coro.destroy", NULL, 0, &child, 1);
+    return value;
+}
+
+/* A call inside a coroutine to another: create the child, run or transfer to it, and take
+ * its result once it has ended. */
 static void coro_await(Coro *s, LLVMValueRef call, LLVMValueRef child_fn, LLVMTypeRef result) {
     unsigned argc = LLVMGetNumArgOperands(call);
-    LLVMValueRef *args = (LLVMValueRef *)malloc((argc ? argc : 1) * sizeof(*args));
+    LLVMValueRef *args = (LLVMValueRef *)malloc((argc + 1) * sizeof(*args));
     for (unsigned i = 0; i < argc; i++) args[i] = LLVMGetOperand(call, i);
+    long mine = coro_index(s, s->fn), its = coro_index(s, child_fn);
+    /* Only a child that can come to no cycle may start on its awaiter's stack: a recursive
+     * await is a transfer, which from inside a ramp is a nested call, and the frame could
+     * then end before its awaiter has linked itself. */
+    int elide = !coro_reaches(s, its, mine), eager = elide && !s->cyclic[its];
+    args[argc] = LLVMConstInt(s->i1, eager, 0);
     LLVMBasicBlockRef from = LLVMGetInstructionParent(call);
     LLVMBasicBlockRef after = coro_split_after(s, call);
     LLVMPositionBuilderAtEnd(s->b, from);
-    LLVMValueRef child = coro_call(s, child_fn, args, argc);
-    LLVMInstructionSetDebugLoc(child, LLVMInstructionGetDebugLoc(call));
+    LLVMValueRef started = coro_call(s, child_fn, args, argc + 1);
+    LLVMInstructionSetDebugLoc(started, LLVMInstructionGetDebugLoc(call));
     tmp_free(args);
+    /* The child is destroyed below, before this frame can end, so its frame may be
+     * part of this one, and it may run on this stack until it first suspends. Not
+     * where the two can recurse into each other. */
+    if (elide)
+        LLVMAddCallSiteAttribute(started, ~0U, LLVMCreateEnumAttribute(s->c,
+            LLVMGetEnumAttributeKindForName("coro_elide_safe", 15), 0));
+    int valued = LLVMGetTypeKind(result) != LLVMVoidTypeKind;
+    LLVMValueRef child = LLVMBuildExtractValue(s->b, started, 0, "co.child"), ready = NULL;
+    if (eager) {
+        LLVMBasicBlockRef wait = LLVMInsertBasicBlockInContext(s->c, after, "co.wait");
+        if (valued) ready = LLVMBuildExtractValue(s->b, started, 1, "co.ready");
+        LLVMBuildCondBr(s->b, LLVMBuildIsNull(s->b, child, "co.ended"), after, wait);
+        LLVMPositionBuilderAtEnd(s->b, wait);
+    }
     LLVMTypeRef promise = coro_promise_type(s, result);
-    LLVMValueRef theirs = coro_promise_of(s, child);
-    LLVMBuildStore(s->b, s->hdl, coro_field(s, promise, theirs, 0));
-    coro_suspend(s, child, 0, after);
-    LLVMPositionBuilderBefore(s->b, LLVMGetFirstInstruction(after));
-    LLVMValueRef value = NULL;
-    if (LLVMGetTypeKind(result) != LLVMVoidTypeKind)
-        value = LLVMBuildLoad2(s->b, result, coro_field(s, promise, theirs, 2), "co.result");
-    coro_intr(s, "llvm.coro.destroy", NULL, 0, &child, 1);
+    LLVMValueRef theirs = coro_promise_of(s, child, result);
+    LLVMValueRef link = coro_field(s, promise, theirs, 0);
+    LLVMBasicBlockRef resumed = LLVMInsertBasicBlockInContext(s->c, after, "co.resumed");
+    LLVMBuildStore(s->b, s->hdl, link);
+    coro_suspend(s, eager ? NULL : child, s->identity, 0, resumed);
+    LLVMPositionBuilderAtEnd(s->b, resumed);
+    LLVMValueRef value = coro_take(s, child, theirs, result);
+    LLVMBuildBr(s->b, after);
+    if (value && eager) {
+        LLVMPositionBuilderBefore(s->b, LLVMGetFirstInstruction(after));
+        LLVMValueRef phi = LLVMBuildPhi(s->b, result, "co.value");
+        LLVMValueRef values[2] = { ready, value };
+        LLVMBasicBlockRef blocks[2] = { from, resumed };
+        LLVMAddIncoming(phi, values, blocks, 2);
+        value = phi;
+    }
     if (value) LLVMReplaceAllUsesWith(call, value);
     LLVMInstructionEraseFromParent(call);
 }
@@ -8403,6 +8547,7 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
     s->promise = coro_promise_type(s, result);
     LLVMAddAttributeAtIndex(fn, ~0U, LLVMCreateEnumAttribute(s->c,
         LLVMGetEnumAttributeKindForName("presplitcoroutine", 17), 0));
+    /* Every destroy below follows completion, so no suspension point needs one. */
 
     CoroList rets = {0}, waits = {0}, allocas = {0};
     for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(fn); bb; bb = LLVMGetNextBasicBlock(bb))
@@ -8418,6 +8563,10 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
     s->suspend_ret = LLVMAppendBasicBlockInContext(s->c, fn, "co.ret");
     s->cleanup = LLVMAppendBasicBlockInContext(s->c, fn, "co.cleanup");
     s->final = LLVMAppendBasicBlockInContext(s->c, fn, "co.final");
+    LLVMPositionBuilderAtEnd(s->b, s->suspend_ret);
+    s->answer = LLVMBuildPhi(s->b, s->ptr, "co.answer");
+    s->answered = LLVMGetTypeKind(result) == LLVMVoidTypeKind ? NULL
+                      : LLVMBuildPhi(s->b, result, "co.answered");
 
     LLVMPositionBuilderAtEnd(s->b, entry);
     for (size_t i = 0; i < allocas.count; i++) {
@@ -8425,83 +8574,141 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
         LLVMInsertIntoBuilder(s->b, allocas.at[i]);
     }
     s->prom = LLVMBuildAlloca(s->b, s->promise, "co.promise");
-    LLVMSetAlignment(s->prom, CORO_PROMISE_ALIGN);
-    LLVMValueRef ida[4] = { LLVMConstInt(s->i32, CORO_PROMISE_ALIGN, 0), s->prom,
+    unsigned align = coro_promise_align(s, result);
+    LLVMSetAlignment(s->prom, align);
+    LLVMValueRef ida[4] = { LLVMConstInt(s->i32, align, 0), s->prom,
                             LLVMConstNull(s->ptr), LLVMConstNull(s->ptr) };
     s->id = coro_intr(s, "llvm.coro.id", NULL, 0, ida, 4);
+    /* `coro.alloc` is what lets LLVM leave the allocation out. */
+    LLVMBasicBlockRef alloc = LLVMInsertBasicBlockInContext(s->c, body, "co.alloc");
+    LLVMBasicBlockRef begin = LLVMInsertBasicBlockInContext(s->c, body, "co.begin");
+    LLVMValueRef need = coro_intr(s, "llvm.coro.alloc", NULL, 0, &s->id, 1);
+    LLVMBuildCondBr(s->b, need, alloc, begin);
+    LLVMPositionBuilderAtEnd(s->b, alloc);
     LLVMValueRef size = coro_intr(s, "llvm.coro.size", &s->size, 1, NULL, 0);
     LLVMValueRef mem = coro_call(s, s->alloc_fn, &size, 1);
-    LLVMValueRef ba[2] = { s->id, mem };
+    LLVMBuildBr(s->b, begin);
+    LLVMPositionBuilderAtEnd(s->b, begin);
+    LLVMValueRef memory = LLVMBuildPhi(s->b, s->ptr, "co.memory");
+    LLVMValueRef from_values[2] = { LLVMConstNull(s->ptr), mem };
+    LLVMBasicBlockRef from_blocks[2] = { entry, alloc };
+    LLVMAddIncoming(memory, from_values, from_blocks, 2);
+    LLVMValueRef ba[2] = { s->id, memory };
     s->hdl = coro_intr(s, "llvm.coro.begin", NULL, 0, ba, 2);
     LLVMBuildStore(s->b, LLVMConstNull(s->ptr), coro_field(s, s->promise, s->prom, 0));
-    LLVMBuildStore(s->b, LLVMConstNull(s->ptr), coro_field(s, s->promise, s->prom, 1));
-    coro_suspend(s, NULL, 0, body);
+    LLVMBasicBlockRef lazy = LLVMInsertBasicBlockInContext(s->c, body, "co.lazy");
+    LLVMBuildCondBr(s->b, LLVMGetParam(fn, LLVMCountParams(fn) - 1), body, lazy);
+    LLVMPositionBuilderAtEnd(s->b, lazy);
+    coro_suspend(s, NULL, NULL, 0, body);
 
     for (size_t i = 0; i < waits.count; i++) {
         LLVMValueRef call = waits.at[i];
         LLVMValueRef callee = coro_callee(call);
-        if (coro_is_pause(callee)) {
-            LLVMValueRef millis = LLVMGetOperand(call, 0);
+        const char *suspension = coro_suspension(callee);
+        if (suspension) {
+            /* The frame, then what the program passed. */
+            LLVMTypeRef params[4] = { s->ptr };
+            LLVMValueRef args[4] = { s->hdl };
+            unsigned argc = LLVMGetNumArgOperands(call);
+            for (unsigned k = 0; k < argc && k < 3; k++) {
+                args[k + 1] = LLVMGetOperand(call, k);
+                params[k + 1] = LLVMTypeOf(args[k + 1]);
+            }
             LLVMBasicBlockRef from = LLVMGetInstructionParent(call);
             LLVMBasicBlockRef after = coro_split_after(s, call);
             LLVMInstructionEraseFromParent(call);
             LLVMPositionBuilderAtEnd(s->b, from);
-            LLVMTypeRef params[2] = { s->ptr, LLVMTypeOf(millis) };
-            LLVMValueRef args[2] = { s->hdl, millis };
-            coro_call(s, coro_declare(s, "prismio_aio_suspend_sleep",
-                                      LLVMVoidTypeInContext(s->c), params, 2), args, 2);
-            coro_suspend(s, NULL, 0, after);
+            coro_call(s, coro_declare(s, suspension, LLVMVoidTypeInContext(s->c), params, argc + 1),
+                      args, argc + 1);
+            coro_suspend(s, NULL, NULL, 0, after);
         } else {
             long at = coro_find(&s->plain, callee);
             coro_await(s, call, s->co.at[at], LLVMGetReturnType(LLVMGlobalGetValueType(callee)));
         }
     }
+    LLVMValueRef ended = NULL;
+    if (LLVMGetTypeKind(result) != LLVMVoidTypeKind) {
+        LLVMPositionBuilderAtEnd(s->b, s->final);
+        ended = LLVMBuildPhi(s->b, result, "co.ended");
+    }
     for (size_t i = 0; i < rets.count; i++) {
         LLVMPositionBuilderBefore(s->b, rets.at[i]);
-        if (LLVMGetNumOperands(rets.at[i]) > 0)
-            LLVMBuildStore(s->b, LLVMGetOperand(rets.at[i], 0),
-                           coro_field(s, s->promise, s->prom, 2));
+        if (ended) {
+            LLVMValueRef v = LLVMGetOperand(rets.at[i], 0);
+            LLVMBasicBlockRef in = LLVMGetInstructionParent(rets.at[i]);
+            LLVMAddIncoming(ended, &v, &in, 1);
+        }
         LLVMBuildBr(s->b, s->final);
         LLVMInstructionEraseFromParent(rets.at[i]);
     }
 
-    /* The end: hand control to whoever awaited this, or tell the scope. */
-    LLVMBasicBlockRef root = LLVMAppendBasicBlockInContext(s->c, fn, "co.root");
+    /* The end. Whoever awaits this takes over; a task tells its scope; and with nobody
+     * told yet (still on the awaiter's stack, or driven by plain code) the link says so. */
+    LLVMBasicBlockRef linked = LLVMAppendBasicBlockInContext(s->c, fn, "co.linked");
     LLVMBasicBlockRef tell = LLVMAppendBasicBlockInContext(s->c, fn, "co.tell");
+    LLVMBasicBlockRef early = LLVMAppendBasicBlockInContext(s->c, fn, "co.early");
+    LLVMBasicBlockRef back = LLVMAppendBasicBlockInContext(s->c, fn, "co.back");
     LLVMBasicBlockRef leave = LLVMAppendBasicBlockInContext(s->c, fn, "co.leave");
     LLVMBasicBlockRef never = LLVMAppendBasicBlockInContext(s->c, fn, "co.never");
     LLVMPositionBuilderAtEnd(s->b, s->final);
-    LLVMValueRef waiter = LLVMBuildLoad2(s->b, s->ptr,
-                                         coro_field(s, s->promise, s->prom, 0), "co.waiter");
-    LLVMBuildCondBr(s->b, LLVMBuildIsNull(s->b, waiter, "co.isroot"), root, leave);
-    LLVMPositionBuilderAtEnd(s->b, root);
-    LLVMValueRef scope = LLVMBuildLoad2(s->b, s->ptr,
-                                        coro_field(s, s->promise, s->prom, 1), "co.scope");
-    LLVMBuildCondBr(s->b, LLVMBuildIsNull(s->b, scope, "co.driven"), leave, tell);
+    LLVMValueRef slot = coro_field(s, s->promise, s->prom, 0);
+    LLVMValueRef link = LLVMBuildLoad2(s->b, s->ptr, slot, "co.link");
+    LLVMBuildCondBr(s->b, LLVMBuildIsNull(s->b, link, "co.alone"), early, linked);
+    LLVMPositionBuilderAtEnd(s->b, early);
+    LLVMTypeRef word = LLVMInt64TypeInContext(s->c);
+    LLVMValueRef one = LLVMConstInt(word, 1, 0);
+    coro_answer(s, LLVMConstNull(s->ptr), ended);
+    LLVMBasicBlockRef drop = LLVMInsertBasicBlockInContext(s->c, linked, "co.drop");
+    LLVMValueRef ma[2] = { s->id, s->hdl };
+    LLVMValueRef mine = coro_intr(s, "llvm.coro.free", NULL, 0, ma, 2);
+    LLVMBuildCondBr(s->b, LLVMBuildIsNull(s->b, mine, "co.elided"), s->suspend_ret, drop);
+    LLVMPositionBuilderAtEnd(s->b, drop);
+    coro_call(s, s->free_fn, &mine, 1);
+    LLVMBuildBr(s->b, s->suspend_ret);
+    coro_answer(s, LLVMConstNull(s->ptr), ended);
+    LLVMPositionBuilderAtEnd(s->b, linked);
+    if (ended) LLVMBuildStore(s->b, ended, coro_field(s, s->promise, s->prom, 1));
+    LLVMBasicBlockRef waited = LLVMInsertBasicBlockInContext(s->c, tell, "co.waited");
+    LLVMBuildCondBr(s->b, LLVMBuildICmp(s->b, LLVMIntEQ, link,
+        LLVMConstIntToPtr(LLVMConstInt(word, CORO_DRIVEN, 0), s->ptr), "co.driven"), leave, waited);
+    LLVMPositionBuilderAtEnd(s->b, waited);
+    LLVMValueRef bit = LLVMBuildAnd(s->b, LLVMBuildPtrToInt(s->b, link, word, ""), one, "");
+    LLVMBuildCondBr(s->b, LLVMBuildICmp(s->b, LLVMIntNE, bit, LLVMConstNull(word), "co.spawned"),
+                    tell, back);
     LLVMPositionBuilderAtEnd(s->b, tell);
+    LLVMValueRef minus = LLVMConstInt(word, (unsigned long long)-1, 1);
+    LLVMValueRef scope = LLVMBuildGEP2(s->b, s->i8, link, &minus, 1, "co.scope");
     LLVMTypeRef two[2] = { s->ptr, s->ptr };
     LLVMValueRef told[2] = { scope, s->hdl };
     coro_call(s, coro_declare(s, "prismio_aio_task_done", LLVMVoidTypeInContext(s->c), two, 2),
               told, 2);
     LLVMBuildBr(s->b, leave);
     LLVMPositionBuilderAtEnd(s->b, leave);
-    LLVMValueRef noop = coro_intr(s, "llvm.coro.noop", NULL, 0, NULL, 0);
-    LLVMValueRef to = LLVMBuildSelect(s->b, LLVMBuildIsNull(s->b, waiter, "co.last"),
-                                      noop, waiter, "co.to");
-    coro_suspend(s, to, 1, never);
+    coro_suspend(s, NULL, NULL, 0, never);
+    /* `back` reads the link after the save, so that it takes no place in the frame. */
+    LLVMPositionBuilderAtEnd(s->b, back);
+    coro_suspend(s, slot, s->back, 1, never);
     LLVMPositionBuilderAtEnd(s->b, never);
     LLVMBuildUnreachable(s->b);
 
     LLVMPositionBuilderAtEnd(s->b, s->cleanup);
     LLVMValueRef fa[2] = { s->id, s->hdl };
+    coro_answer(s, s->hdl, NULL);
     LLVMValueRef frame = coro_intr(s, "llvm.coro.free", NULL, 0, fa, 2);
+    LLVMBasicBlockRef release = LLVMInsertBasicBlockInContext(s->c, s->suspend_ret, "co.release");
+    LLVMBuildCondBr(s->b, LLVMBuildIsNull(s->b, frame, "co.elided"), s->suspend_ret, release);
+    LLVMPositionBuilderAtEnd(s->b, release);
     coro_call(s, s->free_fn, &frame, 1);
+    coro_answer(s, s->hdl, NULL);
     LLVMBuildBr(s->b, s->suspend_ret);
 
     LLVMPositionBuilderAtEnd(s->b, s->suspend_ret);
     LLVMValueRef ea[3] = { s->hdl, coro_false(s), LLVMConstNull(s->tok) };
     coro_intr(s, "llvm.coro.end", NULL, 0, ea, 3);
-    LLVMBuildRet(s->b, s->hdl);
+    LLVMValueRef both = LLVMBuildInsertValue(s->b, LLVMGetPoison(coro_started_type(s, result)),
+                                             s->answer, 0, "");
+    if (s->answered) both = LLVMBuildInsertValue(s->b, both, s->answered, 1, "");
+    LLVMBuildRet(s->b, both);
 
     tmp_free(rets.at);
     tmp_free(waits.at);
@@ -8512,12 +8719,16 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
 static void coro_driver(Coro *s, LLVMValueRef f, LLVMValueRef g) {
     LLVMTypeRef result = LLVMGetReturnType(LLVMGlobalGetValueType(f));
     unsigned n = LLVMCountParams(f);
-    LLVMValueRef *args = (LLVMValueRef *)malloc((n ? n : 1) * sizeof(*args));
+    LLVMValueRef *args = (LLVMValueRef *)malloc((n + 1) * sizeof(*args));
     for (unsigned i = 0; i < n; i++) args[i] = LLVMGetParam(f, i);
+    args[n] = coro_false(s);
     LLVMPositionBuilderAtEnd(s->b, LLVMAppendBasicBlockInContext(s->c, f, "entry"));
     LLVMSetCurrentDebugLocation2(s->b, NULL);
-    LLVMValueRef h = coro_call(s, g, args, n);
+    LLVMValueRef h = LLVMBuildExtractValue(s->b, coro_call(s, g, args, n + 1), 0, "co.root");
     tmp_free(args);
+    LLVMBuildStore(s->b, LLVMConstIntToPtr(LLVMConstInt(LLVMInt64TypeInContext(s->c), CORO_DRIVEN, 0),
+                                           s->ptr),
+                   coro_field(s, coro_promise_type(s, result), coro_promise_of(s, h, result), 0));
     LLVMTypeRef two[2] = { s->ptr, s->ptr };
     LLVMValueRef drive[2] = { h, s->resume };
     coro_call(s, coro_declare(s, "prismio_aio_run_sync", LLVMVoidTypeInContext(s->c), two, 2),
@@ -8526,7 +8737,7 @@ static void coro_driver(Coro *s, LLVMValueRef f, LLVMValueRef g) {
     if (LLVMGetTypeKind(result) != LLVMVoidTypeKind) {
         LLVMTypeRef promise = coro_promise_type(s, result);
         value = LLVMBuildLoad2(s->b, result,
-                               coro_field(s, promise, coro_promise_of(s, h), 2), "co.result");
+                               coro_field(s, promise, coro_promise_of(s, h, result), 1), "co.result");
     }
     coro_intr(s, "llvm.coro.destroy", NULL, 0, &h, 1);
     if (value) LLVMBuildRet(s->b, value);
@@ -8586,7 +8797,7 @@ static int coro_lower(LLVMModuleRef m) {
         grew = 0;
         for (size_t i = 0; i < async.count; i++) {
             LLVMValueRef f = async.at[i];
-            if (coro_find(&s.plain, f) >= 0 || coro_is_pause(f)) continue;
+            if (coro_find(&s.plain, f) >= 0 || coro_suspension(f)) continue;
             for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(f); bb && !grew;
                  bb = LLVMGetNextBasicBlock(bb))
                 for (LLVMValueRef v = LLVMGetFirstInstruction(bb); v; v = LLVMGetNextInstruction(v))
@@ -8621,6 +8832,10 @@ static int coro_lower(LLVMModuleRef m) {
         LLVMSetLinkage(s.identity, LLVMInternalLinkage);
         LLVMPositionBuilderAtEnd(s.b, LLVMAppendBasicBlockInContext(s.c, s.identity, "entry"));
         LLVMBuildRet(s.b, LLVMGetParam(s.identity, 0));
+        s.back = LLVMAddFunction(m, "prismio.coro.back", LLVMFunctionType(s.ptr, two, 2, 0));
+        LLVMSetLinkage(s.back, LLVMInternalLinkage);
+        LLVMPositionBuilderAtEnd(s.b, LLVMAppendBasicBlockInContext(s.c, s.back, "entry"));
+        LLVMBuildRet(s.b, LLVMBuildLoad2(s.b, s.ptr, LLVMGetParam(s.back, 0), "to"));
         s.resume = coro_helper(&s, "prismio.coro.resume", "llvm.coro.resume");
         s.destroy = coro_helper(&s, "prismio.coro.destroy", "llvm.coro.destroy");
 
@@ -8637,6 +8852,7 @@ static int coro_lower(LLVMModuleRef m) {
         if (!failed) {
             for (size_t i = 0; i < s.plain.count; i++)
                 coro_push(&s.co, coro_clone(&s, s.plain.at[i]));
+            coro_mark_cycles(&s);
             for (size_t i = 0; i < s.co.count; i++) {
                 LLVMSetCurrentDebugLocation2(s.b, NULL);
                 coro_build(&s, s.co.at[i],
@@ -8650,18 +8866,21 @@ static int coro_lower(LLVMModuleRef m) {
                 LLVMValueRef call = targets.at[i], marker = spawns.at[i];
                 long at = coro_find(&s.plain, coro_callee(call));
                 unsigned argc = LLVMGetNumArgOperands(call);
-                LLVMValueRef *args = (LLVMValueRef *)malloc((argc ? argc : 1) * sizeof(*args));
+                LLVMValueRef *args = (LLVMValueRef *)malloc((argc + 1) * sizeof(*args));
+                args[argc] = coro_false(&s);
                 for (unsigned k = 0; k < argc; k++) args[k] = LLVMGetOperand(call, k);
                 LLVMValueRef scope = LLVMGetOperand(marker, 0);
                 LLVMPositionBuilderBefore(s.b, marker);
                 LLVMSetCurrentDebugLocation2(s.b, LLVMInstructionGetDebugLoc(call)
                     ? LLVMInstructionGetDebugLoc(call) : NULL);
-                LLVMValueRef h = coro_call(&s, s.co.at[at], args, argc);
+                LLVMValueRef h = LLVMBuildExtractValue(s.b, coro_call(&s, s.co.at[at], args, argc + 1),
+                                                       0, "co.task");
                 tmp_free(args);
-                LLVMTypeRef promise = coro_promise_type(&s,
-                    LLVMGetReturnType(LLVMGlobalGetValueType(s.plain.at[at])));
-                LLVMBuildStore(s.b, scope,
-                               coro_field(&s, promise, coro_promise_of(&s, h), 1));
+                LLVMTypeRef result = LLVMGetReturnType(LLVMGlobalGetValueType(s.plain.at[at]));
+                LLVMValueRef one = LLVMConstInt(LLVMInt64TypeInContext(s.c), 1, 0);
+                LLVMValueRef tagged = LLVMBuildGEP2(s.b, s.i8, scope, &one, 1, "co.tagged");
+                LLVMBuildStore(s.b, tagged, coro_field(&s, coro_promise_type(&s, result),
+                                                       coro_promise_of(&s, h, result), 0));
                 LLVMTypeRef four[4] = { s.ptr, s.ptr, s.ptr, s.ptr };
                 LLVMValueRef queue[4] = { scope, h, s.resume, s.destroy };
                 coro_call(&s, coro_declare(&s, "prismio_aio_spawn",
@@ -8683,6 +8902,7 @@ static int coro_lower(LLVMModuleRef m) {
     tmp_free(targets.at);
     tmp_free(s.plain.at);
     tmp_free(s.co.at);
+    tmp_free(s.cyclic);
     return failed;
 }
 

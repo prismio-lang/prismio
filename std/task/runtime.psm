@@ -13,9 +13,15 @@
 //
 // A task takes numbers and `Bool`s as they are. Anything else goes to a `sink` parameter and is
 // the task's from the `spawn` on.
+//
+// A task may not block its thread, and neither may what it calls: `join`, awaiting a `Future`
+// held in a variable, a plain `scope`, `send` and `receive` on a `Channel`, reading standard input
+// or a child process, `sleep` and `waitReadable` are compile errors there. Foreign functions and
+// calls through a function value or a `dyn` are not checked.
 
 private extern fn prismio_aio_runtime_new(threads: Int) -> Int
 private extern fn prismio_aio_sleep(milliseconds: I64)
+private extern fn prismio_aio_ready(descriptor: Int, writing: Int, milliseconds: I64)
 
 public struct Runtime {
     public slot: Int
@@ -39,4 +45,15 @@ public fn prismio_task_hand_off<T>(sink value: T) -> Channel<T> {
 // from plain code it blocks the thread. The compiler recognises it by name.
 public async fn pause(milliseconds: I64) {
     prismio_aio_sleep(milliseconds)
+}
+
+// Waits until `descriptor` can be read, or written when `writing` is 1, or until
+// `milliseconds` pass (negative for no limit). It answers nothing: the caller tries the
+// operation again. In a task it gives the thread to other tasks. The compiler recognises it
+// by name.
+//
+// Call it only after the operation has said it would block: what is heard of is a change, so
+// waiting on a descriptor that still holds unread bytes may never end.
+public async fn prismio_aio_readiness(descriptor: Int, writing: Int, milliseconds: I64) {
+    prismio_aio_ready(descriptor, writing, milliseconds)
 }

@@ -6,6 +6,7 @@
 // does for each section.
 
 import std.string
+import ast.fn_attrs
 import ast.nodes
 import common.native
 import common.package_imports
@@ -24,6 +25,12 @@ public fn libraryEmissionModule() -> String {
 // Whether this build is the whole program rather than a library's section.
 public fn emittingLibrary() -> Bool {
     return emittedLibraryModule.equals("") == false
+}
+
+// An `async fn` of `std` is emitted by each program, from the interface, as a generic is:
+// only there can it be given the coroutine body that lets it suspend.
+private fn programOwnsAsync(func: ASTNode, owner: String) -> Bool {
+    return nodeIsAsync(func) and owner.startsWith("std.")
 }
 
 // A PLIB contributes the original non-generic definitions for its module as
@@ -49,8 +56,10 @@ public fn shouldEmitFunctionFromSource(func: ASTNode) -> Bool {
     let emittingPackage = packageSource()
     if (emittingPackage.equals("") == false) {
         return owner.equals(emittingPackage) and nodeIsNull(func.genericInfo)
+            and programOwnsAsync(func, owner) == false
     }
-    if (owner.equals("") == false and compiler_plib_module_registered(owner) == 1 and nodeIsNull(func.genericInfo)) {
+    if (owner.equals("") == false and compiler_plib_module_registered(owner) == 1 and nodeIsNull(func.genericInfo)
+            and programOwnsAsync(func, owner) == false) {
         return false
     }
     if (emissionModule.equals("") == false) {
@@ -67,11 +76,12 @@ public fn shouldEmitFunctionFromSource(func: ASTNode) -> Bool {
         // emitted, so `println` linked against a declaration with no definition.
         let isEntryModule = qualifier.equals("") or qualifier.equals(emissionModule)
         if (isEntryModule == false or nodeExists(func.genericInfo)) { return false }
+        if (programOwnsAsync(func, emissionModule)) { return false }
         return functionAsksTarget(func.child2) == false
     }
     if (qualifier.equals("") == false
         and compiler_plib_module_registered(qualifier) == 1
-        and nodeIsNull(func.genericInfo)) {
+        and nodeIsNull(func.genericInfo) and programOwnsAsync(func, qualifier) == false) {
         return functionAsksTarget(func.child2)
     }
     return true

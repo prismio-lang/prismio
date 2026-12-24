@@ -2866,9 +2866,11 @@ public fn generateModule(module: ASTNode) {
                 retType = "i32"
             }
             ir_set_fn_return_type(functionSymbolName(stmt), retType)
-            // The one suspension a coroutine has, told apart from a program's own `pause`.
-            if (stmt.s1.equals("pause") and diag_file_module(stmt.file).equals("std.task.runtime")) {
-                ir_coro_pause(functionSymbolName(stmt))
+            // The two suspensions a coroutine has, told apart from a program's own functions
+            // of those names.
+            if (diag_file_module(stmt.file).equals("std.task.runtime")) {
+                if (stmt.s1.equals("pause")) { ir_coro_pause(functionSymbolName(stmt)) }
+                if (stmt.s1.equals("prismio_aio_readiness")) { ir_coro_readiness(functionSymbolName(stmt)) }
             }
             if (stmt.s1.equals(globalsInitName())) { irGlobalsInit = functionSymbolName(stmt) }
             if (shouldEmitFunctionFromSource(stmt)) {

@@ -1,6 +1,6 @@
 # Explicit async, one networking API
 
-**Status: proposed 2026-12-23. Stage 0 passed (section 8); the first part of stage 1 is in the tree (section 9).** Spellings are sketches and are the
+**Status: 2026-12-23. Stage 0 passed (section 8); stages 1 and 2 are in the tree (sections 9 and 10).** Spellings are sketches and are the
 user's to decide (section 7), except `scope(runtime) { }`, which the user chose.
 
 [ASYNC_PLAN.md](ASYNC_PLAN.md) describes what exists: `await` of a held future runs it
@@ -147,10 +147,13 @@ The same `echo` runs one client with `join echo(conn)`, a thread per client unde
    with no separate start call, and `Runtime()` means one thread (decided 2026-12-23). An `async fn` that opens a task scope takes it as a parameter.
    There is no `Runtime.current` and no built-in name for it, and since it is a value a program
    may create more than one.
-2. **Cancellation:** `await` answers an error (proposed, since it is visible), or the task is
-   destroyed where it waits.
+2. **Cancellation: decided 2026-12-23, `await` answers an error.** It is visible, and drops run
+   on the ordinary return paths, so no destroy edge is needed for a suspended task.
 3. **Sending blocking work to the pool:** spelling open.
-4. **Declaring a function blocking:** spelling open.
+4. **Declaring a function blocking:** spelling open, decided later. Until then a fixed list
+   stands in and foreign functions are not judged.
+5. **Order: decided 2026-12-23, sockets on one thread (stage 6) may come before stage 4.**
+6. **The name `pause` stays** (2026-12-23).
 
 ## 8 · Stage 0 results (2026-12-23)
 
@@ -223,14 +226,10 @@ runtimes and shutdown on drop are not built.
 **Also refused:** opening a `scope(runtime)` from anything a task calls (a runtime error), and
 an `await` with an arena open (a compile error naming the function).
 
-**Not yet refused, and should be (stage 2):** `join`, a plain `scope` or a blocking call inside a
-task blocks the worker; awaiting a future held in a variable runs it on the worker.
 `dyn` and precompiled-package `async fn`s do not pause.
 
 **Fixed on the way:** `join f(x)` of an `async fn` with a number parameter did not link, in the
 current release too.
-
-**The name `pause` is provisional** and the user's to choose.
 
 **Checked:** `prismio suite full`, with `tests/test_610_runtime_tasks.psm`,
 `neg_611_runtime_scope_refusals`, the `await_in_region_refused` harness test and `test_613_own_pause` new.
@@ -248,3 +247,134 @@ flat.
 **The `Runtime` thread must register with the allocator** (`prismio_memory_threads_enable` before
 it starts, `prismio_memory_thread_enter` on it). The first commit of stage 1 did neither, so the
 two threads shared one unlocked free list and a program that allocated in both could crash.
+
+## 10 · Stage 2 (2026-12-23)
+
+**Blocking is refused in what a task can reach** (`sema/task_blocking.psm`): `join`, `await` of a
+held future, a plain `scope`, `Channel` `send` and `receive`, `std.time.sleep`, `std.io.input`,
+`waitReadable`, and `wait`, `run`, `readAll` and `readSome` of `std.process`. The checker follows
+direct calls, generic ones included, from every `spawn` in a `scope(runtime)`. An `async fn` that
+no task reaches may block as before, so this narrows rule 4 of section 2: thread-based `async`
+code still compiles.
+
+**Not judged:** foreign functions, calls through a function value or `dyn`, file reads and writes,
+and output.
+
+**Drops** across an `await` (early `return`, `break`, `continue`, a moved value) are clean under
+`--verify` (`test_626_task_drops`). **Arenas:** an arena open across an `await` is a compile error,
+as in stage 1.
+
+**WebAssembly:** `scope(runtime)` runs under wasmtime (`wasm32-wasip3`), checked by hand on
+test_610, 613, 614 and 616.
+
+**Task costs** are in `benchmarks/net`. What made them:
+
+- The ready queue and timers are the worker's alone, so a switch takes no lock; `pause(0)` puts
+  the frame at the back of the queue without reading the clock. Spawns and the clock are looked
+  at every 61 resumes and whenever the queue is empty (`test_628_task_fairness`).
+- Each scope has its own list of 4 KB blocks of spawns, written by the thread that opened it and
+  read by the worker. A spawn locks only to wake a sleeping worker (`test_630_task_scopes`).
+- The ready queue is recycled blocks. Timers of one length share one of 16 FIFO lanes; other
+  lengths go to the heap.
+- An awaited child's frame is part of its caller's (`llvm.coro.alloc` and `coro_elide_safe`),
+  except where the two can recurse into each other. Where nothing it can await is on a cycle, it
+  also runs on the caller's stack until it first suspends (`test_629_task_recursion`).
+- A frame's promise is one tagged word and the result. A spawned or awaited frame hands back
+  through its own slot, so the target takes no place of its own in the frame.
+- On WebAssembly the coroutine functions are built with `+tail-call`, or deep recursive awaits
+  overflow.
+
+Tried and dropped: `coro_only_destroy_when_complete` (no change in time or size) and waking
+timers in batches (no change in memory).
+
+**Open for stage 4** (harmless with one worker): a frame is published to the ready queue or a
+timer before its suspend index is stored, and an awaited child's parent link is stored after the
+child has started. With several workers, either could be resumed too early.
+
+## 11 · `std.net`, TCP on one thread (2026-12-24)
+
+**Surface** (names decided 2026-12-24): `TcpListener.bind/port/accept/close`,
+`TcpStream.connect/read/writeAll/clone/close`, `NetError`. Closing is explicit. `accept`,
+`connect`, `read` and `writeAll` take `timeout: Duration?`, which covers the whole operation.
+Numeric addresses only.
+
+**Seam.** A second suspension point beside `pause`: `prismio_aio_readiness(descriptor, writing,
+milliseconds)` of `std.task.runtime`. `std.net` tries the operation, waits, and tries again, so
+the runtime only reports readiness (kqueue, epoll). Section 5 asked for an operation-shaped
+driver; IOCP will need that or zero-byte reads.
+
+**The poller, after mio and Tokio.** A descriptor is registered once a direction and is
+edge-triggered; what arrives with nobody waiting is remembered, so
+`prismio_aio_readiness` is for after an operation that said it would block. A short read
+waits at once, without the `recv` that would say the same (Tokio does this), except once the
+peer has closed. Sockets are made non-blocking in one call where the system can
+(`SOCK_NONBLOCK`, `accept4`). A task takes 128 operations that did not wait before it gives
+the thread away, which is Tokio's budget.
+
+Against the one-shot registration it replaced, interleaved on one machine: 6 to 7% less
+server CPU per request at 1 and 100 connections. **At 10,000 it is a regression**: the new
+runtime was slower in all six comparisons, by 2 to 16% (typically about 10%), with a worse
+p99 (254 to 440 ms before, 460 to 560 ms after in five of them), at about the same server CPU.
+It makes half the `recv` calls and blocks in the poller about twice as often; the load
+generator spends about 4% more CPU a request. The cause is not established. Without the
+short-read skip about half of the throughput came back in the one run that tried it; budget
+32 and 1,024 events a poll did not help. The replaced runtime was never committed; a copy is
+in `~/.cache/prismio/notes/program_support.oneshot-2026-12-24.c`.
+
+**Closing under a waiter.** A socket closed through a second handle (`clone()`), from the
+plain thread or a task, wakes what waits on it. Each number has a close count; the woken
+operation, if it was suspended, sees it moved and fails with `NetError.Other(9)` without
+touching the number.
+
+**What it needed from the compiler:**
+
+- `join f(x)` of an `async fn` is now that call, as `await f(x)` is. It used to move the
+  arguments (`join server.accept()` took `server`) and leak the result.
+- An `async fn` of `std` is emitted by each program from the library's interface, as a generic
+  is. Precompiled ones could not suspend.
+
+**Open:**
+
+- A value bound by `if let`, `while let` or `match` cannot be given to a task, so the server
+  loop writes `spawn echo(conn.clone())`. Binding a temporary `Result` should own its value.
+- No DNS, UDP, `limit` on a scope, Windows or WebAssembly sockets.
+- A close from the plain thread that lands just before a task's wait, or between its check
+  and its retry, can still leave the task using a reused number. It goes with the `clone()`
+  question: one owner for a socket would remove both.
+- An accept loop in a task cannot be ended from outside: no `clone()` on a listener, no
+  cancellation.
+- Linux (arm64, glibc 2.43) builds and passes tests 610 and 626 to 636.
+- 10,000 connections take about 1.5 KB each against the C++ server's 1.1 KB.
+
+## 12 · Left to build (2026-12-24)
+
+Decided 2026-12-24: finish networking before performance work. Names and syntax that are new
+go to the user first.
+
+**Sockets and `std.net`**
+
+- Ownership: a value bound by `if let`, `while let` or `match` cannot go to a task, hence
+  `conn.clone()`. Open question for the user; one owner would also close the reused-number
+  case in section 11.
+- Stopping a server: nothing ends an accept loop inside a task from outside.
+- DNS (numeric addresses only today), UDP, Unix sockets.
+- Half-close, `TCP_NODELAY` and other options, a stream's local and peer address.
+- TLS and HTTP, with their benchmarks in `benchmarks/net`.
+- Windows (IOCP, which needs the operation-shaped seam of section 5 or zero-byte reads) and
+  WebAssembly sockets. Both answer `Unsupported`.
+
+**Tasks**
+
+- A task returns nothing, takes at most three arguments, and cannot yet own an optional, an
+  array, a function or a `Channel`.
+- Async channels (stage 3).
+- Cancellation (stage 5; decided: `await` answers an error). A `limit` on a scope.
+- A pool for blocking work, and how a function says it blocks (spelling open).
+- Several threads per `Runtime` (stage 4), with the frame publication order of section 10.
+- `scope(runtime)` on Windows.
+
+**Docs.** No website page explains `Runtime()`, `scope(runtime)` or task `async fn`;
+`language/async-await.md` describes the thread-based form only.
+
+**Deferred: performance.** 10,000 connections are about 10% slower with a worse p99 than
+with the replaced poller (section 11), and take more memory than the C++ server.

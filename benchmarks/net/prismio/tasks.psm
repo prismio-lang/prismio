@@ -1,0 +1,75 @@
+// Task costs on a Runtime: one workload per run, named on the command line.
+//
+//     tasks spawn  <tasks>              start tasks that do nothing, and finish them
+//     tasks switch <tasks> <rounds>     every task pauses `rounds` times
+//     tasks await  <children>           one task awaits children that answer at once
+//     tasks hold   <tasks> <millis>     keep them all asleep at the same time
+//
+// Prints `count:` (the operations done) and `elapsed_ns:`.
+import std.io
+import std.process
+import std.time
+import std.task.runtime
+
+async fn nothing(id: Int) { }
+
+async fn spin(rounds: Int) {
+    for k in 1..rounds { await pause(0) }
+}
+
+// The pause is never reached; it is there so that the call is a coroutine and not a
+// plain call.
+async fn child(value: Int) -> Int {
+    if (value < 0) { await pause(1) }
+    return value + 1
+}
+
+async fn parent(children: Int) {
+    let mut total = 0
+    for k in 1..children { total = await child(total) }
+    println("answer: ".concat(total.toString()))
+}
+
+async fn hold(milliseconds: Int) {
+    await pause(milliseconds as I64)
+}
+
+fn number(at: Int) -> Int {
+    if (at >= process.args.count) { return 0 }
+    return process.args[at].parseIntOr(0)
+}
+
+fn main() -> Int {
+    if (process.args.count < 3) {
+        println("usage: tasks spawn|switch|await|hold <n> [m]")
+        return 2
+    }
+    let workload = process.args[1]
+    let n = number(2)
+    let m = number(3)
+    let runtime = Runtime()
+    let mut count = n
+    let start = Instant.now()
+    if (workload.equals("spawn")) {
+        scope(runtime) {
+            for i in 1..n { spawn nothing(i) }
+        }
+    } else if (workload.equals("switch")) {
+        count = n * m
+        scope(runtime) {
+            for i in 1..n { spawn spin(m) }
+        }
+    } else if (workload.equals("await")) {
+        scope(runtime) { spawn parent(n) }
+    } else if (workload.equals("hold")) {
+        scope(runtime) {
+            for i in 1..n { spawn hold(m) }
+        }
+    } else {
+        return 2
+    }
+    let elapsed = start.elapsed().asNanos
+    println("count: ".concat(count.toString()))
+    println("elapsed_ns: ".concat(elapsed.toString()))
+    return 0
+}

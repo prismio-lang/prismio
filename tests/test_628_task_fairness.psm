@@ -1,0 +1,38 @@
+// A task that keeps yielding with `pause(0)` starves neither a timer nor a later spawn.
+// test: cache=never
+// expect-output: test_628_task_fairness.out
+import std.io
+import std.task.runtime
+
+let mut timerRan = false
+let mut lateRan = false
+
+async fn spin() {
+    let mut turns = 0
+    while (timerRan == false or lateRan == false) {
+        turns += 1
+        await pause(0)
+        if (turns == 100000000) { break }
+    }
+    println("spinner saw ".concat(timerRan.toString(), " ", lateRan.toString()))
+}
+
+async fn timer() {
+    await pause(5)
+    timerRan = true
+}
+
+async fn late() {
+    lateRan = true
+}
+
+fn main() {
+    let runtime = Runtime()
+    scope(runtime) {
+        spawn spin()
+        spawn timer()
+        join pause(10)
+        spawn late()
+    }
+    println("done")
+}

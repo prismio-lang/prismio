@@ -1,0 +1,84 @@
+// What a task on a `Runtime` may not do: wait in a way that holds the thread. A blocking
+// site is judged by what spawns it, so no `@expect` can carry it: that removes the function.
+// expect-error: `sleep` blocks the thread, which a task on a `Runtime` may not do
+// expect-error: `await` of a `Future` held in a variable blocks the thread
+// expect-error: `join` blocks the thread
+// expect-error: a `scope` of threads blocks the thread
+// expect-error: `readLine` blocks the thread
+// expect-error: `run` blocks the thread
+// expect-error: `wait` blocks the thread
+// expect-error: `send` on a `Channel` blocks the thread
+// expect-error: `receive` on a `Channel` blocks the thread
+import std.io
+import std.process
+import std.time
+import std.task.runtime
+
+async fn five() -> Int { return 5 }
+
+fn nap() { sleep(Duration.fromMillis(1)) }
+
+fn through<T>(x: T) -> T {
+    nap()
+    return x
+}
+
+async fn viaGeneric() {
+    let n = through(1)
+}
+
+async fn held() {
+    let f = five()
+    let a = await f
+}
+
+async fn joins() {
+    let b = join five()
+}
+
+async fn threadScope() {
+    scope { }
+}
+
+async fn reads() {
+    let line = readLine()
+}
+
+async fn sends() {
+    let c = Channel<String>(1)
+    c.send("a")
+}
+
+async fn receives() {
+    let c = Channel<String>(1)
+    let r = c.receive()
+}
+
+async fn children() {
+    let mut p = Process()
+    let code = p.run()
+    let mut c = p.spawn()
+    let done = c.wait()
+}
+
+// Run on threads and never on a Runtime, so it may wait.
+async fn threads() {
+    let c = Channel<String>(1)
+    c.send("a")
+    sleep(Duration.fromMillis(1))
+}
+
+fn main() {
+    let runtime = Runtime()
+    scope(runtime) {
+        spawn viaGeneric()
+        spawn held()
+        spawn joins()
+        spawn threadScope()
+        spawn reads()
+        spawn sends()
+        spawn receives()
+        spawn children()
+    }
+    join threads()
+}

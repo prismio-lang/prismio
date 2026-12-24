@@ -1,0 +1,45 @@
+// An await of a ready child runs it on the awaiter's stack, so anything that can reach a
+// cycle must not start that way: each shape here hangs or crashes if it does.
+import std.io
+import std.task.runtime
+
+async fn even(n: Int) -> Int {
+    if (n % 97 == 0) { await pause(0) }
+    if (n == 0) { return 1 }
+    return await odd(n - 1)
+}
+async fn odd(n: Int) -> Int {
+    if (n == 0) { return 0 }
+    return await even(n - 1)
+}
+async fn quick(n: Int) -> Int {
+    if (n < 0) { await pause(1) }
+    if (n == 0) { return 0 }
+    let below = await quick(n - 1)
+    return below + 1
+}
+async fn over(n: Int) -> Int {
+    let a = await quick(n)
+    let b = await even(n)
+    return a + b
+}
+async fn label(n: Int) -> String {
+    let v = await over(n)
+    return "value ".concat(v.toString()).concat(" and more than fits inline")
+}
+async fn show(n: Int) { println(await label(n)) }
+async fn root(n: Int) {
+    let mut total = 0
+    for i in 1..200 {
+        let s = await label(i)
+        total = total + s.length + await over(i)
+    }
+    println(total.toString().concat(" ").concat((await quick(20000)).toString()))
+}
+
+fn main() -> Int {
+    let runtime = Runtime()
+    scope(runtime) { for i in 1..5 { spawn root(i) } }
+    scope(runtime) { spawn show(300) }
+    return 0
+}
