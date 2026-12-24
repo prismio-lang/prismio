@@ -39,6 +39,7 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
     // A String a call makes is owned (pir.lower_owned); any other here is borrowed.
     let text = program.types.kind[valueType] == PirTypeKind.STRING
     let borrowed = text or program.types.kind[valueType] == PirTypeKind.STRUCT
+        or program.types.kind[valueType] == PirTypeKind.DYN
         or pirIsNumberCollection(program.types, valueType)
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)

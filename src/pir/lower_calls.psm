@@ -63,7 +63,7 @@ public fn pirIsLiteralConst(f: PirFunc, node: Int) -> Bool {
 
 // Hands each argument's value over to the step that emits `node`, then names its result,
 // if it has one.
-private fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, operands: Vec<Int>) {
+public fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, operands: Vec<Int>) {
     for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, args[i], operands[i], 0) }
     let step = pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
     if (f.resCount[node] == 1) {
@@ -75,7 +75,7 @@ private fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>,
 
 // The argument `argPtr`, operand `position` of `node`: computed and listed to be handed
 // over, unless it is a literal String.
-private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, position: Int, argPtr: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
+public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, position: Int, argPtr: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
     if (pirIsStringLiteral(argPtr)) { return }
     let operand = pirOperandAt(f, node, position)
     if (pirHolds(program, f, operand, PirHeldAs.ARGUMENT) == false) {
@@ -83,7 +83,8 @@ private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, nod
         return
     }
     let kind = program.types.kind[f.valType[operand]]
-    if ((kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT or pirIsNumberCollection(program.types, f.valType[operand]))
+    if ((kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT or kind == PirTypeKind.DYN
+            or pirIsNumberCollection(program.types, f.valType[operand]))
             and pirReadsBorrow(f, operand, argPtr) == false and pirIsBound(l, operand) == false) {
         pirRefuse(l, "a borrowed argument that is no parameter or field")
         return
@@ -93,7 +94,7 @@ private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, nod
     args.push(argPtr)
 }
 
-private fn pirResultIsHeld(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
+public fn pirResultIsHeld(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
     // A `Void` call is a statement: it names nothing.
     if (f.resCount[node] == 0) { return true }
     let value = pirResultAt(f, node, 0)

@@ -15,6 +15,7 @@ import pir.lower_calls
 import pir.lower_memory
 import pir.lower_owned
 import pir.lower_regions
+import pir.lower_dyn
 import ir.stmt
 
 // The nodes of `region` that may trap and were built before `before`: they float, and
@@ -447,6 +448,9 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         } else if (f.op[node] == PirOp.CALL and f.opCount[node] == 1 and f.nodeName[node].equals("prismio_step_check")) {
             let checked = pirOperandOf(program, f, l, pirOperandAt(f, node, 0))
             pirEmitStep(l, PirLowOp.STEP_CHECK, f.nodeAst[node], checked, 0)
+        } else if (f.op[node] == PirOp.CALL and ptr_to_node(f.nodeAst[node]).kind == NodeKind.DYN_CALL) {
+            pirLowerDynCall(program, f, l, node)
+            pirOwnedCall(program, f, l, node)
         } else if (f.op[node] == PirOp.CALL) {
             pirLowerCall(program, f, l, node)
             pirOwnedCall(program, f, l, node)

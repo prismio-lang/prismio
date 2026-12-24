@@ -3555,7 +3555,8 @@ def run_tags_test():
                                       "tests/test_685_pir_regions.psm",
                                       "tests/test_47_aif_minimal_cause.psm",
                                       "tests/test_686_pir_dispatch.psm",
-                                      "tests/test_133_string_dispatch.psm"])
+                                      "tests/test_133_string_dispatch.psm",
+                                      "tests/test_687_pir_dyn.psm"])
 def run_pir_facts_values_test():
     """Fixtures whose answer depends on a fact over PIR being right: each is emitted from
     PIR, by name, and checks its own values."""
@@ -3571,6 +3572,7 @@ def run_pir_facts_values_test():
         ("test_47_aif_minimal_cause.psm", ["local"]),
         ("test_686_pir_dispatch.psm", ["code"]),
         ("test_133_string_dispatch.psm", ["classify"]),
+        ("test_687_pir_dyn.psm", ["viaDyn", "passOn", "viaValue"]),
     )
     problems = []
     for name, functions in programs:
