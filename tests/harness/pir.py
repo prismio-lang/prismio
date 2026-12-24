@@ -452,8 +452,9 @@ _PIR_MEMORY_FIXTURES = {
     "pir_emit_collections.psm": (
         ["first__List_Int", "at__List_Int_Int", "put__List_Int_Int_Int", "size__List_Int", "ends__List_Int",
          "inside__Struct_Bag_Int", "arr__Array_Int_Int", "arrSet__Array_Int_Int", "bytes__List_U8_Int",
-         "scaled__List_Float_Int"],
-        [[], *[["a" * n] for n in range(1, 6)]]),
+         "scaled__List_Float_Int", "sliceAt__Slice_Int_Int", "sliceSet__Slice_Int_Int", "literal__Int",
+         "large__Int", "zeros__Int"],
+        [[], *[["a" * n] for n in range(1, 11)]]),
 }
 
 

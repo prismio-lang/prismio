@@ -430,6 +430,10 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirLowerGlobal(program, f, l, node)
         } else if (f.op[node] == PirOp.GLOBAL_SET) {
             pirLowerGlobalSet(program, f, l, node)
+        } else if (f.op[node] == PirOp.ARRAY) {
+            pirLowerArray(program, f, l, node)
+        } else if (f.op[node] == PirOp.ARRAY_ZERO) {
+            pirLowerArrayZero(program, f, l, node)
         } else if (f.op[node] == PirOp.ELEM) {
             pirLowerElement(program, f, l, node)
         } else if (f.op[node] == PirOp.ELEM_SET) {

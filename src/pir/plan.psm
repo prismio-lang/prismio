@@ -70,6 +70,8 @@ public enum PirLowOp {
     RETURN_VOID,
     // The statement `ast` writes, over the values handed to it.
     STATEMENT,
+    // The zeroed frame array the declaration `ast` makes.
+    ARRAY_ZERO,
     // A loop: its end label, then `while` and `loop`'s head, test and back branch. `JUMP`
     // goes to the loop `left` levels out from the function, to its end when `right` is 1.
     LOOP_BEGIN,

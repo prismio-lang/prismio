@@ -19,11 +19,20 @@ private fn pirReadsParameter(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
 }
 
 // A borrowed String or struct can be named by its parameter or by the field it is read from,
-// and by nothing that would need a local.
+// and an array of the frame by the local holding it: the step that made it gave the value, so
+// no slot of that name is looked up. Nothing else that would need a local.
 public fn pirReadsBorrow(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
     if (pirReadsParameter(f, value, argPtr)) { return true }
     let node = f.valDef[value]
-    return node >= 0 and f.op[node] == PirOp.FIELD and ptr_to_node(argPtr).kind == NodeKind.MEMBER_ACCESS_EXPR
+    if (node < 0) { return false }
+    let kind = ptr_to_node(argPtr).kind
+    if (f.op[node] == PirOp.ARRAY or f.op[node] == PirOp.ARRAY_ZERO) {
+        // A local declared `[T]` holds a view built where it was declared, not the array.
+        let named = ptr_to_node(argPtr)
+        return kind == NodeKind.IDENTIFIER_EXPR and nodeHasType(named)
+            and nodeGetType(named).kind == TypeKind.ARRAY and nodeGetType(named).length > 0
+    }
+    return f.op[node] == PirOp.FIELD and kind == NodeKind.MEMBER_ACCESS_EXPR
 }
 
 private fn pirIsFieldResult(program: PirProgram, f: PirFunc, value: Int) -> Bool {
@@ -237,4 +246,50 @@ public fn pirLowerLength(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     pirEmitStep(l, PirLowOp.ARG, written.child2, base, 0)
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}
+
+// `[a, b, c]` of numbers, in the frame: the walk's emitter over the elements.
+public fn pirLowerArray(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.ARRAY_LITERAL_EXPR or f.resCount[node] != 1
+            or pirIsNumberCollection(program.types, f.valType[pirResultAt(f, node, 0)]) == false) {
+        pirRefuse(l, "an array of another form")
+        return
+    }
+    let mut elements: Vec<Ptr> = []
+    let mut operands: Vec<Int> = []
+    let mut element = written.child1
+    while (nodeExists(element)) {
+        if (operands.length >= f.opCount[node]) { break }
+        operands.push(pirOperandOf(program, f, l, pirOperandAt(f, node, operands.length)))
+        elements.push(element)
+        element = ptr_to_node(element).next
+        if (l.ok == false) { return }
+    }
+    if (nodeExists(element) or operands.length != f.opCount[node]) {
+        pirRefuse(l, "an array whose elements are not its operands")
+        return
+    }
+    for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, elements[i], operands[i], 0) }
+    let value = pirResultAt(f, node, 0)
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}
+
+// `let a: Array<T, N>` with no value: the zeroed frame storage the declaration makes.
+public fn pirLowerArrayZero(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.VARIABLE_DECL or nodeIsNull(written.child1) or f.resCount[node] != 1
+            or pirIsNumberCollection(program.types, f.valType[pirResultAt(f, node, 0)]) == false) {
+        pirRefuse(l, "a zeroed array of another form")
+        return
+    }
+    let annotation = ptr_to_node(written.child1)
+    if (annotation.i1 != 1 or nodeIsNull(annotation.child2)) {
+        pirRefuse(l, "a zeroed array of no stated length")
+        return
+    }
+    let value = pirResultAt(f, node, 0)
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.ARRAY_ZERO, f.nodeAst[node], 0, 0))
 }

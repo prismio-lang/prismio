@@ -38,7 +38,7 @@ private fn pirTakesValues(name: String) -> Bool {
         or name.equals("__builtin_target_arch") or name.equals("__builtin_target_env")
         or name.equals("__builtin_string_len") or name.equals("__builtin_string_byte_at")
         or name.equals("__builtin_string_eq") or name.equals("__builtin_string_compare")
-        or name.equals("__builtin_console_write") or name.equals("__builtin_array_len")
+        or name.equals("__builtin_console_write") or name.equals("__builtin_array_len") or name.equals("slice_len")
 }
 
 // Whether codegen makes of some block in `decl`'s body more than its statements, which PIR
