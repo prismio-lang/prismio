@@ -4,7 +4,7 @@ import std.io
 import std.string
 
 fn make(n: Int) -> String {
-    return "n=".concat(n.toString())
+    return "long enough to be a heap string, n=".concat(n.toString())
 }
 
 fn measure(s: String) -> Int {

@@ -356,7 +356,7 @@ private fn pirLowerShort(program: PirProgram, f: PirFunc, l: PirLowering, branch
     let at = f.nodeAst[branch]
     let arms = pirArmsOf(f, branch)
     if (arms.length != 2 or pirOwnedStored(program, f, branch) != 1) {
-        pirRefuse(l, "an `and` or `or` without two arms ".concat(arms.length.toString(), " ", pirOwnedStored(program, f, branch).toString(), " ", f.resCount[branch].toString()))
+        pirRefuse(l, "an `and` or `or` without two arms")
         return
     }
     let mut at0 = 0

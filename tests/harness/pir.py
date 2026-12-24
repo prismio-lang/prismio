@@ -523,6 +523,7 @@ def run_pir_emit_owned_test():
         source = str(TEST_DIR / name)
         for checks in ([], ["--verify"]):
             outputs = []
+            ledgers = []
             for emit in ([], ["--pir-emit", "--pir-coverage"]):
                 built = run_command([str(PRISMIO_EXE), "build", source, *checks, *emit, "-o", str(exe)])
                 if built.returncode != 0:
@@ -538,11 +539,16 @@ def run_pir_emit_owned_test():
                                      errors="replace")
                 text = (ran.stdout or "") + (ran.stderr or "")
                 outputs.append((ran.returncode, ran.stdout))
+                if checks:
+                    counted = re.search(r"(\d+) allocated, (\d+) released", text)
+                    ledgers.append(counted.groups() if counted else None)
                 if ran.returncode != 0:
                     problems.append(f"{name} {checks + emit} exited {ran.returncode}: {elide_middle(text)}")
                 elif checks and (" 0 leaked," not in text or " 0 violation(s)" not in text):
                     problems.append(f"{name} {emit} is not clean under the ledger: {elide_middle(text)}")
                 cleanup_files(exe)
+            if checks and (len(set(ledgers)) != 1 or ledgers[0] is None or ledgers[0][0] == "0"):
+                problems.append(f"{name}: the ledgers differ or counted nothing: {ledgers}")
             if len(outputs) == 2 and outputs[0] != outputs[1]:
                 problems.append(f"{name} {checks}: {outputs[0]} became {outputs[1]}")
     if problems:
