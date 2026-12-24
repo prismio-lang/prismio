@@ -1,6 +1,7 @@
 """The `pir` suite's harness tests (the design record, section 4; see tools/testkit/__init__.py)."""
 import os
 import platform
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -377,38 +378,43 @@ def run_pir_coverage_test():
     return True
 
 
-@harness_test(suite="pir", reads=["tests/pir_emit_leaves.psm"])
+@harness_test(suite="pir", reads=["tests/pir_emit_leaves.psm", "tests/pir_emit_branches.psm"])
 def run_pir_emit_test():
-    """`--pir-emit` (PIR_PLAN, P9): the leaf functions come from PIR and behave as before.
+    """`--pir-emit` (PIR_PLAN, P9): the number functions come from PIR and behave as before.
 
     With and without overflow checks, both builds print the same and end on the same trap.
     """
     print(f"\n{BLUE}--- Running pir_emit ---{RESET}")
-    source = str(TEST_DIR / "pir_emit_leaves.psm")
     exe_suffix = ".exe" if platform.system() == "Windows" else ""
     problems = []
-    for checks in ([], ["--overflow-checks"]):
-        outputs = []
-        for emit in ([], ["--pir-emit"]):
-            exe = scratch() / ("pir_emit" + exe_suffix)
-            built = run_command([str(PRISMIO_EXE), "build", source, *checks, *emit, "-o", str(exe)])
-            if built.returncode != 0:
-                problems.append(f"{checks + emit} did not build: "
-                                f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
-                break
-            if emit and "pir emit: 11 function(s)" not in (built.stdout or ""):
-                problems.append(f"{checks + emit} did not lower 11 functions: {elide_middle(built.stdout or '')}")
-            ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
-            outputs.append((ran.returncode, ran.stdout, ran.stderr))
-            cleanup_files(exe)
-        if len(outputs) == 2 and outputs[0] != outputs[1]:
-            problems.append(f"{checks}: {outputs[0]} became {outputs[1]}")
-        if outputs and "division by zero" not in outputs[0][2]:
-            problems.append(f"{checks}: the last call did not trap: {outputs[0]}")
+    for name, lowered in (("pir_emit_leaves.psm", 11), ("pir_emit_branches.psm", 7)):
+        source = str(TEST_DIR / name)
+        for checks in ([], ["--overflow-checks"]):
+            outputs = []
+            for emit in ([], ["--pir-emit"]):
+                exe = scratch() / ("pir_emit" + exe_suffix)
+                built = run_command([str(PRISMIO_EXE), "build", source, *checks, *emit, "-o", str(exe)])
+                if built.returncode != 0:
+                    problems.append(f"{name} {checks + emit} did not build: "
+                                    f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                    break
+                # The library's functions that qualify are counted with the program's.
+                found = re.search(r"pir emit: (\d+) function", built.stdout or "")
+                if emit and (not found or int(found.group(1)) < lowered):
+                    problems.append(f"{name} {checks + emit} did not lower {lowered} functions: "
+                                    f"{elide_middle(built.stdout or '')}")
+                ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8",
+                                     errors="replace")
+                outputs.append((ran.returncode, ran.stdout, ran.stderr))
+                cleanup_files(exe)
+            if len(outputs) == 2 and outputs[0] != outputs[1]:
+                problems.append(f"{name} {checks}: {outputs[0]} became {outputs[1]}")
+            if outputs and "division by zero" not in outputs[0][2]:
+                problems.append(f"{name} {checks}: the last call did not trap: {outputs[0]}")
     if problems:
         print(f"{RED}[FAIL] pir_emit{RESET}")
         for problem in problems:
             print(f"  {problem}")
         return False
-    print(f"{GREEN}[PASS] the lowered functions behave as the statements' walk{RESET}")
+    print(f"{GREEN}[PASS] the lowered functions behave as the statements' walk does{RESET}")
     return True

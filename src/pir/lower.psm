@@ -1,5 +1,5 @@
-// The first slice of PIR-L (docs/PIR_PLAN.md §12, P9): a straight-line leaf function over
-// numbers, as the list of steps codegen emits in place of its statements. Off unless the
+// The first slices of PIR-L (docs/PIR_PLAN.md §12, P9): a leaf function over numbers, with
+// no loop, as the instructions codegen emits in place of its statements. Off unless the
 // build asks (`--pir-emit`).
 
 import std.string
@@ -25,62 +25,204 @@ private fn pirWrittenAs(op: PirOp, node: ASTNode) -> Bool {
     return false
 }
 
-// The steps of `f`, or false where it is more than this slice covers. A step's operand is
-// the index of an earlier step, or `-(parameter + 1)`.
-private fn pirLowerLeaf(program: PirProgram, f: PirFunc, inout steps: Vec<PirLowStep>, inout result: Vec<Int>) -> Bool {
-    if (f.refusal.equals("") == false or f.regKind.length != 1) { return false }
-    if (f.hasResult == false or f.returnTypes.length != 1) { return false }
-    if (pirIsNumber(program.types, f.returnTypes[0]) == false) { return false }
-
-    // For each value, the step that makes it, or the parameter it is.
-    let mut made: Vec<Int> = Vec<Int>.filled(f.valDef.length, 0)
-    let mut known: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
-    for i in 0..<f.regPortCount[0] {
-        let value = f.ports[f.regPortStart[0] + i]
-        if (pirIsNumber(program.types, f.valType[value]) == false) { return false }
-        made[value] = 0 - (i + 1)
-        known[value] = true
-    }
-
-    let mut returned = false
-    // Node ids are handed out in source order, so an operand's node is always earlier.
-    for node in 0..<f.op.length {
-        if (returned) { return false }
-        if (f.op[node] == PirOp.EXIT) {
-            if (f.nodePort[node] != PirPort.RETURN as Int or f.opCount[node] != 1) { return false }
-            let value = pirOperandAt(f, node, 0)
-            if (known[value] == false) { return false }
-            result.push(made[value])
-            returned = true
-            continue
-        }
-        let written = ptr_to_node(f.nodeAst[node])
-        if (pirWrittenAs(f.op[node], written) == false or f.resCount[node] != 1) { return false }
-        let value = pirResultAt(f, node, 0)
-        if (pirIsNumber(program.types, f.valType[value]) == false or f.opCount[node] > 2) { return false }
-        let mut operands: Vec<Int> = [0, 0]
-        for i in 0..<f.opCount[node] {
-            let operand = pirOperandAt(f, node, i)
-            if (known[operand] == false) { return false }
-            operands[i] = made[operand]
-        }
-        made[value] = steps.length
-        known[value] = true
-        steps.push(PirLowStep { ast: f.nodeAst[node], left: operands[0], right: operands[1] })
-    }
-    return returned
+private struct PirLowering {
+    steps: Vec<PirLowStep>,
+    // For each value: the operand that names it here, whether it has one, and a node of
+    // sema's whose type is the value's.
+    made: Vec<Int>,
+    known: Vec<Bool>,
+    typed: Vec<Ptr>,
+    // The values named since the outermost open arm began: forgotten as each arm closes,
+    // since what one arm emits does not dominate the next.
+    scoped: Vec<Int>,
+    slots: Int,
+    ok: Bool
 }
 
-// Records the steps of every function of `program` this slice covers.
+private fn pirEmitStep(l: PirLowering, op: PirLowOp, ast: Ptr, left: Int, right: Int) -> Int {
+    let at = l.steps.length
+    l.steps.push(PirLowStep { op: op, ast: ast, left: left, right: right })
+    return at
+}
+
+private fn pirName(l: PirLowering, value: Int, operand: Int) {
+    l.made[value] = operand
+    l.known[value] = true
+    l.scoped.push(value)
+}
+
+// The operand naming `value`, emitting the node that floats it here if nothing has.
+private fn pirOperandOf(program: PirProgram, f: PirFunc, l: PirLowering, value: Int) -> Int {
+    if (l.known[value]) { return l.made[value] }
+    let node = f.valDef[value]
+    // A node on a spine is emitted when the spine reaches it, so this one cannot be had.
+    if (node < 0 or f.nodeRegion[node] >= 0) {
+        l.ok = false
+        return 0
+    }
+    pirLowerCompute(program, f, l, node)
+    return l.made[value]
+}
+
+private fn pirLowerCompute(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (pirWrittenAs(f.op[node], written) == false or f.resCount[node] != 1 or f.opCount[node] > 2) {
+        l.ok = false
+        return
+    }
+    let value = pirResultAt(f, node, 0)
+    if (l.known[value]) { return }
+    if (pirIsNumber(program.types, f.valType[value]) == false) {
+        l.ok = false
+        return
+    }
+    let mut left = 0
+    let mut right = 0
+    if (f.opCount[node] > 0) { left = pirOperandOf(program, f, l, pirOperandAt(f, node, 0)) }
+    if (f.opCount[node] > 1) { right = pirOperandOf(program, f, l, pirOperandAt(f, node, 1)) }
+    if (l.ok == false) { return }
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.COMPUTE, f.nodeAst[node], left, right))
+}
+
+// The nodes of `region` that may trap and were built before `before`: they float, and
+// still run where they are written whether or not their value is read.
+private fn pirLowerTraps(program: PirProgram, f: PirFunc, l: PirLowering, reg: Int, from: Int, before: Int) {
+    for node in from..<before {
+        if (l.ok == false) { return }
+        if (f.nodeRegion[node] < 0 and (f.nodeFlags[node] & PIR_MAY_TRAP) != 0 and f.nodeTarget[node] == reg) {
+            pirLowerCompute(program, f, l, node)
+        }
+    }
+}
+
+private fn pirLowerBranch(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int) {
+    let written = ptr_to_node(f.nodeAst[branch])
+    if (written.kind != NodeKind.IF_STATEMENT) {
+        l.ok = false
+        return
+    }
+    let mut arms: Vec<Int> = []
+    for reg in 0..<f.regKind.length {
+        if (f.regKind[reg] == PirRegionKind.ARM and f.regNode[reg] == branch) { arms.push(reg) }
+    }
+    if (arms.length != 2) {
+        l.ok = false
+        return
+    }
+    let merged = f.resCount[branch]
+    let firstSlot = l.slots
+    l.slots = l.slots + merged
+
+    let condition = pirOperandOf(program, f, l, pirOperandAt(f, branch, 0))
+    let mut second = 0
+    if (nodeExists(written.child3) or merged > 0) { second = 1 }
+    pirEmitStep(l, PirLowOp.IF, f.nodeAst[branch], condition, second)
+
+    for arm in 0..<2 {
+        let mark = l.scoped.length
+        if (arm == 1) { pirEmitStep(l, PirLowOp.ELSE, f.nodeAst[branch], 0, second) }
+        pirLowerRegion(program, f, l, arms[arm], firstSlot, branch)
+        while (l.scoped.length > mark) {
+            let value = expect(l.scoped.pop())
+            l.known[value] = false
+        }
+    }
+    pirEmitStep(l, PirLowOp.END_IF, f.nodeAst[branch], 0, 0)
+
+    for k in 0..<merged {
+        let value = pirResultAt(f, branch, k)
+        if (nodeIsNull(l.typed[value]) or pirIsNumber(program.types, f.valType[value]) == false) {
+            l.ok = false
+            return
+        }
+        pirName(l, value, pirEmitStep(l, PirLowOp.LOAD, l.typed[value], firstSlot + k, 0))
+    }
+}
+
+// The spine of `region`. An arm's merge stores into the slots from `firstSlot`, and the
+// values it hands on give the branch's results their type.
+private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: Int, firstSlot: Int, branch: Int) {
+    // Where to look for trapping nodes from: nothing of this region was built before it.
+    let mut from = 0
+    if (branch >= 0) { from = branch }
+    let mut node = f.regHead[reg]
+    while (node >= 0 and l.ok) {
+        pirLowerTraps(program, f, l, reg, from, node)
+        from = node
+        if (f.op[node] == PirOp.BRANCH) {
+            pirLowerBranch(program, f, l, node)
+        } else if (f.op[node] == PirOp.EXIT) {
+            let port = f.nodePort[node]
+            if (port == PirPort.RETURN as Int and f.opCount[node] == 1) {
+                let value = pirOperandOf(program, f, l, pirOperandAt(f, node, 0))
+                pirEmitStep(l, PirLowOp.RETURN, f.nodeAst[node], value, 0)
+            } else if (port == PirPort.MERGE as Int and branch >= 0 and f.opCount[node] == f.resCount[branch]) {
+                for k in 0..<f.opCount[node] {
+                    let value = pirOperandAt(f, node, k)
+                    let operand = pirOperandOf(program, f, l, value)
+                    if (l.ok == false) { return }
+                    if (nodeIsNull(l.typed[value])) {
+                        l.ok = false
+                        return
+                    }
+                    l.typed[pirResultAt(f, branch, k)] = l.typed[value]
+                    pirEmitStep(l, PirLowOp.STORE, l.typed[value], operand, firstSlot + k)
+                }
+            } else if (port != PirPort.UNREACHABLE as Int) {
+                l.ok = false
+            }
+        } else {
+            pirLowerCompute(program, f, l, node)
+        }
+        node = f.nodeNext[node]
+    }
+}
+
+// The instructions of `f`, or false where it is more than these slices cover.
+private fn pirLowerLeaf(program: PirProgram, decl: ASTNode, f: PirFunc, inout steps: Vec<PirLowStep>) -> Bool {
+    if (f.refusal.equals("") == false) { return false }
+    if (f.hasResult == false or f.returnTypes.length != 1) { return false }
+    if (pirIsNumber(program.types, f.returnTypes[0]) == false) { return false }
+    for reg in 0..<f.regKind.length {
+        if (f.regKind[reg] == PirRegionKind.LOOP) { return false }
+    }
+
+    let l = PirLowering {
+        steps: [],
+        made: Vec<Int>.filled(f.valDef.length, 0),
+        known: Vec<Bool>.filled(f.valDef.length, false),
+        typed: Vec<Ptr>.filled(f.valDef.length, ptr_null()),
+        scoped: [],
+        slots: 0,
+        ok: true
+    }
+    let mut param = decl.child1
+    for i in 0..<f.regPortCount[0] {
+        let value = f.ports[f.regPortStart[0] + i]
+        if (pirIsNumber(program.types, f.valType[value]) == false or nodeIsNull(param)) { return false }
+        l.typed[value] = param
+        pirName(l, value, 0 - (i + 1))
+        param = ptr_to_node(param).next
+    }
+    pirLowerRegion(program, f, l, 0, 0, -1)
+    if (l.ok) {
+        for step in l.steps {
+            steps.push(PirLowStep { op: step.op, ast: step.ast, left: step.left, right: step.right })
+        }
+    }
+    return l.ok
+}
+
+// Records the instructions of every function of `program` these slices cover.
 public fn pirLowerLeaves(program: PirProgram) -> Int {
     let mut lowered = 0
     for i in 0..<program.funcs.length {
         let decl = ptr_to_node(program.sources[i])
         if (decl.s1.equals("main") or nodeIsAsync(decl)) { continue }
         let mut steps: Vec<PirLowStep> = []
-        let mut result: Vec<Int> = []
-        if (pirLowerLeaf(program, program.funcs[i], steps, result) == false) { continue }
-        pirPlanSteps(program.sources[i], steps, result[0])
+        if (pirLowerLeaf(program, decl, program.funcs[i], steps) == false) { continue }
+        pirPlanSteps(program.sources[i], steps)
         lowered = lowered + 1
     }
     return lowered

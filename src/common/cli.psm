@@ -225,7 +225,7 @@ private fn cliOptionSpecs() -> Vec<CliOptionSpec> {
     })
     specs.push(CliOptionSpec {
         id: "pir-emit", name: "--pir-emit", syntax: "--pir-emit",
-        description: "Emit straight-line leaf functions from PIR",
+        description: "Emit loop-free number functions from PIR",
         contexts: "|build|run|", form: CliOptionForm.EXACT,
         sourceArity: 0, valueArity: 0, developer: true
     })

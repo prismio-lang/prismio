@@ -38,8 +38,24 @@ private let mut pirPathCount = 0
 private let mut pirKeptBy: HashMap<U64, U64>
 private let mut pirPathSlot: HashMap<U64, String>
 
-// The functions codegen emits from PIR (pir.lower): the steps of each, by its declaration.
+// The functions codegen emits from PIR (pir.lower): the instructions of each, by its
+// declaration. An operand is the index of an earlier instruction of the function, or
+// `-(parameter + 1)`.
+public enum PirLowOp {
+    // The operator `ast` writes, over `left` and `right`.
+    COMPUTE,
+    // `if`, on the condition `left`; `right` is 1 where there is a second arm to emit.
+    IF,
+    ELSE,
+    END_IF,
+    // A merged local: `left` into slot `right`, then slot `left` read back. `ast` has its type.
+    STORE,
+    LOAD,
+    RETURN
+}
+
 public struct PirLowStep {
+    public op: PirLowOp,
     public ast: Ptr,
     public left: Int,
     public right: Int
@@ -50,21 +66,20 @@ private let mut pirStepCount = 0
 private let mut pirSteps: Vec<PirLowStep>
 private let mut pirStepStart: Vec<Int>
 private let mut pirStepEnd: Vec<Int>
-private let mut pirStepResult: Vec<Int>
 
-public fn pirPlanSteps(decl: Ptr, steps: Vec<PirLowStep>, result: Int) {
+public fn pirPlanSteps(decl: Ptr, steps: Vec<PirLowStep>) {
     if (pirStepCount == 0) {
         pirStepsOf = HashMap<U64, Int>()
         pirSteps = []
         pirStepStart = []
         pirStepEnd = []
-        pirStepResult = []
     }
     pirStepsOf.insert(addressOf(decl) as U64, pirStepCount)
     pirStepStart.push(pirSteps.length)
-    for step in steps { pirSteps.push(PirLowStep { ast: step.ast, left: step.left, right: step.right }) }
+    for step in steps {
+        pirSteps.push(PirLowStep { op: step.op, ast: step.ast, left: step.left, right: step.right })
+    }
     pirStepEnd.push(pirSteps.length)
-    pirStepResult.push(result)
     pirStepCount = pirStepCount + 1
 }
 
@@ -76,7 +91,7 @@ public fn pirPlanStepsOf(decl: Ptr) -> Int {
 
 public fn pirPlanStepStart(lowered: Int) -> Int { return pirStepStart[lowered] }
 public fn pirPlanStepEnd(lowered: Int) -> Int { return pirStepEnd[lowered] }
-public fn pirPlanStepResult(lowered: Int) -> Int { return pirStepResult[lowered] }
+public fn pirPlanStepOp(step: Int) -> PirLowOp { return pirSteps[step].op }
 public fn pirPlanStepAst(step: Int) -> Ptr { return pirSteps[step].ast }
 public fn pirPlanStepLeft(step: Int) -> Int { return pirSteps[step].left }
 public fn pirPlanStepRight(step: Int) -> Int { return pirSteps[step].right }

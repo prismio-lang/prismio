@@ -1606,7 +1606,14 @@ Decided in 0.3 and not to be reopened without a measurement:
    emits with the operator emitters the statements' walk uses (`src/ir/pir_body.psm`). Over every program of
    `tests/` and the hosted benchmarks it lowered 668 functions, and the `-O3` IR of all 496 programs that build
    is the same as without it, apart from value names (locals take no stack slot, so later slot names count
-   differently). Not yet: branches, loops, calls, anything that owns memory, debug builds. CLAUDE.md requires byte-identical output for a behaviour-preserving
+   differently).
+
+   **Second slice, the same day: `if`, `else if` and early returns.** The lowering schedules everything and
+   codegen executes a flat list (`IF`, `ELSE`, `END_IF`, a slot per merged local). 880 functions lowered; the
+   unoptimised IR of 475 programs is now byte for byte the same, and after `-O3` only the two copies of one
+   benchmark function differ beyond names, in the order of two instructions. A parameter must be read from its
+   slot, not passed straight on: with the latter LLVM lost a result range in `test_11`. Not yet: loops, calls,
+   `match`, `and`/`or`, anything that owns memory, debug builds. CLAUDE.md requires byte-identical output for a behaviour-preserving
    change. Emitting from PIR changes temporaries' names and order even where it changes nothing
    else, so per-node-kind byte identity (the first plan's gate) is probably unreachable. A proposal:
    stage B is a *measured change*, gated by the suite, the sanitizer gate, the interpreter agreeing,
