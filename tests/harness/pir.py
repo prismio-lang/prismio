@@ -526,7 +526,11 @@ def run_pir_emit_owned_test():
                 ("pir_emit_named.psm", ("arithmetic__Int", "branches__Int", "shadowed__Int",
                                          "early__Int", "traps__Int_Int",
                                          "loops__Int", "nested__Int", "outEarly__Int",
-                                         "picked__Int", "shadowedCounter__Int")))
+                                         "picked__Int", "shadowedCounter__Int")),
+                ("test_644_pir_structs.psm", ("point__Int", "bound__Int", "called__Int",
+                                              "passedOn__Int", "lentLiteral__Int", "inLoop__Int",
+                                              "written__Int", "named__Int", "fromBinding__Int",
+                                              "lengths__Int")))
     problems = []
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)
@@ -714,4 +718,3 @@ def run_walk_leak_fixtures_test():
         return False
     print(f"{GREEN}[PASS] the fixtures end with nothing live{RESET}")
     return True
-

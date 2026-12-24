@@ -1,0 +1,72 @@
+// Struct literals, for pir.lower. The walk's emitter allocates and fills the value; it is
+// handed the fields PIR computed, and the result is owned like a call's (pir.lower_owned).
+
+import std.string
+import ast.nodes
+import pir.types
+import pir.graph
+import pir.builder
+import pir.plan
+import pir.lower_state
+import pir.lower_owned
+import ir.pir_owned
+
+// What a field may hold: the walk copies a number, and takes a String over as its own
+// analysis says. A nested literal is filled in place by the walk, so it takes no value.
+private fn pirIsStoredField(program: PirProgram, f: PirFunc, value: Int) -> Bool {
+    return pirIsNumber(program.types, f.valType[value])
+        or program.types.kind[f.valType[value]] == PirTypeKind.STRING
+}
+
+private fn pirIsHeldElsewhere(source: Ptr) -> Bool {
+    let kind = ptr_to_node(source).kind
+    return kind == NodeKind.LITERAL_EXPR or kind == NodeKind.IDENTIFIER_EXPR or kind == NodeKind.MEMBER_ACCESS_EXPR
+}
+
+public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let at = f.nodeAst[node]
+    let written = ptr_to_node(at)
+    if (written.kind != NodeKind.STRUCT_LITERAL_EXPR or f.resCount[node] != 1
+            or program.types.kind[f.valType[pirResultAt(f, node, 0)]] != PirTypeKind.STRUCT) {
+        pirRefuse(l, "a literal of another form")
+        return
+    }
+    let mut values: Vec<Ptr> = []
+    let mut operands: Vec<Int> = []
+    let mut field = written.child1
+    let mut position = 0
+    while (nodeExists(field)) {
+        if (position >= f.opCount[node]) {
+            pirRefuse(l, "a literal whose fields are not its operands")
+            return
+        }
+        let value = pirOperandAt(f, node, position)
+        if (pirIsStoredField(program, f, value) == false) {
+            pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
+            return
+        }
+        let source = ptr_to_node(field).child1
+        // In a frame struct the walk moves a temporary field into a binding of its own,
+        // which the scope releases and no step here does.
+        if (program.types.kind[f.valType[value]] == PirTypeKind.STRING and pirIsHeldElsewhere(source) == false
+                and irPirFrameLiteral(at)) {
+            pirRefuse(l, "a temporary field of a frame struct")
+            return
+        }
+        if (ptr_to_node(source).kind != NodeKind.LITERAL_EXPR) {
+            operands.push(pirOperandOf(program, f, l, value))
+            values.push(source)
+            if (l.ok == false) { return }
+        }
+        position = position + 1
+        field = ptr_to_node(field).next
+    }
+    if (position != f.opCount[node]) {
+        pirRefuse(l, "a literal whose fields are not its operands")
+        return
+    }
+    for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, values[i], operands[i], 0) }
+    let result = pirResultAt(f, node, 0)
+    l.typed[result] = at
+    pirName(l, result, pirEmitStep(l, PirLowOp.CALL, at, 0, 0))
+}

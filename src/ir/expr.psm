@@ -4117,7 +4117,7 @@ private fn generateLiteral(expr: ASTNode) -> String {
 // Where AIF put a struct-typed allocation site, as a frame slot or not. A
 // `region` arena wins over T0: the site is T1 inside a region it cannot outlive.
 // A frame literal raised by storage agreement (PIR_PLAN §7.5) goes on the heap.
-private fn structPlacedOnFrame(site: Ptr) -> Bool {
+internal fn structPlacedOnFrame(site: Ptr) -> Bool {
     if (aif_arena_at_node(site) == 1) { return false }
     if (irFrameSetsOpen and irRaisedFrameSites.contains(addressOf(site) as U64)) { return false }
     return aif_tier_at_node(site) == AIF_TIER_T0
