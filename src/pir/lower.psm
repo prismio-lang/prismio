@@ -840,6 +840,11 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
     return l.why.clone()
 }
 
+private fn pirBreaksWhile(decl: ASTNode) -> Bool {
+    return astAnyChain(decl.child2, |n: ASTNode| n.kind == NodeKind.WHILE_STATEMENT
+        and astAnyChain(n.child2, |inner: ASTNode| inner.kind == NodeKind.BREAK_STATEMENT))
+}
+
 // Records the instructions of every function of `program` these slices cover. With
 // `explain`, says for each other one what stopped it.
 public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
@@ -850,7 +855,9 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
         let mut steps: Vec<PirLowStep> = []
         // One `if`'s result fed into the next is the walk's one slot: in slots of their
         // own LLVM keeps a second compare and branch where the walk gets a select.
-        if (pirChainsMerges(program.funcs[i])) {
+        // A `while` left by a `break` too: LLVM finds its trip count, and so a closed form,
+        // only where each turn reads and writes the locals as the walk does.
+        if (pirChainsMerges(program.funcs[i]) or pirBreaksWhile(decl)) {
             why = pirLowerFunction(program, decl, program.funcs[i], true, steps)
             if (why.equals("") == false) { why = pirLowerFunction(program, decl, program.funcs[i], false, steps) }
         } else {
