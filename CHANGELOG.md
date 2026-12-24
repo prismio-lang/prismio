@@ -179,6 +179,10 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   instructions, and another 1% fewer from PIR building fewer functions twice and reading signatures
   once, with identical output.
 
+- **The analysis solver applies a rule again only when something it reads has grown.** Every rule was
+  applied in every round, most of them to sets and facts that had not moved. Compiling the compiler takes
+  24% fewer instructions (85.1 G to 64.9 G), with identical output.
+
 - **Command help comes from one command table.** The command line, `fmt` and project commands
   share a declarative argument parser.
 

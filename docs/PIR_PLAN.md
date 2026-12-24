@@ -1549,9 +1549,11 @@ In order:
    again only when a call settled: 1.1% fewer instructions for the whole build between them. The rest of PIR's own
    time is spread thinly, with no single hot spot.
 
-   Outside PIR, the largest block is the analysis solver (26% of samples). Of 3.7 million set enumerations, 72% (66%
-   of members) read a set unchanged since it was last enumerated by any rule, an upper bound on what remembering each
-   rule's last read (semi-naive evaluation) could skip.
+   Outside PIR, the largest block was the analysis solver (26% of samples), which applied every constraint in
+   every round. It now applies one again only when a key it reads or an owner's fact has grown since that
+   constraint last ran (`src/aifcore/solver.psm`): 24% fewer instructions for the whole build. A figure first
+   recorded here, that 72% of set reads were of unchanged sets, was wrong: it compared reads through shared
+   scratch sets, not one rule's read with its last one.
 
 Both faults found by re-running KNOWN_ISSUES on 2026-12-05 are closed: a `Result` payload released twice no longer
 reproduces (`tests/test_561_payload_into_outer_name.psm`), and moving a field out of a `Vec` element is refused
