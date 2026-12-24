@@ -1,0 +1,43 @@
+// The brackets of a lowered function (pir.lower_regions): `region` and `scope` blocks, placed
+// arenas and unchecked indexing, as generateBlock, generateRegion and generateStatement
+// emit them.
+
+import std.string
+import ast.nodes
+import symbols.bindings
+import ir.bridge
+import ir.context
+import ir.stmt
+import ir.pir_emission
+
+private fn irPirIsTaskScope(node: ASTNode) -> Bool {
+    return node.kind == NodeKind.REGION_STATEMENT and node.i3 == 1
+}
+
+internal fn irPirRegionBegin(e: PirEmission, node: ASTNode) {
+    if (irPirIsTaskScope(node)) {
+        let scope = irTaskScopeBegin(node)
+        e.taskSlots.push(scope.slot.clone())
+        e.taskOuters.push(scope.outer.clone())
+    } else {
+        ir_region_begin()
+        ir_region_enter()
+    }
+}
+
+// A path that already left the bracket closed it on the way out.
+internal fn irPirRegionEnd(e: PirEmission, node: ASTNode) {
+    if (irPirIsTaskScope(node)) {
+        let depth = e.taskSlots.length - 1
+        irTaskScopeClose(TaskScopeState { slot: e.taskSlots[depth].clone(), outer: e.taskOuters[depth].clone() })
+        e.taskSlots.truncate(depth)
+        e.taskOuters.truncate(depth)
+    } else {
+        if (ir_has_returned() == 0) { ir_region_end() }
+        ir_region_exit()
+    }
+}
+
+internal fn irPirUncheckedBegin() { irUncheckedDepth = irUncheckedDepth + 1 }
+
+internal fn irPirUncheckedEnd() { irUncheckedDepth = irUncheckedDepth - 1 }

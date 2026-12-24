@@ -16,6 +16,7 @@ import ast.tags
 import pir.graph
 import pir.plan
 import pir.lower_state
+import pir.lower_memory
 import aifcore.arenas
 import aifcore.extents
 import ir.stmt
@@ -181,24 +182,21 @@ private fn pirRunReturnsLiterals(l: PirLowering, run: Int) -> Bool {
     return true
 }
 
-// Whether `node` of the spine belongs to a run, which its first node emits whole. The walk
-// reads the subject from its slot, so it has to be a parameter nothing has assigned.
+// Whether `node` of the spine belongs to a run, which the run's first `equals` emits whole,
+// in each copy of a loop around it. The walk reads the subject from the slot of the name
+// written, so that has to be the parameter whose value PIR reads.
 public fn pirLowerDispatch(f: PirFunc, l: PirLowering, node: Int, floor: Int) -> Bool {
     if (l.runFirst.length == 0 or nodeIsNull(f.nodeAst[node])) { return false }
     let run = l.runOf.getOr(addressOf(f.nodeAst[node]) as U64, 0 - 1)
     if (run < 0) { return false }
-    if (f.op[node] == PirOp.CALL and f.opCount[node] > 0) {
-        let subject = pirOperandAt(f, node, 0)
-        let mut parameter = false
-        for i in 0..<f.regPortCount[0] {
-            if (f.ports[f.regPortStart[0] + i] == subject) { parameter = true }
-        }
-        if (parameter == false) { pirRefuse(l, "a String dispatch on what is no parameter") }
-    }
     if (f.op[node] == PirOp.BRANCH and f.resCount[node] > 0) { pirRefuse(l, "a String dispatch whose arms merge a value") }
-    while (l.runsEmitted.length <= run) { l.runsEmitted.push(false) }
-    if (l.runsEmitted[run]) { return true }
-    l.runsEmitted[run] = true
+    if (f.op[node] == PirOp.CALL and f.opCount[node] > 0) {
+        let written = ptr_to_node(f.nodeAst[node])
+        if (pirReadsParameter(f, pirOperandAt(f, node, 0), written.child2) == false) {
+            pirRefuse(l, "a String dispatch on what is no parameter")
+        }
+    }
+    if (f.op[node] != PirOp.CALL or f.nodeAst[node] != ptr_to_node(l.runFirst[run]).child1) { return true }
     if (pirRunReturnsLiterals(l, run) == false) {
         pirRefuse(l, "a String dispatch whose arms return computed values")
         return true

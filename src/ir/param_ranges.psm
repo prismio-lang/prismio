@@ -32,6 +32,7 @@
 import pir.plan
 import pir.facts_ranges
 import ast.nodes
+import ast.tags
 import ast.types
 import ast.fn_attrs
 import ir.bridge
@@ -333,6 +334,7 @@ internal fn paramRangesEntry(func: ASTNode) -> NowrapFacts {
 // what every caller passes and every call answers, as the table has them.
 internal fn paramRangesAnalysePir(func: ASTNode, lowered: Int) {
     pirFactsBegin()
+    if (tagsFunctionUnchecked(func)) { pirFactsUnchecked() }
     let symbol = functionSymbolName(func)
     let mut params: Vec<Ptr> = []
     let mut p = func.child1

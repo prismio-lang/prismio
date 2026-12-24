@@ -133,12 +133,11 @@ public struct PirLowering {
     public bracketOf: HashMap<U64, Int>,
     public open: Vec<Int>,
     // The runs of `if`s that become a switch: each one's first statement and length, the run
-    // each node is part of, the one being mapped, and which have been emitted.
+    // each node is part of, and the one being mapped.
     public runFirst: Vec<Ptr>,
     public runCount: Vec<Int>,
     public runOf: HashMap<U64, Int>,
     public run: Int,
-    public runsEmitted: Vec<Bool>,
     public ok: Bool,
     // Why it was refused; "" while `ok`.
     public why: String

@@ -15,6 +15,7 @@ import ir.context
 import ir.handed
 import ir.pir_emission
 import ir.pir_owned
+import ir.pir_regions
 
 private fn pirSlotName(slot: Int) -> String {
     return "pir.".concat(slot.toString())
@@ -368,31 +369,10 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
             PirLowOp.RELEASE => { irPirRelease(e, e.values[left]) }
             PirLowOp.RETURN_VALUE => { irPirReturnValue(e, node, pirStepValue(e, left)) }
             PirLowOp.OWNED_RETURN => { irPirOwnedReturn(e, node) }
-            // generateBlock's and generateRegion's brackets. A path that already left one
-            // closed it on the way out.
-            PirLowOp.REGION_BEGIN => {
-                if (node.kind == NodeKind.REGION_STATEMENT and node.i3 == 1) {
-                    let scope = irTaskScopeBegin(node)
-                    e.taskSlots.push(scope.slot.clone())
-                    e.taskOuters.push(scope.outer.clone())
-                } else {
-                    ir_region_begin()
-                    ir_region_enter()
-                }
-            }
-            PirLowOp.REGION_END => {
-                if (node.kind == NodeKind.REGION_STATEMENT and node.i3 == 1) {
-                    let depth = e.taskSlots.length - 1
-                    irTaskScopeClose(TaskScopeState { slot: e.taskSlots[depth].clone(), outer: e.taskOuters[depth].clone() })
-                    e.taskSlots.truncate(depth)
-                    e.taskOuters.truncate(depth)
-                } else {
-                    if (ir_has_returned() == 0) { ir_region_end() }
-                    ir_region_exit()
-                }
-            }
-            PirLowOp.UNCHECKED_BEGIN => { irUncheckedDepth = irUncheckedDepth + 1 }
-            PirLowOp.UNCHECKED_END => { irUncheckedDepth = irUncheckedDepth - 1 }
+            PirLowOp.REGION_BEGIN => { irPirRegionBegin(e, node) }
+            PirLowOp.REGION_END => { irPirRegionEnd(e, node) }
+            PirLowOp.UNCHECKED_BEGIN => { irPirUncheckedBegin() }
+            PirLowOp.UNCHECKED_END => { irPirUncheckedEnd() }
             PirLowOp.DISPATCH => { let _ = generateStringDispatch(pirPlanStepAst(step), right) }
         }
         e.values.push(value)

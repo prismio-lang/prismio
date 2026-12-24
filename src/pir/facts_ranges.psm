@@ -72,6 +72,8 @@ private struct PirRangeWalk {
 // ---------------------------------------------------------------------------
 
 private let mut pirFactsOn = false
+// Whether the whole function's indexes go unchecked, by its tag.
+private let mut pirFactsUncheckedBody = false
 // By node address: 1 while every visit of the `+`/`-` was exact, else 0.
 private let mut pirExactAt: HashMap<U64, Int>
 // By node address, into the four bounds below: the hull of each `/` or `%`'s operands.
@@ -88,6 +90,7 @@ private let mut pirSeedHi: Vec<I64>
 // Starts the facts of one lowered function. Seeds are added next, then pirFactsAnalyse.
 public fn pirFactsBegin() {
     pirFactsOn = false
+    pirFactsUncheckedBody = false
     pirExactAt = HashMap<U64, Int>()
     pirDivisionAt = HashMap<U64, Int>()
     pirDividendLo = []
@@ -114,6 +117,7 @@ public fn pirFactsSeedCall(step: Int, lo: I64, hi: I64) {
 }
 
 public fn pirFactsEnd() { pirFactsOn = false }
+public fn pirFactsUnchecked() { pirFactsUncheckedBody = true }
 public fn pirFactsActive() -> Bool { return pirFactsOn }
 
 // Whether the `+` or `-` written at `expr` cannot wrap.
@@ -572,10 +576,22 @@ private fn pirElementRead(w: PirRangeWalk, at: Int) -> PirInterval {
 // An element access that ran had its subscript inside what it reads: at 0 or above, and
 // below the length, which no type states past `Int`'s largest value. An unchecked one is
 // held to the same, since outside it the program has no meaning.
+// Whether the index at step `at` is checked against the length. One that is not may run
+// out of range, so that it ran says nothing.
+private fn pirIsChecked(w: PirRangeWalk, at: Int) -> Bool {
+    if (pirFactsUncheckedBody) { return false }
+    let mut open = 0
+    for step in 0..<at {
+        if (pirOp(w, step) == PirLowOp.UNCHECKED_BEGIN) { open = open + 1 }
+        if (pirOp(w, step) == PirLowOp.UNCHECKED_END) { open = open - 1 }
+    }
+    return open == 0
+}
+
 private fn pirAccessed(w: PirRangeWalk, env: PirEnv, at: Int) {
     let node = pirAt(w, at)
     let subscript = pirSubscriptOf(node, pirOp(w, at) == PirLowOp.STATEMENT)
-    if (nodeIsNull(subscript)) { return }
+    if (nodeIsNull(subscript) or pirIsChecked(w, at) == false) { return }
     let mut step = at - 1
     while (step >= 0 and pirOp(w, step) == PirLowOp.ARG) {
         if (pirPlanStepAst(w.start + step) == subscript) {

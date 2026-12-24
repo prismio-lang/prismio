@@ -3571,7 +3571,7 @@ def run_pir_facts_values_test():
         ("test_685_pir_regions.psm", ["returnsInside", "oneArm", "perIteration", "around", "endsInReturn", "unchecked", "main"]),
         # An arena the analysis places, around values the function releases.
         ("test_47_aif_minimal_cause.psm", ["local"]),
-        ("test_686_pir_dispatch.psm", ["code"]),
+        ("test_686_pir_dispatch.psm", ["code", "inLoop"]),
         ("test_133_string_dispatch.psm", ["classify"]),
         ("test_687_pir_dyn.psm", ["viaDyn", "passOn", "viaValue"]),
         ("test_688_pir_tasks.psm", ["mark", "twice", "waited", "leftEarly", "main"]),

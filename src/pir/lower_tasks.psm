@@ -41,7 +41,8 @@ public fn pirLowerSpawn(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     let spawn = ptr_to_node(at)
     let statement = pirStatementOf(l.body, at)
     // `i2` marks a future that is built and not started, or started from one.
-    if (call < 0 or spawn.kind != NodeKind.SPAWN_EXPR or spawn.i2 != 0 or nodeIsNull(statement)) {
+    if (call < 0 or spawn.kind != NodeKind.SPAWN_EXPR or spawn.i2 != 0 or nodeIsNull(statement)
+            or f.nodeAst[call] != spawn.child1) {
         pirRefuse(l, "a `spawn` whose task is kept")
         return
     }
