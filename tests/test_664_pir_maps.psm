@@ -63,7 +63,19 @@ fn perTurn(n: Int) -> Int {
     return sum
 }
 
+fn computed(n: Int) -> Int {
+    let m: HashMap<String, Int> = {"first": n, "second": n * 2}
+    return lengths(m) + m.getOr("second".clone(), 0)
+}
+
+fn spelled(i: Int) -> Int {
+    let names = ["alpha", "be", "cccc"]
+    return names[i].length
+}
+
 fn main() -> Int {
+    println(computed(21).toString())
+    println(spelled(2).toString())
     println(passing(3).toString())
     println(passing(12).toString())
     println(perTurn(9).toString())

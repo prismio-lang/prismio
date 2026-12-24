@@ -62,13 +62,15 @@ fn nested(n: Int, stop: Int) -> Int {
     return sum
 }
 
-fn views(items: Vec<Item>) -> Int {
+// The element read before a store into its own Vec is the one the store replaced.
+fn views(inout items: Vec<Item>) -> Int {
     let mut sum = 0
     for i in 0..<items.length {
         let pivot = items[i]
+        if (i == 2) { items[i] = Item { name: label(i), size: 100 } }
         sum = sum + pivot.size + pivot.name.length
     }
-    return sum
+    return sum + items[2].size
 }
 
 fn main() -> Int {

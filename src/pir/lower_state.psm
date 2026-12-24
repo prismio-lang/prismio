@@ -45,10 +45,11 @@ public fn pirIsBorrowedCollection(types: PirTypes, valueType: Int) -> Bool {
     return pirIsNumber(types, types.child[valueType]) or element == PirTypeKind.STRING or element == PirTypeKind.STRUCT
 }
 
-// A Vec a call can hand this function to own: of numbers, or of Strings.
+// A Vec a call can hand this function to own: of numbers, Strings or structs.
 public fn pirIsMadeCollection(types: PirTypes, valueType: Int) -> Bool {
     return types.kind[valueType] == PirTypeKind.VEC and types.child[valueType] >= 0
-        and (pirIsNumber(types, types.child[valueType]) or types.kind[types.child[valueType]] == PirTypeKind.STRING)
+        and (pirIsNumber(types, types.child[valueType]) or types.kind[types.child[valueType]] == PirTypeKind.STRING
+            or types.kind[types.child[valueType]] == PirTypeKind.STRUCT)
 }
 
 // A value a release is owed for: what a call or a literal makes of one is bound to its

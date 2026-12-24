@@ -224,6 +224,12 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
 }
 
+// A String a call made and nothing else holds, which a push or a store takes over. A struct
+// is left out: the walk builds an inline element in place, so one made first is never freed.
+private fn pirIsStringTemporary(program: PirProgram, f: PirFunc, l: PirLowering, value: Int) -> Bool {
+    return program.types.kind[f.valType[value]] == PirTypeKind.STRING and pirIsTemporary(l, value)
+}
+
 // `v[i] = x` on a Vec or a slice, which sema made a call, and on an array, which it did not.
 public fn pirLowerElementSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
@@ -243,12 +249,13 @@ public fn pirLowerElementSet(program: PirProgram, f: PirFunc, l: PirLowering, no
         indexPtr = ptr_to_node(basePtr).next
         valuePtr = ptr_to_node(indexPtr).next
     }
-    if (nodeIsNull(valuePtr) or f.opCount[node] != 3 or f.resCount[node] != 0) {
+    // A store over an owned element answers the one it displaces, which the walk releases.
+    if (nodeIsNull(valuePtr) or f.opCount[node] != 3 or f.resCount[node] > 1) {
         pirRefuse(l, "an element write of another form")
         return
     }
     let stored = pirOperandAt(f, node, 2)
-    if (pirHolds(program, f, stored, PirHeldAs.COMPUTED) == false) {
+    if (pirHolds(program, f, stored, PirHeldAs.COMPUTED) == false and pirIsStringTemporary(program, f, l, stored) == false) {
         pirRefuseHeld(program, f, l, stored, PirHeldAs.COMPUTED)
         return
     }
@@ -265,6 +272,8 @@ public fn pirLowerElementSet(program: PirProgram, f: PirFunc, l: PirLowering, no
     } else {
         pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
     }
+    // The collection has taken a temporary over.
+    pirDispose(l, stored)
 }
 
 // `v.push(x)` of a number onto a borrowed Vec, which sema made a call.
@@ -275,7 +284,7 @@ public fn pirLowerPush(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         return
     }
     let stored = pirOperandAt(f, node, 1)
-    if (pirHolds(program, f, stored, PirHeldAs.COMPUTED) == false) {
+    if (pirHolds(program, f, stored, PirHeldAs.COMPUTED) == false and pirIsStringTemporary(program, f, l, stored) == false) {
         pirRefuseHeld(program, f, l, stored, PirHeldAs.COMPUTED)
         return
     }
@@ -286,6 +295,7 @@ public fn pirLowerPush(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     pirEmitStep(l, PirLowOp.ARG, written.child2, base, 0)
     pirEmitStep(l, PirLowOp.ARG, ptr_to_node(written.child2).next, value, 0)
     pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
+    pirDispose(l, stored)
 }
 
 // `v.length` of a Vec, a `[T]` or a slice.
@@ -319,7 +329,7 @@ public fn pirLowerArray(program: PirProgram, f: PirFunc, l: PirLowering, node: I
             return
         }
         l.typed[result] = f.nodeAst[node]
-        pirName(l, result, pirEmitStep(l, PirLowOp.NOTHING, f.nodeAst[node], 0, 0))
+        pirName(l, result, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
         return
     }
     let mut elements: Vec<Ptr> = []
@@ -342,7 +352,7 @@ public fn pirLowerArray(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
 }
 
-public fn pirIsLiteralArray(at: Ptr) -> Bool {
+private fn pirIsLiteralArray(at: Ptr) -> Bool {
     let array = ptr_to_node(at)
     if (array.kind != NodeKind.ARRAY_LITERAL_EXPR) { return false }
     let mut element = array.child1

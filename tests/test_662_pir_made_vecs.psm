@@ -103,6 +103,62 @@ fn passedOn(text: String) -> Vec<String> {
     return parts
 }
 
+struct Item {
+    name: String,
+    size: Int
+}
+
+fn label(n: Int) -> String {
+    return "a label long enough to live on the heap, number ".concat(n.toString())
+}
+
+fn labels(n: Int) -> Vec<String> {
+    let mut out: Vec<String> = []
+    for i in 0..<n { out.push(label(i)) }
+    return out
+}
+
+fn items(n: Int) -> Vec<Item> {
+    let mut out: Vec<Item> = []
+    for i in 0..<n { out.push(Item { name: label(i), size: i }) }
+    return out
+}
+
+fn overwritten(n: Int) -> Int {
+    let mut names = labels(n)
+    let mut all = items(n)
+    for i in 0..<n {
+        names[i] = label(i * 1000)
+        all[i] = Item { name: label(i * 2000), size: i * 2 }
+    }
+    let mut sum = 0
+    for i in 0..<n { sum = sum + names[i].length + all[i].name.length + all[i].size }
+    return sum
+}
+
+fn turns(n: Int, stop: Int) -> Int {
+    let mut sum = 0
+    for i in 0..<n {
+        let mut row = items(i)
+        row.push(Item { name: label(i), size: 1 })
+        if (i == 2) { continue }
+        if (i == stop) { return sum + row.length }
+        if (i == 7) { break }
+        sum = sum + row.length + row[0].name.length
+    }
+    return sum
+}
+
+fn grid(n: Int) -> Int {
+    let mut sum = 0
+    for i in 0..<n {
+        let mut rows: Vec<Vec<Int>> = []
+        rows.push([i])
+        sum = sum + rows.length
+    }
+    return sum
+}
+
 fn main() -> Int {
     println(scratch(4).toString())
     println(scratch(9).toString())
@@ -118,5 +174,9 @@ fn main() -> Int {
     println(words(line).toString())
     let back = passedOn(line)
     println(back.length.toString())
+    println(overwritten(6).toString())
+    println(turns(10, 100).toString())
+    println(turns(10, 4).toString())
+    println(grid(3).toString())
     return 0
 }

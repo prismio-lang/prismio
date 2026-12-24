@@ -57,8 +57,13 @@ public fn pirIsBound(l: PirLowering, value: Int) -> Bool {
     return pirBindingOf(l, value) >= 0 or pirHas(l.pending, pirSameAs(l, value))
 }
 
+// Whether `value` is an owned result still waiting for what releases or takes it.
+public fn pirIsTemporary(l: PirLowering, value: Int) -> Bool {
+    return pirHas(l.pending, pirSameAs(l, value))
+}
+
 // The one thing that releases or hands on `value` has been emitted.
-private fn pirDispose(l: PirLowering, value: Int) {
+public fn pirDispose(l: PirLowering, value: Int) {
     let same = pirSameAs(l, value)
     for i in 0..<l.pending.length {
         if (l.pending[i] != same) { continue }
@@ -91,6 +96,11 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
         l.returnedAll.insert(addressOf(n.child1) as U64, 1)
         if (pirIsTextLiteral(n.child1)) { l.returned.insert(addressOf(n.child1) as U64, 1) }
         l.lentAt.insert(addressOf(n.child1) as U64, 1)
+    }
+    // A value stored into an element may be a temporary the collection takes over.
+    if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)
+            and ptr_to_node(n.child1).kind == NodeKind.INDEX_EXPR) {
+        l.lentAt.insert(addressOf(n.child2) as U64, 1)
     }
     if (n.kind == NodeKind.STRUCT_LITERAL_EXPR) {
         // What a field is given may be a temporary the literal takes over.
@@ -512,7 +522,7 @@ public fn pirOwnedConst(f: PirFunc, l: PirLowering, node: Int) {
 
 // The `[]` a loop's reusing `let` takes: the walk's `let` fetches the kept list or makes one
 // (ir/loop_reuse.psm), so there is no call to emit, only the binding.
-public fn pirOwnedKept(f: PirFunc, l: PirLowering, node: Int) -> Bool {
+public fn pirOwnedKept(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
     let at = f.nodeAst[node]
     if (l.ok == false or l.owned == false or l.keptInits.contains(addressOf(at) as U64) == false
             or f.resCount[node] != 1) {
@@ -521,6 +531,8 @@ public fn pirOwnedKept(f: PirFunc, l: PirLowering, node: Int) -> Bool {
     let decl = l.letOf.getOr(addressOf(at) as U64, -1)
     if (decl < 0) { return false }
     let value = pirResultAt(f, node, 0)
+    // A list of what is not lowered is refused where any other call's is.
+    if (pirHolds(program, f, value, PirHeldAs.CALL_RESULT) == false) { return false }
     l.typed[value] = at
     let made = pirEmitStep(l, PirLowOp.NOTHING, at, 0, 0)
     pirName(l, value, made)
