@@ -104,7 +104,8 @@ private fn pirRemainder(a: PirInterval, b: PirInterval, unsigned: Bool) -> PirIn
     if (unsigned) { lo = 0 as I64 }
     let out = pirInterval(lo, bound)
     if (pirBounded(a) == false) { return out }
-    if (a.lo >= 0 as I64 and a.hi <= bound) { return a }
+    // Unchanged only where it is below every divisor, not just the largest.
+    if (a.lo >= 0 as I64 and a.hi < b.lo) { return a }
     if (a.lo >= 0 as I64) { out.lo = 0 as I64 }
     if (a.lo > out.lo and a.lo <= 0 as I64) { out.lo = a.lo }
     if (a.hi < 0 as I64) {

@@ -1,0 +1,86 @@
+// The steps of an owned function (pir.lower_owned): the walk's scopes, declarations and
+// releases, over values PIR computed.
+//
+// Which bindings an exit releases is decided twice, by the lowering from the graph and by
+// the walk's scopes from the declarations; each exit checks that the two agree.
+
+import std.string
+import ast.nodes
+import ast.tags
+import pir.plan
+import symbols.bindings
+import ir.bridge
+import ir.context
+import ir.stmt
+import ir.handed
+import ir.pir_emission
+
+internal fn irPirScopeBegin(e: PirEmission) {
+    e.scoped = true
+    ir_scope_push()
+}
+
+// An argument the call emitter is handed. Where the function's `let`s are declared, a name
+// is read from its slot, as the walk reads it.
+internal fn irPirArgument(e: PirEmission, at: Ptr, value: String) {
+    if (e.scoped and ptr_to_node(at).kind == NodeKind.IDENTIFIER_EXPR) { return }
+    irHandOver(at, value)
+}
+
+// What an exit released must be what the walk would: every binding from `floor`, newest
+// first, but the one in slot `keep`.
+private fn irPirCheckReleases(e: PirEmission, floor: Int, keep: String) {
+    let mut at = 0
+    let mut same = true
+    for i in 0..<ir_drop_count(floor) {
+        let slot = ir_drop_slot(floor, i)
+        if (slot.equals(keep)) { continue }
+        if (at >= e.released.length or e.released[at].equals(slot) == false) { same = false }
+        at = at + 1
+    }
+    if (same == false or at != e.released.length) {
+        pirRejected("an exit releases other bindings than its scopes hold")
+    }
+    e.released.clear()
+}
+
+internal fn irPirScopeEnd(e: PirEmission) {
+    if (ir_has_returned() == 0) { irPirCheckReleases(e, ir_scope_drop_floor(), "") }
+    ir_scope_pop()
+}
+
+// The walk's declaration, given the value of its initialiser. Answers the binding's slot.
+internal fn irPirBind(at: Ptr, value: String) -> String {
+    let stmt = ptr_to_node(at)
+    irHandOver(stmt.child2, value)
+    generateVariableDecl(stmt)
+    irHandedClear()
+    return ir_get_var_slot(stmt.s1)
+}
+
+// Releases what the binding in `slot` holds, where its declaration made it droppable.
+internal fn irPirRelease(e: PirEmission, slot: String) {
+    for i in 0..<ir_drop_count(0) {
+        if (ir_drop_slot(0, i).equals(slot)) {
+            generateDrop(0, i)
+            e.released.push(slot.clone())
+            return
+        }
+    }
+}
+
+// What the `return` hands out, ahead of the releases. A name is read from its slot, as the
+// walk reads it.
+internal fn irPirReturnValue(e: PirEmission, stmt: ASTNode, value: String) {
+    if (ptr_to_node(stmt.child1).kind != NodeKind.IDENTIFIER_EXPR) { irHandOver(stmt.child1, value) }
+    let prepared = generateReturnValue(stmt)
+    irHandedClear()
+    e.returnValue = prepared.value.clone()
+    e.returnType = prepared.valueType.clone()
+}
+
+internal fn irPirOwnedReturn(e: PirEmission, stmt: ASTNode) {
+    irPirCheckReleases(e, 0, returnKeptSlot(stmt))
+    ir_ret(e.returnType, e.returnValue)
+    ir_set_returned()
+}

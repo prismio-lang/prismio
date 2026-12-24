@@ -501,3 +501,50 @@ def run_pir_emit_memory_test():
         return False
     print(f"{GREEN}[PASS] the lowered functions behave as the statements' walk does{RESET}")
     return True
+
+@harness_test(suite="pir")
+def run_pir_emit_owned_test():
+    """`--pir-emit` over functions that own memory (PIR_PLAN, P9, pir.lower_owned).
+
+    Each named function comes from PIR, both builds print the same, and the ledger ends at
+    nothing leaked and nothing released twice.
+    """
+    print(f"\n{BLUE}--- Running pir_emit_owned ---{RESET}")
+    exe = scratch() / ("pir_owned" + (".exe" if platform.system() == "Windows" else ""))
+    fixtures = (("pir_emit_owned.psm", ("twoExits__Int", "pick__Int", "inArm__Int",
+                                         "unsafeBlock__Int", "bothReturn__Int", "nestedBoth__Int",
+                                         "shadow__Int", "outOfArm__Int")),)
+    problems = []
+    for name, lowered in fixtures:
+        source = str(TEST_DIR / name)
+        for checks in ([], ["--verify"]):
+            outputs = []
+            for emit in ([], ["--pir-emit", "--pir-coverage"]):
+                built = run_command([str(PRISMIO_EXE), "build", source, *checks, *emit, "-o", str(exe)])
+                if built.returncode != 0:
+                    problems.append(f"{name} {checks + emit} did not build: "
+                                    f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                    break
+                said = (built.stdout or "").splitlines()
+                for function in lowered if emit else ():
+                    if f"pir lowered: {function}" not in said:
+                        why = [line for line in said if line.startswith(f"pir refused: {function}:")]
+                        problems.append(f"{name}: {function} was not lowered {why}")
+                ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8",
+                                     errors="replace")
+                text = (ran.stdout or "") + (ran.stderr or "")
+                outputs.append((ran.returncode, ran.stdout))
+                if ran.returncode != 0:
+                    problems.append(f"{name} {checks + emit} exited {ran.returncode}: {elide_middle(text)}")
+                elif checks and (" 0 leaked," not in text or " 0 violation(s)" not in text):
+                    problems.append(f"{name} {emit} is not clean under the ledger: {elide_middle(text)}")
+                cleanup_files(exe)
+            if len(outputs) == 2 and outputs[0] != outputs[1]:
+                problems.append(f"{name} {checks}: {outputs[0]} became {outputs[1]}")
+    if problems:
+        print(f"{RED}[FAIL] pir_emit_owned{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] owned functions lowered from PIR release what the walk releases{RESET}")
+    return True

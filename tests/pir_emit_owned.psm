@@ -1,0 +1,116 @@
+// `--pir-emit` over functions that own memory: each local is released on every exit that
+// does not carry it out, newest first. The strings are longer than the twelve bytes a
+// String holds in itself, so each one is an allocation.
+import std.io
+import std.string
+
+fn make(n: Int) -> String {
+    return "a rather long prefix number ".concat(n.toString())
+}
+
+fn measure(s: String) -> Int {
+    return s.length
+}
+
+fn sum(a: Int, b: Int, c: Int) -> Int {
+    return a + b + c
+}
+
+fn twoExits(n: Int) -> Int {
+    let s = make(n)
+    let first = measure(s)
+    if (n > 2) {
+        return first
+    }
+    return measure(s) + 1
+}
+
+fn pick(n: Int) -> String {
+    let a = make(n)
+    let b = make(n + 1000)
+    if (measure(a) > n) {
+        return a
+    }
+    return b
+}
+
+fn inArm(n: Int) -> Int {
+    let outer = make(n)
+    if (n > 0) {
+        let inner = make(n + 1)
+        let other = make(n + 2)
+        if (n > 5) {
+            return measure(inner)
+        }
+        let total = sum(measure(inner), measure(other), measure(outer))
+        if (total > 1000) {
+            return total
+        }
+    } else if (n < 0) {
+        let negative = make(n - 1)
+        let size = measure(negative)
+        if (size > 0) {
+            return size + measure(outer)
+        }
+    } else {
+        let zero = make(n)
+        let size = measure(zero)
+        return size
+    }
+    return measure(outer) + 2
+}
+
+// The shapes where source scopes and PIR regions could part ways.
+fn unsafeBlock(n: Int) -> Int {
+    let s = make(n)
+    unsafe {
+        let s = make(n + 1000000)
+        let k = measure(s)
+    }
+    return measure(s)
+}
+
+fn bothReturn(n: Int) -> Int {
+    let s = make(n)
+    if (n > 0) { return 1 } else { return measure(s) }
+}
+
+fn nestedBoth(n: Int) -> Int {
+    let s = make(n)
+    if (n > 0) {
+        let t = make(n + 1)
+        if (n > 5) { return measure(t) } else { return measure(s) }
+    }
+    return measure(s)
+}
+
+fn shadow(n: Int) -> Int {
+    let s = make(n)
+    if (n > 0) {
+        let s = make(n + 1000000)
+        let k = measure(s)
+    }
+    return measure(s)
+}
+
+fn outOfArm(n: Int) -> String {
+    let b = make(n)
+    if (n > 0) {
+        let t = make(n + 1)
+        if (measure(t) > 0) { return b }
+    }
+    return b
+}
+
+fn main() -> Int {
+    println((twoExits(1) + twoExits(3000)).toString())
+    println(pick(1))
+    println(pick(5000000))
+    println((inArm(9) + inArm(1) + inArm(0 - 4) + inArm(0)).toString())
+    println(unsafeBlock(2).toString())
+    println((bothReturn(1) + bothReturn(0 - 1) + nestedBoth(9) + nestedBoth(1) + nestedBoth(0)).toString())
+    println((shadow(1) + shadow(0)).toString())
+    println(outOfArm(1))
+    println(outOfArm(0 - 1))
+    return 0
+}

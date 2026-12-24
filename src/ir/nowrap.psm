@@ -1644,6 +1644,7 @@ private fn nowrapCastInterval(w: NowrapWalk, f: NowrapFacts, e: ASTNode) -> Bool
 private fn nowrapDivisorRemainder(w: NowrapWalk, f: NowrapFacts, e: ASTNode) -> Bool {
     if (nowrapInterval(w, f, e.child2) == false or w.lo < 1 as I64) { return false }
     let bound = w.hi - 1 as I64
+    let least = w.lo
     let unsigned = nowrapIsUnsigned(nodeGetType(e))
     if (nowrapInterval(w, f, e.child1) == false) {
         w.lo = 0 - bound
@@ -1651,7 +1652,8 @@ private fn nowrapDivisorRemainder(w: NowrapWalk, f: NowrapFacts, e: ASTNode) -> 
         w.hi = bound
         return true
     }
-    if (w.lo >= 0 as I64 and w.hi <= bound) { return true }
+    // Unchanged only where it is below every divisor, not just the largest.
+    if (w.lo >= 0 as I64 and w.hi < least) { return true }
     if (w.hi > bound) { w.hi = bound }
     if (w.hi < 0 as I64) { w.hi = 0 as I64 }
     if (w.lo > 0 as I64) { w.lo = 0 as I64 }

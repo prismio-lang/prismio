@@ -520,7 +520,7 @@ private fn generateReusedList(init: ASTNode, cacheSlot: String) -> String {
     return list
 }
 
-private fn generateVariableDecl(stmt: ASTNode) {
+internal fn generateVariableDecl(stmt: ASTNode) {
     let varName = stmt.s1
     let mut varType = "i32"
     if (nodeExists(stmt.child1)) {
@@ -1026,13 +1026,12 @@ private fn generateAssignment(stmt: ASTNode) {
     }
 }
 
-private fn generateReturn(stmt: ASTNode) {
-    // Every scope in the function unwinds at once, so the floor is 0. The
-    // returned value is not among them, with one exception: a binding returned
-    // on some paths and not others is droppable when each return that carries it
-    // is a bare `return name` (nodeReturnsAliasBeyondBare), and this is where the
-    // path that returns it keeps it. Matched by slot, so a shadowing binding of
-    // the same name is the one kept.
+// The slot of the binding a `return` carries out, or "".
+internal fn returnKeptSlot(stmt: ASTNode) -> String {
+    // A binding returned on some paths and not others is droppable when each return that
+    // carries it is a bare `return name` (nodeReturnsAliasBeyondBare), and this is where
+    // the path that returns it keeps it. Matched by slot, so a shadowing binding of the
+    // same name is the one kept.
     let mut keep = ""
     if (nodeExists(stmt.child1)) {
         let value = ptr_to_node(stmt.child1)
@@ -1045,35 +1044,54 @@ private fn generateReturn(stmt: ASTNode) {
     }
     let kept = pirPlanKeptSlot(node_to_ptr(stmt))
     if (kept.equals("") == false) { keep = kept }
+    return keep
+}
+
+internal struct PreparedReturn {
+    public value: String,
+    public valueType: String
+}
+
+// The value a `return` with an expression hands out, converted to what the function declares.
+// Emitted ahead of the drops, so a value copied out of a local is copied while it is alive.
+internal fn generateReturnValue(stmt: ASTNode) -> PreparedReturn {
+    let mut retVal = irKeptString(ptr_to_node(stmt.child1), irGenerateStoredValue(ptr_to_node(stmt.child1)))
+    let mut retType = storageType(getExprType(ptr_to_node(stmt.child1)))
+    // `-> String?` returning a String: the declared type is the ABI.
+    if (nodeExists(irFunctionDecl) and isFatStringKey(retType)
+            and storageType(getDeclaredReturnType(ptr_to_node(irFunctionDecl), ptr_to_node(irFunctionDecl).child3)).equals("ptr")) {
+        retVal = storeAsDeclared(retVal, retType.clone(), "ptr")
+        retType = "ptr"
+    }
+    // `-> [T]` returning an array whose type states its length.
+    if (nodeExists(irFunctionDecl)) {
+        let declared = storageType(getDeclaredReturnType(ptr_to_node(irFunctionDecl), ptr_to_node(irFunctionDecl).child3))
+        if (isViewKey(declared) and irIsSizedArray(ptr_to_node(stmt.child1))) {
+            retVal = irValueForPlace(ptr_to_node(stmt.child1), retVal.clone(), declared.clone())
+            retType = declared
+        }
+    }
+    // `-> Array<T, N>`: the elements leave by value, loaded out of a frame
+    // that is about to go.
+    if (nodeExists(irFunctionDecl)) {
+        let arrayReturn = irArrayReturnKey(ptr_to_node(irFunctionDecl))
+        if (arrayReturn.equals("") == false) {
+            retVal = ir_get_temp_name(ir_array_load(arrayReturn, retVal))
+            retType = arrayReturn
+        }
+    }
+    return PreparedReturn { value: retVal, valueType: retType }
+}
+
+private fn generateReturn(stmt: ASTNode) {
+    // Every scope in the function unwinds at once, so the floor is 0. The
+    // returned value is not among them, with one exception: returnKeptSlot.
+    let keep = returnKeptSlot(stmt)
     if (nodeExists(stmt.child1)) {
-        let mut retVal = irKeptString(ptr_to_node(stmt.child1), irGenerateStoredValue(ptr_to_node(stmt.child1)))
-        let mut retType = storageType(getExprType(ptr_to_node(stmt.child1)))
-        // `-> String?` returning a String: the declared type is the ABI.
-        if (nodeExists(irFunctionDecl) and isFatStringKey(retType)
-                and storageType(getDeclaredReturnType(ptr_to_node(irFunctionDecl), ptr_to_node(irFunctionDecl).child3)).equals("ptr")) {
-            retVal = storeAsDeclared(retVal, retType.clone(), "ptr")
-            retType = "ptr"
-        }
-        // `-> [T]` returning an array whose type states its length.
-        if (nodeExists(irFunctionDecl)) {
-            let declared = storageType(getDeclaredReturnType(ptr_to_node(irFunctionDecl), ptr_to_node(irFunctionDecl).child3))
-            if (isViewKey(declared) and irIsSizedArray(ptr_to_node(stmt.child1))) {
-                retVal = irValueForPlace(ptr_to_node(stmt.child1), retVal.clone(), declared.clone())
-                retType = declared
-            }
-        }
-        // `-> Array<T, N>`: the elements leave by value, loaded out of a frame
-        // that is about to go.
-        if (nodeExists(irFunctionDecl)) {
-            let arrayReturn = irArrayReturnKey(ptr_to_node(irFunctionDecl))
-            if (arrayReturn.equals("") == false) {
-                retVal = ir_get_temp_name(ir_array_load(arrayReturn, retVal))
-                retType = arrayReturn
-            }
-        }
+        let prepared = generateReturnValue(stmt)
         generateScopeDrops(0, keep)
         generateRegionExits(ir_region_depth())
-        ir_ret(retType, retVal)
+        ir_ret(prepared.valueType, prepared.value)
     } else {
         generateScopeDrops(0, "")
         generateRegionExits(ir_region_depth())
@@ -2133,74 +2151,80 @@ private fn generateDelayedRelease(old: String, val: String, kind: Int, declType:
     ir_mark_droppable(name, kind)
 }
 
+// Releases the `i`th droppable binding at or above `floor`, newest first. Every newer one
+// has been released by the same exit, or is the one it carries out.
+internal fn generateDrop(floor: Int, i: Int) {
+    let declType = dropReleaseType(ir_drop_slot(floor, i), ir_drop_type(floor, i))
+    let storeType = storageType(declType)
+    let loaded = ir_load(storeType, ir_drop_slot(floor, i))
+    let value = ir_get_temp_name(loaded)
+    let kind = ir_drop_kind(floor, i)
+
+    // M2.1b. A functional update may return the same physical block its
+    // sink argument occupied. The source and result bindings can both be on
+    // the conservative drop list even though affine ownership means only
+    // the newer one is live. Compare pointer slots against the newer drops
+    // before releasing: the first occurrence performs the teardown and an
+    // older alias skips it. This is deliberately a scope-unwind rule rather
+    // than a blanket "moved bindings never drop" rule -- struct-field moves
+    // rely on the existing field/caller agreement, and suppressing their
+    // caller release regresses test_49.
+    let mut duplicate = "0"
+    if (storeType.equals("ptr")) {
+        for j in 0..<i {
+            let earlierType = storageType(ir_drop_type(floor, j))
+            if (earlierType.equals("ptr")) {
+                let earlier = ir_get_temp_name(ir_load("ptr", ir_drop_slot(floor, j)))
+                let same = ir_get_temp_name(ir_icmp_eq("ptr", value, earlier))
+                duplicate = ir_get_temp_name(ir_or("i1", duplicate, same))
+            }
+        }
+    }
+
+    // A binding emptied by an explicit drop of what it held (the `drop` case in expr.psm).
+    if (storeType.equals("ptr") and irExplicitDropNulls) {
+        let empty = ir_get_temp_name(ir_icmp_eq("ptr", value, "null"))
+        duplicate = ir_get_temp_name(ir_or("i1", duplicate, empty))
+    }
+
+    let releaseLabel = ir_get_label()
+    let doneLabel = ir_get_label()
+    if (duplicate.equals("0")) {
+        ir_br_numbered(releaseLabel)
+    } else {
+        ir_cond_br_numbered(duplicate, doneLabel, releaseLabel)
+    }
+    ir_label_numbered(releaseLabel)
+    if (kind == IR_DROP_LIST) {
+        ir_free_list(value)
+    } else if (kind == IR_DROP_LIST_REUSE) {
+        // The block goes to the loop's cache for the next iteration (ir/loop_reuse.psm),
+        // and this slot is emptied so that no later drop reads it as a second owner.
+        ir_store("ptr", value, loopReuseSlotOf(ir_drop_slot(floor, i)))
+        ir_store("ptr", "null", ir_drop_slot(floor, i))
+    } else if (kind == IR_DROP_DATAVIEW) {
+        ir_free_data_view(value)
+    } else if (kind == IR_DROP_TASK) {
+        generateTaskRelease(value)
+    } else if (kind == IR_DROP_TYPED) {
+        // The drop list keeps the declared type, so the generated release is
+        // named from it rather than stored a second time.
+        ir_free_typed(value, releaseFnName(structTypeName(declType)))
+    } else if (kind == IR_DROP_FIELDS) {
+        ir_free_typed(value, frameReleaseFnName(structTypeName(declType)))
+    } else {
+        ir_free_object(value)
+    }
+    ir_br_numbered(doneLabel)
+    ir_label_numbered(doneLabel)
+}
+
 // `keep` is the slot of a binding the caller is returning, or "".
 private fn generateScopeDrops(floor: Int, keep: String) {
     let n = ir_drop_count(floor)
     for i in 0..<n {
         if (ir_drop_slot(floor, i).equals(keep)) { continue }
-        let declType = dropReleaseType(ir_drop_slot(floor, i), ir_drop_type(floor, i))
-        let storeType = storageType(declType)
-        let loaded = ir_load(storeType, ir_drop_slot(floor, i))
-        let value = ir_get_temp_name(loaded)
-        let kind = ir_drop_kind(floor, i)
-
-        // M2.1b. A functional update may return the same physical block its
-        // sink argument occupied. The source and result bindings can both be on
-        // the conservative drop list even though affine ownership means only
-        // the newer one is live. Compare pointer slots against the newer drops
-        // before releasing: the first occurrence performs the teardown and an
-        // older alias skips it. This is deliberately a scope-unwind rule rather
-        // than a blanket "moved bindings never drop" rule -- struct-field moves
-        // rely on the existing field/caller agreement, and suppressing their
-        // caller release regresses test_49.
-        let mut duplicate = "0"
-        if (storeType.equals("ptr")) {
-            for j in 0..<i {
-                let earlierType = storageType(ir_drop_type(floor, j))
-                if (earlierType.equals("ptr")) {
-                    let earlier = ir_get_temp_name(ir_load("ptr", ir_drop_slot(floor, j)))
-                    let same = ir_get_temp_name(ir_icmp_eq("ptr", value, earlier))
-                    duplicate = ir_get_temp_name(ir_or("i1", duplicate, same))
-                }
-            }
-        }
-
-        // A binding emptied by an explicit drop of what it held (the `drop` case in expr.psm).
-        if (storeType.equals("ptr") and irExplicitDropNulls) {
-            let empty = ir_get_temp_name(ir_icmp_eq("ptr", value, "null"))
-            duplicate = ir_get_temp_name(ir_or("i1", duplicate, empty))
-        }
-
-        let releaseLabel = ir_get_label()
-        let doneLabel = ir_get_label()
-        if (duplicate.equals("0")) {
-            ir_br_numbered(releaseLabel)
-        } else {
-            ir_cond_br_numbered(duplicate, doneLabel, releaseLabel)
-        }
-        ir_label_numbered(releaseLabel)
-        if (kind == IR_DROP_LIST) {
-            ir_free_list(value)
-        } else if (kind == IR_DROP_LIST_REUSE) {
-            // The block goes to the loop's cache for the next iteration (ir/loop_reuse.psm),
-            // and this slot is emptied so that no later drop reads it as a second owner.
-            ir_store("ptr", value, loopReuseSlotOf(ir_drop_slot(floor, i)))
-            ir_store("ptr", "null", ir_drop_slot(floor, i))
-        } else if (kind == IR_DROP_DATAVIEW) {
-            ir_free_data_view(value)
-        } else if (kind == IR_DROP_TASK) {
-            generateTaskRelease(value)
-        } else if (kind == IR_DROP_TYPED) {
-            // The drop list keeps the declared type, so the generated release is
-            // named from it rather than stored a second time.
-            ir_free_typed(value, releaseFnName(structTypeName(declType)))
-        } else if (kind == IR_DROP_FIELDS) {
-            ir_free_typed(value, frameReleaseFnName(structTypeName(declType)))
-        } else {
-            ir_free_object(value)
-        }
-        ir_br_numbered(doneLabel)
-        ir_label_numbered(doneLabel)
+        generateDrop(floor, i)
     }
 }
 

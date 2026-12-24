@@ -37,7 +37,13 @@ public struct PirEmission {
     public endValues: Vec<String>,
     public stepValues: Vec<String>,
     public upLabels: Vec<Int>,
-    public increments: Vec<Int>
+    public increments: Vec<Int>,
+    // Owned values (ir.pir_owned): the slots the exit being emitted has released, and what
+    // a `return` made ready before its releases.
+    public scoped: Bool,
+    public released: Vec<String>,
+    public returnValue: String,
+    public returnType: String
 }
 
 public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
@@ -61,7 +67,11 @@ public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
         endValues: [],
         stepValues: [],
         upLabels: [],
-        increments: []
+        increments: [],
+        scoped: false,
+        released: [],
+        returnValue: "".clone(),
+        returnType: "".clone()
     }
 }
 

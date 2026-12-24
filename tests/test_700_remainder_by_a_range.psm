@@ -1,0 +1,25 @@
+// expect-trap: 5 => division by zero
+// expect-trap: 1 => division by zero
+
+// `5 % b` with `b` in 1..10 is below 5 for most `b`. It was taken to be 5 for all of them,
+// because 5 is below the largest `b`, and the zero check on a division by it was removed.
+
+import std.string
+import std.process
+
+fn over(a: Int, b: Int) -> Int {
+    if (b < 1 or b > 10) { return 0 }
+    let mut total = 0
+    for i in 0..<1 {
+        let r = 5 % b
+        total = total + a / r
+    }
+    return total
+}
+
+fn main() -> Int {
+    if (over(100, 3) != 50) { return 2 }
+    if (over(100, 7) != 20) { return 3 }
+    if (process.args.count < 2) { return 0 }
+    return over(100, process.args[1].parseIntOr(0))
+}
