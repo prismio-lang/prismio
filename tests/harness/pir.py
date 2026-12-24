@@ -518,7 +518,9 @@ def run_pir_emit_owned_test():
                                          "lentPair__Int", "lentInCondition__Int",
                                          "discarded__Int", "lentInLoop__Int", "literals__Int", "literal__Int",
                                          "report__Int", "lentToPassThrough__Int",
-                                         "passedBack__Int", "boundBack__Int", "boundSlice__Int")),
+                                         "passedBack__Int", "boundBack__Int", "boundSlice__Int",
+                                         "parameterBack__String_Int", "counted__Struct_Tally_Int",
+                                         "countOnly__Struct_Tally_Int")),
                 ("pir_emit_named.psm", ("arithmetic__Int", "branches__Int", "shadowed__Int",
                                          "early__Int", "traps__Int_Int")))
     problems = []

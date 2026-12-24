@@ -207,7 +207,46 @@ fn boundSlice(n: Int) -> Int {
     return measure(t) + measure(s)
 }
 
+// A `let` that takes a parameter's name is not the parameter.
+fn shadowedParameter(a: String, b: String, n: Int) -> String {
+    if (n > 0) {
+        let a = b
+        return a
+    }
+    return a
+}
+
+fn parameterBack(s: String, n: Int) -> String {
+    let t = make(n)
+    println(t)
+    return s
+}
+
+struct Tally {
+    count: Int
+}
+
+// An `inout` struct comes back beside the result, or alone.
+fn counted(inout tally: Tally, n: Int) -> Int {
+    let s = make(n)
+    tally.count = tally.count + measure(s)
+    return measure(s)
+}
+
+fn countOnly(inout tally: Tally, n: Int) {
+    let s = make(n)
+    tally.count = tally.count + measure(s)
+}
+
 fn main() -> Int {
+    println(shadowedParameter(make(16), make(17), 1))
+    println(shadowedParameter(make(18), make(19), 0))
+    println(parameterBack(make(20), 21))
+    let mut tally = Tally { count: 0 }
+    let first = counted(tally, 22)
+    countOnly(tally, 2)
+    countOnly(tally, 23)
+    println((first + tally.count).toString())
     println(passedBack(12))
     println((boundBack(14) + boundSlice(15)).toString())
     report(1)

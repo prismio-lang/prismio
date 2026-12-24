@@ -136,9 +136,10 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
             l.blocker = "a `let` no call or literal initialises that is no number".clone()
         }
     } else if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT
-            and ptr_to_node(stmt.child1).kind == NodeKind.IDENTIFIER_EXPR
+            and (ptr_to_node(stmt.child1).kind == NodeKind.IDENTIFIER_EXPR
+                or ptr_to_node(stmt.child1).kind == NodeKind.MEMBER_ACCESS_EXPR)
             and pirBindsNumber(program, ptr_to_node(stmt.child1))) {
-        // A number's: the same.
+        // A number's, in a local or a field: nothing is released.
     } else if (stmt.kind == NodeKind.IF_STATEMENT) {
         pirScanBlock(program, l, stmt.child2)
         if (nodeExists(stmt.child3)) {
