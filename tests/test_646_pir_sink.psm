@@ -1,0 +1,55 @@
+// `sink` parameters and arguments under `--pir-emit`: a local, a temporary, a parameter passed
+// on and one handed back (tests/harness/pir.py).
+import std.string
+
+struct Holder { name: String }
+
+fn make(n: Int) -> String { return "a rather long prefix number ".concat(n.toString()) }
+fn take(sink s: String) -> Int { return s.length }
+fn keep(sink s: String) -> Holder { return Holder { name: s } }
+fn back(sink s: String) -> String { return s }
+fn passOn(sink s: String) -> Int { return take(s) }
+
+fn local(n: Int) -> Int {
+    let s = make(n)
+    return take(s)
+}
+
+fn temporary(n: Int) -> Int { return take(make(n)) + passOn(make(n)) }
+
+fn stored(n: Int) -> Int {
+    let s = make(n)
+    let h = keep(s)
+    return h.name.length
+}
+
+fn handedBack(n: Int) -> Int {
+    let s = make(n)
+    let t = back(s)
+    return t.length
+}
+
+fn sometimes(n: Int) -> Int {
+    let s = make(n)
+    if (n > 1) { return take(s) }
+    return 0
+}
+
+fn inLoop(n: Int) -> Int {
+    let mut total = 0
+    for i in 0..<n {
+        let s = make(i)
+        total = total + take(s)
+    }
+    return total
+}
+
+fn main() -> Int {
+    if (local(1) != 29) { return 1 }
+    if (temporary(1) != 58) { return 2 }
+    if (stored(1) != 29) { return 3 }
+    if (handedBack(1) != 29) { return 4 }
+    if (sometimes(1) != 0 or sometimes(2) != 29) { return 5 }
+    if (inLoop(3) != 87) { return 6 }
+    return 0
+}

@@ -4,6 +4,7 @@
 import std.io
 import std.map
 import std.string
+import std.sys
 import ast.nodes
 import pir.types
 import pir.graph
@@ -504,7 +505,37 @@ private fn pirLowerShort(program: PirProgram, f: PirFunc, l: PirLowering, branch
     pirLoadMerged(program, f, l, branch, firstSlot)
 }
 
-// A `match` on a number: constant and named patterns, any wildcard last.
+// Whether the walk binds this arm's names as it would in its own `match`: a read of a local
+// or a parameter, taking nothing out of it and reusing none of it.
+private fn pirCheckPattern(l: PirLowering, scrutinee: ASTNode, arm: ASTNode) {
+    if (scrutinee.kind != NodeKind.IDENTIFIER_EXPR) {
+        pirRefuse(l, "a payload `match` of a computed value")
+        return
+    }
+    for name in l.sinkNames {
+        if (name.equals(scrutinee.s1)) {
+            pirRefuse(l, "a payload `match` of a `sink` parameter")
+            return
+        }
+    }
+    let pattern = ptr_to_node(arm.child1)
+    if (pattern.kind != NodeKind.CALL_EXPR) { return }
+    let mut binder = pattern.child2
+    while (nodeExists(binder)) {
+        if (pirPlanIsTake(binder)) {
+            pirRefuse(l, "a payload taken out of its value")
+            return
+        }
+        if (l.nameWrite.contains(ptr_to_node(binder).s1)) {
+            pirRefuse(l, "a binder named like a local")
+            return
+        }
+        binder = ptr_to_node(binder).next
+    }
+}
+
+// A `match` on a number: constant and named patterns, any wildcard last. Or on an enum
+// with payloads, whose tag and binders the walk reads.
 private fn pirLowerMatch(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, firstSlot: Int) {
     let at = f.nodeAst[branch]
     let written = ptr_to_node(at)
@@ -516,13 +547,19 @@ private fn pirLowerMatch(program: PirProgram, f: PirFunc, l: PirLowering, branch
     }
     let mut sources: Vec<Ptr> = []
     let mut wildcard = false
+    let mut payload = false
     let mut p = written.child2
     while (nodeExists(p)) {
         let arm = ptr_to_node(p)
-        // A payload arm binds names, and an arm after the wildcard is never taken.
-        if (arm.s2.equals("") == false or wildcard) {
-            pirRefuse(l, "a payload pattern or an arm after the wildcard")
+        // An arm after the wildcard is never taken.
+        if (wildcard) {
+            pirRefuse(l, "an arm after the wildcard")
             return
+        }
+        if (arm.s2.equals("") == false) {
+            payload = true
+            pirCheckPattern(l, ptr_to_node(written.child1), arm)
+            if (l.ok == false) { return }
         }
         if (arm.s1.equals("_")) { wildcard = true }
         sources.push(p)
@@ -535,7 +572,10 @@ private fn pirLowerMatch(program: PirProgram, f: PirFunc, l: PirLowering, branch
         return
     }
 
-    let subject = pirOperandOf(program, f, l, selector)
+    // The walk reads a payload `match`'s tag itself.
+    let mut subject = 0
+    if (payload) { subject = pirEmitStep(l, PirLowOp.NOTHING, at, 0, 0) }
+    else { subject = pirOperandOf(program, f, l, selector) }
     let mut own = 0
     if (added and pirOwnedStored(program, f, l, branch) > 0) { own = 1 }
     // Sema found the patterns to cover the type, and a result is read after the arms: no
@@ -713,6 +753,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             } else {
                 pirRefuse(l, "an exit of another form")
             }
+        } else if (f.op[node] == PirOp.CONST and l.filled.contains(addressOf(f.nodeAst[node]) as U64)) {
+            // The walk's literal writes it.
         } else if (pirIsLiteralConst(f, node)) {
             pirOwnedConst(f, l, node)
         } else {
@@ -784,6 +826,17 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
         skipTo: -1,
         boundValue: [],
         boundStep: [],
+        boundName: [],
+        binders: HashMap<U64, Int>(),
+        binderValues: [],
+        sinkNames: [],
+        filled: HashMap<U64, Int>(),
+        nested: HashMap<U64, Int>(),
+        heldFor: [],
+        heldAt: [],
+        heldOperand: [],
+        assigned: HashMap<U64, Int>(),
+        deferred: HashMap<U64, Int>(),
         scopeMarks: [],
         same: Vec<Int>.filled(f.valDef.length, -1),
         blocker: "".clone(),
@@ -818,7 +871,6 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
         if (pirHolds(program, f, value, PirHeldAs.PARAMETER) == false) {
             return pirHeldReason(program, f.valType[value], PirHeldAs.PARAMETER)
         }
-        if (ptr_to_node(param).s2.equals("sink")) { return "a `sink` parameter" }
         l.typed[value] = param
         pirName(l, value, 0 - (i + 1))
         if (ptr_to_node(param).s2.equals("inout")) { pirMarkVersions(f, l, value, i, param) }

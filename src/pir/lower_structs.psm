@@ -2,6 +2,7 @@
 // handed the fields PIR computed, and the result is owned like a call's (pir.lower_owned).
 
 import std.string
+import std.sys
 import ast.nodes
 import pir.types
 import pir.graph
@@ -11,16 +12,31 @@ import pir.lower_state
 import pir.lower_owned
 import ir.pir_owned
 
-// What a field may hold: the walk copies a number, and takes a String over as its own
-// analysis says. A nested literal is filled in place by the walk, so it takes no value.
+// What a field may hold: the walk copies a number or a struct into place, and takes a String
+// over as its own analysis says.
 private fn pirIsStoredField(program: PirProgram, f: PirFunc, value: Int) -> Bool {
+    let kind = program.types.kind[f.valType[value]]
     return pirIsNumber(program.types, f.valType[value])
-        or program.types.kind[f.valType[value]] == PirTypeKind.STRING
+        or kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT
 }
 
 private fn pirIsHeldElsewhere(source: Ptr) -> Bool {
     let kind = ptr_to_node(source).kind
     return kind == NodeKind.LITERAL_EXPR or kind == NodeKind.IDENTIFIER_EXPR or kind == NodeKind.MEMBER_ACCESS_EXPR
+}
+
+// Gives the arguments the literal at `given` holds to `taker`, or emits them where `taker`
+// is null.
+private fn pirPassHeld(l: PirLowering, given: Ptr, taker: Ptr) {
+    for i in 0..<l.heldFor.length {
+        if (l.heldFor[i] != given) { continue }
+        if (nodeIsNull(taker)) {
+            pirEmitStep(l, PirLowOp.ARG, l.heldAt[i], l.heldOperand[i], 0)
+            l.heldFor[i] = ptr_null()
+        } else {
+            l.heldFor[i] = taker
+        }
+    }
 }
 
 public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
@@ -31,32 +47,50 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         pirRefuse(l, "a literal of another form")
         return
     }
+    let inside = l.nested.contains(addressOf(at) as U64)
     let mut values: Vec<Ptr> = []
     let mut operands: Vec<Int> = []
     let mut field = written.child1
     let mut position = 0
+    // A struct copied from somewhere else is read when the literal is made, so nothing that
+    // may write to it can come after.
+    let mut copies = false
     while (nodeExists(field)) {
         if (position >= f.opCount[node]) {
             pirRefuse(l, "a literal whose fields are not its operands")
             return
         }
         let value = pirOperandAt(f, node, position)
-        if (pirIsStoredField(program, f, value) == false) {
+        let source = ptr_to_node(field).child1
+        let kind = ptr_to_node(source).kind
+        // The walk writes a literal's own constants.
+        let constant = kind == NodeKind.LITERAL_EXPR or kind == NodeKind.NONE_LITERAL_EXPR
+        if (constant == false and pirIsStoredField(program, f, value) == false) {
             pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
             return
         }
-        let source = ptr_to_node(field).child1
-        // In a frame struct the walk moves a temporary field into a binding of its own,
-        // which the scope releases and no step here does.
-        if (program.types.kind[f.valType[value]] == PirTypeKind.STRING and pirIsHeldElsewhere(source) == false
-                and irPirFrameLiteral(at)) {
+        if (copies and pirIsHeldElsewhere(source) == false) {
+            pirRefuse(l, "a field computed after a struct that is copied")
+            return
+        }
+        // What the walk moves into a binding of its own the scope releases, and no step here
+        // does.
+        if (constant == false and pirIsNumber(program.types, f.valType[value]) == false and pirIsHeldElsewhere(source) == false
+                and kind != NodeKind.STRUCT_LITERAL_EXPR and irPirSpillsField(at, ptr_to_node(field).s1, inside)) {
             pirRefuse(l, "a temporary field of a frame struct")
             return
         }
-        if (ptr_to_node(source).kind != NodeKind.LITERAL_EXPR) {
+        if (constant == false and kind != NodeKind.STRUCT_LITERAL_EXPR) {
             operands.push(pirOperandOf(program, f, l, value))
             values.push(source)
             if (l.ok == false) { return }
+            if (program.types.kind[f.valType[value]] == PirTypeKind.STRUCT) {
+                if (inside) {
+                    pirRefuse(l, "a struct copied into a nested literal")
+                    return
+                }
+                copies = true
+            }
         }
         position = position + 1
         field = ptr_to_node(field).next
@@ -65,8 +99,37 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         pirRefuse(l, "a literal whose fields are not its operands")
         return
     }
-    for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, values[i], operands[i], 0) }
+    // The walk fills a nested literal where the outer one is made, and a step between would
+    // forget what was handed over, so these wait for it.
     let result = pirResultAt(f, node, 0)
     l.typed[result] = at
+    let mut taker = ptr_null()
+    if (inside) { taker = at }
+    field = written.child1
+    while (nodeExists(field)) {
+        let source = ptr_to_node(field).child1
+        if (ptr_to_node(source).kind == NodeKind.STRUCT_LITERAL_EXPR) { pirPassHeld(l, source, taker) }
+        field = ptr_to_node(field).next
+    }
+    if (inside) {
+        for i in 0..<operands.length {
+            l.heldFor.push(at)
+            l.heldAt.push(values[i])
+            l.heldOperand.push(operands[i])
+        }
+        pirName(l, result, pirEmitStep(l, PirLowOp.NOTHING, at, 0, 0))
+        return
+    }
+    for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, values[i], operands[i], 0) }
+    if (l.assigned.contains(addressOf(at) as U64)) {
+        l.deferred.insert(addressOf(at) as U64, 1)
+        return
+    }
+    // A `let`'s literal is made by the declaration, which decides where it lives: a binding
+    // that also holds heap values raises it there.
+    if (l.letOf.contains(addressOf(at) as U64)) {
+        pirName(l, result, pirEmitStep(l, PirLowOp.NOTHING, at, 0, 0))
+        return
+    }
     pirName(l, result, pirEmitStep(l, PirLowOp.CALL, at, 0, 0))
 }

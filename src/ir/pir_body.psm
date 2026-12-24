@@ -10,6 +10,7 @@ import pir.plan
 import ir.bridge
 import ir.expr
 import ir.stmt
+import symbols.type_registry
 import ir.module
 import ir.context
 import ir.handed
@@ -101,9 +102,21 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             PirLowOp.MATCH_BEGIN => {
                 let scrutType = getExprType(ptr_to_node(node.child1))
                 let endLabel = ir_get_label()
-                let subject = pirStepValue(e, left)
-                let switched = matchLowersToSwitch(node, scrutType)
+                // A payload `match` compares the tag, read here as the walk reads it.
+                let payload = matchBindsPayload(node)
+                let mut subject = ""
+                let mut bound = "".clone()
+                if (payload) {
+                    bound = generateExpression(ptr_to_node(node.child1))
+                    subject = ir_get_temp_name(ir_enum_tag(structTypeName(scrutType), bound))
+                } else {
+                    subject = pirStepValue(e, left)
+                }
+                e.subjects.push(bound.clone())
+                e.binderScopes.push(false)
+                let switched = payload == false and matchLowersToSwitch(node, scrutType)
                 e.matchEnds.push(endLabel)
+                e.matches.push(node_to_ptr(node))
                 e.switches.push(switched)
                 e.nextCase.push(e.cases.length)
                 e.falls.push(0)
@@ -142,6 +155,19 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                         ir_label_numbered(e.cases[e.nextCase[depth]])
                         e.nextCase[depth] = e.nextCase[depth] + 1
                     }
+                } else if (wildcard == false and node.s2.equals("") == false) {
+                    let matched = ptr_to_node(e.matches[depth])
+                    let structName = structTypeName(getExprType(ptr_to_node(matched.child1)))
+                    let tagKey = ir_get_struct_field_type(structName, "$tag")
+                    let test = ir_icmp_eq(tagKey, e.selectors[depth], matchArmTagText(node))
+                    let armLabel = ir_get_label()
+                    let nextLabel = ir_get_label()
+                    ir_cond_br_numbered(ir_get_temp_name(test), armLabel, nextLabel)
+                    ir_label_numbered(armLabel)
+                    e.falls[depth] = nextLabel
+                    ir_scope_push()
+                    generatePayloadBinders(node, structName, e.subjects[depth])
+                    e.binderScopes[depth] = true
                 } else if (wildcard == false) {
                     let pattern = ptr_to_node(node.child1)
                     let mut expected = ""
@@ -160,6 +186,10 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             }
             PirLowOp.MATCH_ARM_END => {
                 let depth = e.matchEnds.length - 1
+                if (e.binderScopes[depth]) {
+                    ir_scope_pop()
+                    e.binderScopes[depth] = false
+                }
                 if (ir_has_returned() == 0) { ir_br_numbered(e.matchEnds[depth]) }
                 ir_clear_returned()
                 if (e.switches[depth] == false) {
@@ -185,6 +215,9 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                     if (left == 1) { ir_unreachable() } else { ir_br_numbered(endLabel) }
                 }
                 let _ = e.falls.pop()
+                let _ = e.subjects.pop()
+                let _ = e.binderScopes.pop()
+                let _ = e.matches.pop()
                 let _ = e.nextCase.pop()
                 let _ = e.defaults.pop()
                 let _ = e.selectors.pop()

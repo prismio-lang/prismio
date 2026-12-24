@@ -160,6 +160,23 @@ public struct PirLowering {
     public skipTo: Int,
     public boundValue: Vec<Int>,
     public boundStep: Vec<Int>,
+    public boundName: Vec<String>,
+    // The binders a payload `match` declares, by node and by value, and the `sink` parameters.
+    public binders: HashMap<U64, Int>,
+    public binderValues: Vec<Int>,
+    public sinkNames: Vec<String>,
+    // The `none`s a literal's fields are written as, which the walk writes itself.
+    public filled: HashMap<U64, Int>,
+    // Struct literals written as a field of another, which the walk fills in place, and the
+    // arguments each holds until the outermost is made.
+    public nested: HashMap<U64, Int>,
+    public heldFor: Vec<Ptr>,
+    public heldAt: Vec<Ptr>,
+    public heldOperand: Vec<Int>,
+    // The right-hand sides of assignments to owned locals, and those of them whose call or
+    // literal waits for the assignment to make it.
+    public assigned: HashMap<U64, Int>,
+    public deferred: HashMap<U64, Int>,
     public scopeMarks: Vec<Int>,
     public same: Vec<Int>,
     // Owned results no `let` binds, waiting for what releases or returns them, and those

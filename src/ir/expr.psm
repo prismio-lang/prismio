@@ -429,6 +429,29 @@ internal fn chainReturnsName(head: Ptr, name: String) -> Bool {
     return astAnyChain(head, |n: ASTNode| nodeReturnsName(n, name))
 }
 
+// The local a `substring` call reads its text out of, or "". The result is a view of it above
+// twelve bytes and owns nothing, so a `return` of one copies it and the local is released
+// like any other (irReturnedText).
+private fn irViewedLocal(value: ASTNode) -> String {
+    if (value.kind != NodeKind.CALL_EXPR or value.s2.equals("substring__String_Int_Int") == false
+            or nodeIsNull(value.child2)) {
+        return "".clone()
+    }
+    let text = ptr_to_node(value.child2)
+    if (text.kind != NodeKind.IDENTIFIER_EXPR) { return "".clone() }
+    return text.s1.clone()
+}
+
+// `read`, copied where it views a local this function releases on its way out.
+internal fn irReturnedText(value: ASTNode, read: String) -> String {
+    let viewed = irViewedLocal(value)
+    if (viewed.equals("") or ir_has_var_type(viewed) == 0 or ir_var_is_global(viewed) == 1
+            or ir_binding_is_droppable(viewed) == 0) {
+        return read
+    }
+    return generateStringCopy(read)
+}
+
 // Whether some `return` may carry `name`'s allocation in any form other than
 // `return name` itself.
 //
@@ -475,6 +498,8 @@ private fn nodeReturnsAliasBeyondBare(n: ASTNode, name: String) -> Bool {
                 and irUnwrapSource(value.s1).equals(name)) {
             bare = true
         }
+        // Copied on its way out, so it hands nothing of `name`'s out.
+        if (bare == false and irViewedLocal(value).equals(name)) { bare = true }
         if (bare == false and irValueAliasesName(n.child1, name, 0)) { return true }
     }
     return false

@@ -1,0 +1,66 @@
+// Struct literals inside struct literals and struct-typed fields under `--pir-emit`, with the
+// fields' effects in source order (tests/harness/pir.py).
+import std.string
+import std.io
+
+struct Inner { a: Int, b: Int }
+struct Outer { inner: Inner, tag: Int }
+struct Deep { outer: Outer, last: Int }
+
+fn said(x: Int) -> Int {
+    println(x.toString())
+    return x
+}
+fn make(x: Int) -> Inner { return Inner { a: x, b: x + 1 } }
+
+fn literal(x: Int) -> Int {
+    let o = Outer { inner: Inner { a: said(x), b: said(x + 1) }, tag: said(x + 2) }
+    return o.inner.a + o.inner.b + o.tag
+}
+
+fn deep(x: Int) -> Int {
+    let d = Deep { outer: Outer { inner: Inner { a: said(x), b: 2 }, tag: said(x + 1) }, last: said(x + 2) }
+    return d.outer.inner.a + d.outer.tag + d.last
+}
+
+fn beside(x: Int) -> Int {
+    let o = Outer { inner: Inner { a: said(x), b: 2 }, tag: sum(Inner { a: said(x + 1), b: 1 }) }
+    return o.inner.a + o.tag
+}
+
+fn sum(i: Inner) -> Int { return i.a + i.b }
+
+fn fromCall(x: Int) -> Int {
+    let o = Outer { inner: make(x), tag: 3 }
+    return o.inner.a + o.tag
+}
+
+fn fromLocal(x: Int) -> Int {
+    let i = make(x)
+    let o = Outer { inner: i, tag: 3 }
+    return o.inner.b
+}
+
+fn returned(x: Int) -> Outer { return Outer { inner: Inner { a: x, b: x }, tag: x } }
+
+// A call after a copied struct may write to it, so this is left to the walk.
+fn bump(i: Inner) -> Int {
+    i.a = i.a + 100
+    return i.a
+}
+fn copiedThenWritten(x: Int) -> Int {
+    let d = Outer { inner: make(x), tag: 0 }
+    let o = Outer { inner: d.inner, tag: bump(d.inner) }
+    return o.inner.a * 1000 + o.tag
+}
+
+fn main() -> Int {
+    if (literal(1) != 6) { return 1 }
+    if (deep(4) != 15) { return 2 }
+    if (beside(7) != 16) { return 3 }
+    if (fromCall(2) != 5 or fromLocal(3) != 4) { return 4 }
+    let r = returned(5)
+    if (r.inner.a + r.inner.b + r.tag != 15) { return 5 }
+    if (copiedThenWritten(1) != 1101) { return 6 }
+    return 0
+}

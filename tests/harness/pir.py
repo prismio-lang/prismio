@@ -530,7 +530,19 @@ def run_pir_emit_owned_test():
                 ("test_644_pir_structs.psm", ("point__Int", "bound__Int", "called__Int",
                                               "passedOn__Int", "lentLiteral__Int", "inLoop__Int",
                                               "written__Int", "named__Int", "fromBinding__Int",
-                                              "lengths__Int")))
+                                              "lengths__Int")),
+                ("test_645_pir_reassigned.psm", ("appended__Int", "chosen__Int", "replaced__Int",
+                                                 "inRegion__Int")),
+                ("test_646_pir_sink.psm", ("take__String", "keep__String", "back__String",
+                                           "passOn__String", "local__Int", "temporary__Int",
+                                           "stored__Int", "handedBack__Int", "sometimes__Int",
+                                           "inLoop__Int")),
+                ("test_648_pir_nested_structs.psm", ("literal__Int", "deep__Int", "beside__Int",
+                                                     "fromCall__Int", "fromLocal__Int",
+                                                     "returned__Int", "main")),
+                ("test_649_pir_payload_match.psm", ("pick__Int", "measure__Struct_Shape",
+                                                    "partly__Struct_Shape", "textOf__Struct_Shape",
+                                                    "held__Int", "matched__Int", "main")))
     problems = []
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)
@@ -697,7 +709,7 @@ def run_walk_leak_fixtures_test():
     print(f"\n{BLUE}--- Running walk_leak_fixtures ---{RESET}")
     exe = scratch() / ("walk_leak" + (".exe" if platform.system() == "Windows" else ""))
     problems = []
-    for name in ("test_643_return_lends_temporary.psm",):
+    for name in ("test_643_return_lends_temporary.psm", "test_647_return_views_local.psm"):
         for emit in ([], ["--pir-emit"]):
             built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / name), "--verify", *emit,
                                  "-o", str(exe)])

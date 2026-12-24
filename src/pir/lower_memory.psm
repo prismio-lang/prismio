@@ -2,6 +2,7 @@
 // the walk's own emitter over values handed to it.
 
 import std.string
+import std.sys
 import ast.nodes
 import ast.types
 import lexer.token
@@ -92,6 +93,16 @@ private fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: 
 
 public fn pirLowerField(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
+    // A payload `match`: the tag is read by the walk, and so are the binders, which the
+    // arm then loads by name.
+    if (written.kind == NodeKind.MATCH_STATEMENT and f.nodeName[node].equals("$tag")) { return }
+    if (l.binders.contains(addressOf(f.nodeAst[node]) as U64) and f.resCount[node] == 1) {
+        let bound = pirResultAt(f, node, 0)
+        l.typed[bound] = f.nodeAst[node]
+        l.binderValues.push(bound)
+        pirName(l, bound, pirEmitStep(l, PirLowOp.NAME_LOAD, f.nodeAst[node], 0, 0))
+        return
+    }
     if (written.kind != NodeKind.MEMBER_ACCESS_EXPR or nodeIsNull(written.child1)
             or f.opCount[node] != 1 or f.resCount[node] != 1) {
         pirRefuse(l, "a field read of another form")

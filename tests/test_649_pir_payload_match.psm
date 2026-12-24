@@ -1,0 +1,72 @@
+// `match` on a payload enum under `--pir-emit`: number, String and struct payloads, bound and
+// read in the arm (tests/harness/pir.py).
+import std.string
+
+struct Point { x: Int, y: Int }
+enum Shape { Circle(Int), Named(String), At(Point), Pair(Int, Int), Empty }
+
+fn make(n: Int) -> String { return "a rather long prefix number ".concat(n.toString()) }
+
+fn pick(n: Int) -> Shape {
+    if (n == 0) { return Shape.Circle(5) }
+    if (n == 1) { return Shape.Named(make(n)) }
+    if (n == 2) { return Shape.At(Point { x: 3, y: 4 }) }
+    if (n == 3) { return Shape.Pair(n, n + 1) }
+    return Shape.Empty
+}
+
+fn measure(s: Shape) -> Int {
+    match (s) {
+        Shape.Circle(r) => { return r + 1 }
+        Shape.Named(t) => { return t.length }
+        Shape.At(p) => { return p.x + p.y }
+        Shape.Pair(a, b) => { return a * b }
+        Shape.Empty => { return 7 }
+    }
+}
+
+fn partly(s: Shape) -> Int {
+    let mut total = 0
+    match (s) {
+        Shape.Circle(r) => { total = r }
+        Shape.Named(t) => { total = sizeOf(t) }
+        _ => { total = 1 }
+    }
+    return total
+}
+
+fn sizeOf(t: String) -> Int { return t.length }
+
+fn textOf(s: Shape) -> String {
+    match (s) {
+        Shape.Named(t) => { return t }
+        _ => { return "none" }
+    }
+}
+
+fn held(n: Int) -> Int {
+    let s = pick(n)
+    return measure(s) + partly(s)
+}
+
+fn matched(n: Int) -> Int {
+    let s = pick(n)
+    let mut total = 0
+    for i in 0..<3 {
+        match (s) {
+            Shape.Named(t) => { total = total + t.length }
+            Shape.Pair(a, b) => { total = total + a + b }
+            _ => { total = total + 1 }
+        }
+    }
+    return total
+}
+
+fn main() -> Int {
+    if (held(0) != 11 or held(1) != 58) { return 1 }
+    if (held(2) != 8 or held(3) != 13 or held(4) != 8) { return 2 }
+    let s = pick(1)
+    if (textOf(s).length != 29) { return 3 }
+    if (matched(1) != 87 or matched(3) != 21 or matched(0) != 3) { return 4 }
+    return 0
+}
