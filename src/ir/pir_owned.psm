@@ -69,10 +69,10 @@ internal fn irPirRelease(e: PirEmission, slot: String) {
     }
 }
 
-// What the `return` hands out, ahead of the releases. A name is read from its slot, as the
-// walk reads it.
+// What the `return` hands out, ahead of the releases. Where the function's `let`s are
+// declared a name is read from its slot, as the walk reads it.
 internal fn irPirReturnValue(e: PirEmission, stmt: ASTNode, value: String) {
-    if (ptr_to_node(stmt.child1).kind != NodeKind.IDENTIFIER_EXPR) { irHandOver(stmt.child1, value) }
+    irPirArgument(e, stmt.child1, value)
     let prepared = generateReturnValue(stmt)
     irHandedClear()
     e.returnValue = prepared.value.clone()

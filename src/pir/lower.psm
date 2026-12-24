@@ -619,6 +619,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirLowerLength(program, f, l, node)
         } else if (f.op[node] == PirOp.EXPECT) {
             pirLowerPresence(program, f, l, node)
+        } else if (pirOwnedUnmade(f, l, node)) {
+            // The walk's `return` makes it.
         } else if (pirOwnedDrop(f, l, node)) {
             // The walk's scope releases it.
         } else if (f.op[node] == PirOp.BRANCH) {
@@ -628,7 +630,7 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             // The values an `inout` parameter is given back with are the pointer it came as.
             if (port == PirPort.RETURN as Int and f.hasResult == false) {
                 // Falling off the end is left to the function's own `ret void`.
-                pirOwnedVoidExit(l, f.nodeAst[node])
+                pirOwnedExitVoid(f, l, node, branch)
                 if (ptr_to_node(f.nodeAst[node]).kind == NodeKind.RETURN_STATEMENT) {
                     pirEmitStep(l, PirLowOp.RETURN_VOID, f.nodeAst[node], 0, 0)
                 }
@@ -663,7 +665,9 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             } else {
                 pirRefuse(l, "an exit of another form")
             }
-        } else if (pirIsLiteralConst(f, node) == false) {
+        } else if (pirIsLiteralConst(f, node)) {
+            pirOwnedConst(f, l, node)
+        } else {
             pirLowerCompute(program, f, l, node)
         }
         pirLowerWrites(program, f, l, reg, node)
@@ -736,6 +740,14 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
         same: Vec<Int>.filled(f.valDef.length, -1),
         blocker: "".clone(),
         version: Vec<Int>.filled(f.valDef.length, 0),
+        pending: [],
+        disposed: [],
+        discarded: HashMap<U64, Int>(),
+        lentAt: HashMap<U64, Int>(),
+        returned: HashMap<U64, Int>(),
+        returnedAll: HashMap<U64, Int>(),
+        hidden: false,
+        paramNames: [],
         slots: 0,
         body: decl.child2,
         ok: true,

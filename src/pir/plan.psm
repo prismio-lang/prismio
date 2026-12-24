@@ -98,7 +98,9 @@ public enum PirLowOp {
     FOR_TAIL,
     // Owned values: a scope, the walk's declaration `ast` of the value `left`, the release
     // of what step `left` bound, and a `return` in two halves around the releases: the
-    // value `left` made ready, then `ret` of what step `left` made.
+    // value `left` made ready, then `ret` of what step `left` made. DISCARD releases what the
+    // call step `left` answered and nothing reads, where the walk would.
+    // NOTHING is the operand of a value the walk's own emitter makes.
     SCOPE_BEGIN,
     SCOPE_END,
     BIND,
@@ -110,7 +112,9 @@ public enum PirLowOp {
     // local the statement `ast` names, read from its slot.
     WALK_LOOP,
     WALK_LOOP_END,
-    NAME_LOAD
+    NAME_LOAD,
+    DISCARD,
+    NOTHING
 }
 
 public struct PirLowStep {

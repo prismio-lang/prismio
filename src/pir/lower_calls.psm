@@ -137,13 +137,13 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     let mut paramPtr = ptr_null()
     let mut declared = false
     if (written.s2.equals("")) {
-        if (pirTakesValues(name) == false) {
+        if (pirTakesValues(name) == false and pirOwnedBuiltin(name) == false) {
             pirRefuse(l, "the builtin ".concat(name))
             return
         }
     } else {
         let declIndex = program.declBySymbol.getOr(written.s2.clone(), -1)
-        if (declIndex < 0 or pirIsBuiltinName(name)) {
+        if (declIndex < 0 or (pirIsBuiltinName(name) and pirOwnedBuiltin(name) == false)) {
             pirRefuse(l, "a callee codegen or the C runtime supplies")
             return
         }

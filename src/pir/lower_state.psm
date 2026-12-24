@@ -43,7 +43,7 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.CALL_RESULT => text or pirIsNumberOptional(program.types, valueType)
-        PirHeldAs.RETURNED => text
+        PirHeldAs.RETURNED => text or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.ARGUMENT => borrowed
         _ => false
     }
@@ -134,6 +134,16 @@ public struct PirLowering {
     public boundStep: Vec<Int>,
     public scopeMarks: Vec<Int>,
     public same: Vec<Int>,
+    // Owned results no `let` binds, waiting for what releases or returns them, and those
+    // that have it; the calls and literals a statement discards or returns.
+    public pending: Vec<Int>,
+    public disposed: Vec<Int>,
+    public discarded: HashMap<U64, Int>,
+    public lentAt: HashMap<U64, Int>,
+    public returned: HashMap<U64, Int>,
+    public returnedAll: HashMap<U64, Int>,
+    public hidden: Bool,
+    public paramNames: Vec<String>,
     // The first thing met that an owning function is not lowered with, or "".
     public blocker: String,
     // For each value: the operand of the `inout` parameter it is a version of, or 0. Every
