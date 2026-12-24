@@ -26,6 +26,12 @@ public fn pirReadsBorrow(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
     let node = f.valDef[value]
     if (node < 0) { return false }
     let kind = ptr_to_node(argPtr).kind
+    // What an extern lends, as `ptr_to_node` does: the call, or the `let` that names it.
+    if (f.op[node] == PirOp.CALL) {
+        let named = ptr_to_node(argPtr)
+        return (kind == NodeKind.IDENTIFIER_EXPR or argPtr == f.nodeAst[node]) and nodeHasType(named)
+            and nodeGetType(named).kind == TypeKind.STRUCT and pirReturnContract(f.nodeAst[node]).equals("alias")
+    }
     if (f.op[node] == PirOp.ARRAY or f.op[node] == PirOp.ARRAY_ZERO) {
         // A local declared `[T]` holds a view built where it was declared, not the array.
         let named = ptr_to_node(argPtr)

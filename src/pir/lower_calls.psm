@@ -14,6 +14,7 @@ import pir.lower_memory
 import pir.lower_owned
 import common.float_builtins
 import common.int_builtins
+import common.mem_builtins
 
 // The callee names codegen's walk takes for itself before it emits an ordinary call.
 private fn pirIsBuiltinName(name: String) -> Bool {
@@ -36,6 +37,9 @@ private fn pirTakesValues(name: String) -> Bool {
         or name.equals("__builtin_string_len") or name.equals("__builtin_string_byte_at")
         or name.equals("__builtin_string_eq") or name.equals("__builtin_string_compare")
         or name.equals("__builtin_console_write") or name.equals("__builtin_array_len") or name.equals("slice_len")
+        // The address arithmetic of a typed pointer, and the loads through one.
+        or ptrOpKind(name) > 0 or ptrLoadBuiltin(name) or name.equals("__builtin_ptr_addr")
+        or name.equals("__builtin_addr_ptr")
 }
 
 // A literal is a constant the call's own emitter makes, and nobody's to release, so it is
@@ -84,11 +88,28 @@ public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node
     args.push(argPtr)
 }
 
+// A struct an extern lends out, as `ptr_to_node` does: borrowed memory nothing releases.
+public fn pirIsLentStruct(program: PirProgram, f: PirFunc, value: Int) -> Bool {
+    let node = f.valDef[value]
+    return node >= 0 and f.op[node] == PirOp.CALL and program.types.kind[f.valType[value]] == PirTypeKind.STRUCT
+        and pirReturnContract(f.nodeAst[node]).equals("alias")
+}
+
 public fn pirResultIsHeld(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
     // A `Void` call is a statement: it names nothing.
     if (f.resCount[node] == 0) { return true }
     let value = pirResultAt(f, node, 0)
-    if (pirHolds(program, f, value, PirHeldAs.CALL_RESULT)) { return true }
+    if (pirIsLentStruct(program, f, value)) { return true }
+    if (pirHolds(program, f, value, PirHeldAs.CALL_RESULT)) {
+        // A pointer an extern hands over is released by the binding that takes it, which
+        // the walk declares and no step here does.
+        if (program.types.kind[f.valType[value]] == PirTypeKind.PTR
+                and pirReturnContract(f.nodeAst[node]).startsWith("produce")) {
+            pirRefuse(l, "a pointer the caller releases")
+            return false
+        }
+        return true
+    }
     pirRefuseHeld(program, f, l, value, PirHeldAs.CALL_RESULT)
     return false
 }

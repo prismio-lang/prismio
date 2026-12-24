@@ -4,6 +4,7 @@
 import std.string
 import std.map
 import ast.nodes
+import aifcore.keys
 import pir.types
 import pir.graph
 import pir.builder
@@ -14,17 +15,27 @@ import pir.dump
 // at a time.
 public enum PirHeldAs { PARAMETER, RETURNED, COMPUTED, MERGED, CARRIED, SELECTOR, ARGUMENT, CALL_RESULT }
 
+// An extern's declared return contract: `alias`, `produce:<f>` or "".
+public fn pirReturnContract(call: Ptr) -> String {
+    let e = ptr_to_node(call)
+    if (e.kind != NodeKind.CALL_EXPR or nodeIsNull(e.child1)) { return "".clone() }
+    if (e.s2.equals("") == false) { return aif_extern_contract(e.s2, 0 - 1) }
+    return aif_extern_contract(ptr_to_node(e.child1).s1, 0 - 1)
+}
+
 public fn pirIsNumber(types: PirTypes, valueType: Int) -> Bool {
     let kind = types.kind[valueType]
     // An enum with payloads is a struct to sema, so an enum here is a tag and owns nothing.
+    // Nor does a pointer: what one a call answers is released is asked of the call.
     return kind == PirTypeKind.INT or kind == PirTypeKind.FLOAT or kind == PirTypeKind.BOOL
-        or kind == PirTypeKind.CHAR or kind == PirTypeKind.ENUM
+        or kind == PirTypeKind.CHAR or kind == PirTypeKind.ENUM or kind == PirTypeKind.PTR
 }
 
 // A number's `T?`, the pair `expect` and `unwrapOr` read.
 private fn pirIsNumberOptional(types: PirTypes, valueType: Int) -> Bool {
     return types.kind[valueType] == PirTypeKind.OPTIONAL and types.child[valueType] >= 0
-        and pirIsNumber(types, types.child[valueType])
+        // A `Ptr?` is not the pair a number's is.
+        and pirIsNumber(types, types.child[valueType]) and types.kind[types.child[valueType]] != PirTypeKind.PTR
 }
 
 // A Vec, array or slice of numbers, which is only ever borrowed here.
