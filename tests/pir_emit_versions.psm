@@ -162,7 +162,9 @@ fn main() -> Int {
     println(sum(v).toString())
     println(descending(v).toString())
     println(pairs(v).toString())
-    println(held(v).toString())
+    let mut small: Vec<Int> = []
+    for i in 0..<9 { small.push(i) }
+    println(held(small).toString())
     let mut out: Vec<Int> = Vec<Int>.filled(v.length, 5)
     println(copyInto(out, v).toString())
     println(digest(out).toString())

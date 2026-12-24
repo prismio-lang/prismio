@@ -597,6 +597,12 @@ def run_pir_emit_versions_test():
                 outputs.append((ran.returncode, ran.stdout, ledger.group(1) if ledger else None))
             runs.append(outputs)
             cleanup_files(exe)
+        # `held` makes a string an iteration, up to its `break`, and releases each one.
+        if checks == ["--verify"]:
+            for outputs in runs:
+                counted = re.match(r"(\d+) allocated", outputs[0][2] or "")
+                if counted is None or int(counted.group(1)) < 16:
+                    problems.append(f"the ledger does not count the loop's strings: {outputs[0][2]}")
         if len(runs) == 2 and runs[0] != runs[1]:
             for args, walked, from_pir in zip(([], ["40"], ["41"]), runs[0], runs[1]):
                 if walked != from_pir:
