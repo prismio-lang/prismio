@@ -120,14 +120,18 @@ Four hazards, each of which has cost a session:
 The test engine is `tools/testkit/` (how to use it: the developer docs' testing overview; design and
 measured numbers, removed from the tree: `git show 3df157c:docs/TEST_ORCHESTRATION_PLAN.md`).
 
+**While iterating, run only what the change affects**: the targeted probe or fixtures, `prismio suite
+smoke`, or `prismio suite -k <pattern>`. The full suite slows every iteration and is not run per edit or
+per commit. Run it once, when the whole section of work is finished, before merging to `main`.
+
 Pick the profile by what the change is, and say which one ran:
 
 | Profile | Use it | Cache |
 |---|---|---|
 | `prismio suite smoke` | after each edit (~10 s, 37 tests) | read/write |
 | `prismio suite` (`dev`) | while working: every test, skipping only what a key proves unchanged | read/write |
-| `prismio suite full` | before committing anything under `src/`, `runtime/`, `std/`, `tools/testkit/`, `tests/` | write-only |
-| `prismio verify` | before merging a feature | write-only |
+| `prismio suite full` | once a whole section of work is finished, before merging it to `main` | write-only |
+| `prismio verify` | before merging a feature (it covers `suite full`) | write-only |
 | `prismio gate` | before every push | write-only |
 | `prismio suite release` | release candidates, with `RELEASE.md` | write-only |
 
