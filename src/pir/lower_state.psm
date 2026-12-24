@@ -38,6 +38,12 @@ private fn pirIsNumberOptional(types: PirTypes, valueType: Int) -> Bool {
         and pirIsNumber(types, types.child[valueType]) and types.kind[types.child[valueType]] != PirTypeKind.PTR
 }
 
+// Lent only: a call's `String?` result would be owed a release.
+private fn pirIsTextOptional(types: PirTypes, valueType: Int) -> Bool {
+    return types.kind[valueType] == PirTypeKind.OPTIONAL and types.child[valueType] >= 0
+        and types.kind[types.child[valueType]] == PirTypeKind.STRING
+}
+
 // A Vec, array or slice of numbers, which is only ever borrowed here.
 public fn pirIsNumberCollection(types: PirTypes, valueType: Int) -> Bool {
     let kind = types.kind[valueType]
@@ -54,9 +60,11 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
         or pirIsNumberCollection(program.types, valueType)
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
+            or pirIsTextOptional(program.types, valueType)
         PirHeldAs.CALL_RESULT => text or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.RETURNED => text or pirIsNumberOptional(program.types, valueType)
-        PirHeldAs.ARGUMENT => borrowed
+        PirHeldAs.ARGUMENT => borrowed or pirIsNumberOptional(program.types, valueType)
+        PirHeldAs.COMPUTED => pirIsNumberOptional(program.types, valueType)
         _ => false
     }
 }
@@ -97,7 +105,8 @@ public fn pirWrittenAs(op: PirOp, node: ASTNode) -> Bool {
     if (op == PirOp.CONST) { return node.kind == NodeKind.LITERAL_EXPR }
     if (op == PirOp.UNARY) { return node.kind == NodeKind.UNARY_EXPR }
     if (op == PirOp.BINARY) { return node.kind == NodeKind.BINARY_EXPR }
-    if (op == PirOp.CAST) { return node.kind == NodeKind.CAST_EXPR }
+    // A value passed into a `T?` slot is wrapped by a cast sema writes around it.
+    if (op == PirOp.CAST or op == PirOp.WRAP) { return node.kind == NodeKind.CAST_EXPR }
     if (op == PirOp.ENUM_CONST) { return node.kind == NodeKind.MEMBER_ACCESS_EXPR }
     return false
 }
@@ -210,17 +219,55 @@ public fn pirOperandOf(program: PirProgram, f: PirFunc, l: PirLowering, value: I
 
 public fn pirLowerCompute(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
+    // A number's `unwrapOr` evaluates both sides, so it is its call with both handed over.
+    if (f.op[node] == PirOp.UNWRAP and written.kind == NodeKind.CALL_EXPR and f.opCount[node] == 2
+            and f.resCount[node] == 1 and pirIsNumber(program.types, f.valType[pirResultAt(f, node, 0)])) {
+        let picked = pirResultAt(f, node, 0)
+        if (l.known[picked]) { return }
+        let mut argPtr = written.child2
+        for k in 0..<2 {
+            if (nodeIsNull(argPtr)) {
+                pirRefuse(l, "an `unwrapOr` of another form")
+                return
+            }
+            if (ptr_to_node(argPtr).kind != NodeKind.NONE_LITERAL_EXPR) {
+                let made = pirOperandOf(program, f, l, pirOperandAt(f, node, k))
+                if (l.ok == false) { return }
+                pirEmitStep(l, PirLowOp.ARG, argPtr, made, 0)
+            }
+            argPtr = ptr_to_node(argPtr).next
+        }
+        l.typed[picked] = f.nodeAst[node]
+        pirName(l, picked, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+        return
+    }
     if (pirWrittenAs(f.op[node], written) == false or f.resCount[node] != 1 or f.opCount[node] > 2) {
         pirRefuse(l, "the node ".concat(pirOpText(f.op[node])))
         return
     }
     let value = pirResultAt(f, node, 0)
     if (l.known[value]) { return }
-    // The operators on a `T?` are emitted from its two sides' syntax, not their values.
+    // The operators on a `T?` are emitted from its two sides' syntax, not their values, so
+    // each side has to be one that reads the same again: `none` or a parameter's name.
+    let mut fromSyntax = false
     for k in 0..<f.opCount[node] {
-        if (program.types.kind[f.valType[pirOperandAt(f, node, k)]] == PirTypeKind.OPTIONAL) {
-            pirRefuse(l, "an operator on an optional")
-            return
+        if (program.types.kind[f.valType[pirOperandAt(f, node, k)]] == PirTypeKind.OPTIONAL
+                or program.types.kind[f.valType[pirOperandAt(f, node, k)]] == PirTypeKind.NONE) {
+            fromSyntax = true
+        }
+    }
+    if (fromSyntax) {
+        for k in 0..<f.opCount[node] {
+            let mut side = written.child1
+            if (k == 1) { side = written.child2 }
+            if (written.kind != NodeKind.BINARY_EXPR or nodeIsNull(side)
+                    or (ptr_to_node(side).kind != NodeKind.NONE_LITERAL_EXPR
+                        and (f.valDef[pirOperandAt(f, node, k)] >= 0 or ptr_to_node(side).kind != NodeKind.IDENTIFIER_EXPR
+                            // A local that aliases the parameter, as `?` binds, has no slot.
+                            or ptr_to_node(side).s1.equals(f.valName[pirOperandAt(f, node, k)]) == false))) {
+                pirRefuse(l, "an operator on an optional")
+                return
+            }
         }
     }
     if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
@@ -229,11 +276,14 @@ public fn pirLowerCompute(program: PirProgram, f: PirFunc, l: PirLowering, node:
     }
     let mut left = 0
     let mut right = 0
-    if (f.opCount[node] > 0) { left = pirOperandOf(program, f, l, pirOperandAt(f, node, 0)) }
-    if (f.opCount[node] > 1) { right = pirOperandOf(program, f, l, pirOperandAt(f, node, 1)) }
+    if (f.opCount[node] > 0 and fromSyntax == false) { left = pirOperandOf(program, f, l, pirOperandAt(f, node, 0)) }
+    if (f.opCount[node] > 1 and fromSyntax == false) { right = pirOperandOf(program, f, l, pirOperandAt(f, node, 1)) }
     if (l.ok == false) { return }
     l.typed[value] = f.nodeAst[node]
-    pirName(l, value, pirEmitStep(l, PirLowOp.COMPUTE, f.nodeAst[node], left, right))
+    // With nothing handed over, the walk's emitter reads the two sides itself, as a call does.
+    let mut emitted = PirLowOp.COMPUTE
+    if (fromSyntax) { emitted = PirLowOp.CALL }
+    pirName(l, value, pirEmitStep(l, emitted, f.nodeAst[node], left, right))
 }
 
 // Whether the walk's read of the name `argPtr` writes finds the object `value` is: a version

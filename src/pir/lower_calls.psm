@@ -69,7 +69,8 @@ public fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, 
 // The argument `argPtr`, operand `position` of `node`: computed and listed to be handed
 // over, unless it is a literal String.
 public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, position: Int, argPtr: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
-    if (pirIsStringLiteral(argPtr)) { return }
+    // Nor is `none`, which the walk builds from the parameter's type.
+    if (pirIsStringLiteral(argPtr) or ptr_to_node(argPtr).kind == NodeKind.NONE_LITERAL_EXPR) { return }
     let operand = pirOperandAt(f, node, position)
     if (pirHolds(program, f, operand, PirHeldAs.ARGUMENT) == false) {
         pirRefuseHeld(program, f, l, operand, PirHeldAs.ARGUMENT)
