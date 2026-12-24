@@ -1,0 +1,71 @@
+// test: cache=never
+// The runtime remembers what it knows of a descriptor between waits. A peer that writes and
+// closes at once must still be seen closing, and a number closed by the plain thread and
+// handed out again must start from nothing. Either mistake hangs.
+import std.io
+import std.mem
+import std.net
+import std.task.runtime
+import std.time
+
+async fn readOnce(sink conn: TcpStream) {
+    let mut buffer = Buffer(64)
+    match await conn.read(buffer, timeout = Duration.fromSeconds(5)) {
+        Result.Ok(n) => { if (n != 3) { println("short of three: ".concat(n.toString())) } }
+        Result.Err(_) => println("first read failed")
+    }
+}
+
+async fn sendAndClose(sink conn: TcpStream, wait: Int) {
+    if (wait > 0) { await pause(wait as I64) }
+    let out = Buffer.fromString("abc")
+    if let Result.Err(_) = await conn.writeAll(out, 3) { println("write failed") }
+    conn.close()
+}
+
+async fn readToEnd(sink conn: TcpStream) {
+    let mut buffer = Buffer(64)
+    let mut got = 0
+    while true {
+        match await conn.read(buffer, timeout = Duration.fromSeconds(5)) {
+            Result.Ok(n) => {
+                if (n == 0) { break }
+                got = got + n
+            }
+            Result.Err(_) => { println("read failed") break }
+        }
+    }
+    if (got != 3) { println("got ".concat(got.toString())) }
+    conn.close()
+}
+
+fn main() {
+    if let Result.Ok(server) = TcpListener.bind("127.0.0.1", 0) {
+        let port = server.port()
+        let runtime = Runtime()
+        for round in 0..<200 {
+            scope(runtime) {
+                if let Result.Ok(a) = join TcpStream.connect("127.0.0.1", port) {
+                    if let Result.Ok(b) = join server.accept() {
+                        spawn readToEnd(b.clone())
+                        spawn sendAndClose(a.clone(), round % 3)
+                    }
+                }
+            }
+        }
+        println("closes seen")
+        for round in 0..<200 {
+            if let Result.Ok(a) = join TcpStream.connect("127.0.0.1", port) {
+                if let Result.Ok(b) = join server.accept() {
+                    scope(runtime) {
+                        spawn readOnce(b.clone())
+                        spawn sendAndClose(a.clone(), 1)
+                    }
+                    b.close()
+                }
+            }
+        }
+        println("numbers reused")
+        server.close()
+    } else { println("bind failed") }
+}

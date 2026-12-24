@@ -1,0 +1,97 @@
+// What a task on a `Runtime` may not do: block its thread, which every other task is waiting
+// for (docs/ASYNC_SUSPEND_PLAN.md). The checker records who calls whom and where each function
+// blocks; once the whole module is checked, every function a runtime `spawn` reaches is judged.
+//
+// Code a task cannot reach may block: an `async fn` run on threads joins and receives as before.
+// A call through a function value or a `dyn` is not followed.
+
+import ast.nodes
+import common.diagnostics
+import common.source_files
+import common.diag_codes
+import std.string
+
+private let mut callFrom: Vec<String>
+private let mut callTo: Vec<String>
+private let mut siteIn: Vec<String>
+private let mut siteAt: Vec<Ptr>
+private let mut siteWhat: Vec<String>
+private let mut rootNames: Vec<String>
+private let mut rootAt: Vec<Ptr>
+
+internal fn semaBlockingReset() {
+    callFrom = []
+    callTo = []
+    siteIn = []
+    siteAt = []
+    siteWhat = []
+    rootNames = []
+    rootAt = []
+}
+
+// `what` is how the message names it.
+internal fn semaBlockingSite(caller: String, at: ASTNode, what: String) {
+    siteIn.push(caller.clone())
+    siteAt.push(node_to_ptr(at))
+    siteWhat.push(what.clone())
+}
+
+// The `std` functions that wait. A foreign function is not judged: there is no way to declare
+// one as blocking yet.
+private fn semaBlockingStd(module: String, name: String) -> Bool {
+    if (module.equals("std.io.input")) { return true }
+    if (module.equals("std.task.poll")) { return name.equals("waitReadable") }
+    if (module.equals("std.time")) { return name.equals("sleep") }
+    if (module.equals("std.process")) {
+        return name.equals("wait") or name.equals("run")
+            or name.equals("readAll") or name.equals("readSome")
+    }
+    return false
+}
+
+internal fn semaBlockingCall(caller: String, callee: String, decl: ASTNode, at: ASTNode) {
+    if (semaBlockingStd(diag_file_module(decl.file), decl.s1)) {
+        semaBlockingSite(caller, at, diagQuote(decl.s1))
+        return
+    }
+    callFrom.push(caller.clone())
+    callTo.push(callee.clone())
+}
+
+// The function a `spawn` on a Runtime starts.
+internal fn semaBlockingSpawn(target: String, at: ASTNode) {
+    rootNames.push(target.clone())
+    rootAt.push(node_to_ptr(at))
+}
+
+// Reports each blocking site once, with the first spawn that reaches it.
+internal fn semaBlockingCheck() {
+    if (rootNames.length == 0 or siteIn.length == 0) { return }
+    let mut reported: Vec<Bool> = []
+    for i in 0..<siteIn.length { reported.push(false) }
+    let mut seen: Vec<String> = []
+    for r in 0..<rootNames.length {
+        let spawn = ptr_to_node(rootAt[r])
+        let mut at = seen.length
+        if (seen.contains(rootNames[r]) == false) { seen.push(rootNames[r].clone()) }
+        while (at < seen.length) {
+            let name = seen[at].clone()
+            for s in 0..<siteIn.length {
+                if (reported[s] == false and siteIn[s].equals(name)) {
+                    reported[s] = true
+                    let site = ptr_to_node(siteAt[s])
+                    diag_error_at_code(DIAG_SEMA_ERROR, site.file, site.line, site.col, site.len,
+                                  siteWhat[s].concat(" blocks the thread, which a task on a `Runtime` may not do"))
+                    diag_note_at(spawn.file, spawn.line, spawn.col, spawn.len,
+                                 "the task spawned here reaches it")
+                }
+            }
+            for c in 0..<callFrom.length {
+                if (callFrom[c].equals(name) and seen.contains(callTo[c]) == false) {
+                    seen.push(callTo[c].clone())
+                }
+            }
+            at = at + 1
+        }
+    }
+}

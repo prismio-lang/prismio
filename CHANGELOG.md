@@ -13,8 +13,20 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   `scope(runtime) { spawn f(x) }` runs `async fn`s as tasks on one thread, and `await pause(ms)`
   gives the thread to the others. A task owns its `sink` arguments (a `String`, `Vec`, struct or enum with a payload; not yet an
   optional, an array, a function or a `Channel`), returns nothing for now, and takes at most three;
-  a million tasks that each own a string run in 0.51 s in 2.4 MB; no sockets yet, and not on
-  Windows.
+  not on Windows. Spawning a task costs about 9 ns, a switch 2.5 ns and awaiting a child 0.5 ns;
+  a sleeping task takes 58 bytes.
+
+- **`std.net` (experimental).** `TcpListener` and `TcpStream`: `accept`, `connect`, `read` and
+  `writeAll` are `async fn`s with an optional `timeout`, awaited in a task or `join`ed in plain
+  code. Closing is explicit. Numeric addresses, macOS and Linux (kqueue, epoll). One thread
+  echoes about 200,000 messages a second over 100 connections, level with C++ and Tokio; at
+  10,000 connections it takes 17 MB where C++ takes 12.
+
+- **Breaking: blocking in a task is refused.** `join` of a thread, a plain `scope` and a channel
+  operation in code a runtime `spawn` reaches are compile errors.
+
+- **`join f(x)` of an `async fn` is the call itself**, as `await f(x)` is: it borrows what the
+  call borrows and releases the result. It used to move the arguments and leak the result.
 
 - **WebAssembly.** `prismio build --freestanding --target wasm32-unknown-unknown` builds a module
   for a browser or Node: `export fn` is what JavaScript calls, your `extern fn` is what it supplies,

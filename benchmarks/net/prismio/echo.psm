@@ -1,0 +1,29 @@
+// The echo server: `echo <port>`. Plain code accepts, one task per connection echoes.
+import std.io
+import std.mem
+import std.net
+import std.process
+import std.task.runtime
+
+async fn echo(sink conn: TcpStream) {
+    let mut buffer = Buffer(1024)
+    while let Result.Ok(n) = await conn.read(buffer) {
+        if (n == 0) { break }
+        if let Result.Err(_) = await conn.writeAll(buffer, n) { break }
+    }
+    conn.close()
+}
+
+fn main() -> Int {
+    let port = process.args[1].parseIntOr(0)
+    if let Result.Ok(server) = TcpListener.bind("127.0.0.1", port) {
+        let runtime = Runtime()
+        scope(runtime) {
+            while let Result.Ok(conn) = join server.accept() { spawn echo(conn.clone()) }
+        }
+        server.close()
+        return 0
+    }
+    println("cannot listen")
+    return 1
+}

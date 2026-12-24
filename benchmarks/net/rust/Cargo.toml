@@ -1,0 +1,13 @@
+[package]
+name = "tasks"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "net", "io-util", "macros"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+[workspace]

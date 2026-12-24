@@ -1,0 +1,213 @@
+// TCP on a `Runtime`, or on a plain thread.
+//
+//     import std.net
+//     import std.task.runtime
+//
+//     async fn echo(sink conn: TcpStream) {
+//         let mut buffer = Buffer(4096)
+//         while let Result.Ok(n) = await conn.read(buffer) {
+//             if (n == 0) { break }                  // the peer closed
+//             if let Result.Err(_) = await conn.writeAll(buffer, n) { break }
+//         }
+//         conn.close()
+//     }
+//
+//     if let Result.Ok(server) = TcpListener.bind("127.0.0.1", 8080) {
+//         let runtime = Runtime()
+//         scope(runtime) {
+//             while let Result.Ok(conn) = join server.accept() {
+//                 spawn echo(conn.clone())           // the `Result` still holds `conn`
+//             }
+//         }
+//     }
+//
+// The loop above ends at the first error from `accept`, `TooManyOpen` among them; a server
+// that should outlive one matches the error and goes on.
+//
+// In a task, an operation that has to wait gives the thread to other tasks. Reached with
+// `join` from plain code it blocks the thread. **Nothing closes itself**: every listener and
+// stream is closed with `close`.
+//
+// Addresses are numeric, IPv4 or IPv6: looking a name up blocks, and is not here yet.
+// A `timeout` covers the whole operation; an operation without one can wait for ever.
+// Windows and WebAssembly answer `NetError.Unsupported`.
+
+import std.mem
+import std.task.runtime
+import std.time
+
+private extern fn prismio_net_listen(address: String borrow, port: Int, backlog: Int) -> Int
+private extern fn prismio_net_accept(listener: Int) -> Int
+private extern fn prismio_net_connect(address: String borrow, port: Int) -> Int
+private extern fn prismio_net_connected(descriptor: Int) -> Int
+private extern fn prismio_net_read(descriptor: Int, address: Usize, count: Int) -> Int
+private extern fn prismio_net_write(descriptor: Int, address: Usize, count: Int) -> Int
+private extern fn prismio_net_close(descriptor: Int)
+private extern fn prismio_net_stamp(descriptor: Int) -> Int
+private extern fn prismio_net_port(descriptor: Int) -> Int
+private extern fn prismio_aio_should_yield() -> Int
+private extern fn time_monotonic_nanos() -> I64
+
+public enum NetError {
+    TimedOut,
+    Refused,
+    Reset,
+    AddressInUse,
+    BadAddress,
+    PermissionDenied,
+    TooManyOpen,
+    Unsupported,
+    Other(Int)                  // the system's own error number
+}
+
+public struct TcpListener {
+    public descriptor: Int
+}
+
+public struct TcpStream {
+    public descriptor: Int
+}
+
+// The socket was closed through another handle while this waited. Its number may already be
+// somebody else's, so the operation is not tried again: it fails as on a closed descriptor.
+private fn netClosed() -> NetError { return NetError.Other(9) }
+
+private fn netError(code: Int) -> NetError {
+    if (code == -2) { return NetError.TimedOut }
+    if (code == -3) { return NetError.Refused }
+    if (code == -4) { return NetError.Reset }
+    if (code == -5) { return NetError.AddressInUse }
+    if (code == -6) { return NetError.BadAddress }
+    if (code == -7) { return NetError.PermissionDenied }
+    if (code == -8) { return NetError.Unsupported }
+    if (code == -9) { return NetError.TooManyOpen }
+    return NetError.Other(-1000 - code)
+}
+
+// When an operation has to be over, on the monotonic clock; -1 for never.
+private fn netDeadline(timeout: Duration?) -> I64 {
+    if let limit = timeout { return time_monotonic_nanos() + limit.asNanos }
+    return -1
+}
+
+// Milliseconds until `deadline`, rounded up: -1 with none, 0 once it has passed.
+private fn netLeft(deadline: I64) -> I64 {
+    if (deadline < 0) { return -1 }
+    let left = deadline - time_monotonic_nanos()
+    if (left <= 0) { return 0 }
+    return (left + 999999) / 1000000
+}
+
+impl TcpListener {
+    // Listens on `address` and `port`; port 0 takes a free one, which `port` then names.
+    public fn bind(address: String, port: Int, backlog: Int = 1024) -> Result<TcpListener, NetError> {
+        let made = prismio_net_listen(address, port, backlog)
+        if (made < 0) { return Result.Err(netError(made)) }
+        return Result.Ok(TcpListener { descriptor: made })
+    }
+
+    public fn port(self) -> Int { return prismio_net_port(self.descriptor) }
+
+    public async fn accept(self, timeout: Duration? = none) -> Result<TcpStream, NetError> {
+        let deadline = netDeadline(timeout)
+        // A task that never has to wait still lets the others run.
+        if (prismio_aio_should_yield() == 1) {
+            let stamp = prismio_net_stamp(self.descriptor)
+            await pause(0)
+            if (prismio_net_stamp(self.descriptor) != stamp) { return Result.Err(netClosed()) }
+        }
+        while true {
+            let got = prismio_net_accept(self.descriptor)
+            if (got >= 0) { return Result.Ok(TcpStream { descriptor: got }) }
+            if (got != -1) { return Result.Err(netError(got)) }
+            let left = netLeft(deadline)
+            if (left == 0) { return Result.Err(NetError.TimedOut) }
+            let stamp = prismio_net_stamp(self.descriptor)
+            await prismio_aio_readiness(self.descriptor, 0, left)
+            if (prismio_net_stamp(self.descriptor) != stamp) { return Result.Err(netClosed()) }
+        }
+        return Result.Err(NetError.TimedOut)
+    }
+
+    public fn close(self) { prismio_net_close(self.descriptor) }
+}
+
+impl TcpStream {
+    public async fn connect(address: String, port: Int,
+                            timeout: Duration? = none) -> Result<TcpStream, NetError> {
+        let made = prismio_net_connect(address, port)
+        if (made < 0) { return Result.Err(netError(made)) }
+        let deadline = netDeadline(timeout)
+        while true {
+            let state = prismio_net_connected(made)
+            if (state == 0) { return Result.Ok(TcpStream { descriptor: made }) }
+            let left = netLeft(deadline)
+            if (state != -1 or left == 0) {
+                prismio_net_close(made)
+                if (state != -1) { return Result.Err(netError(state)) }
+                return Result.Err(NetError.TimedOut)
+            }
+            await prismio_aio_readiness(made, 1, left)
+        }
+        return Result.Err(NetError.TimedOut)
+    }
+
+    // Waits for bytes and puts them at the start of `buffer`, at most `buffer.length` of
+    // them. Answers how many, and 0 once the peer has closed.
+    public async fn read(self, inout buffer: Buffer,
+                         timeout: Duration? = none) -> Result<Int, NetError> {
+        // Asked for nothing, the system answers 0, which here means the peer closed.
+        if (buffer.length == 0) { panic("TcpStream.read needs a buffer with a length, not an empty one") }
+        let deadline = netDeadline(timeout)
+        if (prismio_aio_should_yield() == 1) {
+            let stamp = prismio_net_stamp(self.descriptor)
+            await pause(0)
+            if (prismio_net_stamp(self.descriptor) != stamp) { return Result.Err(netClosed()) }
+        }
+        while true {
+            let got = prismio_net_read(self.descriptor, bufferAddress(buffer, 0, buffer.length),
+                                       buffer.length)
+            if (got >= 0) { return Result.Ok(got) }
+            if (got != -1) { return Result.Err(netError(got)) }
+            let left = netLeft(deadline)
+            if (left == 0) { return Result.Err(NetError.TimedOut) }
+            let stamp = prismio_net_stamp(self.descriptor)
+            await prismio_aio_readiness(self.descriptor, 0, left)
+            if (prismio_net_stamp(self.descriptor) != stamp) { return Result.Err(netClosed()) }
+        }
+        return Result.Err(NetError.TimedOut)
+    }
+
+    // Writes the first `count` bytes of `buffer`, all of them or an error.
+    public async fn writeAll(self, buffer: Buffer, count: Int,
+                             timeout: Duration? = none) -> Result<Int, NetError> {
+        let deadline = netDeadline(timeout)
+        let mut done = 0
+        if (prismio_aio_should_yield() == 1) {
+            let stamp = prismio_net_stamp(self.descriptor)
+            await pause(0)
+            if (prismio_net_stamp(self.descriptor) != stamp) { return Result.Err(netClosed()) }
+        }
+        while (done < count) {
+            let sent = prismio_net_write(self.descriptor,
+                                         bufferAddress(buffer, done, count - done), count - done)
+            if (sent >= 0) {
+                done = done + sent
+                continue
+            }
+            if (sent != -1) { return Result.Err(netError(sent)) }
+            let left = netLeft(deadline)
+            if (left == 0) { return Result.Err(NetError.TimedOut) }
+            let stamp = prismio_net_stamp(self.descriptor)
+            await prismio_aio_readiness(self.descriptor, 1, left)
+            if (prismio_net_stamp(self.descriptor) != stamp) { return Result.Err(netClosed()) }
+        }
+        return Result.Ok(done)
+    }
+
+    // A second handle to the same socket, for giving a task a stream that something else
+    // still holds, as the value a `Result` was matched out of is. Close one of them.
+    public fn clone(self) -> TcpStream { return TcpStream { descriptor: self.descriptor } }
+
+    public fn close(self) { prismio_net_close(self.descriptor) }
+}

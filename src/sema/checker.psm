@@ -23,6 +23,7 @@ import sema.borrow_fields
 import sema.stored_borrows
 import sema.handed_back
 import sema.handed_moves
+import sema.task_blocking
 import sema.tags
 import sema.fn_types
 import sema.contracts
@@ -2486,6 +2487,9 @@ private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     } else {
         expr.s2 = fnNode.s2.clone()
     }
+    if (fnNode.kind == NodeKind.FUNCTION and nodeExists(semaModeFunction)) {
+        semaBlockingCall(ptr_to_node(semaModeFunction).s2, expr.s2, fnNode, expr)
+    }
     if (retT.kind == TypeKind.SLICE and semaHasInoutParam(fnNode) == false and nodeExists(retT.child)) {
         retT = typeSliceReadOnly(ptr_to_type(retT.child))
     }
@@ -2568,6 +2572,7 @@ private fn semaSpawnExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     // A task on a Runtime answers no handle yet, so using one is a type error.
     if (semaRuntimeScope and expr.i2 == 0) {
         semaRuntimeSpawnCheck(call, retT)
+        semaBlockingSpawn(call.s2, expr)
         nodeSetType(expr, typeVoid())
         return typeVoid()
     }
@@ -2829,9 +2834,10 @@ private fn semaJoinExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         return typeInvalid()
     }
 
-    // `await f(x)` with an `async fn` for `f` never needs the future at all: it is
-    // the call, made here, on this thread. i3 = 7 asks semaCallExpr for that.
-    let direct = isAwait and handle.kind == NodeKind.CALL_EXPR and handle.i3 == 0
+    // `await f(x)` and `join f(x)` with an `async fn` for `f` never need the future at
+    // all: each is the call, made here, on this thread, so its arguments are borrowed and
+    // its result is owned as any call's. i3 = 7 asks semaCallExpr for that.
+    let direct = handle.kind == NodeKind.CALL_EXPR and handle.i3 == 0
     if (direct) { handle.i3 = 7 }
     let handleT = semaExpr(module, handle)
     if (direct and handle.i3 == 7) { handle.i3 = 0 }
@@ -2840,6 +2846,7 @@ private fn semaJoinExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         return typeInvalid()
     }
     if (direct and handle.i3 == 8) {
+        if (isAwait == false) { semaBlockingHere(expr, "`join`") }
         expr.kind = NodeKind.CALL_EXPR
         expr.s1 = handle.s1.clone()
         expr.s2 = handle.s2.clone()
@@ -2862,6 +2869,11 @@ private fn semaJoinExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
         }
         nodeSetType(expr, typeInvalid())
         return typeInvalid()
+    }
+    if (isAwait) {
+        semaBlockingHere(expr, "`await` of a `Future` held in a variable")
+    } else {
+        semaBlockingHere(expr, "`join`")
     }
     let resultT = typeTaskResult(handleT)
     nodeSetType(expr, resultT)
@@ -4223,7 +4235,11 @@ private fn semaRegionStatement(module: ASTNode, stmt: ASTNode, expectedReturn: T
     if (stmt.i3 == 1) {
         semaScopeDepth = semaScopeDepth + 1
         semaRuntimeScope = nodeExists(stmt.child2)
-        if (semaRuntimeScope) { semaRuntimeScopeHeader(module, stmt) }
+        if (semaRuntimeScope) {
+            semaRuntimeScopeHeader(module, stmt)
+        } else {
+            semaBlockingHere(stmt, "a `scope` of threads")
+        }
     }
     semaBlock(module, ptr_to_node(stmt.child1), expectedReturn)
     if (stmt.i3 == 1) { semaScopeDepth = semaScopeDepth - 1 }
@@ -4797,6 +4813,15 @@ private fn semaCheckCalleeTier(at: ASTNode, decl: ASTNode) {
     let calleeTier = headerTier(diag_file_header(decl.file))
     if (callerTier != 0 or calleeTier != 1) { return }
     semaFreestandingRuntimeDependency(at, "calling ".concat(diagQuote(semaTemplateName(decl.s1))))
+}
+
+// Something that waits, written in the function being checked. A generated task takes what it
+// was handed off a channel that already holds it, so that receive does not wait.
+internal fn semaBlockingHere(at: ASTNode, what: String) {
+    if (nodeIsNull(semaModeFunction)) { return }
+    let enclosing = ptr_to_node(semaModeFunction)
+    if (enclosing.s1.startsWith("Task".concat(monoSeparator()))) { return }
+    semaBlockingSite(enclosing.s2, at, what)
 }
 
 internal fn semaFunction(module: ASTNode, fnNode: ASTNode) {
@@ -7512,6 +7537,7 @@ public fn analyzeModule(module: ASTNode) {
     semaSlicesModuleReset()
     semaOwnershipReset()
     semaTaskArgsReset()
+    semaBlockingReset()
     semaSetFunctionsRegistered(false)
     semaSynthesiseFnTypes(module, module.child1)
 
@@ -7622,6 +7648,7 @@ public fn analyzeModule(module: ASTNode) {
     traitBoxesFinish(module)
     semaFinishFnTypes(module)
     contractsJudgeAll(module)
+    semaBlockingCheck()
     // Over a module with no errors: what is wrong already has its own words.
     if (diag_error_count() == 0) {
         let handed = semaHandedSummaries(module)

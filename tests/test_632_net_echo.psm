@@ -1,0 +1,91 @@
+// test: cache=never
+// What comes back is what was sent: many connections at once, then a few megabytes to a
+// reader that keeps falling behind, so that `writeAll` waits partway and goes on from there.
+import std.io
+import std.mem
+import std.net
+import std.task.runtime
+import std.time
+
+async fn echo(sink conn: TcpStream) {
+    let mut buffer = Buffer(64)
+    while let Result.Ok(n) = await conn.read(buffer, timeout = Duration.fromSeconds(5)) {
+        if (n == 0) { break }
+        if let Result.Err(_) = await conn.writeAll(buffer, n) { break }
+    }
+    conn.close()
+}
+
+async fn client(port: Int, id: Int) {
+    if let Result.Ok(conn) = await TcpStream.connect("127.0.0.1", port) {
+        let mut out = Buffer(100)
+        let mut back = Buffer(64)
+        for round in 0..<100 {
+            for i in 0..<out.length { out.set(i, ((id * 31 + round * 7 + i) % 251) as U8) }
+            if let Result.Err(_) = await conn.writeAll(out, out.length) { println("write failed") }
+            let mut got = 0
+            while (got < out.length) {
+                if let Result.Ok(n) = await conn.read(back) {
+                    if (n == 0) { break }
+                    for i in 0..<n {
+                        if (back.at(i) != out.at(got + i)) { println("wrong byte") }
+                    }
+                    got = got + n
+                } else { break }
+            }
+            if (got != out.length) { println("short read") }
+        }
+        conn.close()
+    } else { println("connect failed") }
+}
+
+async fn pour(sink conn: TcpStream, total: Int) {
+    let mut out = Buffer(total)
+    for i in 0..<total { out.set(i, (i % 251) as U8) }
+    match await conn.writeAll(out, total) {
+        Result.Ok(n) => println("sent ".concat(n.toString()))
+        Result.Err(_) => println("send failed")
+    }
+    conn.close()
+}
+
+async fn sip(sink conn: TcpStream) {
+    let mut buffer = Buffer(16384)
+    let mut at = 0
+    let mut wrong = 0
+    let mut reads = 0
+    while let Result.Ok(n) = await conn.read(buffer) {
+        if (n == 0) { break }
+        for i in 0..<n {
+            if (buffer.at(i) != ((at + i) % 251) as U8) { wrong = wrong + 1 }
+        }
+        at = at + n
+        reads = reads + 1
+        if (reads % 16 == 0) { await pause(1) }
+    }
+    println("received ".concat(at.toString(), " wrong ", wrong.toString()))
+    conn.close()
+}
+
+fn main() {
+    if let Result.Ok(server) = TcpListener.bind("127.0.0.1", 0) {
+        let port = server.port()
+        let runtime = Runtime()
+        scope(runtime) {
+            for i in 0..<20 { spawn client(port, i) }
+            for i in 0..<20 {
+                if let Result.Ok(conn) = join server.accept() { spawn echo(conn.clone()) }
+            }
+        }
+        println("echoed")
+        scope(runtime) {
+            if let Result.Ok(a) = join TcpStream.connect("127.0.0.1", port) {
+                if let Result.Ok(b) = join server.accept() {
+                    spawn sip(b.clone())
+                    spawn pour(a.clone(), 4000000)
+                }
+            }
+        }
+        server.close()
+    } else { println("bind failed") }
+}

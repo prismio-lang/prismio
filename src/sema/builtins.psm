@@ -1208,6 +1208,7 @@ private fn semaCheckBuiltinChannel(module: ASTNode, call: ASTNode, name: String,
             return true
         }
         let valueNode = ptr_to_node(a0.next)
+        semaBlockingHere(call, "`send` on a `Channel`")
         semaCheckValue(module, valueNode, typeChannelElem(ct), "chan_send value")
         if (semaSliceCarries(module, typeChannelElem(ct))) {
             semaErrorAt(valueNode, "a channel cannot carry a value holding a Slice: the receiver may outlive what it views")
@@ -1234,6 +1235,7 @@ private fn semaCheckBuiltinChannel(module: ASTNode, call: ASTNode, name: String,
             semaErrorAt(a0, "chan_recv expects a Channel, found ".concat(typeDisplay(ct)))
             return true
         }
+        semaBlockingHere(call, "`receive` on a `Channel`")
         if (semaChannelCopies(module, ct)) { ptr_to_node(call.child1).s1 = "chan_recv_copy" }
         return true
     }

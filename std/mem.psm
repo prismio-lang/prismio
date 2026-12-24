@@ -177,6 +177,12 @@ private fn bufferAt(b: Buffer, offset: Int, count: Int) -> Usize {
     return mem_bytes_address(b.bytes, offset, count)
 }
 
+// Where `count` bytes from `offset` are, for a `std` module that hands them to the system.
+// Checked like any access; the address holds only until the buffer is next resized.
+internal fn bufferAddress(b: Buffer, offset: Int, count: Int) -> Usize {
+    return bufferAt(b, offset, count)
+}
+
 private fn bufferCheckLength(length: Int, what: String) {
     if (length < 0) { bufferNegative(length, what) }
 }

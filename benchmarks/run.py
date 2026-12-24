@@ -853,6 +853,14 @@ def elimination_row(progress, measured, name_width):
 
 
 def write_html_report(report, path, raw_data_name):
+    # Task costs are measured apart (benchmarks/net/run.py) and only shown here.
+    net = TEMPLATES.parent / "net/results.json"
+    if net.is_file():
+        tasks = json.loads(net.read_text())
+        echo = net.parent / "echo.json"
+        if echo.is_file():
+            tasks["echo"] = json.loads(echo.read_text())
+        report = dict(report, net=tasks)
     embedded = json.dumps(report, separators=(",", ":")).replace("</", "<\\/")
     template_html = (TEMPLATES / "report.html").read_text()
     rendered = template_html.replace("__REPORT_DATA__", embedded).replace("__RAW_FILE__", escape(raw_data_name))

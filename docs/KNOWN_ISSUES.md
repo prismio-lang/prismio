@@ -237,6 +237,18 @@ PIR does not make yet.
 The same rule for `&` and `&mut` (`chainTakesAddress`, `src/ir/expr.psm`): a local whose address the function
 takes anywhere keeps what each assignment replaces, whether or not the pointer is read again.
 
+### A `String` a task returns is never released
+
+The join hands back an owned copy, and the analysis does not count a `join` result as a value anyone releases.
+It leaks bound or not. Releasing it needs a rule for a task joined twice.
+
+```prismio
+fn label(n: Int) -> String { return "value ".concat(n.toString()).concat(" and more than fits inline") }
+fn main() { scope { let a = spawn { label(1) }  println(join a) } }
+```
+
+`--verify`: 1 allocated, 0 released, 1 leaked.
+
 ### What a task was given is released only for the plain join shapes
 
 `join` on a local task on every path, or a `spawn` written directly in a `scope { }` that no `return`, `break`

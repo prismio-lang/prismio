@@ -1,0 +1,92 @@
+// test: cache=never
+// A peer that closes while it is being written to, and bytes that arrive at about the
+// moment a read gives up, over and over on one connection.
+import std.io
+import std.mem
+import std.net
+import std.task.runtime
+import std.time
+
+async fn slam(sink conn: TcpStream) {
+    await pause(20)
+    conn.close()
+}
+
+async fn shout(sink conn: TcpStream) {
+    let chunk = Buffer(65536)
+    let mut failed = false
+    for i in 0..<10000 {
+        match await conn.writeAll(chunk, chunk.length, timeout = Duration.fromSeconds(5)) {
+            Result.Ok(_) => {}
+            Result.Err(e) => {
+                failed = true
+                match e {
+                    NetError.Reset => println("reset")
+                    _ => println("another error")
+                }
+                break
+            }
+        }
+    }
+    if (failed == false) { println("never failed") }
+    conn.close()
+}
+
+async fn tick(sink conn: TcpStream, count: Int) {
+    let mut out = Buffer(1)
+    for i in 0..<count {
+        await pause((i % 3) as I64)
+        out.set(0, (i % 251) as U8)
+        if let Result.Err(_) = await conn.writeAll(out, 1) { println("tick failed") }
+    }
+    conn.close()
+}
+
+async fn listen(sink conn: TcpStream, count: Int) {
+    let mut buffer = Buffer(64)
+    let mut got = 0
+    let mut wrong = 0
+    while (got < count) {
+        match await conn.read(buffer, timeout = Duration.fromMillis(1)) {
+            Result.Ok(n) => {
+                if (n == 0) { break }
+                for i in 0..<n {
+                    if (buffer.at(i) != ((got + i) % 251) as U8) { wrong = wrong + 1 }
+                }
+                got = got + n
+            }
+            Result.Err(e) => {
+                match e {
+                    NetError.TimedOut => {}
+                    _ => { println("read failed") break }
+                }
+            }
+        }
+    }
+    println("heard ".concat(got.toString(), " wrong ", wrong.toString()))
+    conn.close()
+}
+
+fn main() {
+    if let Result.Ok(server) = TcpListener.bind("127.0.0.1", 0) {
+        let port = server.port()
+        let runtime = Runtime()
+        scope(runtime) {
+            if let Result.Ok(a) = join TcpStream.connect("127.0.0.1", port) {
+                if let Result.Ok(b) = join server.accept() {
+                    spawn slam(b.clone())
+                    spawn shout(a.clone())
+                }
+            }
+        }
+        scope(runtime) {
+            if let Result.Ok(a) = join TcpStream.connect("127.0.0.1", port) {
+                if let Result.Ok(b) = join server.accept() {
+                    spawn listen(b.clone(), 600)
+                    spawn tick(a.clone(), 600)
+                }
+            }
+        }
+        server.close()
+    } else { println("bind failed") }
+}

@@ -1,0 +1,22 @@
+// `join` of a call to an `async fn` is that call: it borrows what it is given, so it can be
+// written in a loop, and its result is released as any call's (`--verify`).
+import std.io
+
+struct Counter { step: Int }
+
+impl Counter {
+    public async fn next(self, from: Int) -> String {
+        return "at ".concat((from + self.step).toString(), " and more than fits inline")
+    }
+}
+
+fn main() {
+    let counter = Counter { step: 2 }
+    let mut total = 0
+    for i in 0..<100 {
+        let text = join counter.next(i)
+        total = total + text.length
+    }
+    println(total.toString())
+    println(join counter.next(1))
+}
