@@ -26,6 +26,10 @@ public struct PirEmission {
     public defaults: Vec<Int>,
     public falls: Vec<Int>,
     public selectors: Vec<String>,
+    // A payload `match`'s value, and whether the open arm holds a scope for its binders.
+    public subjects: Vec<String>,
+    public matches: Vec<Ptr>,
+    public binderScopes: Vec<Bool>,
     // The open `if`s' else and end labels, and the slot each number was given.
     public elses: Vec<Int>,
     public ends: Vec<Int>,
@@ -75,6 +79,9 @@ public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
         defaults: [],
         falls: [],
         selectors: [],
+        subjects: [],
+        matches: [],
+        binderScopes: [],
         elses: [],
         ends: [],
         slots: HashMap<Int, String>(),

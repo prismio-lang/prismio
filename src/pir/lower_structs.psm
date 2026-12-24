@@ -61,24 +61,26 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             return
         }
         let value = pirOperandAt(f, node, position)
-        if (pirIsStoredField(program, f, value) == false) {
+        let source = ptr_to_node(field).child1
+        let kind = ptr_to_node(source).kind
+        // The walk writes a literal's own constants.
+        let constant = kind == NodeKind.LITERAL_EXPR or kind == NodeKind.NONE_LITERAL_EXPR
+        if (constant == false and pirIsStoredField(program, f, value) == false) {
             pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
             return
         }
-        let source = ptr_to_node(field).child1
-        let kind = ptr_to_node(source).kind
         if (copies and pirIsHeldElsewhere(source) == false) {
             pirRefuse(l, "a field computed after a struct that is copied")
             return
         }
         // What the walk moves into a binding of its own the scope releases, and no step here
         // does.
-        if (pirIsNumber(program.types, f.valType[value]) == false and pirIsHeldElsewhere(source) == false
+        if (constant == false and pirIsNumber(program.types, f.valType[value]) == false and pirIsHeldElsewhere(source) == false
                 and kind != NodeKind.STRUCT_LITERAL_EXPR and irPirSpillsField(at, ptr_to_node(field).s1, inside)) {
             pirRefuse(l, "a temporary field of a frame struct")
             return
         }
-        if (kind != NodeKind.LITERAL_EXPR and kind != NodeKind.STRUCT_LITERAL_EXPR) {
+        if (constant == false and kind != NodeKind.STRUCT_LITERAL_EXPR) {
             operands.push(pirOperandOf(program, f, l, value))
             values.push(source)
             if (l.ok == false) { return }

@@ -22,7 +22,7 @@ import pir.plan
 import std.sys
 
 // The value an arm's tag comparison tests, as sema left it on the arm.
-private fn matchArmTagText(arm: ASTNode) -> String {
+internal fn matchArmTagText(arm: ASTNode) -> String {
     if (nodeExists(arm.child3)) { return ptr_to_node(arm.child3).s1.clone() }
     return arm.i1.toString()
 }
@@ -30,7 +30,7 @@ private fn matchArmTagText(arm: ASTNode) -> String {
 // Whether this match is over an enum with payloads. Sema stamps the variant name
 // on every non-wildcard arm of one and on no other kind of match, so one arm
 // settles it.
-private fn matchBindsPayload(stmt: ASTNode) -> Bool {
+internal fn matchBindsPayload(stmt: ASTNode) -> Bool {
     let mut armPtr = stmt.child2
     while (nodeExists(armPtr)) {
         let arm = ptr_to_node(armPtr)
@@ -149,7 +149,7 @@ private fn beginArmReuse(stmt: ASTNode, arm: ASTNode, structName: String) {
 
 // Binds the names a variant pattern introduced, by loading the payload fields
 // this arm's variant occupies.
-private fn generatePayloadBinders(arm: ASTNode, structName: String, scrutVal: String) {
+internal fn generatePayloadBinders(arm: ASTNode, structName: String, scrutVal: String) {
     let pattern = ptr_to_node(arm.child1)
     if (pattern.kind != NodeKind.CALL_EXPR) { return }
 
