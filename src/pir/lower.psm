@@ -740,7 +740,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
         let param = ptr_to_node(p)
         if (param.s2.equals("inout")) {
             if (given >= f.returnTypes.length or (program.types.kind[f.returnTypes[given]] != PirTypeKind.STRUCT
-                    and pirIsNumberCollection(program.types, f.returnTypes[given]) == false)) {
+                    and pirIsBorrowedCollection(program.types, f.returnTypes[given]) == false)) {
                 return "an `inout` parameter"
             }
             given = given + 1

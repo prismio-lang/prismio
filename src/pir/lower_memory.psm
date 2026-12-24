@@ -32,13 +32,28 @@ public fn pirReadsBorrow(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
         return kind == NodeKind.IDENTIFIER_EXPR and nodeHasType(named)
             and nodeGetType(named).kind == TypeKind.ARRAY and nodeGetType(named).length > 0
     }
+    if (f.op[node] == PirOp.ELEM) { return pirIsElementRead(ptr_to_node(argPtr)) }
     return f.op[node] == PirOp.FIELD and kind == NodeKind.MEMBER_ACCESS_EXPR
+}
+
+// Whether `argPtr` names the local a `let` bound `value`, an element read, to: the replayed
+// `let` declared it (pir.lower_owned).
+public fn pirReadsElementLet(f: PirFunc, l: PirLowering, value: Int, argPtr: Ptr) -> Bool {
+    let n = ptr_to_node(argPtr)
+    let node = f.valDef[value]
+    return l.named and node >= 0 and f.op[node] == PirOp.ELEM and n.kind == NodeKind.IDENTIFIER_EXPR
+        and n.s1.equals(f.valBinding[value])
 }
 
 private fn pirIsFieldResult(program: PirProgram, f: PirFunc, value: Int) -> Bool {
     let kind = program.types.kind[f.valType[value]]
     return kind == PirTypeKind.STRUCT or kind == PirTypeKind.STRING or pirHolds(program, f, value, PirHeldAs.COMPUTED)
-        or pirIsNumberCollection(program.types, f.valType[value])
+        or pirIsBorrowedCollection(program.types, f.valType[value])
+}
+
+// Whether `node` is written as a read of one element: `v[i]`, or the call sema made of it.
+public fn pirIsElementRead(node: ASTNode) -> Bool {
+    return node.kind == NodeKind.INDEX_EXPR or pirIsElementCall(node, "list_get", 2)
 }
 
 // The assignment whose target is `target`: a store's node names what it writes, and the
@@ -57,6 +72,8 @@ private fn pirAssignmentTo(node: Ptr, target: Ptr) -> Ptr {
 // The object `node` reads or writes through: a borrowed struct, handed over for `objectPtr`.
 private fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, objectPtr: Ptr) -> Int {
     let object = pirOperandAt(f, node, 0)
+    // A local bound to an element is read by the walk, by its name.
+    if (pirReadsElementLet(f, l, object, objectPtr)) { return -1 }
     if (program.types.kind[f.valType[object]] != PirTypeKind.STRUCT
             or (pirReadsBorrow(f, object, objectPtr) == false and pirReadsVersion(f, l, object, objectPtr) == false)) {
         pirRefuse(l, "a field of something that is no borrowed struct")
@@ -79,7 +96,7 @@ public fn pirLowerField(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     }
     let object = pirHandObject(program, f, l, node, written.child1)
     if (l.ok == false) { return }
-    pirEmitStep(l, PirLowOp.ARG, written.child1, object, 0)
+    if (object >= 0) { pirEmitStep(l, PirLowOp.ARG, written.child1, object, 0) }
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
 }
@@ -101,7 +118,7 @@ public fn pirLowerFieldSet(program: PirProgram, f: PirFunc, l: PirLowering, node
     let object = pirHandObject(program, f, l, node, target.child1)
     let operand = pirOperandOf(program, f, l, value)
     if (l.ok == false) { return }
-    pirEmitStep(l, PirLowOp.ARG, target.child1, object, 0)
+    if (object >= 0) { pirEmitStep(l, PirLowOp.ARG, target.child1, object, 0) }
     pirEmitStep(l, PirLowOp.ARG, written.child2, operand, 0)
     pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
 }
@@ -148,9 +165,9 @@ private fn pirCollection(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         return 0
     }
     let base = pirOperandAt(f, node, 0)
-    if (pirIsNumberCollection(program.types, f.valType[base]) == false
+    if (pirIsBorrowedCollection(program.types, f.valType[base]) == false
             or (pirReadsBorrow(f, base, basePtr) == false and pirReadsVersion(f, l, base, basePtr) == false)) {
-        pirRefuse(l, "a collection that is no borrowed collection of numbers")
+        pirRefuse(l, "a collection that is no borrowed one")
         return 0
     }
     return pirOperandOf(program, f, l, base)
@@ -177,8 +194,16 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
         return
     }
     let value = pirResultAt(f, node, 0)
-    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
+    // A String or a struct read is the element where it lies, borrowed.
+    let kind = program.types.kind[f.valType[value]]
+    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false
+            and kind != PirTypeKind.STRING and kind != PirTypeKind.STRUCT) {
         pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
+        return
+    }
+    // The walk's `let` of such an element reads it itself, and takes no value handed to it.
+    if (l.named and f.valBinding[value].equals("") == false
+            and (kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT)) {
         return
     }
     let base = pirCollection(program, f, l, node, basePtr)

@@ -16,6 +16,7 @@ import pir.graph
 import pir.builder
 import pir.plan
 import pir.lower_state
+import pir.lower_memory
 import ir.views
 
 // A value a release is owed for.
@@ -124,7 +125,7 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     let stmt = ptr_to_node(at)
     if (stmt.kind == NodeKind.VARIABLE_DECL) {
         // A binding the walk declares where the call or literal that initialises it is emitted.
-        if (pirBindsNumber(program, stmt)) {
+        if (pirBindsNumber(program, stmt) or pirBindsElement(stmt)) {
             // Emitted from the builder's record of the write (pirLowerWrite).
         } else if (nodeExists(stmt.child2)
                 and (ptr_to_node(stmt.child2).kind == NodeKind.CALL_EXPR or pirIsTextLiteral(stmt.child2))) {
@@ -363,6 +364,14 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     return true
 }
 
+// A `let` of a String or struct element read where it lies: borrowed, so nothing releases it.
+public fn pirBindsElement(stmt: ASTNode) -> Bool {
+    if (nodeIsNull(stmt.child2)) { return false }
+    let init = ptr_to_node(stmt.child2)
+    return pirIsElementRead(init) and nodeHasType(init)
+        and (nodeGetType(init).kind == TypeKind.STRING or nodeGetType(init).kind == TypeKind.STRUCT)
+}
+
 // A `let` or assignment of a number in a function that keeps names, at the builder's `write`:
 // the walk's statement, over the value PIR computed, so the name's slot holds what PIR's
 // value does. A literal or a name the walk reads itself.
@@ -372,13 +381,17 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
     let mut named = at
     if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT) { named = stmt.child1 }
     l.written[write] = true
-    if (pirBindsNumber(program, ptr_to_node(named)) == false) { return }
+    if (pirBindsNumber(program, ptr_to_node(named)) == false
+            and (stmt.kind != NodeKind.VARIABLE_DECL or pirBindsElement(stmt) == false)) {
+        return
+    }
     let value = f.writes.value[write]
     if (nodeExists(stmt.child2)) {
         // A call that answers nothing was emitted where it stands.
         if (value < 0) { return }
         let source = ptr_to_node(stmt.child2)
-        if (source.kind != NodeKind.LITERAL_EXPR and source.kind != NodeKind.IDENTIFIER_EXPR) {
+        if (source.kind != NodeKind.LITERAL_EXPR and source.kind != NodeKind.IDENTIFIER_EXPR
+                and (stmt.kind != NodeKind.VARIABLE_DECL or pirBindsElement(stmt) == false)) {
             let operand = pirOperandOf(program, f, l, value)
             if (l.ok == false) { return }
             pirEmitStep(l, PirLowOp.ARG, stmt.child2, operand, 0)
@@ -560,7 +573,8 @@ public fn pirOwnedFinish(l: PirLowering) {
     if (l.pending.length > 0) { pirRefuse(l, "an owned call result nothing releases") }
     // Its binding is where the walk releases it, so it takes the function's scopes.
     if (l.hidden and l.owned == false) { pirRefuse(l, "a temporary given a binding of its own") }
-    if (l.owned and l.boundLets.length != l.lets.length) { pirRefuse(l, "a `let` no step binds") }
+    // Wherever names are kept: the walk would read a name nothing declared.
+    if (l.named and l.boundLets.length != l.lets.length) { pirRefuse(l, "a `let` no step binds") }
     if (l.named == false) { return }
     for done in l.written {
         if (done == false) { pirRefuse(l, "a write no step reaches") }

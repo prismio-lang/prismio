@@ -36,6 +36,7 @@ private fn pirTakesValues(name: String) -> Bool {
         or name.equals("__builtin_string_len") or name.equals("__builtin_string_byte_at")
         or name.equals("__builtin_string_eq") or name.equals("__builtin_string_compare")
         or name.equals("__builtin_console_write") or name.equals("__builtin_array_len") or name.equals("slice_len")
+        or name.equals("list_swap")
 }
 
 // A literal is a constant the call's own emitter makes, and nobody's to release, so it is
@@ -67,13 +68,15 @@ public fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, 
 public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, position: Int, argPtr: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
     if (pirIsStringLiteral(argPtr)) { return }
     let operand = pirOperandAt(f, node, position)
+    // A local bound to an element is read by the walk, by its name.
+    if (pirReadsElementLet(f, l, operand, argPtr)) { return }
     if (pirHolds(program, f, operand, PirHeldAs.ARGUMENT) == false) {
         pirRefuseHeld(program, f, l, operand, PirHeldAs.ARGUMENT)
         return
     }
     let kind = program.types.kind[f.valType[operand]]
     if ((kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT or kind == PirTypeKind.DYN
-            or pirIsNumberCollection(program.types, f.valType[operand]))
+            or pirIsBorrowedCollection(program.types, f.valType[operand]))
             and pirReadsBorrow(f, operand, argPtr) == false and pirReadsVersion(f, l, operand, argPtr) == false
             and pirIsBound(l, operand) == false) {
         pirRefuse(l, "a borrowed argument that is no parameter or field")
@@ -111,7 +114,8 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         }
     } else {
         let declIndex = program.declBySymbol.getOr(written.s2.clone(), -1)
-        if (declIndex < 0 or (pirIsBuiltinName(name) and pirOwnedBuiltin(name) == false)) {
+        if (declIndex < 0 or (pirIsBuiltinName(name) and pirOwnedBuiltin(name) == false
+                and name.equals("list_swap") == false)) {
             pirRefuse(l, "a callee codegen or the C runtime supplies")
             return
         }
@@ -124,6 +128,11 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         declared = true
     }
     if (pirResultIsHeld(program, f, l, node) == false) { return }
+    // The walk versions a loop's accesses, a swap among them.
+    if (name.equals("list_swap") and l.loopRegions.length > 0 and l.named == false) {
+        pirRefuse(l, "a collection accessed in a loop")
+        return
+    }
 
     let mut operands: Vec<Int> = []
     let mut args: Vec<Ptr> = []

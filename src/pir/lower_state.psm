@@ -34,13 +34,24 @@ public fn pirIsNumberCollection(types: PirTypes, valueType: Int) -> Bool {
         and types.child[valueType] >= 0 and pirIsNumber(types, types.child[valueType])
 }
 
+// A Vec, array or slice whose elements are read where they are: numbers, Strings and structs.
+public fn pirIsBorrowedCollection(types: PirTypes, valueType: Int) -> Bool {
+    let kind = types.kind[valueType]
+    if ((kind == PirTypeKind.VEC or kind == PirTypeKind.ARRAY or kind == PirTypeKind.SLICE) == false
+            or types.child[valueType] < 0) {
+        return false
+    }
+    let element = types.kind[types.child[valueType]]
+    return pirIsNumber(types, types.child[valueType]) or element == PirTypeKind.STRING or element == PirTypeKind.STRUCT
+}
+
 public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
     if (pirIsNumber(program.types, valueType)) { return true }
     // A String a call makes is owned (pir.lower_owned); any other here is borrowed.
     let text = program.types.kind[valueType] == PirTypeKind.STRING
     let borrowed = text or program.types.kind[valueType] == PirTypeKind.STRUCT
         or program.types.kind[valueType] == PirTypeKind.DYN
-        or pirIsNumberCollection(program.types, valueType)
+        or pirIsBorrowedCollection(program.types, valueType)
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.CALL_RESULT => text or pirIsNumberOptional(program.types, valueType)
