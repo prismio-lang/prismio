@@ -187,7 +187,29 @@ fn report(n: Int) {
     println(s)
 }
 
+// What a call answers may be what it was lent: a view, or the argument itself. Releasing
+// what it was lent at the wrong time is a use after free or a second release.
+fn passedBack(n: Int) -> String {
+    let s = make(n)
+    return same(s)
+}
+
+fn boundBack(n: Int) -> Int {
+    let s = make(n)
+    let t = same(s)
+    return measure(t) + measure(s)
+}
+
+fn boundSlice(n: Int) -> Int {
+    let s = make(n)
+    let t = s.substring(3, 25)
+    println(t)
+    return measure(t) + measure(s)
+}
+
 fn main() -> Int {
+    println(passedBack(12))
+    println((boundBack(14) + boundSlice(15)).toString())
     report(1)
     report(3)
     report(9)

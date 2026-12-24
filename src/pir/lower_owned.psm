@@ -340,18 +340,14 @@ public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         l.disposed.push(value)
         return
     }
-    let lent = owned and (f.valMode[value] != PirMode.OWN or f.valWitness[value])
+    // What a call answers may be what it was lent. The walk's emitter and declarations
+    // decide what is released, so such a result is bound and handed on like any other.
     if (decl < 0) {
-        if (lent) { pirRefuse(l, "a call that may answer what it was lent") }
-        else if (owned and l.lentAt.contains(addressOf(f.nodeAst[node]) as U64)) { l.pending.push(value) }
+        if (owned and l.lentAt.contains(addressOf(f.nodeAst[node]) as U64)) { l.pending.push(value) }
         else if (owned) { pirRefuse(l, "an owned call result no `let` binds") }
         return
     }
     if (l.owned == false) { return }
-    if (lent) {
-        pirRefuse(l, "a call that may answer what it was lent")
-        return
-    }
     pirBind(l, decl, value, l.made[value])
 }
 

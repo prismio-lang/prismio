@@ -517,7 +517,8 @@ def run_pir_emit_owned_test():
                                          "returned__Int", "returnedPast__Int", "lent__Int", "lentTwice__Int",
                                          "lentPair__Int", "lentInCondition__Int",
                                          "discarded__Int", "lentInLoop__Int", "literals__Int", "literal__Int",
-                                         "report__Int")),)
+                                         "report__Int", "lentToPassThrough__Int",
+                                         "passedBack__Int", "boundBack__Int", "boundSlice__Int")),)
     problems = []
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)
