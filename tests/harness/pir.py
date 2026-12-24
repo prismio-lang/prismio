@@ -536,7 +536,10 @@ def run_pir_emit_owned_test():
                 ("test_646_pir_sink.psm", ("take__String", "keep__String", "back__String",
                                            "passOn__String", "local__Int", "temporary__Int",
                                            "stored__Int", "handedBack__Int", "sometimes__Int",
-                                           "inLoop__Int")))
+                                           "inLoop__Int")),
+                ("test_648_pir_nested_structs.psm", ("literal__Int", "deep__Int", "beside__Int",
+                                                     "fromCall__Int", "fromLocal__Int",
+                                                     "returned__Int", "main")))
     problems = []
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)

@@ -89,7 +89,9 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
         // What a field is given may be a temporary the literal takes over.
         let mut field = n.child1
         while (nodeExists(field)) {
-            l.lentAt.insert(addressOf(ptr_to_node(field).child1) as U64, 1)
+            let given = ptr_to_node(field).child1
+            l.lentAt.insert(addressOf(given) as U64, 1)
+            if (ptr_to_node(given).kind == NodeKind.STRUCT_LITERAL_EXPR) { l.nested.insert(addressOf(given) as U64, 1) }
             field = ptr_to_node(field).next
         }
     }

@@ -144,6 +144,12 @@ public struct PirLowering {
     public boundName: Vec<String>,
     // The right-hand sides of assignments to owned locals, and those of them whose call or
     // literal waits for the assignment to make it.
+    // Struct literals written as a field of another, which the walk fills in place, and the
+    // arguments each holds until the outermost is made.
+    public nested: HashMap<U64, Int>,
+    public heldFor: Vec<Ptr>,
+    public heldAt: Vec<Ptr>,
+    public heldOperand: Vec<Int>,
     public assigned: HashMap<U64, Int>,
     public deferred: HashMap<U64, Int>,
     public scopeMarks: Vec<Int>,

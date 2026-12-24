@@ -12,13 +12,19 @@ import symbols.bindings
 import ir.bridge
 import ir.context
 import ir.stmt
+import symbols.type_registry
 import ir.expr
 import ir.handed
 import ir.pir_emission
 
-// Whether the literal at `at` is a frame struct, whose temporary fields the walk moves into
-// bindings of their own. Asked by the lowering.
-public fn irPirFrameLiteral(at: Ptr) -> Bool { return structPlacedOnFrame(at) }
+// Whether the walk moves a temporary given to `field` of the literal at `at` into a binding
+// of its own, as it does in a frame struct for a field it does not hold inline. A literal
+// `nested` in another lives where that one does. Asked by the lowering.
+public fn irPirSpillsField(at: Ptr, field: String, nested: Bool) -> Bool {
+    if (nested == false and structPlacedOnFrame(at) == false) { return false }
+    let key = fieldStorageType(ir_get_struct_field_type(ptr_to_node(at).s1, field))
+    return isStructTypeKey(key) == false or isValueStructKey(key)
+}
 
 internal fn irPirScopeBegin(e: PirEmission) {
     e.scoped = true
