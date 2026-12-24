@@ -815,7 +815,6 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
         if (pirHolds(program, f, value, PirHeldAs.PARAMETER) == false) {
             return pirHeldReason(program, f.valType[value], PirHeldAs.PARAMETER)
         }
-        if (ptr_to_node(param).s2.equals("sink")) { return "a `sink` parameter" }
         l.typed[value] = param
         pirName(l, value, 0 - (i + 1))
         if (ptr_to_node(param).s2.equals("inout")) { pirMarkVersions(f, l, value, i, param) }

@@ -142,9 +142,9 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         }
         if (declared) {
             let param = ptr_to_node(paramPtr)
-            if (param.s2.equals("inout") or param.s2.equals("sink")
+            if (param.s2.equals("inout")
                     or (nodeExists(param.child1) and ptr_to_node(param.child1).s2.equals("consume"))) {
-                pirRefuse(l, "an `inout` or `sink` argument")
+                pirRefuse(l, "an `inout` or `consume` argument")
                 return
             }
             paramPtr = param.next
