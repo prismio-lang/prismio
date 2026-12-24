@@ -1,0 +1,150 @@
+// What lowering a function to PIR-L keeps while it runs (pir.lower): the steps so far, the
+// operand each value has, and which values this lowering can hold where.
+
+import std.string
+import ast.nodes
+import pir.types
+import pir.graph
+import pir.builder
+import pir.plan
+import pir.dump
+
+// Where a value is held. Each place asks `pirHolds`, so a kind of value is let in one place
+// at a time.
+public enum PirHeldAs { PARAMETER, RETURNED, COMPUTED, MERGED, CARRIED, SELECTOR, ARGUMENT, CALL_RESULT }
+
+private fn pirIsNumber(types: PirTypes, valueType: Int) -> Bool {
+    let kind = types.kind[valueType]
+    // An enum with payloads is a struct to sema, so an enum here is a tag and owns nothing.
+    return kind == PirTypeKind.INT or kind == PirTypeKind.FLOAT or kind == PirTypeKind.BOOL
+        or kind == PirTypeKind.CHAR or kind == PirTypeKind.ENUM
+}
+
+public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
+    return pirIsNumber(program.types, valueType)
+}
+
+public fn pirHolds(program: PirProgram, f: PirFunc, value: Int, heldAs: PirHeldAs) -> Bool {
+    return pirHoldsType(program, f.valType[value], heldAs)
+}
+
+private fn pirHeldName(heldAs: PirHeldAs) -> String {
+    return match (heldAs) {
+        PirHeldAs.PARAMETER => "a parameter"
+        PirHeldAs.RETURNED => "a result"
+        PirHeldAs.COMPUTED => "a computed value"
+        PirHeldAs.MERGED => "a merged value"
+        PirHeldAs.CARRIED => "a loop's local"
+        PirHeldAs.SELECTOR => "a `match` subject"
+        PirHeldAs.ARGUMENT => "an argument"
+        PirHeldAs.CALL_RESULT => "a call's result"
+    }
+}
+
+public fn pirHeldReason(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> String {
+    return pirHeldName(heldAs).concat(" of type ", pirTypeText(program.types, valueType))
+}
+
+// Gives the function back to the statements' walk. The first reason is the one kept.
+public fn pirRefuse(l: PirLowering, why: String) {
+    if (l.ok) { l.why = why.clone() }
+    l.ok = false
+}
+
+public fn pirRefuseHeld(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, heldAs: PirHeldAs) {
+    pirRefuse(l, pirHeldReason(program, f.valType[value], heldAs))
+}
+
+// Whether the node is written as the operator codegen would emit for it.
+public fn pirWrittenAs(op: PirOp, node: ASTNode) -> Bool {
+    if (op == PirOp.CONST) { return node.kind == NodeKind.LITERAL_EXPR }
+    if (op == PirOp.UNARY) { return node.kind == NodeKind.UNARY_EXPR }
+    if (op == PirOp.BINARY) { return node.kind == NodeKind.BINARY_EXPR }
+    if (op == PirOp.CAST) { return node.kind == NodeKind.CAST_EXPR }
+    if (op == PirOp.ENUM_CONST) { return node.kind == NodeKind.MEMBER_ACCESS_EXPR }
+    return false
+}
+
+public struct PirLowering {
+    public steps: Vec<PirLowStep>,
+    // For each value: the operand that names it here, whether it has one, and a node of
+    // sema's whose type is the value's.
+    public made: Vec<Int>,
+    public known: Vec<Bool>,
+    public typed: Vec<Ptr>,
+    // The values named since the outermost open arm began: forgotten as each arm closes,
+    // since what one arm emits does not dominate the next.
+    public scoped: Vec<Int>,
+    // The loops open around the region being lowered, outermost first: each one's region,
+    // and the slots its `next` and its `break` store into, -1 for a range's own locals.
+    public loopRegions: Vec<Int>,
+    public loopMarks: Vec<Int>,
+    public nextSlots: Vec<Int>,
+    public breakSlots: Vec<Int>,
+    public breakMarks: Vec<Int>,
+    public slots: Int,
+    public ok: Bool,
+    // Why it was refused; "" while `ok`.
+    public why: String
+}
+
+public fn pirEmitStep(l: PirLowering, op: PirLowOp, ast: Ptr, left: Int, right: Int) -> Int {
+    let at = l.steps.length
+    l.steps.push(PirLowStep { op: op, ast: ast, left: left, right: right })
+    return at
+}
+
+public fn pirName(l: PirLowering, value: Int, operand: Int) {
+    l.made[value] = operand
+    l.known[value] = true
+    l.scoped.push(value)
+}
+
+// The operand naming `value`, emitting the node that floats it here if nothing has.
+public fn pirOperandOf(program: PirProgram, f: PirFunc, l: PirLowering, value: Int) -> Int {
+    if (l.known[value]) { return l.made[value] }
+    let node = f.valDef[value]
+    // A node on a spine is emitted when the spine reaches it, so this one cannot be had.
+    if (node < 0 or f.nodeRegion[node] >= 0) {
+        pirRefuse(l, "an operand computed on another path")
+        return 0
+    }
+    pirLowerCompute(program, f, l, node)
+    return l.made[value]
+}
+
+public fn pirLowerCompute(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (pirWrittenAs(f.op[node], written) == false or f.resCount[node] != 1 or f.opCount[node] > 2) {
+        pirRefuse(l, "the node ".concat(pirOpText(f.op[node])))
+        return
+    }
+    let value = pirResultAt(f, node, 0)
+    if (l.known[value]) { return }
+    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
+        pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
+        return
+    }
+    let mut left = 0
+    let mut right = 0
+    if (f.opCount[node] > 0) { left = pirOperandOf(program, f, l, pirOperandAt(f, node, 0)) }
+    if (f.opCount[node] > 1) { right = pirOperandOf(program, f, l, pirOperandAt(f, node, 1)) }
+    if (l.ok == false) { return }
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.COMPUTE, f.nodeAst[node], left, right))
+}
+
+public fn pirStore(l: PirLowering, value: Int, operand: Int, slot: Int) {
+    if (nodeIsNull(l.typed[value])) {
+        pirRefuse(l, "a stored value with no type")
+        return
+    }
+    pirEmitStep(l, PirLowOp.STORE, l.typed[value], operand, slot)
+}
+
+public fn pirForget(l: PirLowering, mark: Int) {
+    while (l.scoped.length > mark) {
+        let value = expect(l.scoped.pop())
+        l.known[value] = false
+    }
+}

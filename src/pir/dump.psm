@@ -55,7 +55,7 @@ private fn pirWriteOperands(f: PirFunc, node: Int, from: Int, inout out: StringB
     }
 }
 
-private fn pirOpText(op: PirOp) -> String {
+public fn pirOpText(op: PirOp) -> String {
     match (op) {
         PirOp.CONST => { return "const" }
         PirOp.ENUM_CONST => { return "enum" }

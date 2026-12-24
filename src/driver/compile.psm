@@ -699,7 +699,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
 
     diag_progress("generating IR")
     if (pirEmitting) {
-        println("pir emit: ".concat(pirLowerLeaves(planned[0]).toString(), " function(s)"))
+        println("pir emit: ".concat(pirLowerFunctions(planned[0], options.pirCoverage).toString(), " function(s)"))
     }
     generateModule(mergedAst)
     // An `@symbol` that names a function declared another way.
