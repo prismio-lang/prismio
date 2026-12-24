@@ -304,12 +304,22 @@ public fn pirLowerLength(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
 }
 
-// `[a, b, c]` of numbers, in the frame: the walk's emitter over the elements.
+// `[a, b, c]` of numbers, in the frame: the walk's emitter over the elements. One of nothing
+// but String literals, as a map literal's keys are, the walk evaluates itself.
 public fn pirLowerArray(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
-    if (written.kind != NodeKind.ARRAY_LITERAL_EXPR or f.resCount[node] != 1
-            or pirIsNumberCollection(program.types, f.valType[pirResultAt(f, node, 0)]) == false) {
+    if (written.kind != NodeKind.ARRAY_LITERAL_EXPR or f.resCount[node] != 1) {
         pirRefuse(l, "an array of another form")
+        return
+    }
+    let result = pirResultAt(f, node, 0)
+    if (pirIsNumberCollection(program.types, f.valType[result]) == false) {
+        if (pirIsBorrowedCollection(program.types, f.valType[result]) == false or pirIsLiteralArray(f.nodeAst[node]) == false) {
+            pirRefuse(l, "an array of another form")
+            return
+        }
+        l.typed[result] = f.nodeAst[node]
+        pirName(l, result, pirEmitStep(l, PirLowOp.NOTHING, f.nodeAst[node], 0, 0))
         return
     }
     let mut elements: Vec<Ptr> = []
@@ -330,6 +340,17 @@ public fn pirLowerArray(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     let value = pirResultAt(f, node, 0)
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}
+
+public fn pirIsLiteralArray(at: Ptr) -> Bool {
+    let array = ptr_to_node(at)
+    if (array.kind != NodeKind.ARRAY_LITERAL_EXPR) { return false }
+    let mut element = array.child1
+    while (nodeExists(element)) {
+        if (ptr_to_node(element).kind != NodeKind.LITERAL_EXPR) { return false }
+        element = ptr_to_node(element).next
+    }
+    return true
 }
 
 // `let a: Array<T, N>` with no value: the zeroed frame storage the declaration makes.

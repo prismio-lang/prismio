@@ -70,6 +70,8 @@ public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node
     let operand = pirOperandAt(f, node, position)
     // A local bound to an element is read by the walk, by its name.
     if (pirReadsElementLet(f, l, operand, argPtr)) { return }
+    // A map literal's keys: the walk builds the array where it takes the argument.
+    if (pirIsLiteralArray(argPtr) and pirIsNumberCollection(program.types, f.valType[operand]) == false) { return }
     if (pirHolds(program, f, operand, PirHeldAs.ARGUMENT) == false) {
         pirRefuseHeld(program, f, l, operand, PirHeldAs.ARGUMENT)
         return
@@ -78,7 +80,7 @@ public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node
     if ((kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT or kind == PirTypeKind.DYN
             or pirIsBorrowedCollection(program.types, f.valType[operand]))
             and pirReadsBorrow(f, operand, argPtr) == false and pirReadsVersion(f, l, operand, argPtr) == false
-            and pirIsBound(l, operand) == false) {
+            and pirIsBound(l, operand) == false and pirIsLiteralArray(argPtr) == false) {
         pirRefuse(l, "a borrowed argument that is no parameter or field")
         return
     }

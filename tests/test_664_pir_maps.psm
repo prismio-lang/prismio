@@ -1,0 +1,71 @@
+// Maps and sets as locals, parameters and results under `--pir-emit`.
+import std.io
+import std.string
+import std.map
+import std.set
+
+fn label(n: Int) -> String {
+    return "a key long enough to live on the heap, number ".concat(n.toString())
+}
+
+fn squares(n: Int) -> HashMap<Int, Int> {
+    let mut m = HashMap<Int, Int>()
+    for i in 0..<n { m.insert(i, i * i) }
+    return m
+}
+
+fn named(n: Int) -> HashMap<String, Int> {
+    let mut m: HashMap<String, Int> = {"one": 1, "two": 2}
+    for i in 0..<n { m[label(i)] = i }
+    return m
+}
+
+fn total(m: HashMap<Int, Int>, n: Int) -> Int {
+    let mut sum = 0
+    for i in 0..<n {
+        if (m.contains(i)) { sum = sum + m.getOr(i, 0) }
+    }
+    return sum + m.count
+}
+
+fn lengths(m: HashMap<String, Int>) -> Int {
+    return m.getOr("one".clone(), 0) + m.getOr(label(1), 40) + m.count
+}
+
+fn distinct(n: Int) -> HashSet<Int> {
+    let mut seen = HashSet<Int>()
+    for i in 0..<n { seen.insert(i % 7) }
+    return seen
+}
+
+fn passing(n: Int) -> Int {
+    let a = squares(n)
+    let b = named(n)
+    let c = distinct(n)
+    let d = HashSet<Int>()
+    d.insert(1)
+    d.insert(2)
+    if (n > 3) {
+        let e = squares(3)
+        return total(a, n) + total(e, 3) + lengths(b) + c.count + d.count
+    }
+    return total(a, n) + lengths(b) + c.count
+}
+
+fn perTurn(n: Int) -> Int {
+    let mut sum = 0
+    for i in 0..<n {
+        let m = named(i)
+        if (i == 2) { continue }
+        if (i == 6) { break }
+        sum = sum + lengths(m)
+    }
+    return sum
+}
+
+fn main() -> Int {
+    println(passing(3).toString())
+    println(passing(12).toString())
+    println(perTurn(9).toString())
+    return 0
+}
