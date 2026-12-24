@@ -23,6 +23,8 @@ import sema.symbols
 import sema.enum_discriminants
 import aif.model
 import pir.plan
+import pir.lower
+import pir.graph
 import pir.facts_ranges
 import std.string
 import ir.pir_body
@@ -464,6 +466,7 @@ private fn generateFunction(func: ASTNode) {
     // iteration -- and each declaration gets its own slot, which the old
     // name-keyed pre-pass could not express.
     if (nodeExists(func.child2)) {
+        let hoisted = irBorrowedTempCounter
         irHoistBorrowedTemporaries(func.child2)
         irFunctionDecl = node_to_ptr(func)
         irFunctionBody = func.child2
@@ -488,6 +491,7 @@ private fn generateFunction(func: ASTNode) {
         // Statement by statement, unless PIR lowered this one.
         let lowered = pirPlanStepsOf(node_to_ptr(func))
         if (lowered >= 0 and viewParams.length == 0) {
+            if (irBorrowedTempCounter != hoisted) { pirRejected("a temporary was given a binding after lowering") }
             if (irFunctionPinsLocals == false) { paramRangesAnalysePir(func, lowered) }
             generatePirBody(func, lowered, retSigType)
             pirFactsEnd()
@@ -2097,6 +2101,12 @@ private fn emitGlobalArray(decl: ASTNode) {
 }
 
 public fn generateModule(module: ASTNode) {
+    let unplanned: Vec<PirProgram> = []
+    generateModulePir(module, unplanned, false)
+}
+
+// generateModule, emitting from PIR what `pir.lower` covers of `planned[0]` (`--pir-emit`).
+public fn generateModulePir(module: ASTNode, planned: Vec<PirProgram>, explain: Bool) {
     irGlobalsInit = ""
     irResetFrameSets()
     irOptionalDropTypes = ";"
@@ -2889,6 +2899,21 @@ public fn generateModule(module: ASTNode) {
     // After every global is registered -- the walk asks which names are globals --
     // and before any body, so each function's walk and signature can read it.
     paramRangesCollect(module)
+
+    // Lowering waits for the declarations: it reads the bodies as codegen will emit them,
+    // with each borrowed temporary given its binding, and that choice asks what a callee is.
+    if (planned.length > 0) {
+        let mut at = module.child1
+        while (nodeExists(at)) {
+            let function = ptr_to_node(at)
+            if (function.kind == NodeKind.FUNCTION and willEmitFunctionBody(function, irProfileMode or irTestMode)
+                    and nodeExists(function.child2)) {
+                irHoistBorrowedTemporaries(function.child2)
+            }
+            at = function.next
+        }
+        println("pir emit: ".concat(pirLowerFunctions(planned[0], explain).toString(), " function(s)"))
+    }
 
     // Second pass: functions
     let mut stmtPtr2 = module.child1
