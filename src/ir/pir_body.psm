@@ -240,6 +240,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 irHandedClear()
             }
             PirLowOp.RETURN_VOID => {
+                if (e.scoped) { irPirCheckReleases(e, 0, "") }
                 ir_ret_void()
                 ir_set_returned()
             }

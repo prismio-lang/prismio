@@ -130,6 +130,9 @@ public struct PirLowering {
     public same: Vec<Int>,
     // The first thing met that an owning function is not lowered with, or "".
     public blocker: String,
+    // For each value: the operand of the `inout` parameter it is a version of, or 0. Every
+    // version is the same object, so a merge or a loop moves nothing.
+    public version: Vec<Int>,
     public slots: Int,
     // The function's block, where a store's statement is found.
     public body: Ptr,
@@ -153,6 +156,7 @@ public fn pirName(l: PirLowering, value: Int, operand: Int) {
 // The operand naming `value`, emitting the node that floats it here if nothing has.
 public fn pirOperandOf(program: PirProgram, f: PirFunc, l: PirLowering, value: Int) -> Int {
     if (l.known[value]) { return l.made[value] }
+    if (l.version[value] < 0) { return l.version[value] }
     let node = f.valDef[value]
     // A node on a spine is emitted when the spine reaches it, so this one cannot be had.
     if (node < 0 or f.nodeRegion[node] >= 0) {
@@ -189,6 +193,43 @@ public fn pirLowerCompute(program: PirProgram, f: PirFunc, l: PirLowering, node:
     if (l.ok == false) { return }
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.COMPUTE, f.nodeAst[node], left, right))
+}
+
+// Whether the walk's read of the name `argPtr` writes finds the object `value` is: a version
+// of the `inout` parameter of that name.
+public fn pirReadsVersion(f: PirFunc, l: PirLowering, value: Int, argPtr: Ptr) -> Bool {
+    let n = ptr_to_node(argPtr)
+    return l.version[value] < 0 and n.kind == NodeKind.IDENTIFIER_EXPR and n.s1.equals(f.valName[value])
+}
+
+// Whether the body gives `name` another object: a `let` of it, or an assignment to it.
+private fn pirRebinds(at: Ptr, name: String) -> Bool {
+    let mut p = at
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(name)) { return true }
+        if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)) {
+            let target = ptr_to_node(n.child1)
+            if (target.kind == NodeKind.IDENTIFIER_EXPR and target.s1.equals(name)) { return true }
+        }
+        if (pirRebinds(n.child1, name) or pirRebinds(n.child2, name) or pirRebinds(n.child3, name)) {
+            return true
+        }
+        p = n.next
+    }
+    return false
+}
+
+// Marks the versions of `param`, the `inout` parameter at `position`, which entered as `value`.
+public fn pirMarkVersions(f: PirFunc, l: PirLowering, value: Int, position: Int, param: Ptr) {
+    let name = ptr_to_node(param).s1
+    if (pirRebinds(l.body, name)) { return }
+    for other in 0..<f.valDef.length {
+        if (other != value and f.valType[other] == f.valType[value] and f.valName[other].equals(name)) {
+            l.version[other] = 0 - (position + 1)
+            l.typed[other] = param
+        }
+    }
 }
 
 public fn pirStore(l: PirLowering, value: Int, operand: Int, slot: Int) {

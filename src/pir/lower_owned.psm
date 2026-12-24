@@ -77,9 +77,9 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
             l.blocker = "a `let` no call initialises that is no number".clone()
         }
     } else if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT
-            and ptr_to_node(stmt.child1).kind == NodeKind.IDENTIFIER_EXPR
-            and pirBindsNumber(program, ptr_to_node(stmt.child1))) {
-        // A number's: the same.
+            and (ptr_to_node(stmt.child1).kind != NodeKind.IDENTIFIER_EXPR
+                or pirBindsNumber(program, ptr_to_node(stmt.child1)))) {
+        // A number's: the same. An element's or a field's is stored by its own node.
     } else if (stmt.kind == NodeKind.IF_STATEMENT) {
         pirScanBlock(program, l, stmt.child2)
         if (nodeExists(stmt.child3)) {
@@ -111,8 +111,7 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
 public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl: ASTNode) {
     pirScanBlock(program, l, decl.child2)
     if (l.owned) { l.named = true }
-    if (f.hasResult == false and l.blocker.equals("")) { l.blocker = "no result".clone() }
-    if (l.owned and l.blocker.equals("") == false) { pirRefuse(l, "owned memory with ".concat(l.blocker)) }
+    if (l.named and l.blocker.equals("") == false) { pirRefuse(l, "kept names with ".concat(l.blocker)) }
 }
 
 public fn pirOwnedOpen(l: PirLowering, at: Ptr) {
@@ -134,6 +133,7 @@ public fn pirOwnedClose(l: PirLowering, at: Ptr) {
 public fn pirOwnedPorts(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, arm: Int) {
     for j in 0..<f.regPortCount[arm] {
         let port = pirPortAt(f, arm, j)
+        if (l.version[port] < 0) { continue }
         if (pirIsOwnedValue(program, f, port) == false or j + 1 >= f.opCount[branch]) {
             pirRefuse(l, "a port of another owned type")
             return
@@ -170,11 +170,17 @@ public fn pirOwnedResult(program: PirProgram, f: PirFunc, branch: Int, k: Int) -
     return pirIsOwnedValue(program, f, pirResultAt(f, branch, k))
 }
 
+// Whether the branch's arms store its `k`th result: not an owned local, nor a version of an
+// `inout` parameter.
+public fn pirStoresResult(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, k: Int) -> Bool {
+    return pirOwnedResult(program, f, branch, k) == false and l.version[pirResultAt(f, branch, k)] == 0
+}
+
 // How many of the branch's results its arms store.
-public fn pirOwnedStored(program: PirProgram, f: PirFunc, branch: Int) -> Int {
+public fn pirOwnedStored(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int) -> Int {
     let mut stored = 0
     for k in 0..<f.resCount[branch] {
-        if (pirOwnedResult(program, f, branch, k) == false) { stored = stored + 1 }
+        if (pirStoresResult(program, f, l, branch, k)) { stored = stored + 1 }
     }
     return stored
 }
@@ -212,6 +218,11 @@ public fn pirOwnedMergeExit(program: PirProgram, f: PirFunc, l: PirLowering, nod
         l.same[result] = same
     }
     if (l.named) { pirReleaseFrom(l, f.nodeAst[node], mark, -1) }
+}
+
+// A `Void` function's way out: what its open scopes hold is released first.
+public fn pirOwnedVoidExit(l: PirLowering, at: Ptr) {
+    if (l.named) { pirReleaseFrom(l, at, 0, -1) }
 }
 
 // A `return` of an owning function: the value, then every open scope's releases, then out.

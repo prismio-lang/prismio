@@ -558,3 +558,53 @@ def run_pir_emit_owned_test():
         return False
     print(f"{GREEN}[PASS] owned functions lowered from PIR release what the walk releases{RESET}")
     return True
+
+
+@harness_test(suite="pir")
+def run_pir_emit_versions_test():
+    """`--pir-emit` over loops that read and write collections (PIR_PLAN, P9).
+
+    The walk emits each such loop with its guards and versions and takes the body from PIR.
+    Each named function comes from PIR, output and exit match the walk's, with and without
+    overflow checks, up to and including a subscript out of range, and the ledgers agree.
+    """
+    print(f"\n{BLUE}--- Running pir_emit_versions ---{RESET}")
+    exe = scratch() / ("pir_versions" + (".exe" if platform.system() == "Windows" else ""))
+    source = str(TEST_DIR / "pir_emit_versions.psm")
+    lowered = ("sum__List_Int", "zero__List_Int", "copyInto__List_Int_List_Int",
+               "pushAll__List_Int_List_Int", "descending__List_Int", "pairs__List_Int",
+               "sortInPlace__List_Int", "held__List_Int", "walkPast__List_Int_Int",
+               "scaled__List_Int_Int", "sieve__List_Int", "digest__List_Int")
+    problems = []
+    for checks in ([], ["--overflow-checks"], ["--verify"]):
+        runs = []
+        for emit in ([], ["--pir-emit", "--pir-coverage"]):
+            built = run_command([str(PRISMIO_EXE), "build", source, *checks, *emit, "-o", str(exe)])
+            if built.returncode != 0:
+                problems.append(f"{checks + emit} did not build: "
+                                f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                break
+            said = (built.stdout or "").splitlines()
+            for function in lowered if emit else ():
+                if f"pir lowered: {function}" not in said:
+                    why = [line for line in said if line.startswith(f"pir refused: {function}:")]
+                    problems.append(f"{function} was not lowered {why}")
+            outputs = []
+            for args in ([], ["40"], ["41"]):
+                ran = subprocess.run([str(exe), *args], capture_output=True, text=True,
+                                     encoding="utf-8", errors="replace")
+                ledger = re.search(r"aif-verify: (\d+ allocated.*)", ran.stderr or "")
+                outputs.append((ran.returncode, ran.stdout, ledger.group(1) if ledger else None))
+            runs.append(outputs)
+            cleanup_files(exe)
+        if len(runs) == 2 and runs[0] != runs[1]:
+            for args, walked, from_pir in zip(([], ["40"], ["41"]), runs[0], runs[1]):
+                if walked != from_pir:
+                    problems.append(f"{checks} {args}: {walked} became {from_pir}")
+    if problems:
+        print(f"{RED}[FAIL] pir_emit_versions{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] versioned loops over PIR bodies behave as the walk's{RESET}")
+    return True

@@ -106,7 +106,8 @@ private fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, nod
     }
     let kind = program.types.kind[f.valType[operand]]
     if ((kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT or pirIsNumberCollection(program.types, f.valType[operand]))
-            and pirReadsBorrow(f, operand, argPtr) == false and pirIsBound(l, operand) == false) {
+            and pirReadsBorrow(f, operand, argPtr) == false and pirReadsVersion(f, l, operand, argPtr) == false
+            and pirIsBound(l, operand) == false) {
         pirRefuse(l, "a borrowed argument that is no parameter or field")
         return
     }
