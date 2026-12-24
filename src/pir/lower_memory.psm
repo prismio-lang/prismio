@@ -166,7 +166,8 @@ private fn pirCollection(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     }
     let base = pirOperandAt(f, node, 0)
     if (pirIsBorrowedCollection(program.types, f.valType[base]) == false
-            or (pirReadsBorrow(f, base, basePtr) == false and pirReadsVersion(f, l, base, basePtr) == false)) {
+            or (pirReadsBorrow(f, base, basePtr) == false and pirReadsVersion(f, l, base, basePtr) == false
+                and (pirIsBound(l, base) == false or ptr_to_node(basePtr).kind != NodeKind.IDENTIFIER_EXPR))) {
         pirRefuse(l, "a collection that is no borrowed one")
         return 0
     }

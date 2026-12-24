@@ -1,0 +1,106 @@
+// Vecs a function makes under `--pir-emit`: built, pushed to, stored into, returned, passed
+// on and released where the walk releases them.
+import std.io
+import std.string
+
+fn squares(n: Int) -> Vec<Int> {
+    let mut out: Vec<Int> = []
+    for i in 0..<n { out.push(i * i) }
+    return out
+}
+
+fn filled(n: Int) -> Vec<Int> {
+    let mut out = Vec<Int>.filled(n, 3)
+    for i in 0..<n { out[i] = out[i] + i }
+    return out
+}
+
+fn sized(n: Int) -> Vec<Int> {
+    let mut out = Vec<Int>.withCapacity(n)
+    let mut i = 0
+    while (i < n) {
+        out.push(n - i)
+        i = i + 1
+    }
+    return out
+}
+
+fn total(v: Vec<Int>) -> Int {
+    let mut sum = 0
+    for x in v { sum = sum * 31 + x }
+    return sum
+}
+
+fn scratch(n: Int) -> Int {
+    let a = squares(n)
+    let b = filled(n)
+    if (n > 5) {
+        let c = sized(n)
+        return total(a) + total(b) + total(c)
+    }
+    return total(a) - total(b)
+}
+
+fn inArms(n: Int, which: Bool) -> Int {
+    let mut v: Vec<Int> = []
+    if (which) {
+        v.push(n)
+    } else {
+        v.push(n + 1)
+        v.push(n + 2)
+    }
+    return total(v)
+}
+
+fn perTurn(n: Int) -> Int {
+    let mut sum = 0
+    for i in 0..<n {
+        let row = squares(i)
+        if (i == 3) { continue }
+        if (i == 7) { break }
+        sum = sum + total(row) + row.length
+    }
+    return sum
+}
+
+fn temporaries(n: Int) -> Int {
+    return total(squares(n)) + total(filled(n))
+}
+
+fn picked(which: Bool, v: Vec<Int>) -> Int {
+    let mine = squares(4)
+    if (which) { return total(mine) + v.length }
+    return total(v)
+}
+
+fn sieve(n: Int) -> Int {
+    let mut flags = Vec<Int>.filled(n, 0)
+    let mut count = 0
+    let mut p = 2
+    while (p < n) {
+        if (flags[p] == 0) {
+            count = count + 1
+            let mut m = p + p
+            while (m < n) {
+                flags[m] = 1
+                m = m + p
+            }
+        }
+        p = p + 1
+    }
+    return count
+}
+
+fn main() -> Int {
+    println(scratch(4).toString())
+    println(scratch(9).toString())
+    println(inArms(5, true).toString())
+    println(inArms(5, false).toString())
+    println(perTurn(12).toString())
+    println(temporaries(6).toString())
+    let shared = sized(8)
+    println(picked(true, shared).toString())
+    println(picked(false, shared).toString())
+    println(sieve(30000).toString())
+    return 0
+}

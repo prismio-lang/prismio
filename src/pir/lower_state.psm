@@ -52,10 +52,12 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
     let borrowed = text or program.types.kind[valueType] == PirTypeKind.STRUCT
         or program.types.kind[valueType] == PirTypeKind.DYN
         or pirIsBorrowedCollection(program.types, valueType)
+    // A Vec of numbers a call makes is owned, as a String is.
+    let made = text or (program.types.kind[valueType] == PirTypeKind.VEC and pirIsNumberCollection(program.types, valueType))
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
-        PirHeldAs.CALL_RESULT => text or pirIsNumberOptional(program.types, valueType)
-        PirHeldAs.RETURNED => text or pirIsNumberOptional(program.types, valueType)
+        PirHeldAs.CALL_RESULT => made or pirIsNumberOptional(program.types, valueType)
+        PirHeldAs.RETURNED => made or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.ARGUMENT => borrowed
         _ => false
     }
