@@ -57,6 +57,10 @@ private struct PirRangeWalk {
     slotFirst: Vec<Int>,
     slotSecond: Vec<Int>,
     loops: Vec<PirLoopPaths>,
+    // By instruction: what every element of the frame array it makes can be, where `lo > hi`
+    // is an array nothing is known of.
+    holdsLo: Vec<I64>,
+    holdsHi: Vec<I64>,
     // What a loop's bounds may widen to: each literal and its negation, and one either side.
     thresholds: Vec<I64>,
     marking: Bool,
@@ -373,6 +377,8 @@ private fn pirCompute(w: PirRangeWalk, env: PirEnv, step: Int) {
 private fn pirCallResult(w: PirRangeWalk, env: PirEnv, step: Int) {
     let cell = w.params + step
     pirEnvSet(env, cell, pirCellTop(w, cell))
+    let element = pirElementRead(w, step)
+    if (pirBounded(element)) { pirEnvSet(env, cell, element) }
     for i in 0..<pirSeedCell.length {
         if (pirSeedCell[i] == step) { pirEnvSet(env, cell, pirInterval(pirSeedLo[i], pirSeedHi[i])) }
     }
@@ -409,6 +415,184 @@ private fn pirWalk(w: PirRangeWalk, env: PirEnv, step: Int) -> Int {
     return at
 }
 
+// The subscript of the element access written at `node`, or null where it is none.
+private fn pirSubscriptOf(node: ASTNode, stored: Bool) -> Ptr {
+    let mut written = node
+    if (stored and written.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(written.child1)) {
+        written = ptr_to_node(written.child1)
+    }
+    if (written.kind == NodeKind.INDEX_EXPR) { return written.child2 }
+    if (written.kind != NodeKind.CALL_EXPR or nodeIsNull(written.child1) or nodeIsNull(written.child2)) {
+        return ptr_null()
+    }
+    let name: String = ptr_to_node(written.child1).s1
+    if (name.equals("list_get") or name.equals("list_set") or name.equals("slice_set")) {
+        return ptr_to_node(written.child2).next
+    }
+    return ptr_null()
+}
+
+// The base of the element access or length that step `at` performs, or null.
+private fn pirBaseOf(w: PirRangeWalk, at: Int) -> Ptr {
+    let op = pirOp(w, at)
+    if (op != PirLowOp.CALL and op != PirLowOp.STATEMENT) { return ptr_null() }
+    let mut written = pirAt(w, at)
+    if (op == PirLowOp.STATEMENT) {
+        if (written.kind != NodeKind.ASSIGNMENT_STATEMENT or nodeIsNull(written.child1)) { return ptr_null() }
+        written = ptr_to_node(written.child1)
+    }
+    if (written.kind == NodeKind.INDEX_EXPR) { return written.child1 }
+    if (written.kind != NodeKind.CALL_EXPR or nodeIsNull(written.child1) or nodeIsNull(written.child2)) {
+        return ptr_null()
+    }
+    let name: String = ptr_to_node(written.child1).s1
+    if (name.equals("list_get") or name.equals("list_set") or name.equals("slice_set")
+            or name.equals("list_length")) {
+        return written.child2
+    }
+    return ptr_null()
+}
+
+// The value of the integer constant step `step` computes, or unknown.
+private fn pirConstant(w: PirRangeWalk, step: Int) -> PirInterval {
+    if (step < 0 or pirOp(w, step) != PirLowOp.COMPUTE) { return pirUnknown() }
+    let n = pirAt(w, step)
+    if (n.kind == NodeKind.UNARY_EXPR and n.s1.equals("-")) {
+        let inner = pirConstant(w, pirLeft(w, step))
+        return pirNegate(inner)
+    }
+    return pirLiteral(n)
+}
+
+private fn pirHoldAlso(w: PirRangeWalk, array: Int, value: PirInterval) {
+    if (pirBounded(value) == false) {
+        w.holdsLo[array] = 0 - pirUnbounded()
+        w.holdsHi[array] = pirUnbounded()
+        return
+    }
+    if (value.lo < w.holdsLo[array]) { w.holdsLo[array] = value.lo }
+    if (value.hi > w.holdsHi[array]) { w.holdsHi[array] = value.hi }
+}
+
+// What each frame array of the function can hold: the constants it is made of and the
+// constants stored into it, which hold wherever it is read. An array used in any other way
+// than by element or length may be written elsewhere, so nothing is known of it.
+private fn pirArrayContents(w: PirRangeWalk) {
+    let mut arrays: Vec<Int> = []
+    for step in 0..<w.count {
+        let op = pirOp(w, step)
+        let made = op == PirLowOp.ARRAY_ZERO
+            or (op == PirLowOp.CALL and pirAt(w, step).kind == NodeKind.ARRAY_LITERAL_EXPR)
+        if (made == false) { continue }
+        arrays.push(step)
+        w.holdsLo[step] = pirUnbounded()
+        w.holdsHi[step] = 0 - pirUnbounded()
+        if (op == PirLowOp.ARRAY_ZERO) {
+            pirHoldAlso(w, step, pirInterval(0 as I64, 0 as I64))
+            continue
+        }
+        let mut arg = step - 1
+        while (arg >= 0 and pirOp(w, arg) == PirLowOp.ARG) {
+            pirHoldAlso(w, step, pirConstant(w, pirLeft(w, arg)))
+            arg = arg - 1
+        }
+    }
+    for array in arrays {
+        for step in 0..<w.count {
+            let op = pirOp(w, step)
+            let mut used = false
+            if (op == PirLowOp.ARG) {
+                if (pirLeft(w, step) != array) { continue }
+                let mut consumer = step
+                while (consumer < w.count and pirOp(w, consumer) == PirLowOp.ARG) { consumer = consumer + 1 }
+                if (consumer >= w.count or pirBaseOf(w, consumer) != pirPlanStepAst(w.start + step)) {
+                    used = true
+                } else {
+                    // A store: its value is the argument after the subscript.
+                    let written = pirAt(w, consumer)
+                    let mut value = ptr_null()
+                    if (pirOp(w, consumer) == PirLowOp.STATEMENT) {
+                        value = written.child2
+                    } else if (written.kind == NodeKind.CALL_EXPR and ptr_to_node(written.child1).s1.equals("list_get") == false
+                            and ptr_to_node(written.child1).s1.equals("list_length") == false) {
+                        value = ptr_to_node(ptr_to_node(written.child2).next).next
+                    }
+                    if (nodeExists(value)) {
+                        let mut arg = consumer - 1
+                        while (arg > step and pirPlanStepAst(w.start + arg) != value) { arg = arg - 1 }
+                        if (pirPlanStepAst(w.start + arg) != value) {
+                            used = true
+                        } else {
+                            pirHoldAlso(w, array, pirConstant(w, pirLeft(w, arg)))
+                        }
+                    }
+                }
+            } else if (op == PirLowOp.COMPUTE) {
+                // A leaf has 0 where it has no operand.
+                let kind = pirAt(w, step).kind
+                if (kind == NodeKind.BINARY_EXPR) {
+                    used = pirLeft(w, step) == array or pirRight(w, step) == array
+                } else if (kind == NodeKind.UNARY_EXPR or kind == NodeKind.CAST_EXPR) {
+                    used = pirLeft(w, step) == array
+                }
+            } else if (op == PirLowOp.STORE or op == PirLowOp.BIND or op == PirLowOp.RETURN
+                    or op == PirLowOp.RETURN_VALUE or op == PirLowOp.RELEASE) {
+                // The other instructions whose `left` is a value an array could be.
+                used = pirLeft(w, step) == array
+            }
+            if (used) {
+                pirHoldAlso(w, array, pirUnknown())
+                break
+            }
+        }
+    }
+}
+
+// What the element read at `at` can be, or unknown.
+private fn pirElementRead(w: PirRangeWalk, at: Int) -> PirInterval {
+    let written = pirAt(w, at)
+    let mut reads = written.kind == NodeKind.INDEX_EXPR
+    if (written.kind == NodeKind.CALL_EXPR and nodeExists(written.child1)) {
+        reads = ptr_to_node(written.child1).s1.equals("list_get")
+    }
+    if (reads == false) { return pirUnknown() }
+    let base = pirBaseOf(w, at)
+    let mut arg = at - 1
+    while (arg >= 0 and pirOp(w, arg) == PirLowOp.ARG) {
+        if (pirPlanStepAst(w.start + arg) == base) {
+            let array = pirLeft(w, arg)
+            if (array < 0 or w.holdsLo[array] > w.holdsHi[array]) { return pirUnknown() }
+            return pirInterval(w.holdsLo[array], w.holdsHi[array])
+        }
+        arg = arg - 1
+    }
+    return pirUnknown()
+}
+
+// An element access that ran had its subscript inside what it reads: at 0 or above, and
+// below the length, which no type states past `Int`'s largest value. An unchecked one is
+// held to the same, since outside it the program has no meaning.
+private fn pirAccessed(w: PirRangeWalk, env: PirEnv, at: Int) {
+    let node = pirAt(w, at)
+    let subscript = pirSubscriptOf(node, pirOp(w, at) == PirLowOp.STATEMENT)
+    if (nodeIsNull(subscript)) { return }
+    let mut step = at - 1
+    while (step >= 0 and pirOp(w, step) == PirLowOp.ARG) {
+        if (pirPlanStepAst(w.start + step) == subscript) {
+            let mut last = 2147483646 as I64
+            let mut written = pirAt(w, at)
+            if (written.kind == NodeKind.ASSIGNMENT_STATEMENT) { written = ptr_to_node(written.child1) }
+            if (written.kind == NodeKind.INDEX_EXPR and nodeHasType(ptr_to_node(written.child1))) {
+                let length = nodeGetType(ptr_to_node(written.child1)).length
+                if (length > 0) { last = (length - 1) as I64 }
+            }
+            pirNarrowValue(w, env, at, pirCell(w, pirLeft(w, step)), 0 as I64, last)
+            return
+        }
+        step = step - 1
+    }
+}
+
 // One instruction that opens no region.
 private fn pirWalkOne(w: PirRangeWalk, env: PirEnv, at: Int) {
     let op = pirOp(w, at)
@@ -417,7 +601,10 @@ private fn pirWalkOne(w: PirRangeWalk, env: PirEnv, at: Int) {
     if (op == PirLowOp.COMPUTE) {
         pirCompute(w, env, at)
     } else if (op == PirLowOp.CALL) {
+        pirAccessed(w, env, at)
         pirCallResult(w, env, at)
+    } else if (op == PirLowOp.STATEMENT) {
+        pirAccessed(w, env, at)
     } else if (op == PirLowOp.STORE) {
         pirEnvSet(env, pirSlotCell(w, right), pirRead(w, env, pirCell(w, left)))
         w.slotSays[right] = PirSays.NOTHING
@@ -443,8 +630,13 @@ private fn pirWalkOne(w: PirRangeWalk, env: PirEnv, at: Int) {
     } else if (op == PirLowOp.STEP_CHECK) {
         // It fails the program otherwise.
         pirNarrow(w, env, pirCell(w, left), 1 as I64, pirUnbounded())
-    } else if (op == PirLowOp.RETURN or op == PirLowOp.UNREACHABLE) {
+    } else if (op == PirLowOp.RETURN or op == PirLowOp.UNREACHABLE or op == PirLowOp.RETURN_VOID
+            or op == PirLowOp.OWNED_RETURN) {
+        // A call that never returns is followed by UNREACHABLE.
         env.live = false
+    } else {
+        // Anything this walk has no rule for may be any value of its type.
+        pirEnvSet(env, w.params + at, pirCellTop(w, w.params + at))
     }
 }
 
@@ -765,11 +957,14 @@ public fn pirFactsAnalyse(lowered: Int, params: Vec<Ptr>) {
         slotFirst: Vec<Int>.filled(slots, -1),
         slotSecond: Vec<Int>.filled(slots, -1),
         loops: [],
+        holdsLo: Vec<I64>.filled(count, 1 as I64),
+        holdsHi: Vec<I64>.filled(count, 0 as I64),
         thresholds: [0 as I64],
         marking: true,
         walks: 0
     }
     pirTypeCells(w, params)
+    pirArrayContents(w)
     let env = pirEnvNew(cells)
     for i in 0..<params.length { pirEnvSet(env, i, pirCellTop(w, i)) }
     for i in 0..<pirSeedCell.length {
