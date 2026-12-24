@@ -1,5 +1,6 @@
 // Lowering statements, and the scope and region unwinding that leaving one implies.
 
+import ir.pir_body
 import symbols.bindings
 import symbols.type_registry
 import ast.nodes
@@ -1309,7 +1310,7 @@ private fn generateLoopCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int, flat:
     irLoopHeaderBoundActive = irLoopHeaderBoundList.equals("") == false
     irLoopEnter(stmt, entryLabel, endLabel)
     irLoopDepth = irLoopDepth + 1
-    generateBlock(ptr_to_node(stmt.child2))
+    irLoopBody(stmt, stmt.child2)
     irLoopDepth = irLoopDepth - 1
     irLoopExit()
 
@@ -1344,7 +1345,7 @@ private fn generateLoop(stmt: ASTNode) {
     ir_label_numbered(bodyLabel)
     irLoopHintsBegin(stmt, bodyLabel)
     irLoopEnter(stmt, bodyLabel, endLabel)
-    generateBlock(ptr_to_node(stmt.child1))
+    irLoopBody(stmt, stmt.child1)
     irLoopExit()
 
     if (ir_has_returned() == 0) { ir_br_numbered(bodyLabel) }
@@ -1354,17 +1355,22 @@ private fn generateLoop(stmt: ASTNode) {
     ir_label_numbered(endLabel)
 }
 
+// The body of one copy of a loop: the walk's block, or the steps PIR recorded for it.
+private fn irLoopBody(stmt: ASTNode, body: Ptr) {
+    if (irPirLoopBody(stmt) == false) { generateBlock(ptr_to_node(body)) }
+}
+
 // Every loop enters its body through here, so a label is recorded on the same
 // stack entry the unlabelled break and continue read: `outer@ while` and
 // `outer@ for` differ only in which labels they pass.
-internal fn irLoopEnter(stmt: ASTNode, continueLabel: Int, breakLabel: Int) {
+private fn irLoopEnter(stmt: ASTNode, continueLabel: Int, breakLabel: Int) {
     ir_loop_push(continueLabel, breakLabel)
     ir_drop_barrier_push()
     let body = ptr_to_node(loopBodyOf(stmt))
     if (body.s1.equals("") == false) { ir_loop_label(body.s1) }
 }
 
-internal fn irLoopExit() {
+private fn irLoopExit() {
     ir_drop_barrier_pop()
     ir_loop_pop()
 }
@@ -1560,7 +1566,7 @@ private fn generateForCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int, endVal
     ir_label_numbered(bodyLabel)
     irLoopEnter(stmt, incrLabel, endLabel)   // continue jumps to the increment step
     irLoopDepth = irLoopDepth + 1
-    generateBlock(ptr_to_node(stmt.child3))
+    irLoopBody(stmt, stmt.child3)
     irLoopDepth = irLoopDepth - 1
     irLoopExit()
     if (ir_has_returned() == 0) { ir_br_numbered(incrLabel) }
@@ -1619,7 +1625,7 @@ private fn generateForGeneralCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int,
     irLoopHintsBegin(stmt, bodyLabel)
     irLoopEnter(stmt, latchLabel, endLabel)   // continue jumps to the latch
     irLoopDepth = irLoopDepth + 1
-    generateBlock(ptr_to_node(stmt.child3))
+    irLoopBody(stmt, stmt.child3)
     irLoopDepth = irLoopDepth - 1
     irLoopExit()
     if (ir_has_returned() == 0) { ir_br_numbered(latchLabel) }

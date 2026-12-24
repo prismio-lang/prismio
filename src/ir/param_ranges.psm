@@ -333,6 +333,11 @@ internal fn paramRangesEntry(func: ASTNode) -> NowrapFacts {
 // what every caller passes and every call answers, as the table has them.
 internal fn paramRangesAnalysePir(func: ASTNode, lowered: Int) {
     pirFactsBegin()
+    // A loop the walk emits has no instructions for its condition or bounds, so the whole
+    // function keeps the walk's marks.
+    for step in pirPlanStepStart(lowered)..<pirPlanStepEnd(lowered) {
+        if (pirPlanStepOp(step) == PirLowOp.WALK_LOOP) { return }
+    }
     let symbol = functionSymbolName(func)
     let mut params: Vec<Ptr> = []
     let mut p = func.child1

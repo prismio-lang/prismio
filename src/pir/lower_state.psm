@@ -122,6 +122,8 @@ public struct PirLowering {
     // bindings were in scope as its body began.
     public written: Vec<Bool>,
     public loopBound: Vec<Int>,
+    // The guard the loop region about to be lowered starts after, or -1.
+    public skipTo: Int,
     public boundValue: Vec<Int>,
     public boundStep: Vec<Int>,
     public scopeMarks: Vec<Int>,

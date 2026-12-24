@@ -16,6 +16,7 @@ import pir.builder
 import pir.plan
 import pir.lower_state
 import aifcore.arenas
+import ir.views
 
 // A value a release is owed for.
 public fn pirIsOwnedType(types: PirTypes, valueType: Int) -> Bool {
@@ -163,30 +164,6 @@ public fn pirOwnedPort(program: PirProgram, f: PirFunc, l: PirLowering, port: In
     return true
 }
 
-// A loop's guard passes each owned local through the arm that goes on: its results are
-// those locals' other names.
-public fn pirOwnedGuard(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, arm: Int) {
-    if (l.named == false) { return }
-    pirOwnedPorts(program, f, l, branch, arm)
-    let mut exit = f.regHead[arm]
-    while (exit >= 0 and f.nodeNext[exit] >= 0) { exit = f.nodeNext[exit] }
-    if (exit < 0 or f.opCount[exit] != f.resCount[branch]) {
-        pirRefuse(l, "a guard that passes an owned value another way")
-        return
-    }
-    for k in 0..<f.resCount[branch] {
-        let result = pirResultAt(f, branch, k)
-        if (l.ok == false or pirIsOwnedValue(program, f, result) == false) { continue }
-        let same = pirSameAs(l, pirOperandAt(f, exit, k))
-        if (l.known[same] == false) {
-            pirRefuse(l, "a guard that passes an owned value another way")
-            return
-        }
-        l.same[result] = same
-        pirOwnedMerged(l, result)
-    }
-}
-
 // Whether the `k`th result of the branch or loop is an owned local coming back out of its arms, which
 // takes no slot: the binding holds it.
 public fn pirOwnedResult(program: PirProgram, f: PirFunc, branch: Int, k: Int) -> Bool {
@@ -319,21 +296,62 @@ public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     if (l.boundLets.contains(decl) == false) { l.boundLets.push(decl) }
 }
 
-// One copy of a loop's body, in a scope of its own.
-public fn pirOwnedBodyOpen(l: PirLowering, at: Ptr) {
-    if (l.named == false) { return }
-    l.scopeMarks.push(l.boundValue.length)
-    l.loopBound.push(l.boundValue.length)
-    pirEmitStep(l, PirLowOp.BODY_BEGIN, at, 0, 0)
+// The statement that names the local `name` and has its type: a `let` or an assignment of it.
+public fn pirNameNode(f: PirFunc, name: String) -> Ptr {
+    for at in f.writes.ast {
+        let stmt = ptr_to_node(at)
+        if (stmt.kind == NodeKind.VARIABLE_DECL) {
+            if (stmt.s1.equals(name)) { return at }
+        } else if (ptr_to_node(stmt.child1).s1.equals(name)) {
+            return at
+        }
+    }
+    return ptr_null()
 }
 
-public fn pirOwnedBodyClose(l: PirLowering, at: Ptr) {
-    if (l.named == false) { return }
+// Whether `value` is a number local under its own name, so its slot is where it is kept.
+public fn pirIsNamedLocal(program: PirProgram, f: PirFunc, l: PirLowering, value: Int) -> Bool {
+    if (l.named == false or pirIsNumber(program.types, f.valType[value]) == false) { return false }
+    let name = f.valName[value]
+    return name.equals("") == false and name.startsWith("$") == false and nodeExists(pirNameNode(f, name))
+}
+
+// Reads the local `value` is named for, as `value`.
+public fn pirLoadName(f: PirFunc, l: PirLowering, value: Int) {
+    let at = pirNameNode(f, f.valName[value])
+    l.typed[value] = at
+    if (ptr_to_node(at).kind == NodeKind.ASSIGNMENT_STATEMENT) { l.typed[value] = ptr_to_node(at).child1 }
+    pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
+}
+
+// The scope of one copy of a loop's body, which the emitter opens and closes.
+public fn pirOwnedBodyOpen(l: PirLowering) {
+    l.scopeMarks.push(l.boundValue.length)
+    l.loopBound.push(l.boundValue.length)
+}
+
+public fn pirOwnedBodyClose(l: PirLowering) {
     let mark = expect(l.scopeMarks.pop())
     let _ = l.loopBound.pop()
     l.boundValue.truncate(mark)
     l.boundStep.truncate(mark)
-    pirEmitStep(l, PirLowOp.BODY_END, at, 0, 0)
+}
+
+// A `let` in a loop whose list the walk reuses, or that holds a view of one: not lowered.
+public fn pirLoopKeepsItsWalk(stmt: ASTNode) -> Bool {
+    let mut body = stmt.child2
+    if (stmt.kind == NodeKind.FOR_STATEMENT) { body = stmt.child3 }
+    if (stmt.kind == NodeKind.LOOP_STATEMENT) { body = stmt.child1 }
+    let mut p = ptr_to_node(body).child1
+    while (nodeExists(p)) {
+        let inner = ptr_to_node(p)
+        if (inner.kind == NodeKind.VARIABLE_DECL
+                and (viewsDeclNeeds(inner) or (nodeHasType(inner) and nodeGetType(inner).kind == TypeKind.LIST))) {
+            return true
+        }
+        p = inner.next
+    }
+    return false
 }
 
 // What `break` or `continue` to the loop `depth` levels in releases on its way.

@@ -20,6 +20,10 @@ private fn pirSlotName(slot: Int) -> String {
     return "pir.".concat(slot.toString())
 }
 
+// The function being emitted, for the walk's loops to ask for their bodies back, and the
+// loops of it the walk is emitting, innermost last.
+private let mut irPirActive: Vec<PirEmission>
+
 internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
     let mut params: Vec<Ptr> = []
     let mut p = func.child1
@@ -31,7 +35,38 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
     let e = pirEmissionNew(params)
     for at in e.params { e.paramSlots.push(ir_get_var_slot(ptr_to_node(at).s1)) }
     let start = pirPlanStepStart(lowered)
-    for step in start..<pirPlanStepEnd(lowered) {
+    let end = pirPlanStepEnd(lowered)
+    e.first = start
+    e.retStore = retStore.clone()
+    for _ in start..<end { e.values.push("".clone()) }
+    irPirActive = []
+    irPirActive.push(e)
+    irPirRun(irPirActive[0], start, end)
+    irPirActive = []
+}
+
+// Emits the body of `stmt`, a loop the walk has open, where it is the innermost one a step
+// asked the walk for. False for any other loop.
+internal fn irPirLoopBody(stmt: ASTNode) -> Bool {
+    if (irPirActive.length == 0) { return false }
+    let e = irPirActive[0]
+    let depth = e.walked.length - 1
+    if (depth < 0 or e.walked[depth] != node_to_ptr(stmt)) { return false }
+    e.loopEnds.push(ir_loop_break_label())
+    e.conts.push(ir_loop_continue_label())
+    irPirScopeBegin(e)
+    e.floors.push(ir_scope_drop_floor())
+    irPirRun(e, e.walkedFrom[depth], e.walkedTo[depth])
+    irPirScopeEnd(e)
+    let _ = e.floors.pop()
+    let _ = e.loopEnds.pop()
+    let _ = e.conts.pop()
+    return true
+}
+
+private fn irPirRun(e: PirEmission, from: Int, to: Int) {
+    let mut step = from
+    while (step < to) {
         let node = ptr_to_node(pirPlanStepAst(step))
         let left = pirPlanStepLeft(step)
         let right = pirPlanStepRight(step)
@@ -193,7 +228,7 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 let store = storageType(typeIrKey(nodeGetType(node)))
                 value = ir_get_temp_name(ir_load(store, e.slots.getOr(left, "")))
             }
-            PirLowOp.RETURN => { ir_ret(retStore, pirStepValue(e, left)) }
+            PirLowOp.RETURN => { ir_ret(e.retStore, pirStepValue(e, left)) }
             PirLowOp.ARRAY_ZERO => {
                 let annotation = ptr_to_node(node.child1)
                 let count = typeIntLiteralCount(ptr_to_node(annotation.child2).s1)
@@ -250,10 +285,25 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
                 let _ = e.upLabels.pop()
                 let _ = e.increments.pop()
             }
-            PirLowOp.BODY_BEGIN => { irPirBodyBegin(e, node) }
-            PirLowOp.BODY_END => { irPirBodyEnd(e) }
-            PirLowOp.COUNTER_BEGIN => { irPirCounterBegin(e, node, left) }
-            PirLowOp.COUNTER_END => { ir_scope_pop() }
+            // The walk emits the loop, and asks for the body through irPirLoopBody.
+            PirLowOp.WALK_LOOP => {
+                e.walked.push(pirPlanStepAst(step))
+                e.walkedFrom.push(step + 1)
+                e.walkedTo.push(step + 1 + left)
+                generateStatement(node)
+                irHandedClear()
+                let _ = e.walked.pop()
+                let _ = e.walkedFrom.pop()
+                let _ = e.walkedTo.pop()
+                step = step + left
+            }
+            PirLowOp.WALK_LOOP_END => {}
+            PirLowOp.NAME_LOAD => {
+                let mut name = node.s1.clone()
+                if (node.kind == NodeKind.ASSIGNMENT_STATEMENT) { name = ptr_to_node(node.child1).s1.clone() }
+                let store = storageType(ir_get_var_type(name))
+                value = ir_get_temp_name(ir_load(store, ir_get_var_slot(name)))
+            }
             PirLowOp.JUMP => {
                 if (e.scoped) { irPirCheckReleases(e, e.floors[left], "") }
                 ir_br_numbered(if (right == 1) { e.loopEnds[left] } else { e.conts[left] })
@@ -366,6 +416,7 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
             PirLowOp.RETURN_VALUE => { irPirReturnValue(e, node, pirStepValue(e, left)) }
             PirLowOp.OWNED_RETURN => { irPirOwnedReturn(e, node) }
         }
-        e.values.push(value)
+        e.values[step - e.first] = value
+        step = step + 1
     }
 }
