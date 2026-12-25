@@ -1,0 +1,218 @@
+// The local lists and arrays of a lowered function whose elements and length
+// pir.facts_ranges can follow (docs/PIR_PLAN.md §9.1). Each gets two cells of the state: the
+// hull of what it holds, joined with every store, and its length.
+//
+// One qualifies when its name is bound once in the function and mentioned only as the base of
+// an element read or store, by a `push`, or for its length, outside any closure: anything else
+// could write it where the walk does not look. A `push` leaves its length unknown.
+//
+// Every store must be seen, or nothing is claimed. The scan records each store it finds in the
+// source, and a container one of whose stores, or whose declaration, is no instruction's is
+// dropped before the walk (pirHeldMeet, pirHeldSettle).
+
+import std.map
+import std.string
+import std.sys
+import ast.nodes
+import ast.types
+import pir.facts_intervals
+
+// What the call `n` does to the list that is its first argument.
+internal enum PirListOp { NONE, GET, SET, PUSH, SIZE }
+
+internal struct PirHeld {
+    internal index: HashMap<String, Int>,
+    // By container: its declaration, the value it is declared with (null for none), what
+    // types its elements, and whether they are integers the analysis tracks.
+    internal decls: Vec<Ptr>,
+    internal inits: Vec<Ptr>,
+    internal elements: Vec<Ptr>,
+    internal counted: Vec<Bool>,
+    internal failed: Vec<Bool>,
+    internal resized: Vec<Bool>,
+    internal declared: Vec<Bool>,
+    // By node address: the container a declaration, or the value it is declared with,
+    // makes, and the one a store writes. And which stores are instructions.
+    internal made: HashMap<U64, Int>,
+    internal stores: HashMap<U64, Int>,
+    internal met: HashMap<U64, Int>,
+    // By container: the stores it has in the source.
+    internal writes: Vec<Vec<Ptr>>
+}
+
+internal fn pirHeldNone() -> PirHeld {
+    return PirHeld { index: HashMap<String, Int>(), decls: [], inits: [], elements: [], counted: [], failed: [],
+                     resized: [], declared: [], made: HashMap<U64, Int>(), stores: HashMap<U64, Int>(),
+                     met: HashMap<U64, Int>(), writes: [] }
+}
+
+internal fn pirListOp(n: ASTNode) -> PirListOp {
+    if (n.kind != NodeKind.CALL_EXPR or nodeIsNull(n.child1) or nodeIsNull(n.child2)) { return PirListOp.NONE }
+    let callee = ptr_to_node(n.child1)
+    if (callee.kind != NodeKind.IDENTIFIER_EXPR) { return PirListOp.NONE }
+    let name: String = callee.s1
+    if (name.equals("list_get")) { return PirListOp.GET }
+    if (name.equals("list_set")) { return PirListOp.SET }
+    if (name.equals("list_push")) { return PirListOp.PUSH }
+    if (name.equals("list_len") or name.equals("list_length") or name.equals("list_capacity")) {
+        return PirListOp.SIZE
+    }
+    return PirListOp.NONE
+}
+
+// The name `at` is, or "".
+private fn pirHeldName(at: Ptr) -> String {
+    if (nodeIsNull(at)) { return "".clone() }
+    let n = ptr_to_node(at)
+    if (n.kind != NodeKind.IDENTIFIER_EXPR) { return "".clone() }
+    return n.s1.clone()
+}
+
+// The name of the list or array the element access or length `n` is of, or "".
+internal fn pirHeldBase(n: ASTNode) -> String {
+    if (n.kind == NodeKind.INDEX_EXPR) { return pirHeldName(n.child1) }
+    if (pirListOp(n) != PirListOp.NONE) { return pirHeldName(n.child2) }
+    return "".clone()
+}
+
+internal fn pirHeldOf(held: PirHeld, name: String) -> Int {
+    if (name.equals("")) { return -1 }
+    let at = held.index.getOr(name.clone(), -1)
+    if (at < 0 or held.failed[at]) { return -1 }
+    return at
+}
+
+private fn pirHeldFail(held: PirHeld, name: String) {
+    let at = held.index.getOr(name.clone(), -1)
+    if (at >= 0) { held.failed[at] = true }
+}
+
+// Whether `n`, a declaration, is of a list or of an array of a known length.
+private fn pirHeldDeclares(n: ASTNode) -> Bool {
+    if (n.kind != NodeKind.VARIABLE_DECL or nodeHasType(n) == false) { return false }
+    let t = nodeGetType(n)
+    if (nodeIsNull(t.child)) { return false }
+    return t.kind == TypeKind.LIST or (t.kind == TypeKind.ARRAY and t.length > 0)
+}
+
+private fn pirHeldCollect(held: PirHeld, at: Ptr) {
+    let mut p = at
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (pirHeldDeclares(n)) {
+            if (held.index.contains(n.s1.clone())) {
+                pirHeldFail(held, n.s1)
+            } else {
+                let element = nodeGetType(n).child
+                held.index.set(n.s1.clone(), held.decls.length)
+                held.made.set(addressOf(p) as U64, held.decls.length)
+                if (nodeExists(n.child2)) { held.made.set(addressOf(n.child2) as U64, held.decls.length) }
+                held.decls.push(p)
+                held.inits.push(n.child2)
+                held.elements.push(element)
+                held.counted.push(pirTypeWidth(ptr_to_type(element)) > 0)
+                held.failed.push(false)
+                held.resized.push(false)
+                held.declared.push(false)
+                held.writes.push([])
+            }
+        }
+        pirHeldCollect(held, n.child1)
+        pirHeldCollect(held, n.child2)
+        pirHeldCollect(held, n.child3)
+        p = n.next
+    }
+}
+
+// A second binding of a name, of any kind, makes a mention of it ambiguous.
+private fn pirHeldBound(held: PirHeld, at: Ptr) {
+    let mut p = at
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.FOR_STATEMENT or n.kind == NodeKind.FUNCTION_PARAMETER) {
+            pirHeldFail(held, n.s1)
+            if (n.kind == NodeKind.FOR_STATEMENT) { pirHeldFail(held, n.s2) }
+        }
+        pirHeldBound(held, n.child1)
+        pirHeldBound(held, n.child2)
+        pirHeldBound(held, n.child3)
+        p = n.next
+    }
+}
+
+private fn pirHeldStore(held: PirHeld, at: Ptr, name: String) {
+    let slot = held.index.getOr(name.clone(), -1)
+    if (slot < 0) { return }
+    held.stores.set(addressOf(at) as U64, slot)
+    held.writes[slot].push(at)
+}
+
+private fn pirHeldMentions(held: PirHeld, at: Ptr, closed: Bool) {
+    let mut p = at
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        let inner = closed or n.kind == NodeKind.CLOSURE_EXPR
+        let base = pirHeldBase(n)
+        if (closed == false and base.equals("") == false) {
+            if (n.kind == NodeKind.INDEX_EXPR) {
+                // A range of it is a view, which may write it.
+                let slot = held.index.getOr(base.clone(), -1)
+                if (slot >= 0 and (nodeHasType(n) == false
+                        or nodeGetType(n).kind != ptr_to_type(held.elements[slot]).kind)) {
+                    pirHeldFail(held, base)
+                }
+                pirHeldMentions(held, n.child2, inner)
+            } else {
+                let op = pirListOp(n)
+                if (op == PirListOp.SET) { pirHeldStore(held, p, base) }
+                if (op == PirListOp.PUSH) {
+                    pirHeldStore(held, p, base)
+                    let slot = held.index.getOr(base.clone(), -1)
+                    if (slot >= 0) { held.resized[slot] = true }
+                }
+                pirHeldMentions(held, ptr_to_node(n.child2).next, inner)
+            }
+        } else if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and closed == false and nodeExists(n.child1)
+                and ptr_to_node(n.child1).kind == NodeKind.INDEX_EXPR) {
+            pirHeldStore(held, p, pirHeldBase(ptr_to_node(n.child1)))
+            pirHeldMentions(held, n.child1, inner)
+            pirHeldMentions(held, n.child2, inner)
+        } else if (n.kind == NodeKind.MEMBER_ACCESS_EXPR and closed == false and n.s1.equals("length")
+                and pirHeldName(n.child1).equals("") == false) {
+            // A length reads nothing that a store could change behind the walk.
+        } else {
+            if (n.kind == NodeKind.IDENTIFIER_EXPR) { pirHeldFail(held, n.s1) }
+            pirHeldMentions(held, n.child1, inner)
+            pirHeldMentions(held, n.child2, inner)
+            pirHeldMentions(held, n.child3, inner)
+        }
+        p = n.next
+    }
+}
+
+internal fn pirHeldScan(held: PirHeld, params: Vec<Ptr>, body: Ptr) {
+    pirHeldCollect(held, body)
+    if (held.decls.length == 0) { return }
+    for param in params { pirHeldFail(held, ptr_to_node(param).s1) }
+    pirHeldBound(held, body)
+    pirHeldMentions(held, body, false)
+}
+
+// An instruction is written as `at`.
+internal fn pirHeldMeet(held: PirHeld, at: Ptr) {
+    let key = addressOf(at) as U64
+    let made = held.made.getOr(key, -1)
+    if (made >= 0) { held.declared[made] = true }
+    if (held.stores.contains(key)) { held.met.set(key, 1) }
+}
+
+// Once every instruction has been met: a container one of whose stores, or whose
+// declaration, none is written as is not followed.
+internal fn pirHeldSettle(held: PirHeld) {
+    for slot in 0..<held.decls.length {
+        if (held.declared[slot] == false) { held.failed[slot] = true }
+        for k in 0..<held.writes[slot].length {
+            if (held.met.contains(addressOf(held.writes[slot][k]) as U64) == false) { held.failed[slot] = true }
+        }
+    }
+}

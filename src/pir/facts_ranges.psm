@@ -25,6 +25,7 @@ import pir.plan
 import pir.facts_rules
 import pir.facts_intervals
 import pir.facts_locals
+import pir.facts_contents
 import ir.stmt
 import std.string
 import std.sys
@@ -88,7 +89,11 @@ private struct PirRangeWalk {
     unchecks: Bool,
     walks: Int,
     locals: PirLocals,
-    declared: Vec<Ptr>
+    declared: Vec<Ptr>,
+    // The lists and arrays followed (pir.facts_contents), and the first of their cells: what
+    // each holds and its length, two a container.
+    held: PirHeld,
+    heldBase: Int
 }
 
 // ---------------------------------------------------------------------------
@@ -357,6 +362,111 @@ private fn pirAssume(w: PirRangeWalk, env: Int, here: Int, cell: Int, holds: Boo
 // Transfer
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Lists and arrays
+// ---------------------------------------------------------------------------
+
+private fn pirHeldCell(w: PirRangeWalk, slot: Int) -> Int { return w.heldBase + slot * 2 }
+
+// What an element of the container `slot` can be here: all its type holds where nothing is
+// known, as where it holds nothing yet.
+private fn pirHeldRead(w: PirRangeWalk, env: Int, slot: Int) -> PirInterval {
+    return pirRead(w, env, pirHeldCell(w, slot))
+}
+
+// Which followed container the element access written at `node` reads, or -1.
+private fn pirHeldAccessed(w: PirRangeWalk, node: ASTNode) -> Int {
+    if (w.held.decls.length == 0) { return -1 }
+    let reads = node.kind == NodeKind.INDEX_EXPR or pirListOp(node) == PirListOp.GET
+    if (reads == false) { return -1 }
+    let slot = pirHeldOf(w.held, pirHeldBase(node))
+    if (slot < 0 or w.held.counted[slot] == false) { return -1 }
+    return slot
+}
+
+// Adds what the value written at `source` can be to what the container `slot` holds.
+private fn pirHeldAlsoHolds(w: PirRangeWalk, env: Int, slot: Int, value: PirInterval) {
+    let cell = pirHeldCell(w, slot)
+    let place = w.place[cell]
+    if (place <= 0) { return }
+    let top = pirCellTop(w, cell)
+    let mut lo = top.lo
+    let mut hi = top.hi
+    if (pirBounded(value) and value.lo >= top.lo and value.hi <= top.hi) {
+        lo = value.lo
+        hi = value.hi
+    }
+    let heldLo = pirEnvLo(env, place)
+    let heldHi = pirEnvHi(env, place)
+    if (heldLo <= heldHi) {
+        if (heldLo < lo) { lo = heldLo }
+        if (heldHi > hi) { hi = heldHi }
+    }
+    pirEnvSet(env, place, lo, hi)
+}
+
+// The container `slot` is made at step `at`, holding what its declaration gives it.
+private fn pirHeldDeclared(w: PirRangeWalk, env: Int, at: Int, slot: Int) {
+    if (w.held.counted[slot] == false) { return }
+    let place = w.place[pirHeldCell(w, slot)]
+    if (place <= 0) { return }
+    pirEnvSet(env, place, 1 as I64, 0 as I64)
+    // An array with no value is zeroed.
+    if (nodeIsNull(w.held.inits[slot])) {
+        pirEnvSet(env, place, 0 as I64, 0 as I64)
+        return
+    }
+    let init = ptr_to_node(w.held.inits[slot])
+    if (init.kind == NodeKind.ARRAY_LITERAL_EXPR) {
+        let mut element = init.child1
+        while (nodeExists(element)) {
+            pirHeldAlsoHolds(w, env, slot, pirGiven(w, env, at, element))
+            element = ptr_to_node(element).next
+        }
+        return
+    }
+    if (init.kind == NodeKind.CALL_EXPR and nodeExists(init.child1)) {
+        let made: String = ptr_to_node(init.child1).s1
+        if (made.equals("list_new") or made.equals("list_new_with_capacity")) { return }
+        if (made.equals("list_new_filled") and nodeExists(init.child2)) {
+            let value = ptr_to_node(init.child2).next
+            if (nodeExists(value)) {
+                pirHeldAlsoHolds(w, env, slot, pirGiven(w, env, at, value))
+                return
+            }
+        }
+    }
+    pirHeldAlsoHolds(w, env, slot, pirUnknown())
+}
+
+// What step `at` declares or stores.
+private fn pirHeldStep(w: PirRangeWalk, env: Int, at: Int) {
+    if (w.held.decls.length == 0 or pirEnvIsLive(env) == false) { return }
+    let written = pirPlanStepAst(w.start + at)
+    let key = addressOf(written) as U64
+    let made = w.held.made.getOr(key, -1)
+    if (made >= 0 and w.held.failed[made] == false) {
+        pirHeldDeclared(w, env, at, made)
+        return
+    }
+    let slot = w.held.stores.getOr(key, -1)
+    if (slot < 0 or w.held.failed[slot] or w.held.counted[slot] == false) { return }
+    let node = ptr_to_node(written)
+    let mut value = ptr_null()
+    if (node.kind == NodeKind.ASSIGNMENT_STATEMENT) {
+        value = node.child2
+    } else {
+        let mut argument = ptr_to_node(node.child2).next
+        if (pirListOp(node) == PirListOp.SET and nodeExists(argument)) { argument = ptr_to_node(argument).next }
+        value = argument
+    }
+    if (nodeIsNull(value)) {
+        pirHeldAlsoHolds(w, env, slot, pirUnknown())
+        return
+    }
+    pirHeldAlsoHolds(w, env, slot, pirGiven(w, env, at, value))
+}
+
 // An integer literal's value, or unknown.
 private fn pirLiteral(n: ASTNode) -> PirInterval {
     if (n.kind != NodeKind.LITERAL_EXPR or n.i1 != TokenType.NUMBER_LITERAL as Int) { return pirUnknown() }
@@ -449,7 +559,7 @@ private fn pirCompute(w: PirRangeWalk, env: Int, step: Int) {
 private fn pirCallResult(w: PirRangeWalk, env: Int, step: Int) {
     let cell = w.params + step
     pirSet(w, env, cell, pirCellTop(w, cell))
-    let element = pirElementRead(w, step)
+    let element = pirElementRead(w, env, step)
     if (pirBounded(element)) { pirSet(w, env, cell, element) }
     let seed = w.seed[step]
     if (seed >= 0) { pirSet(w, env, cell, pirInterval(pirSeedLo[seed], pirSeedHi[seed])) }
@@ -622,8 +732,10 @@ private fn pirArrayContents(w: PirRangeWalk) {
 }
 
 // What the element read at `at` can be, or unknown.
-private fn pirElementRead(w: PirRangeWalk, at: Int) -> PirInterval {
+private fn pirElementRead(w: PirRangeWalk, env: Int, at: Int) -> PirInterval {
     let written = pirAt(w, at)
+    let slot = pirHeldAccessed(w, written)
+    if (slot >= 0) { return pirHeldRead(w, env, slot) }
     let mut reads = written.kind == NodeKind.INDEX_EXPR
     if (written.kind == NodeKind.CALL_EXPR and nodeExists(written.child1)) {
         reads = ptr_to_node(written.child1).s1.equals("list_get")
@@ -689,9 +801,11 @@ private fn pirWalkOne(w: PirRangeWalk, env: Int, at: Int) {
     } else if (op == PirLowOp.CALL) {
         pirAccessed(w, env, at)
         pirCallResult(w, env, at)
+        pirHeldStep(w, env, at)
     } else if (op == PirLowOp.STATEMENT) {
         pirAccessed(w, env, at)
         pirWritten(w, env, at)
+        pirHeldStep(w, env, at)
     } else if (op == PirLowOp.NAME_LOAD) {
         let name = pirReadName(pirAt(w, at))
         pirSet(w, env, w.params + at, pirNamed(w, env, name, pirCellTop(w, w.params + at)))
@@ -725,6 +839,8 @@ private fn pirWalkOne(w: PirRangeWalk, env: Int, at: Int) {
             or op == PirLowOp.OWNED_RETURN) {
         // A call that never returns is followed by UNREACHABLE.
         pirEnvSetLive(env, false)
+    } else if (op == PirLowOp.ARRAY_ZERO) {
+        pirHeldStep(w, env, at)
     } else {
         // Anything this walk has no rule for may be any value of its type.
         pirSet(w, env, w.params + at, pirCellTop(w, w.params + at))
@@ -1023,6 +1139,11 @@ private fn pirSyntax(w: PirRangeWalk, env: Int, at: Ptr) -> PirInterval {
         return pirNamed(w, env, n.s1, pirUnknown())
     }
     if (n.kind == NodeKind.CLOSURE_EXPR) { return pirUnknown() }
+    let held = pirHeldAccessed(w, n)
+    if (held >= 0) {
+        pirSyntaxChain(w, env, n.child2)
+        return pirHeldRead(w, env, held)
+    }
     if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)
             and ptr_to_node(n.child1).s1.equals("list_length")) {
         pirSyntaxChain(w, env, n.child2)
@@ -1341,7 +1462,14 @@ private fn pirPlaceCells(w: PirRangeWalk) {
         let instruction = step >= 0 and step < w.count
         let mut top = pirUnknown()
         let mut tracked = false
-        if (nodeExists(w.typed[cell])) {
+        let held = cell - w.heldBase
+        if (held >= 0 and held < w.held.decls.length * 2) {
+            if (held % 2 == 0 and w.held.counted[held / 2]) {
+                let element = ptr_to_type(w.held.elements[held / 2])
+                top = pirTop(pirTypeWidth(element), pirTypeUnsigned(element))
+                tracked = true
+            }
+        } else if (nodeExists(w.typed[cell])) {
             let n = ptr_to_node(w.typed[cell])
             top = pirTypeTop(n)
             tracked = nodeHasType(n) and pirTypeWidth(nodeGetType(n)) > 0
@@ -1349,7 +1477,7 @@ private fn pirPlaceCells(w: PirRangeWalk) {
         w.topLo.push(top.lo)
         w.topHi.push(top.hi)
         w.tracked.push(tracked)
-        let mut kept = tracked or instruction == false
+        let mut kept = tracked or (instruction == false and (held < 0 or held >= w.held.decls.length * 2))
         if (instruction) {
             if (w.seed[step] >= 0) { kept = true }
             if (tracked and pirOp(w, step) == PirLowOp.COMPUTE) {
@@ -1422,7 +1550,17 @@ public fn pirFactsAnalyse(lowered: Int, params: Vec<Ptr>, body: Ptr) {
         if (op == PirLowOp.STATEMENT or op == PirLowOp.WALK_LOOP) { pirLocalMeet(locals, pirPlanStepAst(step)) }
     }
     pirLocalsSettle(locals)
-    let cells = params.length + count + slots + locals.typed.length
+    let held = pirHeldNone()
+    pirHeldScan(held, params, body)
+    for step in start..<start + count {
+        let op = pirPlanStepOp(step)
+        if (op == PirLowOp.STATEMENT or op == PirLowOp.CALL or op == PirLowOp.ARRAY_ZERO) {
+            pirHeldMeet(held, pirPlanStepAst(step))
+        }
+    }
+    pirHeldSettle(held)
+    let heldCells = held.decls.length * 2
+    let cells = params.length + count + slots + heldCells + locals.typed.length
     let w = PirRangeWalk {
         start: start,
         count: count,
@@ -1453,9 +1591,11 @@ public fn pirFactsAnalyse(lowered: Int, params: Vec<Ptr>, body: Ptr) {
         unchecks: false,
         walks: 0,
         locals: locals,
-        declared: []
+        declared: [],
+        held: held,
+        heldBase: params.length + count + slots
     }
-    for i in 0..<w.locals.typed.length { w.typed[params.length + count + slots + i] = w.locals.typed[i] }
+    for i in 0..<w.locals.typed.length { w.typed[params.length + count + slots + heldCells + i] = w.locals.typed[i] }
     for param in params { w.declared.push(param) }
     pirTypeCells(w, params)
     pirArrayContents(w)

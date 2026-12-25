@@ -1,0 +1,108 @@
+// What `--pir-emit` may say of a list's or array's elements: each function stores a negative
+// value by a path the facts have to see, then takes a `%` of what it reads, which is wrong
+// if the elements were taken to be what the other stores make them.
+// expect-output: test_822_pir_contents.out
+import std.io
+import std.string
+
+fn poke(inout values: Vec<Int>) { values[0] = -5 }
+
+fn folded(values: Vec<Int>) -> Int {
+    let mut total = 0
+    for value in values { total = total + value % 1000 }
+    return total
+}
+fn second(n: Int) -> Int {
+    let mut values: Vec<Int> = []
+    for i in 0..<n { values.push(i % 101) }
+    let mut other = values
+    other[0] = -7
+    return folded(other)
+}
+fn passed(n: Int) -> Int {
+    let mut values: Vec<Int> = []
+    for i in 0..<n { values.push(i % 101) }
+    poke(values)
+    let mut total = 0
+    for value in values { total = total + value % 1000 }
+    return total
+}
+// The store comes after the read in the loop's text and before it on the next turn.
+fn later(n: Int) -> Int {
+    let mut values = Vec<Int>.filled(4, 3)
+    let mut total = 0
+    for i in 0..<n {
+        total = total + values[i % 4] % 1000
+        values[(i + 1) % 4] = 0 - (i % 50)
+    }
+    return total
+}
+fn branched(n: Int) -> Int {
+    let mut values: Array<Int, 4>
+    let mut total = 0
+    for i in 0..<n {
+        if (i % 3 == 2) { values[i % 4] = -11 } else { values[i % 4] = i % 9 }
+        total = total + values[(i + 2) % 4] % 1000
+    }
+    return total
+}
+fn literal(n: Int) -> Int {
+    let values = [4, -13, 6]
+    let mut total = 0
+    for i in 0..<n { total = total + values[i % 3] % 1000 }
+    return total
+}
+fn filled(n: Int) -> Int {
+    let values = Vec<Int>.filled(5, -17)
+    let mut total = 0
+    for i in 0..<n { total = total + values[i % 5] % 1000 }
+    return total
+}
+fn inserted(n: Int) -> Int {
+    let mut values: Vec<Int> = []
+    for i in 0..<n { values.push(i % 101) }
+    values.insert(1, -19)
+    let mut total = 0
+    for value in values { total = total + value % 1000 }
+    return total
+}
+fn compound(n: Int) -> Int {
+    let mut values = Vec<Int>.filled(5, 2)
+    let mut total = 0
+    for i in 0..<n {
+        values[i % 5] -= 3
+        total = total + values[i % 5] % 1000
+    }
+    return total
+}
+fn fresh(n: Int) -> Int {
+    let mut total = 0
+    for i in 0..<n {
+        let mut row: Vec<Int> = []
+        row.push(i % 7)
+        if (i % 2 == 0) { row.push(0 - i % 31) }
+        for value in row { total = total + value % 1000 }
+    }
+    return total
+}
+fn viewed(n: Int) -> Int {
+    let mut values = Vec<Int>.filled(6, 8)
+    let mut view = values[1..<4]
+    view[0] = -23
+    let mut total = 0
+    for i in 0..<n { total = total + values[i % 6] % 1000 }
+    return total
+}
+fn main() -> Int {
+    println(second(300).toString())
+    println(passed(300).toString())
+    println(later(300).toString())
+    println(branched(300).toString())
+    println(literal(300).toString())
+    println(filled(300).toString())
+    println(inserted(300).toString())
+    println(compound(300).toString())
+    println(fresh(300).toString())
+    println(viewed(300).toString())
+    return 0
+}
