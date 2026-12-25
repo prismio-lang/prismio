@@ -455,6 +455,11 @@ _PIR_MEMORY_FIXTURES = {
          "scaled__List_Float_Int", "sliceAt__Slice_Int_Int", "sliceSet__Slice_Int_Int", "literal__Int",
          "large__Int", "zeros__Int"],
         [[], *[["a" * n] for n in range(1, 11)]]),
+    "test_740_pir_lent_globals.psm": (
+        ["readNumbers__Void", "readText__Void", "readStruct__Void", "readMap__Void", "readNested__Void",
+         "beforeAndAfter__Void", "acrossReplace__Void", "growInLoop__Void", "sumWords__Void",
+         "shadowed__List_Int"],
+        [[]]),
 }
 
 

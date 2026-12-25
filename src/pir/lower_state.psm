@@ -13,7 +13,7 @@ import pir.dump
 
 // Where a value is held. Each place asks `pirHolds`, so a kind of value is let in one place
 // at a time.
-public enum PirHeldAs { PARAMETER, RETURNED, COMPUTED, MERGED, CARRIED, SELECTOR, ARGUMENT, CALL_RESULT }
+public enum PirHeldAs { PARAMETER, RETURNED, COMPUTED, MERGED, CARRIED, SELECTOR, ARGUMENT, CALL_RESULT, LENT }
 
 // An extern's declared return contract: `alias`, `produce:<f>` or "".
 public fn pirReturnContract(call: Ptr) -> String {
@@ -87,6 +87,14 @@ public fn pirIsOwnedType(types: PirTypes, valueType: Int) -> Bool {
     }
 }
 
+// What a read of a global or a field answers: the value where it lies, lent to what uses
+// it. Nothing releases it, and no store may take it, which is why `COMPUTED` does not.
+private fn pirIsLendable(types: PirTypes, valueType: Int) -> Bool {
+    let kind = types.kind[valueType]
+    return pirIsOwnedType(types, valueType) or kind == PirTypeKind.DYN or kind == PirTypeKind.VEC
+        or kind == PirTypeKind.ARRAY or kind == PirTypeKind.SLICE
+}
+
 public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
     if (pirIsNumber(program.types, valueType)) { return true }
     let owned = pirIsOwnedType(program.types, valueType)
@@ -99,6 +107,7 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
         PirHeldAs.RETURNED => owned or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.ARGUMENT => borrowed or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.COMPUTED => pirIsNumberOptional(program.types, valueType)
+        PirHeldAs.LENT => pirIsLendable(program.types, valueType) or pirIsNumberOptional(program.types, valueType)
         _ => false
     }
 }
@@ -117,6 +126,7 @@ private fn pirHeldName(heldAs: PirHeldAs) -> String {
         PirHeldAs.SELECTOR => "a `match` subject"
         PirHeldAs.ARGUMENT => "an argument"
         PirHeldAs.CALL_RESULT => "a call's result"
+        PirHeldAs.LENT => "a value read where it lies"
     }
 }
 

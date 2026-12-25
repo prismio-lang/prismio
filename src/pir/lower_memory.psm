@@ -1,4 +1,4 @@
-// Reads and writes through borrowed values, and module-level numbers, for pir.lower. Each is
+// Reads and writes through borrowed values and fields, and elements, for pir.lower. Each is
 // the walk's own emitter over values handed to it.
 
 import std.string
@@ -21,7 +21,7 @@ public fn pirReadsParameter(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
     return f.valDef[value] < 0 and n.kind == NodeKind.IDENTIFIER_EXPR and n.s1.equals(f.valName[value])
 }
 
-// A borrowed String or struct can be named by its parameter or by the field it is read from,
+// A borrowed value can be named by its parameter, by the field or global it is read from,
 // and an array of the frame by the local holding it: the step that made it gave the value, so
 // no slot of that name is looked up. Nothing else that would need a local.
 public fn pirReadsBorrow(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
@@ -29,6 +29,8 @@ public fn pirReadsBorrow(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
     let node = f.valDef[value]
     if (node < 0) { return false }
     let kind = ptr_to_node(argPtr).kind
+    // Only the very read the value was made at: after a later one the global may hold another.
+    if (f.op[node] == PirOp.GLOBAL) { return argPtr == f.nodeAst[node] }
     // What an extern lends, as `ptr_to_node` does: the call, or the `let` that names it.
     if (f.op[node] == PirOp.CALL) {
         let named = ptr_to_node(argPtr)
@@ -54,12 +56,6 @@ public fn pirReadsElementLet(f: PirFunc, l: PirLowering, value: Int, argPtr: Ptr
         and n.s1.equals(f.valBinding[value])
 }
 
-private fn pirIsFieldResult(program: PirProgram, f: PirFunc, value: Int) -> Bool {
-    let kind = program.types.kind[f.valType[value]]
-    return kind == PirTypeKind.STRUCT or kind == PirTypeKind.STRING or pirHolds(program, f, value, PirHeldAs.COMPUTED)
-        or pirIsBorrowedCollection(program.types, f.valType[value])
-}
-
 // Whether `node` is written as a read of one element: `v[i]`, or the call sema made of it.
 public fn pirIsElementRead(node: ASTNode) -> Bool {
     return node.kind == NodeKind.INDEX_EXPR or pirIsElementCall(node, "list_get", 2)
@@ -67,7 +63,7 @@ public fn pirIsElementRead(node: ASTNode) -> Bool {
 
 // The assignment whose target is `target`: a store's node names what it writes, and the
 // walk's emitter takes the statement.
-private fn pirAssignmentTo(node: Ptr, target: Ptr) -> Ptr {
+public fn pirAssignmentTo(node: Ptr, target: Ptr) -> Ptr {
     if (nodeIsNull(node)) { return ptr_null() }
     let n = ptr_to_node(node)
     if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and n.child1 == target) { return node }
@@ -115,8 +111,8 @@ public fn pirLowerField(program: PirProgram, f: PirFunc, l: PirLowering, node: I
         return
     }
     let value = pirResultAt(f, node, 0)
-    if (pirIsFieldResult(program, f, value) == false) {
-        pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
+    if (pirHolds(program, f, value, PirHeldAs.LENT) == false) {
+        pirRefuseHeld(program, f, l, value, PirHeldAs.LENT)
         return
     }
     let object = pirHandObject(program, f, l, node, written.child1)
@@ -144,39 +140,6 @@ public fn pirLowerFieldSet(program: PirProgram, f: PirFunc, l: PirLowering, node
     let operand = pirOperandOf(program, f, l, value)
     if (l.ok == false) { return }
     if (object >= 0) { pirEmitStep(l, PirLowOp.ARG, target.child1, object, 0) }
-    pirEmitStep(l, PirLowOp.ARG, written.child2, operand, 0)
-    pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
-}
-
-public fn pirLowerGlobal(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
-    let written = ptr_to_node(f.nodeAst[node])
-    if (written.kind != NodeKind.IDENTIFIER_EXPR or f.resCount[node] != 1) {
-        pirRefuse(l, "a global read of another form")
-        return
-    }
-    let value = pirResultAt(f, node, 0)
-    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
-        pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
-        return
-    }
-    l.typed[value] = f.nodeAst[node]
-    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
-}
-
-public fn pirLowerGlobalSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
-    let statement = pirAssignmentTo(l.body, f.nodeAst[node])
-    if (nodeIsNull(statement) or f.opCount[node] != 1 or f.resCount[node] != 0) {
-        pirRefuse(l, "a global write of another form")
-        return
-    }
-    let written = ptr_to_node(statement)
-    let value = pirOperandAt(f, node, 0)
-    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
-        pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
-        return
-    }
-    let operand = pirOperandOf(program, f, l, value)
-    if (l.ok == false) { return }
     pirEmitStep(l, PirLowOp.ARG, written.child2, operand, 0)
     pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
 }

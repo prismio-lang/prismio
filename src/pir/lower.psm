@@ -13,6 +13,7 @@ import pir.plan
 import pir.lower_state
 import pir.lower_calls
 import pir.lower_memory
+import pir.lower_globals
 import pir.lower_owned
 import pir.lower_structs
 import pir.lower_regions
