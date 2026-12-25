@@ -1,0 +1,230 @@
+// Range facts in a function that keeps names, whose loops the walk emits (pir.facts_ranges).
+// Each function adds its own constant, 1000001 and up, and tests/harness/pir.py reads which of
+// those additions were marked `nsw`. A mark on one that can wrap is a miscompile.
+
+import std.io
+import std.string
+
+enum Held {
+    Number(Int),
+    Nothing
+}
+
+let mut shared: Int = 2147483000
+
+// The name keeps the function's locals in their slots.
+fn label(text: String) -> Int { return text.length }
+
+// A value no range is known of: a global may hold anything.
+fn hidden(x: Int) -> Int { return x + shared - shared }
+
+fn shadowed(n: Int) -> Int {
+    let mut name = "shadowed".clone()
+    let v = n
+    let mut i = 0
+    while (i < 2) {
+        if (i == 1) {
+            let v = 1
+            name = name.concat(v.toString())
+        }
+        i = i + 1
+    }
+    return v + 1000001 + label(name)
+}
+
+// Two locals of one name and different widths.
+fn widths(big: I64) -> I64 {
+    let mut name = "widths".clone()
+    let mut out: I64 = 0
+    let mut i = 0
+    while (i < 1) {
+        let x: Int = 1
+        name = name.concat(x.toString())
+        i = i + 1
+    }
+    let mut j = 0
+    while (j < 1) {
+        let x: I64 = big
+        out = x + 1000002
+        j = j + 1
+    }
+    return out + (label(name) as I64)
+}
+
+// The pattern's `n` is not the parameter, which every caller keeps small.
+fn pattern(n: Int, held: Held) -> Int {
+    let mut name = "pattern".clone()
+    let mut total = 0
+    let mut i = 0
+    while (i < n) {
+        match held {
+            Held.Number(n) => total = n + 1000003
+            _ => name = name.concat("-")
+        }
+        i = i + 1
+    }
+    return total + label(name)
+}
+
+fn compound(n: Int) -> Int {
+    let mut name = "compound".clone()
+    let mut x = 1
+    let mut i = 0
+    while (i < 2) {
+        x += n
+        i = i + 1
+        name = name.concat("-")
+    }
+    return x + 1000004 + label(name)
+}
+
+// What one turn writes, the next one reads.
+fn carried(n: Int) -> Int {
+    let mut name = "carried".clone()
+    let mut x = 0
+    let mut out = 0
+    let mut i = 0
+    while (i < 3) {
+        out = x + 1000005
+        x = x + n
+        i = i + 1
+        name = name.concat("-")
+    }
+    return out + label(name)
+}
+
+fn rewritten(x0: Int, n: Int) -> Int {
+    let mut name = "rewritten".clone()
+    let mut x = x0
+    let mut out = 0
+    let mut i = 0
+    while (i < 1) {
+        name = name.concat("-")
+        i = i + 1
+    }
+    if (x >= 0 and x < 10) {
+        x = x + n
+        out = x + 1000006
+    }
+    return out + label(name)
+}
+
+fn narrowed(x0: Int) -> Int {
+    let mut name = "narrowed".clone()
+    let mut x = x0
+    let mut out = 0
+    let mut i = 0
+    while (i < 1) {
+        name = name.concat("-")
+        i = i + 1
+    }
+    if (x >= 0 and x < 10) { out = x + 1000007 }
+    return out + label(name)
+}
+
+fn counted() -> Int {
+    let mut name = "counted".clone()
+    let mut out = 0
+    for i in 0..<10 {
+        out = i + 1000008
+        name = name.concat("-")
+    }
+    return out + label(name)
+}
+
+// A condition that reads an element puts its subscript inside the list.
+fn scanned(xs: Vec<Int>) -> Int {
+    let mut name = "scanned".clone()
+    let mut i = 0
+    let mut out = 0
+    while (xs[i] != 0) {
+        out = i - 1000009
+        i = i + 1
+        name = name.concat("-")
+    }
+    return out + label(name)
+}
+
+// The right of an `or` may not run.
+fn skipped(xs: Vec<Int>, from: Int) -> Int {
+    let mut name = "skipped".clone()
+    let mut i = from
+    let mut out = 0
+    let mut turns = 0
+    while (turns < 2 or xs[i] != 0) {
+        out = i + 1000010
+        turns = turns + 1
+        if (turns > 3) { break }
+        name = name.concat("-")
+    }
+    return out + label(name)
+}
+
+// The global is read where the local of its name is out of scope.
+fn global(n: Int) -> Int {
+    let mut name = "global".clone()
+    let mut i = 0
+    while (i < n) {
+        let shared = 1
+        name = name.concat(shared.toString())
+        i = i + 1
+    }
+    return shared + 1000011 + label(name)
+}
+
+fn nested(n: Int) -> Int {
+    let mut name = "nested".clone()
+    let mut x = 0
+    let mut out = 0
+    let mut i = 0
+    while (i < 3) {
+        out = x + 1000012
+        let mut j = 0
+        while (j < 2) {
+            x = x + n
+            j = j + 1
+        }
+        name = name.concat("-")
+        i = i + 1
+    }
+    return out + label(name)
+}
+
+// Written just before leaving, and just before going round again.
+fn left(n: Int) -> Int {
+    let mut name = "left".clone()
+    let mut x = 0
+    let mut y = 0
+    let mut i = 0
+    loop {
+        i = i + 1
+        if (i == 2) {
+            y = n
+            continue
+        }
+        if (i > 3) {
+            x = n
+            break
+        }
+        name = name.concat("-")
+    }
+    return (x + 1000013) + (y + 1000014) + label(name)
+}
+
+fn main() -> Int {
+    let xs: Vec<Int> = [3, 2, 1, 0]
+    println(shadowed(hidden(40)))
+    println(widths(4000000000 + (hidden(0) as I64)))
+    println(pattern(2, Held.Number(hidden(5))))
+    println(compound(hidden(20)))
+    println(carried(hidden(7)))
+    println(rewritten(hidden(3), hidden(100)))
+    println(narrowed(hidden(4)))
+    println(counted())
+    println(scanned(xs))
+    println(skipped(xs, hidden(0)))
+    println(global(hidden(2)))
+    println(nested(hidden(11)))
+    println(left(hidden(9)))
+    return 0
+}

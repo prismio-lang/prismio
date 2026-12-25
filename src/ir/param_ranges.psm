@@ -334,12 +334,6 @@ internal fn paramRangesEntry(func: ASTNode) -> NowrapFacts {
 // what every caller passes and every call answers, as the table has them.
 internal fn paramRangesAnalysePir(func: ASTNode, lowered: Int) {
     pirFactsBegin()
-    // A loop the walk emits has no instructions for its condition or bounds, and a local read
-    // back from its slot none that say what it holds, so the function keeps the walk's marks.
-    for step in pirPlanStepStart(lowered)..<pirPlanStepEnd(lowered) {
-        let op = pirPlanStepOp(step)
-        if (op == PirLowOp.WALK_LOOP or op == PirLowOp.NAME_LOAD) { return }
-    }
     if (tagsFunctionUnchecked(func)) { pirFactsUnchecked() }
     let symbol = functionSymbolName(func)
     let mut params: Vec<Ptr> = []
@@ -358,7 +352,7 @@ internal fn paramRangesAnalysePir(func: ASTNode, lowered: Int) {
         let key = returnRangeKey(call.s2)
         if (ir_range_known(key)) { pirFactsSeedCall(step - start, ir_range_lo(key), ir_range_hi(key)) }
     }
-    pirFactsAnalyse(lowered, params)
+    pirFactsAnalyse(lowered, params, func.child2)
 }
 
 // Tells LLVM the range of the parameter just declared, the `index`th of `func`.

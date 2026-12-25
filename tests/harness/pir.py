@@ -593,6 +593,54 @@ def run_pir_emit_owned_test():
 
 
 @harness_test(suite="pir")
+def run_pir_emit_facts_named_test():
+    """Range facts in functions that keep names (PIR_PLAN, P9, pir.facts_ranges).
+
+    Each function of test_784 adds its own constant. An addition that can wrap must carry no
+    `nsw`, one the facts bound must, and both builds print the same.
+    """
+    print(f"\n{BLUE}--- Running pir_emit_facts_named ---{RESET}")
+    source = TEST_DIR / "test_784_pir_facts_named.psm"
+    ir = scratch() / "facts_named.ll"
+    exe = scratch() / ("facts_named" + (".exe" if platform.system() == "Windows" else ""))
+    built = run_command([str(PRISMIO_EXE), "build", str(source), "--pir-emit", "--pir-coverage",
+                         "-o", str(ir)])
+    text = (built.stdout or "") + (built.stderr or "")
+    if built.returncode != 0:
+        print(f"{RED}[FAIL] pir_emit_facts_named: {elide_middle(text)}{RESET}")
+        return False
+    problems = [line for line in text.splitlines() if line.startswith("pir refused:")]
+    emitted = ir.read_text(encoding="utf-8", errors="replace")
+    bounded = {1000007, 1000008, 1000009}
+    for constant in range(1000001, 1000015):
+        found = re.findall(rf"= (?:add|sub)( nsw)? i(?:32|64) [^,]*, {constant}$", emitted, re.M)
+        if not found:
+            problems.append(f"no addition of {constant} in the IR")
+        elif any(bool(mark) != (constant in bounded) for mark in found):
+            expected = "no `nsw`" if constant not in bounded else "`nsw`"
+            problems.append(f"the addition of {constant} should carry {expected}")
+    outputs = []
+    for emit in ([], ["--pir-emit"]):
+        built = run_command([str(PRISMIO_EXE), "build", str(source), *emit, "-o", str(exe)])
+        if built.returncode != 0:
+            problems.append(f"{emit} did not build: {elide_middle((built.stderr or ''))}")
+            continue
+        ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8",
+                             errors="replace")
+        outputs.append((ran.returncode, ran.stdout))
+        cleanup_files(exe)
+    if len(outputs) == 2 and outputs[0] != outputs[1]:
+        problems.append(f"{outputs[0]} became {outputs[1]}")
+    if problems:
+        print(f"{RED}[FAIL] pir_emit_facts_named{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] facts in functions that keep names mark only what cannot wrap{RESET}")
+    return True
+
+
+@harness_test(suite="pir")
 def run_pir_emit_versions_test():
     """`--pir-emit` over loops that read and write collections (PIR_PLAN, P9).
 

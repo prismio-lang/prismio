@@ -1,0 +1,167 @@
+// The named locals of a lowered function, for pir.facts_ranges. A function that keeps names
+// reads them back from their slots, so each has a cell of the state that every write to it
+// sets. A name is volatile, and a read of it may be anything its type holds, where it is
+// written by no instruction, as in code the walk generates from the source, or where the one
+// name is more than one variable at a time: bound again while in scope, bound by a pattern, or
+// read where none of its declarations reaches, as a global is. So is one whose declarations
+// have types of different ranges, the cell having one.
+
+import std.map
+import std.string
+import std.sys
+import ast.nodes
+import pir.facts_intervals
+
+internal struct PirLocals {
+    // Each written name's place in the lists below.
+    internal index: HashMap<String, Int>,
+    // Each name, what types it, and whether it is volatile.
+    internal names: Vec<String>,
+    internal typed: Vec<Ptr>,
+    internal unseen: Vec<Bool>,
+    // Each statement that writes a name, and whether an instruction is written as it.
+    internal siteAt: HashMap<U64, Int>,
+    internal siteName: Vec<Int>,
+    internal met: Vec<Bool>,
+    // The names in scope while scanning, and those that are more than one variable.
+    internal visible: Vec<String>,
+    internal mixed: HashMap<String, Bool>
+}
+
+internal fn pirLocalsNone() -> PirLocals {
+    return PirLocals { index: HashMap<String, Int>(), names: [], typed: [], unseen: [], siteAt: HashMap<U64, Int>(),
+                       siteName: [], met: [], visible: [], mixed: HashMap<String, Bool>() }
+}
+
+private fn pirSameRange(a: Ptr, b: Ptr) -> Bool {
+    let x = pirTypeTop(ptr_to_node(a))
+    let y = pirTypeTop(ptr_to_node(b))
+    return x.lo == y.lo and x.hi == y.hi
+}
+
+private fn pirLocalSite(locals: PirLocals, at: Ptr, name: String, typed: Ptr) {
+    let mut place = locals.index.getOr(name.clone(), -1)
+    if (place < 0) {
+        place = locals.typed.length
+        locals.index.set(name.clone(), place)
+        locals.names.push(name.clone())
+        locals.typed.push(typed)
+        locals.unseen.push(false)
+    } else if (pirSameRange(locals.typed[place], typed) == false) {
+        locals.mixed.set(name.clone(), true)
+    }
+    locals.siteAt.set(addressOf(at) as U64, locals.siteName.length)
+    locals.siteName.push(place)
+    locals.met.push(false)
+}
+
+private fn pirLocalVisible(locals: PirLocals, name: String) -> Bool {
+    for i in 0..<locals.visible.length {
+        if (locals.visible[i].equals(name)) { return true }
+    }
+    return false
+}
+
+private fn pirLocalBound(locals: PirLocals, name: String) {
+    if (pirLocalVisible(locals, name)) { locals.mixed.set(name.clone(), true) }
+    locals.visible.push(name.clone())
+}
+
+private fn pirLocalForget(locals: PirLocals, depth: Int) {
+    while (locals.visible.length > depth) {
+        let _ = locals.visible.pop()
+    }
+}
+
+// The names a `match` pattern's arguments bind, which no declaration says.
+private fn pirLocalPattern(locals: PirLocals, at: Ptr) {
+    let mut p = at
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.IDENTIFIER_EXPR) { locals.mixed.set(n.s1.clone(), true) }
+        pirLocalPattern(locals, n.child1)
+        pirLocalPattern(locals, n.child2)
+        p = n.next
+    }
+}
+
+// Every statement under `at` that gives a local a value: a `let`, an assignment to a name and
+// a `for`'s counter.
+private fn pirLocalStatements(locals: PirLocals, at: Ptr) {
+    let mut p = at
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        let depth = locals.visible.length
+        if (n.kind == NodeKind.FOR_STATEMENT and nodeExists(n.child1)) {
+            pirLocalBound(locals, n.s1)
+            pirLocalSite(locals, p, n.s1, n.child1)
+            // The counter is typed by its start, which only a range with an end of the
+            // same type is known to share.
+            if (nodeIsNull(n.child2) or pirSameRange(n.child1, n.child2) == false) {
+                locals.mixed.set(n.s1.clone(), true)
+            }
+        } else if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)
+                and ptr_to_node(n.child1).kind == NodeKind.IDENTIFIER_EXPR) {
+            pirLocalSite(locals, p, ptr_to_node(n.child1).s1, n.child1)
+        } else if (n.kind == NodeKind.IDENTIFIER_EXPR) {
+            if (pirLocalVisible(locals, n.s1) == false) { locals.mixed.set(n.s1.clone(), true) }
+        } else if (n.kind == NodeKind.MATCH_ARM and nodeExists(n.child1)) {
+            let pattern = ptr_to_node(n.child1)
+            if (pattern.kind == NodeKind.CALL_EXPR) { pirLocalPattern(locals, pattern.child2) }
+        }
+        // What a call names is a function, which may share a local's name: `.length` is such a
+        // call once sema has rewritten it.
+        if (n.kind != NodeKind.CALL_EXPR or nodeIsNull(n.child1)
+                or ptr_to_node(n.child1).kind != NodeKind.IDENTIFIER_EXPR) {
+            pirLocalStatements(locals, n.child1)
+        }
+        pirLocalStatements(locals, n.child2)
+        pirLocalStatements(locals, n.child3)
+        pirLocalForget(locals, depth)
+        // A `let` is in scope after its value, for the statements that follow it.
+        if (n.kind == NodeKind.VARIABLE_DECL) {
+            pirLocalBound(locals, n.s1)
+            // One with no value is assigned before it is read.
+            if (nodeExists(n.child2)) { pirLocalSite(locals, p, n.s1, p) }
+        }
+        p = n.next
+    }
+}
+
+internal fn pirLocalScan(locals: PirLocals, params: Vec<Ptr>, body: Ptr) {
+    for i in 0..<params.length { locals.visible.push(ptr_to_node(params[i]).s1.clone()) }
+    pirLocalStatements(locals, body)
+    for place in 0..<locals.names.length {
+        if (locals.mixed.contains(locals.names[place].clone())) { locals.unseen[place] = true }
+    }
+}
+
+// The name's place, or -1 for one nothing here writes.
+internal fn pirLocalOf(locals: PirLocals, name: String) -> Int {
+    return locals.index.getOr(name.clone(), -1)
+}
+
+// Whether the name is more than one variable somewhere in the function.
+internal fn pirLocalMixed(locals: PirLocals, name: String) -> Bool {
+    return locals.mixed.contains(name.clone())
+}
+
+// The place of the name the statement at `at` writes, or -1.
+internal fn pirLocalWritten(locals: PirLocals, at: Ptr) -> Int {
+    let site = locals.siteAt.getOr(addressOf(at) as U64, -1)
+    if (site < 0) { return -1 }
+    return locals.siteName[site]
+}
+
+// An instruction is written as the statement at `at`.
+internal fn pirLocalMeet(locals: PirLocals, at: Ptr) {
+    let site = locals.siteAt.getOr(addressOf(at) as U64, -1)
+    if (site >= 0) { locals.met[site] = true }
+}
+
+// Once every instruction has been met: a name with a write none is written as is volatile.
+internal fn pirLocalsSettle(locals: PirLocals) {
+    for site in 0..<locals.met.length {
+        if (locals.met[site] == false) { locals.unseen[locals.siteName[site]] = true }
+    }
+}
