@@ -1,6 +1,7 @@
 // Struct literals, for pir.lower. The walk's emitter allocates and fills the value; it is
 // handed the fields PIR computed, and the result is owned like a call's (pir.lower_owned).
 
+import common.source_files
 import std.string
 import std.sys
 import ast.nodes
@@ -33,6 +34,17 @@ private fn pirIsNewList(source: Ptr) -> Bool {
     let n = ptr_to_node(source)
     return n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1) and ptr_to_node(n.child1).s1.startsWith("list_new")
         and nodeIsNull(n.child2)
+}
+
+// `HashMap.new()` or `HashSet.new()` of the standard library's: a table of its own, made
+// without reading or writing anything that was there before it.
+private fn pirIsNewTable(program: PirProgram, source: Ptr) -> Bool {
+    let n = ptr_to_node(source)
+    if (n.kind != NodeKind.CALL_EXPR or nodeExists(n.child2) or nodeIsNull(n.child1)) { return false }
+    let name = ptr_to_node(n.child1).s1
+    if (name.startsWith("HashMap.new$") == false and name.startsWith("HashSet.new$") == false) { return false }
+    let at = program.declBySymbol.getOr(n.s2.clone(), -1)
+    return at >= 0 and fileFromLibraryRoot(ptr_to_node(program.declNodes[at]).file)
 }
 
 // Gives the arguments the literal at `given` holds to `taker`, or emits them where `taker`
@@ -79,7 +91,8 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
             return
         }
-        if (copies and pirIsHeldElsewhere(source) == false and pirIsNewList(source) == false) {
+        if (copies and pirIsHeldElsewhere(source) == false and pirIsNewList(source) == false
+                and pirIsNewTable(program, source) == false) {
             pirRefuse(l, "a field computed after a struct that is copied")
             return
         }
