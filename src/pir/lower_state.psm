@@ -339,7 +339,8 @@ public fn pirLoweringNew() -> PirLowering {
 }
 
 // Readies `l` for a function of `values` values and `writes` writes whose block is `body`.
-// Every field of PirLowering is set here: one left out keeps the last function's.
+// Every field of PirLowering is set here: one left out keeps the last function's. A map's
+// `clear` walks the room its fullest function left, so one with nothing in it is left alone.
 public fn pirLoweringStart(l: PirLowering, values: Int, writes: Int, body: Ptr, named: Bool) {
     l.steps.clear()
     l.made.clear()
@@ -352,47 +353,47 @@ public fn pirLoweringStart(l: PirLowering, values: Int, writes: Int, body: Ptr, 
     l.breakSlots.clear()
     l.breakMarks.clear()
     l.lets.clear()
-    l.globalStores.clear()
-    l.letOf.clear()
+    if (l.globalStores.isEmpty == false) { l.globalStores.clear() }
+    if (l.letOf.isEmpty == false) { l.letOf.clear() }
     l.boundLets.clear()
     l.written.clear()
     l.writeFirst.clear()
     l.writeNext.clear()
-    l.nameWrite.clear()
+    if (l.nameWrite.isEmpty == false) { l.nameWrite.clear() }
     l.loopBound.clear()
     l.boundValue.clear()
     l.boundStep.clear()
     l.boundName.clear()
-    l.binders.clear()
+    if (l.binders.isEmpty == false) { l.binders.clear() }
     l.binderValues.clear()
     l.sinkNames.clear()
-    l.filled.clear()
-    l.nested.clear()
+    if (l.filled.isEmpty == false) { l.filled.clear() }
+    if (l.nested.isEmpty == false) { l.nested.clear() }
     l.heldFor.clear()
     l.heldAt.clear()
     l.heldOperand.clear()
-    l.assigned.clear()
+    if (l.assigned.isEmpty == false) { l.assigned.clear() }
     l.seconds.clear()
-    l.deferred.clear()
+    if (l.deferred.isEmpty == false) { l.deferred.clear() }
     l.scopeMarks.clear()
     l.same.clear()
     l.pending.clear()
     l.disposed.clear()
-    l.discarded.clear()
-    l.keptInits.clear()
-    l.lentAt.clear()
-    l.returned.clear()
-    l.returnedAll.clear()
+    if (l.discarded.isEmpty == false) { l.discarded.clear() }
+    if (l.keptInits.isEmpty == false) { l.keptInits.clear() }
+    if (l.lentAt.isEmpty == false) { l.lentAt.clear() }
+    if (l.returned.isEmpty == false) { l.returned.clear() }
+    if (l.returnedAll.isEmpty == false) { l.returnedAll.clear() }
     l.paramNames.clear()
     l.version.clear()
     l.bracketAt.clear()
     l.bracketArena.clear()
     l.bracketParent.clear()
-    l.bracketOf.clear()
+    if (l.bracketOf.isEmpty == false) { l.bracketOf.clear() }
     l.open.clear()
     l.runFirst.clear()
     l.runCount.clear()
-    l.runOf.clear()
+    if (l.runOf.isEmpty == false) { l.runOf.clear() }
     l.named = named
     l.owned = false
     l.skipTo = -1

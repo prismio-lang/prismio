@@ -1656,21 +1656,22 @@ that differs beyond order.
 
 The hosted benchmarks, best of four runs of one `-O3` build each way: 2.7% faster in geometric mean over 73, most of it
 `fibonacci` (3.9x) and `gcd_lcm` (1.2x). The largest losses, `graph_bfs` (8%) and `lz4_compress` (7%), last 0.35 ms and
-move as much between runs. Building `src/main.psm` with the flag takes **11% more instructions and 30% more peak
-memory** (82.1 against 73.9 G, 3.16 against 2.44 GB), up from 2% and 11% when a third of it kept the walk. **Not run:
-the full suite, `verify`, the gate and the benchmark harness.**
+move as much between runs. Building `src/main.psm` with the flag takes **3.0% more
+instructions and 7% more peak memory** (76.4 against 74.1 G, 2.62 against 2.45 GB). It was 11% and 30% with every
+function lowered, most of it the range analysis: a state is now a number in storage every function's walk uses again,
+with a place only for an instruction that makes a tracked integer, and a function with no `+ - / %` has no walk.
+Clearing the graphs before code generation gives back nothing, since a cleared `Vec` keeps what its elements own.
+**Not run: the full suite, `verify`, the gate and the benchmark harness.**
 
 **Left, in order.**
 
-1. Compile cost, before the default can move: steps are not freed after emission, some functions are lowered twice, and
-   both range analyses run.
-2. Facts for what a `Vec`'s elements hold and for two locals compared, so that the walk's range pass can go.
-3. The 195 refusals in the compiler: computed `String`s (31), an owned value no `let` binds (24), an operand computed on
+1. Facts for what a `Vec`'s elements hold and for two locals compared, so that the walk's range pass can go.
+2. The 195 refusals in the compiler: computed `String`s (31), an owned value no `let` binds (24), an operand computed on
    another path (23), a field computed after a struct that is copied (19), other forms of `??` (12) and a counted
    element (11). Then a scope step for `region` and `scope` blocks, and loops and their versions as steps of their own.
-4. `--pir-emit` as the default, project builds included, with the full suite, `verify`, benchmarks and the gate; then
+3. `--pir-emit` as the default, project builds included, with the full suite, `verify`, benchmarks and the gate; then
    delete the statements' walk and the AST range passes.
-5. P10, PIR in `.plib`: waits on question 4 of §22.
+4. P10, PIR in `.plib`: waits on question 4 of §22.
 
 ## 21 · Alternatives considered and rejected
 

@@ -38,6 +38,7 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
     }
     let e = irPirActive[0]
     pirEmissionReset(e)
+    irHandedRootsClear()
     let mut p = func.child1
     while (nodeExists(p)) {
         e.params.push(p)

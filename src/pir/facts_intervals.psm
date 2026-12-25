@@ -1,17 +1,10 @@
 // The interval domain of docs/PIR_PLAN.md §9.1 over the compiler's types and the state a
-// path holds, one interval a cell. The arithmetic is in pir/facts_rules.psm.
+// path holds, one interval a place. The arithmetic is in pir/facts_rules.psm.
 
 import ast.nodes
 import ast.types
 import std.string
 import pir.facts_rules
-
-// The facts on one path.
-internal struct PirEnv {
-    internal lo: Vec<I64>,
-    internal hi: Vec<I64>,
-    internal live: Bool
-}
 
 // The width of `t` if it is a type whose every value an I64 holds, or 0.
 internal fn pirTypeWidth(t: TypeInfo) -> Int {
@@ -43,46 +36,117 @@ internal fn pirFit(n: ASTNode, exact: PirInterval) -> PirInterval {
 // States
 // ---------------------------------------------------------------------------
 
-internal fn pirEnvNew(cells: Int) -> PirEnv {
-    return PirEnv { lo: Vec<I64>.filled(cells, 1 as I64), hi: Vec<I64>.filled(cells, 0 as I64), live: true }
+// The facts on one path are a state, named by a number. States are a stack that every
+// function's walk uses again: one is taken with pirEnvNew or pirEnvCopy, and pirEnvDrop gives
+// back all those taken since a mark. Each has `pirStatePlaces` intervals, empty (`lo > hi`) where
+// no path has written one; nothing writes place 0.
+private let mut pirStateLo: Vec<I64>
+private let mut pirStateHi: Vec<I64>
+private let mut pirStateLive: Vec<Bool>
+private let mut pirStatePlaces = 0
+private let mut pirStatesTaken = 0
+private let mut pirStatesMade = false
+
+internal fn pirEnvStart(places: Int) {
+    if (pirStatesMade == false) {
+        pirStateLo = []
+        pirStateHi = []
+        pirStateLive = []
+        pirStatesMade = true
+    }
+    pirStatePlaces = places
+    pirStatesTaken = 0
 }
 
-internal fn pirEnvCopy(e: PirEnv) -> PirEnv {
-    let out = pirEnvNew(e.lo.length)
+internal fn pirEnvMark() -> Int { return pirStatesTaken }
+internal fn pirEnvDrop(mark: Int) { pirStatesTaken = mark }
+
+private fn pirEnvTake() -> Int {
+    let e = pirStatesTaken
+    pirStatesTaken = e + 1
+    while (pirStateLive.length < pirStatesTaken) { pirStateLive.push(true) }
+    while (pirStateLo.length < pirStatesTaken * pirStatePlaces) {
+        pirStateLo.push(1 as I64)
+        pirStateHi.push(0 as I64)
+    }
+    return e
+}
+
+// Makes `e` a path that holds nothing.
+internal fn pirEnvClear(e: Int, live: Bool) {
+    let at = e * pirStatePlaces
+    for i in at..<at + pirStatePlaces {
+        pirStateLo[i] = 1 as I64
+        pirStateHi[i] = 0 as I64
+    }
+    pirStateLive[e] = live
+}
+
+internal fn pirEnvNew(live: Bool) -> Int {
+    let e = pirEnvTake()
+    pirEnvClear(e, live)
+    return e
+}
+
+internal fn pirEnvCopy(e: Int) -> Int {
+    let out = pirEnvTake()
     pirEnvAssign(out, e)
     return out
 }
 
-internal fn pirEnvAssign(into: PirEnv, from: PirEnv) {
-    for i in 0..<into.lo.length {
-        into.lo[i] = from.lo[i]
-        into.hi[i] = from.hi[i]
-    }
-    into.live = from.live
+// `count` bounds from `from` on, copied to `into` on.
+private fn pirCopyBounds(inout bounds: Vec<I64>, into: Int, from: Int, count: Int) {
+    for i in 0..<count { bounds[into + i] = bounds[from + i] }
 }
 
-internal fn pirEnvGet(e: PirEnv, cell: Int) -> PirInterval { return pirInterval(e.lo[cell], e.hi[cell]) }
+internal fn pirEnvAssign(into: Int, from: Int) {
+    pirCopyBounds(pirStateLo, into * pirStatePlaces, from * pirStatePlaces, pirStatePlaces)
+    pirCopyBounds(pirStateHi, into * pirStatePlaces, from * pirStatePlaces, pirStatePlaces)
+    pirStateLive[into] = pirStateLive[from]
+}
 
-internal fn pirEnvSet(e: PirEnv, cell: Int, v: PirInterval) {
-    e.lo[cell] = v.lo
-    e.hi[cell] = v.hi
+internal fn pirEnvIsLive(e: Int) -> Bool { return pirStateLive[e] }
+internal fn pirEnvSetLive(e: Int, live: Bool) { pirStateLive[e] = live }
+
+internal fn pirEnvLo(e: Int, place: Int) -> I64 { return pirStateLo[e * pirStatePlaces + place] }
+internal fn pirEnvHi(e: Int, place: Int) -> I64 { return pirStateHi[e * pirStatePlaces + place] }
+
+internal fn pirEnvSet(e: Int, place: Int, lo: I64, hi: I64) {
+    pirStateLo[e * pirStatePlaces + place] = lo
+    pirStateHi[e * pirStatePlaces + place] = hi
 }
 
 // What holds where two paths meet. A path that does not arrive adds nothing.
-internal fn pirEnvJoin(into: PirEnv, other: PirEnv) {
-    if (other.live == false) { return }
-    if (into.live == false) {
+internal fn pirEnvJoin(into: Int, other: Int) {
+    if (pirStateLive[other] == false) { return }
+    if (pirStateLive[into] == false) {
         pirEnvAssign(into, other)
         return
     }
-    for i in 0..<into.lo.length {
-        if (other.lo[i] > other.hi[i]) { continue }
-        if (into.lo[i] > into.hi[i]) {
-            into.lo[i] = other.lo[i]
-            into.hi[i] = other.hi[i]
+    let a = into * pirStatePlaces
+    let b = other * pirStatePlaces
+    for i in 0..<pirStatePlaces {
+        let lo = pirStateLo[b + i]
+        let hi = pirStateHi[b + i]
+        if (lo > hi) { continue }
+        if (pirStateLo[a + i] > pirStateHi[a + i]) {
+            pirStateLo[a + i] = lo
+            pirStateHi[a + i] = hi
             continue
         }
-        if (other.lo[i] < into.lo[i]) { into.lo[i] = other.lo[i] }
-        if (other.hi[i] > into.hi[i]) { into.hi[i] = other.hi[i] }
+        if (lo < pirStateLo[a + i]) { pirStateLo[a + i] = lo }
+        if (hi > pirStateHi[a + i]) { pirStateHi[a + i] = hi }
     }
+}
+
+// Whether every interval of `inner` lies inside `outer`'s.
+internal fn pirEnvWithin(inner: Int, outer: Int) -> Bool {
+    if (pirStateLive[inner] == false) { return true }
+    let a = inner * pirStatePlaces
+    let b = outer * pirStatePlaces
+    for i in 0..<pirStatePlaces {
+        if (pirStateLo[a + i] > pirStateHi[a + i]) { continue }
+        if (pirStateLo[b + i] > pirStateHi[b + i] or pirStateLo[a + i] < pirStateLo[b + i] or pirStateHi[a + i] > pirStateHi[b + i]) { return false }
+    }
+    return true
 }

@@ -7,12 +7,24 @@ import std.string
 import std.sys
 import ast.nodes
 
-private let mut irHanded: HashMap<U64, String>
+// They are asked for in the order they were given, or nearly, so each search starts at
+// the last one found: a long array literal hands over every element at once.
+private let mut irHandedNodes: Vec<Ptr>
+private let mut irHandedValues: Vec<String>
 private let mut irHandedCount = 0
+private let mut irHandedNext = 0
+private let mut irHandedMade = false
 
+// An empty `value` is that of a step the walk's own emitter makes: nothing to hand over.
 internal fn irHandOver(node: Ptr, value: String) {
-    if (irHandedCount == 0) { irHanded = HashMap<U64, String>() }
-    irHanded.insert(addressOf(node) as U64, value.clone())
+    if (value.equals("")) { return }
+    if (irHandedMade == false) {
+        irHandedNodes = []
+        irHandedValues = []
+        irHandedMade = true
+    }
+    irHandedNodes.push(node)
+    irHandedValues.push(value.clone())
     irHandedCount = irHandedCount + 1
 }
 
@@ -20,10 +32,28 @@ internal fn irHandedAny() -> Bool { return irHandedCount > 0 }
 
 // "" for a node nothing was handed over for.
 internal fn irHandedValue(node: Ptr) -> String {
-    return irHanded.getOr(addressOf(node) as U64, "".clone())
+    for i in irHandedNext..<irHandedCount {
+        if (irHandedNodes[i] == node) {
+            irHandedNext = i
+            return irHandedValues[i].clone()
+        }
+    }
+    for i in 0..<irHandedNext {
+        if (irHandedNodes[i] == node) {
+            irHandedNext = i
+            return irHandedValues[i].clone()
+        }
+    }
+    return "".clone()
 }
 
-internal fn irHandedClear() { irHandedCount = 0 }
+internal fn irHandedClear() {
+    if (irHandedCount == 0) { return }
+    irHandedNodes.clear()
+    irHandedValues.clear()
+    irHandedCount = 0
+    irHandedNext = 0
+}
 
 // The value at the root of each member chain a step emitted (ir.context's
 // irMemberRootValue). Handing over the chain's value must restore it, for the release the
@@ -37,6 +67,11 @@ internal fn irHandedKeepRoot(node: Ptr, root: String) {
         irHandedRootsMade = true
     }
     irHandedRoots.insert(addressOf(node) as U64, root.clone())
+}
+
+// Forgets the last function's chains.
+internal fn irHandedRootsClear() {
+    if (irHandedRootsMade and irHandedRoots.isEmpty == false) { irHandedRoots.clear() }
 }
 
 // "" for a node no chain was emitted at.

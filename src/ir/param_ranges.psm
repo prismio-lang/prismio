@@ -344,6 +344,7 @@ internal fn paramRangesKeepsNames(lowered: Int) -> Bool {
 // The facts of the lowered function `func`, for the emitter to ask until pirFactsEnd:
 // what every caller passes and every call answers, as the table has them.
 internal fn paramRangesAnalysePir(func: ASTNode, lowered: Int) {
+    if (pirFactsAsked(func.child2) == false) { return }
     pirFactsBegin()
     if (tagsFunctionUnchecked(func)) { pirFactsUnchecked() }
     let symbol = functionSymbolName(func)
