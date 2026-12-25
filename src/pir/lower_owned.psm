@@ -174,7 +174,8 @@ private fn pirBindsNumber(program: PirProgram, node: ASTNode) -> Bool {
 // Whether `node` makes a value of its own, which a `let` takes.
 private fn pirIsMade(node: Ptr) -> Bool {
     let kind = ptr_to_node(node).kind
-    return kind == NodeKind.CALL_EXPR or kind == NodeKind.STRUCT_LITERAL_EXPR or pirIsTextLiteral(node)
+    return kind == NodeKind.CALL_EXPR or kind == NodeKind.STRUCT_LITERAL_EXPR or kind == NodeKind.SPAWN_EXPR
+        or kind == NodeKind.JOIN_EXPR or pirIsTextLiteral(node)
 }
 
 private fn pirBindsOwned(program: PirProgram, node: ASTNode) -> Bool {
@@ -620,6 +621,7 @@ public fn pirOwnedExitVoid(f: PirFunc, l: PirLowering, node: Int, branch: Int) {
 // The builtins that make, build or read a String, whose emitters only evaluate their
 // arguments, once each and in order.
 public fn pirOwnedBuiltin(name: String) -> Bool {
+    if (name.startsWith("chan_")) { return true }
     if (name.equals("list_new") or name.equals("list_new_with_capacity") or name.equals("list_new_filled")) {
         return true
     }

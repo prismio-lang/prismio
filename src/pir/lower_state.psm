@@ -86,6 +86,9 @@ public fn pirIsOwnedType(types: PirTypes, valueType: Int) -> Bool {
             and pirIsOwnedType(types, types.child[valueType])
     }
     return match (types.kind[valueType]) {
+        // A handle and a channel: whether a binding releases one is the walk's declaration.
+        PirTypeKind.TASK => true
+        PirTypeKind.CHANNEL => true
         PirTypeKind.STRING => true
         PirTypeKind.STRUCT => true
         _ => false

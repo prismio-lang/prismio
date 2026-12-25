@@ -1,0 +1,79 @@
+// Task handles, `join`, futures and channels through pir.lower. The harness asserts the
+// names it lowered.
+// test: cache=never
+
+import std.io
+import std.string
+
+struct Job {
+    seed: Int
+}
+
+fn square(x: Int) -> Int {
+    return x * x
+}
+
+async fn doubled(x: Int) -> Int {
+    return x * 2
+}
+
+fn label(n: Int) -> String {
+    return "what the two kept tasks answered between them: ".concat(n.toString())
+}
+
+fn kept(n: Int) -> Int {
+    let a = spawn square(n)
+    let b = spawn square(n + 1)
+    let first = join a
+    return first + join b
+}
+
+fn scoped(n: Int) -> Int {
+    scope {
+        spawn square(n)
+        spawn square(n + 1)
+    }
+    return n
+}
+
+fn future(n: Int) -> Int {
+    let pending = doubled(n)
+    let running = spawn pending
+    return join running
+}
+
+fn produce(jobs: Channel<Job>, count: Int) -> Int {
+    for i in 0..<count {
+        let _ = jobs.send(Job { seed: i })
+    }
+    jobs.close()
+    return count
+}
+
+fn drain(jobs: Channel<Job>) -> Int {
+    let mut total = 0
+    loop {
+        let taken = jobs.receive()
+        if (taken == none) { break }
+        let job = expect(taken)
+        total = total + job.seed
+    }
+    return total
+}
+
+fn piped(count: Int) -> Int {
+    let jobs = Channel<Job>(4)
+    let producer = spawn produce(jobs, count)
+    let total = drain(jobs)
+    let sent = join producer
+    jobs.free()
+    return total + sent
+}
+
+fn main() -> Int {
+    println(label(kept(3)))
+    println(scoped(4).toString())
+    println(future(21).toString())
+    println(piped(10).toString())
+    return 0
+}

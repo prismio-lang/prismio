@@ -545,7 +545,9 @@ def run_pir_emit_owned_test():
                                                     "held__Int", "matched__Int", "main")),
                 ("test_780_pir_optionals.psm", ("line__Int", "build__Int", "sum__Opt_Struct_Node",
                                                 "measured__Int", "spells__Int_String", "half__Int",
-                                                "narrowed__Int", "chosen__Int", "main")))
+                                                "narrowed__Int", "chosen__Int", "main")),
+                ("test_781_pir_tasks.psm", ("kept__Int", "scoped__Int", "future__Int", "produce__Ptr_Int",
+                                            "drain__Ptr", "piped__Int", "main")))
     problems = []
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)
