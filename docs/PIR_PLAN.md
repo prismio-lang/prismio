@@ -1699,9 +1699,19 @@ Clearing the graphs before code generation gives back nothing, since a cleared `
 **Left, in order.**
 
 1. Done (2026-12-26): a function emitted from PIR takes no mark from the walk's range pass.
-2. The 195 refusals in the compiler: computed `String`s (31), an owned value no `let` binds (24), an operand computed on
-   another path (23), a field computed after a struct that is copied (19), other forms of `??` (12) and a counted
-   element (11). Then a scope step for `region` and `scope` blocks, and loops and their versions as steps of their own.
+2. The refusals in the compiler: 201 on 2026-12-26, then 90, with 6,559 functions built from PIR. Gone: computed
+   `String`s, an owned value no `let` binds, operands computed on another path, and most of the fields computed
+   after a copied struct. What was behind them: a literal or a moved local stored into a `Vec` is the emitter's to
+   write; a `for`'s hidden collection is the loop's; a drop must not sweep the traps numbered before it; the
+   standard library's empty tables read nothing. Left: a field computed after a copied struct (11), a counted
+   element (11), an owned call result no `let` binds, an operator on a local no slot holds, an assignment to
+   something but an owned local, a collection that is no borrowed one (8 each), and `Ptr?` values (11 in two
+   reasons). Each of these is its own rule. Then a scope step for `region` and `scope` blocks, and loops and their
+   versions as steps of their own.
+
+   One miscompile came out of it, there since the flag could emit owned memory: where a function keeps names, a
+   number a `??` made was read from a step that yields nothing, so it read 0. Nothing built the shape until more
+   functions lowered around it.
 3. `--pir-emit` as the default, project builds included, with the full suite, `verify`, benchmarks and the gate; then
    delete the statements' walk and the AST range passes.
 4. P10, PIR in `.plib`: waits on question 4 of §22.
