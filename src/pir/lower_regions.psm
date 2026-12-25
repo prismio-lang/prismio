@@ -17,6 +17,8 @@ import pir.graph
 import pir.plan
 import pir.lower_state
 import pir.lower_memory
+import pir.lower_optionals
+import pir.lower_owned
 import aifcore.arenas
 import aifcore.extents
 import ir.stmt
@@ -168,37 +170,61 @@ public fn pirRegionsExit(l: PirLowering, at: Ptr, floor: Int) {
     }
 }
 
-// Every arm of the run has to mean the same read from its slots as from PIR's values: it
-// returns something written out in full.
-private fn pirRunReturnsLiterals(l: PirLowering, run: Int) -> Bool {
+// Every arm of the run has to mean the same read from its slots as from PIR's values: what it
+// returns reads only what has one, which is anything where names are kept and else the
+// parameters.
+private fn pirRunReadsSlots(l: PirLowering, run: Int) -> Bool {
+    if (l.named) { return true }
     let mut p = l.runFirst[run]
     repeat(l.runCount[run]) {
         let only = ptr_to_node(ptr_to_node(ptr_to_node(p).child2).child1)
-        let mut value = only.child1
-        if (nodeExists(value) and ptr_to_node(value).kind == NodeKind.UNARY_EXPR) { value = ptr_to_node(value).child1 }
-        if (nodeExists(value) and ptr_to_node(value).kind != NodeKind.LITERAL_EXPR) { return false }
+        if (pirReadsOnly(only.child1, l.paramNames) == false) { return false }
         p = ptr_to_node(p).next
     }
     return true
 }
 
+// The arms only return, so what a branch of a run hands on is what it was handed: an owned
+// local under its name, or a number its slot holds.
+private fn pirPassDispatched(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int) {
+    for k in 0..<f.resCount[branch] {
+        let result = pirResultAt(f, branch, k)
+        if (pirIsNamedLocal(program, f, l, result)) {
+            pirLoadName(f, l, result)
+            continue
+        }
+        // The branch is handed the owned locals it gives back, in order, after its condition.
+        if (f.resCount[branch] == f.opCount[branch] - 1) {
+            let handed = pirOperandAt(f, branch, k + 1)
+            if (f.valType[handed] == f.valType[result]) { l.same[result] = pirSameAs(l, handed) }
+        }
+        if (l.same[result] < 0 or pirOwnedResult(program, f, branch, k) == false) {
+            pirRefuse(l, "a String dispatch whose arms merge a value")
+            return
+        }
+        pirOwnedMerged(l, result)
+    }
+}
+
 // Whether `node` of the spine belongs to a run, which the run's first `equals` emits whole,
-// in each copy of a loop around it. The walk reads the subject from the slot of the name
-// written, so that has to be the parameter whose value PIR reads.
-public fn pirLowerDispatch(f: PirFunc, l: PirLowering, node: Int, floor: Int) -> Bool {
+// in each copy of a loop around it: the walk reads the subject from the slot of the name
+// written and builds each arm from its syntax.
+public fn pirLowerDispatch(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, floor: Int) -> Bool {
     if (l.runFirst.length == 0 or nodeIsNull(f.nodeAst[node])) { return false }
     let run = l.runOf.getOr(addressOf(f.nodeAst[node]) as U64, 0 - 1)
     if (run < 0) { return false }
-    if (f.op[node] == PirOp.BRANCH and f.resCount[node] > 0) { pirRefuse(l, "a String dispatch whose arms merge a value") }
+    if (f.op[node] == PirOp.BRANCH) { pirPassDispatched(program, f, l, node) }
     if (f.op[node] == PirOp.CALL and f.opCount[node] > 0) {
         let written = ptr_to_node(f.nodeAst[node])
-        if (pirReadsParameter(f, pirOperandAt(f, node, 0), written.child2) == false) {
-            pirRefuse(l, "a String dispatch on what is no parameter")
+        let subject = pirOperandAt(f, node, 0)
+        if (pirReadsParameter(f, subject, written.child2) == false
+                and (l.named == false or pirSlotHolds(program, f, l, subject, written.child2) == false)) {
+            pirRefuse(l, "a String dispatch on a local no slot holds")
         }
     }
     if (f.op[node] != PirOp.CALL or f.nodeAst[node] != ptr_to_node(l.runFirst[run]).child1) { return true }
-    if (pirRunReturnsLiterals(l, run) == false) {
-        pirRefuse(l, "a String dispatch whose arms return computed values")
+    if (pirRunReadsSlots(l, run) == false) {
+        pirRefuse(l, "a String dispatch whose arms read a local")
         return true
     }
     pirRegionsAt(l, l.runFirst[run], floor)

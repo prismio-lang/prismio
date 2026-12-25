@@ -548,7 +548,8 @@ def run_pir_emit_owned_test():
                                                 "narrowed__Int", "chosen__Int", "main")),
                 ("test_781_pir_tasks.psm", ("kept__Int", "scoped__Int", "future__Int", "produce__Ptr_Int",
                                             "drain__Ptr", "piped__Int", "main")),
-                ("test_782_pir_dyn_make.psm", ("viaDyn__Struct_dyn$Shape_Int", "measured__Int", "main")))
+                ("test_782_pir_dyn_make.psm", ("viaDyn__Struct_dyn$Shape_Int", "measured__Int", "main")),
+                ("test_783_pir_dispatch.psm", ("computed__String_Int", "sizeOf__Int", "ofLocal__Int", "main")))
     problems = []
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)

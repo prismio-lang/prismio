@@ -644,7 +644,7 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         }
         pirLowerTraps(program, f, l, reg, from, node)
         from = node
-        if (pirLowerDispatch(f, l, node, outer)) {
+        if (pirLowerDispatch(program, f, l, node, outer)) {
             pirLowerWrites(program, f, l, reg, node)
             node = f.nodeNext[node]
             continue
@@ -931,8 +931,10 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
         } else {
             why = pirLowerFunction(program, decl, program.funcs[i], false, steps)
         }
-        // The walk hoists and versions a loop's accesses, by the names they read.
-        if (why.equals("a collection accessed in a loop")) {
+        // The walk hoists and versions a loop's accesses, by the names they read, and builds
+        // the arms of a String dispatch from them.
+        if (why.equals("a collection accessed in a loop") or why.startsWith("a String dispatch whose arms read")
+                or why.equals("a String dispatch on a local no slot holds")) {
             why = pirLowerFunction(program, decl, program.funcs[i], true, steps)
         }
         if (why.equals("")) {

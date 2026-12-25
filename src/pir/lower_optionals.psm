@@ -64,7 +64,7 @@ public fn pirLowerOptionalOperator(program: PirProgram, f: PirFunc, l: PirLoweri
 }
 
 // Whether every name under `at`, but a callee's, is one of `names`.
-private fn pirReadsOnly(at: Ptr, names: Vec<String>) -> Bool {
+public fn pirReadsOnly(at: Ptr, names: Vec<String>) -> Bool {
     let mut p = at
     while (nodeExists(p)) {
         let n = ptr_to_node(p)
