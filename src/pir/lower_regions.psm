@@ -80,14 +80,38 @@ private fn pirMapBlock(l: PirLowering, block: Ptr, around: Int, record: Bool) {
     }
 }
 
-// Whether `block` declares a local of its own. No step opens a scope for a `region` or
-// `scope` block, so in a function that keeps names the local would answer for its name after
-// the block, over an outer local, a parameter or a global, and a debugger would see it there.
-private fn pirRegionDeclares(block: Ptr) -> Bool {
+// Whether `name` is written anywhere from `first` on, or under it, outside `block`.
+private fn pirNamesOutside(first: Ptr, block: Ptr, name: String) -> Bool {
+    let mut p = first
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (p != block) {
+            // Any kind of node: a read, a declaration, a target, a binder. A field or a
+            // string that spells the name too only refuses more.
+            if (n.s1.equals(name)) { return true }
+            if (pirNamesOutside(n.child1, block, name) or pirNamesOutside(n.child2, block, name)
+                    or pirNamesOutside(n.child3, block, name)) {
+                return true
+            }
+        }
+        p = n.next
+    }
+    return false
+}
+
+// Whether a `let` of `block` needs the block's own scope. No step opens one for a `region`
+// or `scope` block, so in a function that keeps names the local would answer for its name
+// after the block: over an outer local, a parameter or a global of that name, or in a
+// debugger's eyes at all.
+private fn pirRegionNeedsScope(l: PirLowering, block: Ptr) -> Bool {
     let mut p = ptr_to_node(block).child1
     while (nodeExists(p)) {
-        if (ptr_to_node(p).kind == NodeKind.VARIABLE_DECL) { return true }
-        p = ptr_to_node(p).next
+        let stmt = ptr_to_node(p)
+        if (stmt.kind == NodeKind.VARIABLE_DECL
+                and (ir_debug_enabled() != 0 or pirNamesOutside(l.body, block, stmt.s1))) {
+            return true
+        }
+        p = stmt.next
     }
     return false
 }
@@ -107,7 +131,7 @@ private fn pirMapStatement(l: PirLowering, at: Ptr, around: Int, record: Bool) {
     } else if (n.kind == NodeKind.IF_STATEMENT and nodeExists(n.child2) and tagsBlockUnchecked(ptr_to_node(n.child2))) {
         inside = pirBracketNew(l, at, false, around)
     } else if (n.kind == NodeKind.REGION_STATEMENT) {
-        if (l.named and pirRegionDeclares(n.child1)) { pirRefuse(l, "a `let` in a `region` or `scope` block") }
+        if (l.named and pirRegionNeedsScope(l, n.child1)) { pirRefuse(l, "a `let` in a `region` or `scope` that needs its scope") }
         inside = pirBracketNew(l, at, true, around)
     }
     pirMapBracket(l, at, inside, record)
