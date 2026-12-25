@@ -42,7 +42,7 @@ internal fn irPirArgument(e: PirEmission, at: Ptr, value: String) {
 // first, but the one in slot `keep`.
 internal fn irPirCheckReleases(e: PirEmission, floor: Int, keep: String) {
     // The kept lists older than every binding a step released: no step knows of them.
-    irPirReleaseCaches(e, floor, ir_drop_count(floor))
+    irPirReleaseHidden(e, floor, ir_drop_count(floor))
     let mut at = 0
     let mut same = true
     for i in 0..<ir_drop_count(floor) {
@@ -71,13 +71,18 @@ internal fn irPirBind(at: Ptr, value: String) -> String {
     return ir_get_var_slot(stmt.s1)
 }
 
-// The hidden bindings the walk declares around a loop that keeps its lists (ir/loop_reuse.psm)
-// stay in its drop list, which counts from the newest: those from `floor` newer than the drop
-// at `end` are released in their turn.
-private fn irPirReleaseCaches(e: PirEmission, floor: Int, end: Int) {
+// Whether the walk declared the binding in `slot` on its own account: a list a loop keeps
+// (ir/loop_reuse.psm), or a temporary a frame struct's field holds (spillOwnedFieldTemporary).
+private fn irPirIsHiddenBinding(slot: String) -> Bool {
+    return slot.indexOf("$reuse.") >= 0 or slot.indexOf("fieldtmp.") >= 0
+}
+
+// Those stay in the walk's drop list, which counts from the newest, and no step names them:
+// the ones from `floor` newer than the drop at `end` are released in their turn.
+private fn irPirReleaseHidden(e: PirEmission, floor: Int, end: Int) {
     for i in 0..<end {
         let slot = ir_drop_slot(floor, i)
-        if (slot.indexOf("$reuse.") >= 0 and e.released.contains(slot) == false) {
+        if (irPirIsHiddenBinding(slot) and e.released.contains(slot) == false) {
             generateDrop(floor, i)
             e.released.push(slot.clone())
         }
@@ -93,7 +98,7 @@ internal fn irPirRelease(e: PirEmission, at: Ptr, slot: String) {
     }
     for i in 0..<ir_drop_count(0) {
         if (ir_drop_slot(0, i).equals(slot)) {
-            irPirReleaseCaches(e, 0, i)
+            irPirReleaseHidden(e, 0, i)
             generateDrop(0, i)
             e.released.push(slot.clone())
             return

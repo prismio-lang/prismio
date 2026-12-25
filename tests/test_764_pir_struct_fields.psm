@@ -1,0 +1,78 @@
+// Struct literals the walk makes over what PIR computed: a list as a field, a struct a call
+// made ahead of other fields, and a temporary given to a struct of the frame, which the walk
+// holds in a binding of its own that each exit releases. The harness asserts the names
+// pir.lower took.
+
+import std.io
+import std.string
+
+struct Inner {
+    public count: Int,
+    public tag: String,
+}
+
+struct Holder {
+    public name: String,
+    public inner: Inner,
+    public marks: Vec<Int>,
+    public words: Vec<String>,
+}
+
+struct Pair {
+    public left: String,
+    public right: Int,
+}
+
+fn word(n: Int) -> String { return "a rather long word to own, number ".concat(n.toString()) }
+
+fn inner(n: Int) -> Inner { return Inner { count: n, tag: word(n) } }
+
+fn empty(n: Int) -> Holder {
+    return Holder { name: word(n), inner: inner(n), marks: [], words: [] }
+}
+
+fn filled(n: Int) -> Holder {
+    let marks: Vec<Int> = [n, n + 1]
+    let mut words: Vec<String> = []
+    words.push(word(n))
+    return Holder { name: word(n + 1), inner: inner(n), marks: marks, words: words }
+}
+
+fn measure(h: Holder) -> Int { return h.name.length + h.inner.tag.length + h.marks.length + h.words.length }
+
+fn built(n: Int) -> Int {
+    let a = empty(n)
+    let b = filled(n)
+    return measure(a) + measure(b)
+}
+
+fn framed(n: Int) -> Int {
+    let p = Pair { left: word(n), right: n }
+    return p.left.length + p.right
+}
+
+fn early(n: Int) -> Int {
+    let p = Pair { left: word(n), right: n }
+    if (n > 2) { return p.left.length }
+    let q = Pair { left: word(n + 1), right: p.right }
+    return q.left.length + q.right
+}
+
+fn inLoop(n: Int) -> Int {
+    let mut total = 0
+    for i in 0..<n {
+        let p = Pair { left: word(i), right: i }
+        if (i == 3) { break }
+        total = total + p.left.length
+    }
+    return total
+}
+
+fn main() -> Int {
+    let mut total = 0
+    for i in 0..<6 {
+        total = total + built(i) + framed(i) + early(i) + inLoop(i)
+    }
+    println(total.toString())
+    return 0
+}

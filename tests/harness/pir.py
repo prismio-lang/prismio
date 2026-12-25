@@ -554,7 +554,10 @@ def run_pir_emit_owned_test():
                                                    "fieldAssigned__Int_String", "picked__Struct_Box_Int",
                                                    "arrays__Int", "main")),
                 ("test_763_pir_arm_drops.psm", ("both__Int", "either__Int", "nested__Int", "lentToCall__Int",
-                                                "compared__Int", "split__Int", "main")))
+                                                "compared__Int", "split__Int", "main")),
+                ("test_764_pir_struct_fields.psm", ("inner__Int", "empty__Int", "filled__Int",
+                                                    "built__Int", "framed__Int", "early__Int",
+                                                    "inLoop__Int", "main")))
     problems = []
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)
