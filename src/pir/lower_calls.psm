@@ -67,7 +67,8 @@ public fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, 
     }
     let step = pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
     // The first result is what the call answers, unless it is an `inout` argument given back.
-    if (f.resCount[node] > 0 and l.version[pirResultAt(f, node, 0)] == 0) {
+    if (f.resCount[node] > 0 and l.version[pirResultAt(f, node, 0)] == 0
+            and f.valFrom[pirResultAt(f, node, 0)] < 0) {
         let value = pirResultAt(f, node, 0)
         l.typed[value] = f.nodeAst[node]
         pirName(l, value, step)
@@ -161,6 +162,10 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
 
     let mut operands: Vec<Int> = []
     let mut args: Vec<Ptr> = []
+    // The locals `inout` arguments give back: each result, the operand it was, and the name.
+    let mut rebound: Vec<Int> = []
+    let mut reboundOf: Vec<Int> = []
+    let mut reboundAt: Vec<Ptr> = []
     let mut position = 0
     let mut argPtr = written.child2
     while (nodeExists(argPtr)) {
@@ -175,23 +180,15 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
                 return
             }
             paramPtr = param.next
-            if (param.s2.equals("inout")) {
-                // Our own `inout` parameter passed on: the walk reads it by name, and what
-                // comes back is the same slot.
-                let mut passedOn = position < f.opCount[node] and given < f.resCount[node]
-                if (passedOn) {
-                    let operand = pirOperandAt(f, node, position)
-                    passedOn = (pirReadsVersion(f, l, operand, argPtr) or pirReadsParameter(f, operand, argPtr))
-                        and l.version[pirResultAt(f, node, given)] < 0
-                }
-                if (passedOn == false) {
-                    pirRefuse(l, "an `inout` argument that is no `inout` parameter")
-                    return
-                }
+            // An `inout` argument is a struct or a collection, which the callee writes
+            // through: codegen passes it as any borrow. A local is given a new value by
+            // it in the graph, which is the same object under the same name.
+            if (param.s2.equals("inout") and given < f.resCount[node]
+                    and f.valFrom[pirResultAt(f, node, given)] == position) {
+                rebound.push(pirResultAt(f, node, given))
+                reboundOf.push(pirOperandAt(f, node, position))
+                reboundAt.push(argPtr)
                 given = given + 1
-                position = position + 1
-                argPtr = ptr_to_node(argPtr).next
-                continue
             }
         }
         pirLowerArgument(program, f, l, node, position, argPtr, args, operands)
@@ -204,6 +201,22 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         return
     }
     pirLowerHanded(f, l, node, args, operands)
+    for i in 0..<rebound.length { pirRebound(f, l, rebound[i], reboundOf[i], reboundAt[i]) }
+}
+
+// `after` is the local written at `argPtr`, which `before` was: the same object. Versions of
+// an `inout` parameter are already marked so.
+private fn pirRebound(f: PirFunc, l: PirLowering, after: Int, before: Int, argPtr: Ptr) {
+    if (l.version[after] < 0 or l.ok == false) { return }
+    let same = pirSameAs(l, before)
+    if (l.known[same] == false) {
+        // The walk reads an element's `let` itself, by the name.
+        if (pirReadsElementLet(f, l, before, argPtr) == false) { pirRefuse(l, "an `inout` local no step holds") }
+        return
+    }
+    l.same[after] = same
+    l.typed[after] = l.typed[same]
+    pirName(l, after, l.made[same])
 }
 
 // `expect(o)` on a number's `T?`: the walk's emitter, over the value.

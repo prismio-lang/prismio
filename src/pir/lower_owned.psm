@@ -24,7 +24,7 @@ private fn pirIsOwnedValue(program: PirProgram, f: PirFunc, value: Int) -> Bool 
 }
 
 // The value `value` is another name of: a branch hands an owned local to each arm and back.
-private fn pirSameAs(l: PirLowering, value: Int) -> Int {
+public fn pirSameAs(l: PirLowering, value: Int) -> Int {
     if (l.same[value] >= 0) { return l.same[value] }
     return value
 }
@@ -669,8 +669,8 @@ public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     // The assignment it is the right-hand side of makes it (pirOwnedAssign).
     if (l.assigned.contains(addressOf(f.nodeAst[node]) as U64)) { return }
     let value = pirResultAt(f, node, 0)
-    // An `inout` argument given back is the parameter it was, and nobody's result.
-    if (l.version[value] < 0) { return }
+    // An `inout` argument given back is what it was, and nobody's result.
+    if (l.version[value] < 0 or f.valFrom[value] >= 0) { return }
     // Nothing releases a struct an extern lends.
     let owned = pirIsOwnedValue(program, f, value) and pirIsLentStruct(program, f, value) == false
     let decl = l.letOf.getOr(addressOf(f.nodeAst[node]) as U64, -1)
