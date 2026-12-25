@@ -100,9 +100,11 @@ internal fn irPirBind(at: Ptr, value: String) -> String {
 }
 
 // Whether the walk declared the binding in `slot` on its own account: a list a loop keeps
-// (ir/loop_reuse.psm), or a temporary a frame struct's field holds (spillOwnedFieldTemporary).
+// (ir/loop_reuse.psm), or a temporary a frame struct's field holds (spillOwnedFieldTemporary),
+// a `??` keeps or a `spawn` is handed.
 private fn irPirIsHiddenBinding(slot: String) -> Bool {
     return slot.indexOf("$reuse.") >= 0 or slot.indexOf("fieldtmp.") >= 0
+        or slot.indexOf("coalescetmp.") >= 0 or slot.indexOf("spawnarg.") >= 0
 }
 
 // Those stay in the walk's drop list, which counts from the newest, and no step names them:

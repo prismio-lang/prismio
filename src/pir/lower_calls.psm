@@ -13,6 +13,7 @@ import pir.plan
 import pir.lower_state
 import pir.lower_memory
 import pir.lower_owned
+import pir.lower_optionals
 import ir.pir_owned
 import common.float_builtins
 import common.int_builtins
@@ -91,9 +92,11 @@ public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node
     }
     let kind = program.types.kind[f.valType[operand]]
     if ((kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT or kind == PirTypeKind.DYN
+            or kind == PirTypeKind.CHANNEL or (kind == PirTypeKind.OPTIONAL and pirIsOwnedType(program.types, f.valType[operand]))
             or pirIsBorrowedCollection(program.types, f.valType[operand]))
             and pirReadsBorrow(f, operand, argPtr) == false and pirReadsVersion(f, l, operand, argPtr) == false
-            and pirIsBound(l, operand) == false and ptr_to_node(argPtr).kind != NodeKind.ARRAY_LITERAL_EXPR) {
+            and pirIsBound(l, operand) == false and ptr_to_node(argPtr).kind != NodeKind.ARRAY_LITERAL_EXPR
+            and ptr_to_node(argPtr).kind != NodeKind.DYN_MAKE) {
         pirRefuse(l, "a borrowed argument that is no parameter or field")
         return
     }
@@ -227,24 +230,28 @@ private fn pirRebound(f: PirFunc, l: PirLowering, after: Int, before: Int, argPt
     pirName(l, after, l.made[same])
 }
 
-// `expect(o)` on a number's `T?`: the walk's emitter, over the value.
+// `expect(o)`: the walk's emitter, over the value. Of a reference's `T?` it answers the
+// pointer it was given, so the result is another view of the argument.
 public fn pirLowerPresence(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
     if (written.kind != NodeKind.CALL_EXPR or nodeIsNull(written.child2) or f.resCount[node] != 1
-            or typeIsValueOptional(nodeGetType(ptr_to_node(written.child2))) == false) {
-        pirRefuse(l, "an optional that is not a number's")
+            or f.opCount[node] != 1) {
+        pirRefuse(l, "an `expect` of another form")
+        return
+    }
+    let value = pirOperandAt(f, node, 0)
+    let number = typeIsValueOptional(nodeGetType(ptr_to_node(written.child2)))
+    if (number == false and pirHolds(program, f, value, PirHeldAs.ARGUMENT) == false) {
+        pirRefuseHeld(program, f, l, value, PirHeldAs.ARGUMENT)
         return
     }
     if (pirResultIsHeld(program, f, l, node) == false) { return }
-    let mut operands: Vec<Int> = []
-    let mut args: Vec<Ptr> = []
-    let mut argPtr = written.child2
-    for position in 0..<f.opCount[node] {
-        if (nodeIsNull(argPtr)) { break }
-        operands.push(pirOperandOf(program, f, l, pirOperandAt(f, node, position)))
-        args.push(argPtr)
-        argPtr = ptr_to_node(argPtr).next
+    if (pirSlotHolds(program, f, l, value, written.child2) == false) {
+        pirRefuse(l, "an `expect` of a local no slot holds")
+        return
     }
+    let mut operands: Vec<Int> = [pirOperandOf(program, f, l, value)]
+    let mut args: Vec<Ptr> = [written.child2]
     if (l.ok == false) { return }
     pirLowerHanded(f, l, node, args, operands)
 }

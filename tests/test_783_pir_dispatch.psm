@@ -1,0 +1,37 @@
+// A run of `if`s on one String, from pir.lower: arms that return computed values, and a
+// subject that is a local. The harness asserts the names it lowered.
+
+import std.io
+import std.string
+
+fn computed(word: String, n: Int) -> Int {
+    if (word.equals("add")) { return n + 1 }
+    if (word.equals("double")) { return n * 2 }
+    if (word.equals("square")) { return n * n }
+    if (word.equals("negate")) { return 0 - n }
+    return n
+}
+
+fn sizeOf(n: Int) -> String {
+    if (n > 2) { return "large".clone() }
+    return "small".clone()
+}
+
+fn ofLocal(n: Int) -> String {
+    let word = sizeOf(n)
+    if (word.equals("large")) { return "it is ".concat(word, " at ", n.toString()) }
+    if (word.equals("small")) { return "only ".concat(word, " at ", n.toString()) }
+    if (word.equals("tiny")) { return "barely ".concat(word) }
+    if (word.equals("vast")) { return "very ".concat(word) }
+    return "no such word".clone()
+}
+
+fn main() -> Int {
+    let words: Vec<String> = ["add", "double", "square", "negate", "other"]
+    let mut total = 0
+    for i in 0..<words.length { total = total * 3 + computed(words[i], 5) }
+    println(total.toString())
+    println(ofLocal(1))
+    println(ofLocal(9))
+    return 0
+}

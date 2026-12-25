@@ -1,0 +1,35 @@
+// A trait object built around a local, through pir.lower. The harness asserts the names it
+// lowered.
+
+import std.io
+import std.string
+
+trait Shape {
+    fn area(self, k: Int) -> Int
+}
+
+struct Sq {
+    side: Int
+}
+
+impl Shape for Sq {
+    fn area(self, k: Int) -> Int { return self.side * self.side * k }
+}
+
+fn viaDyn(s: dyn Shape, k: Int) -> Int {
+    return s.area(k)
+}
+
+fn label(n: Int) -> String {
+    return "the area of a square seen through its trait: ".concat(n.toString())
+}
+
+fn measured(side: Int) -> Int {
+    let square = Sq { side: side }
+    return viaDyn(square, 2)
+}
+
+fn main() -> Int {
+    println(label(measured(3)))
+    return 0
+}

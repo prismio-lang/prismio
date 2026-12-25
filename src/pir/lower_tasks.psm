@@ -1,12 +1,13 @@
-// `spawn` as a statement, for pir.lower. PIR writes the call that is spawned and then the
-// spawn, which holds no operand; the walk's emitter makes both from the statement, over the
-// call's arguments handed to it. A task whose handle is kept, and `join`, are not lowered.
+// `spawn` and `join`, for pir.lower. PIR writes the call that is spawned and then the spawn;
+// the walk's emitter makes both from the syntax, over the call's arguments handed to it: from
+// the statement, from the `let` that keeps the handle, or where the handle is used.
 //
 // `scope` needs nothing here: it is one of the brackets pir.lower_regions rebuilds. An
 // `async fn` needs nothing either: the backend makes the coroutine, and each `await` is a
 // call.
 
 import std.string
+import std.sys
 import ast.nodes
 import pir.types
 import pir.graph
@@ -14,6 +15,8 @@ import pir.builder
 import pir.plan
 import pir.lower_state
 import pir.lower_calls
+import pir.lower_owned
+import pir.lower_optionals
 
 // The expression statement that is `expr`, or null.
 private fn pirStatementOf(node: Ptr, expr: Ptr) -> Ptr {
@@ -35,37 +38,96 @@ public fn pirIsSpawned(f: PirFunc, node: Int) -> Bool {
     return spawn.kind == NodeKind.SPAWN_EXPR and spawn.child1 == f.nodeAst[node]
 }
 
-// The spawn at `node`, after the call node `call`.
+// The spawn at `node`, after the call node `call`, or `spawn fut`, which starts a future.
 public fn pirLowerSpawn(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, call: Int) {
     let at = f.nodeAst[node]
     let spawn = ptr_to_node(at)
-    let statement = pirStatementOf(l.body, at)
-    // `i2` marks a future that is built and not started, or started from one.
-    if (call < 0 or spawn.kind != NodeKind.SPAWN_EXPR or spawn.i2 != 0 or nodeIsNull(statement)
-            or f.nodeAst[call] != spawn.child1) {
-        pirRefuse(l, "a `spawn` whose task is kept")
+    if (spawn.kind != NodeKind.SPAWN_EXPR) {
+        pirRefuse(l, "a `spawn` of another form")
         return
     }
-    let written = ptr_to_node(spawn.child1)
     let mut operands: Vec<Int> = []
     let mut args: Vec<Ptr> = []
-    let mut position = 0
-    let mut argPtr = written.child2
-    while (nodeExists(argPtr) and l.ok) {
-        // The task takes what it is handed, so a value this function releases cannot go.
-        if (position >= f.opCount[call] or pirIsBound(l, pirOperandAt(f, call, position))) {
-            pirRefuse(l, "a `spawn` handed an owned local")
+    if (spawn.i2 == 3) {
+        if (f.opCount[node] != 1 or pirSlotHolds(program, f, l, pirOperandAt(f, node, 0), spawn.child1) == false) {
+            pirRefuse(l, "a `spawn` of a future no slot holds")
             return
         }
-        pirLowerArgument(program, f, l, call, position, argPtr, args, operands)
-        position = position + 1
-        argPtr = ptr_to_node(argPtr).next
+        operands.push(pirOperandOf(program, f, l, pirOperandAt(f, node, 0)))
+        args.push(spawn.child1)
+    } else {
+        if (call < 0 or f.nodeAst[call] != spawn.child1) {
+            pirRefuse(l, "a `spawn` of another form")
+            return
+        }
+        let written = ptr_to_node(spawn.child1)
+        let mut position = 0
+        let mut argPtr = written.child2
+        while (nodeExists(argPtr) and l.ok) {
+            if (position >= f.opCount[call]) {
+                pirRefuse(l, "a call whose arguments are not its operands")
+                return
+            }
+            // A temporary the walk keeps until the scope ends, where only kept names
+            // release it. A local the task takes is not in the walk's drop list, so no
+            // release the lowering emits for it does anything.
+            if (l.named == false and pirIsBound(l, pirOperandAt(f, call, position))) {
+                pirRefuse(l, "a `spawn` handed an owned local")
+                return
+            }
+            pirLowerArgument(program, f, l, call, position, argPtr, args, operands)
+            position = position + 1
+            argPtr = ptr_to_node(argPtr).next
+        }
+        if (l.ok and position != f.opCount[call]) {
+            pirRefuse(l, "a call whose arguments are not its operands")
+        }
+        for j in 0..<f.opCount[call] { pirDispose(l, pirOperandAt(f, call, j)) }
     }
     if (l.ok == false) { return }
-    if (position != f.opCount[call]) {
-        pirRefuse(l, "a call whose arguments are not its operands")
+    for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, args[i], operands[i], 0) }
+    let statement = pirStatementOf(l.body, at)
+    if (nodeExists(statement)) {
+        pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
         return
     }
-    for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, args[i], operands[i], 0) }
-    pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
+    if (f.resCount[node] != 1) {
+        pirRefuse(l, "a `spawn` with no handle")
+        return
+    }
+    let value = pirResultAt(f, node, 0)
+    l.typed[value] = at
+    // A `let`'s is made by the declaration.
+    let mut emitted = PirLowOp.CALL
+    if (l.letOf.contains(addressOf(at) as U64) and l.named) { emitted = PirLowOp.NOTHING }
+    pirName(l, value, pirEmitStep(l, emitted, at, 0, 0))
+    pirOwnedCall(program, f, l, node)
+}
+
+// `join handle`: the walk's emitter, over the handle.
+public fn pirLowerJoin(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let at = f.nodeAst[node]
+    let written = ptr_to_node(at)
+    if (written.kind != NodeKind.JOIN_EXPR or f.opCount[node] != 1) {
+        pirRefuse(l, "a `join` of another form")
+        return
+    }
+    let handle = pirOperandAt(f, node, 0)
+    if (pirSlotHolds(program, f, l, handle, written.child1) == false) {
+        pirRefuse(l, "a `join` of a handle no slot holds")
+        return
+    }
+    if (f.resCount[node] > 0 and pirResultIsHeld(program, f, l, node) == false) { return }
+    let operand = pirOperandOf(program, f, l, handle)
+    if (l.ok == false) { return }
+    pirEmitStep(l, PirLowOp.ARG, written.child1, operand, 0)
+    let walkMakes = l.named and l.letOf.contains(addressOf(at) as U64)
+    let mut emitted = PirLowOp.CALL
+    if (walkMakes) { emitted = PirLowOp.NOTHING }
+    let step = pirEmitStep(l, emitted, at, 0, 0)
+    if (f.resCount[node] > 0) {
+        let value = pirResultAt(f, node, 0)
+        l.typed[value] = at
+        pirName(l, value, step)
+    }
 }

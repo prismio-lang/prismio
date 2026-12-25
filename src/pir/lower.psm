@@ -649,7 +649,7 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         }
         pirLowerTraps(program, f, l, reg, from, node)
         from = node
-        if (pirLowerDispatch(f, l, node, outer)) {
+        if (pirLowerDispatch(program, f, l, node, outer)) {
             pirLowerWrites(program, f, l, reg, node)
             node = f.nodeNext[node]
             continue
@@ -667,6 +667,11 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         if (f.op[node] == PirOp.SPAWN) {
             pirLowerSpawn(program, f, l, node, spawned)
             spawned = 0 - 1
+        } else if (f.op[node] == PirOp.DYN_MAKE) {
+            pirLowerDynMake(program, f, l, node)
+        } else if (f.op[node] == PirOp.JOIN) {
+            pirLowerJoin(program, f, l, node)
+            pirOwnedCall(program, f, l, node)
         } else if (f.op[node] == PirOp.LOOP) {
             pirLowerLoop(program, f, l, node)
         } else if (f.op[node] == PirOp.BRANCH and f.regKind[reg] == PirRegionKind.LOOP and f.nodeAst[node] == f.nodeAst[f.regNode[reg]]) {
@@ -713,12 +718,16 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirLowerLength(program, f, l, node)
         } else if (f.op[node] == PirOp.EXPECT) {
             pirLowerPresence(program, f, l, node)
-        } else if (pirOwnedUnmade(f, l, node)) {
+            pirOwnedCall(program, f, l, node)
+        } else if (pirOwnedUnmade(f, l, node) or pirOwnedWraps(f, l, node)) {
             // The walk's `return` makes it.
         } else if (pirOwnedDrop(f, l, node)) {
             // The walk's scope releases it.
+        } else if (f.op[node] == PirOp.IS_SOME) {
+            // The test of the `??` that follows, whose emitter makes it.
         } else if (f.op[node] == PirOp.BRANCH and pirIsCoalesce(f.nodeAst[node])) {
             pirLowerCoalesce(program, f, l, node)
+            pirOwnedCall(program, f, l, node)
         } else if (f.op[node] == PirOp.BRANCH) {
             pirLowerBranch(program, f, l, node)
         } else if (f.op[node] == PirOp.EXIT) {
@@ -869,7 +878,8 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
         } else {
             why = pirLowerFunction(program, decl, program.funcs[i], false, l)
         }
-        // The walk hoists and versions a loop's accesses, by the names they read.
+        // The walk hoists and versions a loop's accesses, by the names they read, and builds
+        // the arms of a String dispatch from them.
         // So are the names a `let` or an assignment gives a value a second time, and a local
         // bound to a field or an element is declared only there.
         // And a temporary a frame struct holds is released from a scope.
@@ -878,6 +888,8 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
                 or why.equals("a borrowed argument that is no parameter or field")
                 or why.equals("a field of something that is no borrowed struct")
                 or why.equals("a collection that is no borrowed one")
+                or why.startsWith("a String dispatch whose arms read")
+                or why.equals("a String dispatch on a local no slot holds")
                 or (why.equals("") == false and pirNamesTwice(decl)))) {
             why = pirLowerFunction(program, decl, program.funcs[i], true, l)
         }

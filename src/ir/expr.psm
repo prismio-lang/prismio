@@ -520,10 +520,15 @@ private fn nodeReturnsAliasBeyondBare(n: ASTNode, name: String) -> Bool {
 // The binding `bound` unwraps, when the function's one `let bound = expect(source)` names a binding that is
 // itself only ever bound once; else "". `return bound` hands out `source`'s payload.
 internal fn irUnwrapSource(bound: String) -> String {
-    if (chainBindingCount(irFunctionBody, bound) != 1) { return "" }
-    let source = chainUnwrapSource(irFunctionBody, bound)
+    return irUnwrapSourceIn(irFunctionBody, bound)
+}
+
+// The same for the function body `body`, for pir.lower.
+public fn irUnwrapSourceIn(body: Ptr, bound: String) -> String {
+    if (chainBindingCount(body, bound) != 1) { return "" }
+    let source = chainUnwrapSource(body, bound)
     if (source.equals("")) { return "" }
-    if (chainBindingCount(irFunctionBody, source) != 1) { return "" }
+    if (chainBindingCount(body, source) != 1) { return "" }
     return source
 }
 
@@ -5060,6 +5065,15 @@ private fn coalesceSpillNode(call: ASTNode, side: String) -> Ptr {
     if (isFatStringKey(resultKey) == false and resultKey.equals("ptr") == false) { return ptr_null() }
     if (irArgumentIsOwnedTemporary(fallbackNode)) { return node_to_ptr(fallbackNode) }
     return ptr_null()
+}
+
+// Whether the `??` at `at`, or one in its fallback, keeps a temporary in a hidden slot its
+// scope releases, which no step of pir.lower does.
+public fn irPirCoalesceSpills(at: Ptr) -> Bool {
+    let call = ptr_to_node(at)
+    if (nodeExists(coalesceSpillNode(call, "L")) or nodeExists(coalesceSpillNode(call, "R"))) { return true }
+    let fallback = ptr_to_node(call.child2).next
+    return irCallIsCoalesce(ptr_to_node(fallback)) and irPirCoalesceSpills(fallback)
 }
 
 // "slot|storage key" of the hidden slot for one side of `call`, made and zeroed

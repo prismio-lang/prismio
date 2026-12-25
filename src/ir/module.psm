@@ -484,7 +484,7 @@ private fn generateFunction(func: ASTNode) {
         // PIR's facts answer for a lowered function but for its array subscripts, which are
         // only ever asked of the walk's marks.
         let indexes = moduleTreeIndexesArray(func.child2)
-        if (irFunctionPinsLocals == false and (indexes or fromPir == false or paramRangesReadsPir(lowered) == false)) {
+        if (irFunctionPinsLocals == false and (indexes or fromPir == false)) {
             let entry = paramRangesEntry(func)
             if (irFunctionHasLoop or indexes or entry.names.length > 0) { irNowrapPass = nowrapAnalyse(func, entry) }
         }

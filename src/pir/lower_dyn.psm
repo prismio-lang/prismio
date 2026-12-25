@@ -1,6 +1,6 @@
-// A method call on a trait object, for pir.lower: the walk's emitter reads the table and
-// calls through it, over the receiver and arguments PIR computed. Closures and function
-// values need nothing here: they are structs and a dispatcher by the time PIR sees them.
+// Trait objects, for pir.lower: the walk's emitters build one around a value and call through
+// its table, over the receiver and arguments PIR computed. Closures and function values need
+// nothing here: they are structs and a dispatcher by the time PIR sees them.
 
 import std.string
 import ast.nodes
@@ -10,6 +10,7 @@ import pir.builder
 import pir.plan
 import pir.lower_state
 import pir.lower_calls
+import pir.lower_optionals
 
 public fn pirLowerDynCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
@@ -40,4 +41,25 @@ public fn pirLowerDynCall(program: PirProgram, f: PirFunc, l: PirLowering, node:
         return
     }
     pirLowerHanded(f, l, node, args, operands)
+}
+
+// A value made a trait object: a box on the frame around it, which owns nothing.
+public fn pirLowerDynMake(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let at = f.nodeAst[node]
+    let written = ptr_to_node(at)
+    if (written.kind != NodeKind.DYN_MAKE or f.opCount[node] != 1 or f.resCount[node] != 1) {
+        pirRefuse(l, "a trait object of another form")
+        return
+    }
+    let value = pirOperandAt(f, node, 0)
+    if (pirSlotHolds(program, f, l, value, written.child1) == false) {
+        pirRefuse(l, "a trait object of a local no slot holds")
+        return
+    }
+    let operand = pirOperandOf(program, f, l, value)
+    if (l.ok == false) { return }
+    pirEmitStep(l, PirLowOp.ARG, written.child1, operand, 0)
+    let object = pirResultAt(f, node, 0)
+    l.typed[object] = at
+    pirName(l, object, pirEmitStep(l, PirLowOp.CALL, at, 0, 0))
 }

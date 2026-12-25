@@ -587,7 +587,14 @@ def run_pir_emit_owned_test():
                                                     "inLoop__Int", "main")),
                 ("test_765_pir_declared_and_elements.psm", ("zeroed__Int", "counted__String", "nested__Int",
                                                             "main")),
-                ("test_766_pir_copied_and_returned.psm", ("ofParameter__Struct_Named_Int", "main")))
+                ("test_766_pir_copied_and_returned.psm", ("ofParameter__Struct_Named_Int", "main")),
+                ("test_780_pir_optionals.psm", ("line__Int", "build__Int", "sum__Opt_Struct_Node",
+                                                "measured__Int", "spells__Int_String", "half__Int",
+                                                "narrowed__Int", "chosen__Int", "main")),
+                ("test_781_pir_tasks.psm", ("kept__Int", "scoped__Int", "future__Int", "produce__Ptr_Int",
+                                            "drain__Ptr", "piped__Int", "main")),
+                ("test_782_pir_dyn_make.psm", ("viaDyn__Struct_dyn$Shape_Int", "measured__Int", "main")),
+                ("test_783_pir_dispatch.psm", ("computed__String_Int", "sizeOf__Int", "ofLocal__Int", "main")))
     problems = []
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)
@@ -627,6 +634,54 @@ def run_pir_emit_owned_test():
             print(f"  {problem}")
         return False
     print(f"{GREEN}[PASS] owned functions lowered from PIR release what the walk releases{RESET}")
+    return True
+
+
+@harness_test(suite="pir")
+def run_pir_emit_facts_named_test():
+    """Range facts in functions that keep names (PIR_PLAN, P9, pir.facts_ranges).
+
+    Each function of test_784 adds its own constant. An addition that can wrap must carry no
+    `nsw`, one the facts bound must, and both builds print the same.
+    """
+    print(f"\n{BLUE}--- Running pir_emit_facts_named ---{RESET}")
+    source = TEST_DIR / "test_784_pir_facts_named.psm"
+    ir = scratch() / "facts_named.ll"
+    exe = scratch() / ("facts_named" + (".exe" if platform.system() == "Windows" else ""))
+    built = run_command([str(PRISMIO_EXE), "build", str(source), "--pir-emit", "--pir-coverage",
+                         "-o", str(ir)])
+    text = (built.stdout or "") + (built.stderr or "")
+    if built.returncode != 0:
+        print(f"{RED}[FAIL] pir_emit_facts_named: {elide_middle(text)}{RESET}")
+        return False
+    problems = [line for line in text.splitlines() if line.startswith("pir refused:")]
+    emitted = ir.read_text(encoding="utf-8", errors="replace")
+    bounded = {1000007, 1000008, 1000009, 1000016}
+    for constant in range(1000001, 1000018):
+        found = re.findall(rf"= (?:add|sub)( nsw)? i(?:32|64) [^,]*, {constant}$", emitted, re.M)
+        if not found:
+            problems.append(f"no addition of {constant} in the IR")
+        elif any(bool(mark) != (constant in bounded) for mark in found):
+            expected = "no `nsw`" if constant not in bounded else "`nsw`"
+            problems.append(f"the addition of {constant} should carry {expected}")
+    outputs = []
+    for emit in ([], ["--pir-emit"]):
+        built = run_command([str(PRISMIO_EXE), "build", str(source), *emit, "-o", str(exe)])
+        if built.returncode != 0:
+            problems.append(f"{emit} did not build: {elide_middle((built.stderr or ''))}")
+            continue
+        ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8",
+                             errors="replace")
+        outputs.append((ran.returncode, ran.stdout))
+        cleanup_files(exe)
+    if len(outputs) == 2 and outputs[0] != outputs[1]:
+        problems.append(f"{outputs[0]} became {outputs[1]}")
+    if problems:
+        print(f"{RED}[FAIL] pir_emit_facts_named{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] facts in functions that keep names mark only what cannot wrap{RESET}")
     return True
 
 
