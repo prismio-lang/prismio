@@ -373,11 +373,26 @@ public fn pirOwnedMerged(l: PirLowering, result: Int) {
 }
 
 public fn pirReleaseFrom(l: PirLowering, at: Ptr, mark: Int) {
+    pirReleaseAllBut(l, at, mark, -1, -1)
+}
+
+// Releases the bindings from `mark`, newest first, but the one at `kept` and any that holds
+// `carried`.
+private fn pirReleaseAllBut(l: PirLowering, at: Ptr, mark: Int, kept: Int, carried: Int) {
     let mut i = l.boundValue.length
     while (i > mark) {
         i = i - 1
-        pirEmitStep(l, PirLowOp.RELEASE, at, l.boundStep[i], 0)
+        if (i != kept and l.boundValue[i] != carried) { pirEmitStep(l, PirLowOp.RELEASE, at, l.boundStep[i], 0) }
     }
+}
+
+// Whether a binding other than `at` holds `value`.
+private fn pirHeldElsewhere(l: PirLowering, value: Int, at: Int) -> Bool {
+    let same = pirSameAs(l, value)
+    for i in 0..<l.boundValue.length {
+        if (i != at and (l.boundValue[i] == same or l.boundValue[i] == l.boundValue[at])) { return true }
+    }
+    return false
 }
 
 // The innermost binding below `mark` of the local `name`, or -1.
@@ -484,8 +499,25 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     else { operand = pirOperandOf(program, f, l, value) }
     if (l.ok == false) { return true }
     let prepared = pirEmitStep(l, PirLowOp.RETURN_VALUE, at, operand, 0)
-    if (owned) { pirDispose(l, value) }
-    pirReleaseFrom(l, at, 0)
+    // What goes out is not released: a returned name is that binding, or a parameter's and
+    // no binding's; anything else is whichever holds the value. The exit's check holds
+    // this against what the walk keeps.
+    let mut kept = -1
+    let mut carried = -1
+    if (owned) {
+        if (ptr_to_node(written.child1).kind == NodeKind.IDENTIFIER_EXPR) {
+            kept = pirNamedBinding(l, ptr_to_node(written.child1).s1, l.boundName.length)
+            // Which of two names the walk keeps is its declarations' to say.
+            if (kept >= 0 and pirHeldElsewhere(l, value, kept)) {
+                pirRefuse(l, "a returned value with two names")
+                return true
+            }
+        } else {
+            carried = pirSameAs(l, value)
+        }
+        pirDispose(l, value)
+    }
+    pirReleaseAllBut(l, at, 0, kept, carried)
     pirEmitStep(l, PirLowOp.OWNED_RETURN, at, prepared, 0)
     return true
 }

@@ -92,8 +92,9 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             operands.push(pirOperandOf(program, f, l, value))
             values.push(source)
             if (l.ok == false) { return }
-            // A struct a call just made is nobody else's to write to.
-            if (program.types.kind[f.valType[value]] == PirTypeKind.STRUCT and pirIsHeldElsewhere(source)) {
+            // A struct a call just made is nobody else's to write to; one it hands back,
+            // or an element it lends, is still where a later field's call can reach it.
+            if (program.types.kind[f.valType[value]] == PirTypeKind.STRUCT and irPirCallIsFresh(source) == false) {
                 if (inside) {
                     pirRefuse(l, "a struct copied into a nested literal")
                     return

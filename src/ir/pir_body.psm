@@ -474,7 +474,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             PirLowOp.SCOPE_BEGIN => { irPirScopeBegin(e) }
             PirLowOp.SCOPE_END => { irPirScopeEnd(e) }
             PirLowOp.BIND => { value = irPirBind(pirPlanStepAst(step), pirStepValue(e, left)) }
-            PirLowOp.RELEASE => { irPirRelease(e, pirPlanStepAst(step), e.values[left]) }
+            PirLowOp.RELEASE => { irPirRelease(e, e.values[left]) }
             PirLowOp.RETURN_VALUE => { irPirReturnValue(e, node, pirStepValue(e, left)) }
             PirLowOp.OWNED_RETURN => { irPirOwnedReturn(e, node) }
             PirLowOp.NOTHING => { }
