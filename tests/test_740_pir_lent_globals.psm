@@ -87,6 +87,17 @@ fn sumWords() -> Int {
     return total
 }
 
+// The Vec is read before the later argument's call replaces it, in a function that keeps
+// names as in one that does not.
+fn firstLength(v: Vec<Int>, n: Int) -> Int { return v.length * 100 + n }
+
+fn argumentsInOrder() -> Int { return firstLength(numbers, replace(2)) }
+
+fn argumentsInOrderKept() -> Int {
+    let tag = "kept".concat(" names")
+    return firstLength(numbers, replace(4)) * 100 + tag.length
+}
+
 // A parameter of a global's name is the parameter.
 fn shadowed(numbers: Vec<Int>) -> Int { return vecLength(numbers) }
 
@@ -111,6 +122,9 @@ fn main() {
     assert(acrossReplace() == 9010038, "a read after the global was replaced")
     assert(growInLoop() == 1060 + 780, "grown in the loop that reads it")
     assert(sumWords() == 44, "elements of a global Vec of Strings")
+    numbers = [1, 2, 3]
+    assert(argumentsInOrder() == 302, "the argument before the call that replaces it")
+    assert(argumentsInOrderKept() == 70410, "the same where names are kept")
     let local: Vec<Int> = [1]
     assert(shadowed(local) == 1, "a parameter over a global")
 }

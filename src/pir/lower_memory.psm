@@ -80,7 +80,7 @@ private fn pirReadsLocal(l: PirLowering, value: Int, objectPtr: Ptr) -> Bool {
 }
 
 // The object `node` reads or writes through: a borrowed struct, handed over for `objectPtr`.
-private fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, objectPtr: Ptr) -> Int {
+public fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, objectPtr: Ptr) -> Int {
     let object = pirOperandAt(f, node, 0)
     // A local bound to an element is read by the walk, by its name.
     if (pirReadsElementLet(f, l, object, objectPtr)) { return -1 }
@@ -120,28 +120,6 @@ public fn pirLowerField(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     if (object >= 0) { pirEmitStep(l, PirLowOp.ARG, written.child1, object, 0) }
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
-}
-
-public fn pirLowerFieldSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
-    let statement = pirAssignmentTo(l.body, f.nodeAst[node])
-    let target = ptr_to_node(f.nodeAst[node])
-    if (nodeIsNull(statement) or target.kind != NodeKind.MEMBER_ACCESS_EXPR
-            or f.opCount[node] != 2 or f.resCount[node] != 0) {
-        pirRefuse(l, "a field write of another form")
-        return
-    }
-    let written = ptr_to_node(statement)
-    let value = pirOperandAt(f, node, 1)
-    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
-        pirRefuse(l, "a field write of something but a number")
-        return
-    }
-    let object = pirHandObject(program, f, l, node, target.child1)
-    let operand = pirOperandOf(program, f, l, value)
-    if (l.ok == false) { return }
-    if (object >= 0) { pirEmitStep(l, PirLowOp.ARG, target.child1, object, 0) }
-    pirEmitStep(l, PirLowOp.ARG, written.child2, operand, 0)
-    pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
 }
 
 // A borrowed collection of numbers, named by its parameter or field, that `node` reads or

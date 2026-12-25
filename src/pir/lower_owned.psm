@@ -75,7 +75,7 @@ public fn pirDispose(l: PirLowering, value: Int) {
     }
 }
 
-private fn pirIsTextLiteral(node: Ptr) -> Bool {
+public fn pirIsStringLiteralNode(node: Ptr) -> Bool {
     if (nodeIsNull(node)) { return false }
     let n = ptr_to_node(node)
     return n.kind == NodeKind.LITERAL_EXPR and n.i1 == TokenType.STRING_LITERAL as Int
@@ -99,12 +99,13 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
     }
     if (n.kind == NodeKind.RETURN_STATEMENT and nodeExists(n.child1)) {
         l.returnedAll.insert(addressOf(n.child1) as U64, 1)
-        if (pirIsTextLiteral(n.child1)) { l.returned.insert(addressOf(n.child1) as U64, 1) }
+        if (pirIsStringLiteralNode(n.child1)) { l.returned.insert(addressOf(n.child1) as U64, 1) }
         l.lentAt.insert(addressOf(n.child1) as U64, 1)
     }
-    // A value stored into an element may be a temporary the collection takes over.
+    // A value stored into an element or a field may be a temporary the holder takes over.
     if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)
-            and ptr_to_node(n.child1).kind == NodeKind.INDEX_EXPR) {
+            and (ptr_to_node(n.child1).kind == NodeKind.INDEX_EXPR
+                or ptr_to_node(n.child1).kind == NodeKind.MEMBER_ACCESS_EXPR)) {
         l.lentAt.insert(addressOf(n.child2) as U64, 1)
     }
     if (n.kind == NodeKind.MATCH_ARM and n.s2.equals("") == false and nodeExists(n.child1)
@@ -159,7 +160,7 @@ private fn pirBindsNumber(program: PirProgram, node: ASTNode) -> Bool {
 // Whether `node` makes a value of its own, which a `let` takes.
 private fn pirIsMade(node: Ptr) -> Bool {
     let kind = ptr_to_node(node).kind
-    return kind == NodeKind.CALL_EXPR or kind == NodeKind.STRUCT_LITERAL_EXPR or pirIsTextLiteral(node)
+    return kind == NodeKind.CALL_EXPR or kind == NodeKind.STRUCT_LITERAL_EXPR or pirIsStringLiteralNode(node)
 }
 
 private fn pirBindsOwned(program: PirProgram, node: ASTNode) -> Bool {
@@ -201,6 +202,9 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     } else if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(stmt.child2)
             and pirBindsOwned(program, ptr_to_node(stmt.child1)) and pirIsMade(stmt.child2)) {
         l.assigned.insert(addressOf(stmt.child2) as U64, 1)
+    } else if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT
+            and l.globalStores.contains(addressOf(stmt.child1) as U64)) {
+        // A global's store is the walk's statement, whatever it stores (pir.lower_stores).
     } else if (stmt.kind == NodeKind.IF_STATEMENT) {
         pirScanBlock(program, l, stmt.child2)
         if (nodeExists(stmt.child3)) {
@@ -240,6 +244,9 @@ public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl:
         l.paramNames.push(ptr_to_node(param).s1.clone())
         if (ptr_to_node(param).s2.equals("sink")) { l.sinkNames.push(ptr_to_node(param).s1.clone()) }
         param = ptr_to_node(param).next
+    }
+    for node in 0..<f.op.length {
+        if (f.op[node] == PirOp.GLOBAL_SET) { l.globalStores.insert(addressOf(f.nodeAst[node]) as U64, 1) }
     }
     pirScanUses(l, decl.child2)
     pirScanBlock(program, l, decl.child2)
@@ -408,7 +415,7 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         return true
     }
     // A literal is nobody's, and a name no `let` here declares is a parameter's.
-    let literal = pirIsTextLiteral(written.child1)
+    let literal = pirIsStringLiteralNode(written.child1)
     let mut unbound = false
     if (owned and literal == false and pirBindingOf(l, value) < 0 and pirIsLentStruct(program, f, value) == false
             and pirHas(l.pending, pirSameAs(l, value)) == false
@@ -493,7 +500,7 @@ private fn pirOwnedAssign(f: PirFunc, l: PirLowering, write: Int) {
         pirRefuse(l, "an assignment to something but an owned local")
         return
     }
-    if (pirIsTextLiteral(stmt.child2) == false and l.deferred.contains(addressOf(stmt.child2) as U64) == false) {
+    if (pirIsStringLiteralNode(stmt.child2) == false and l.deferred.contains(addressOf(stmt.child2) as U64) == false) {
         pirRefuse(l, "an assigned value of another form")
         return
     }
@@ -691,7 +698,8 @@ public fn pirOwnedDrop(f: PirFunc, l: PirLowering, node: Int) -> Bool {
     if (f.op[node] == PirOp.DROP) {
         let store = ptr_to_node(f.nodeAst[node])
         if (store.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(store.child2)
-                and l.assigned.contains(addressOf(store.child2) as U64)) {
+                and (l.assigned.contains(addressOf(store.child2) as U64)
+                    or ptr_to_node(store.child1).kind == NodeKind.MEMBER_ACCESS_EXPR)) {
             return true
         }
     }

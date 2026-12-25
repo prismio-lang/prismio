@@ -14,6 +14,7 @@ import pir.lower_state
 import pir.lower_calls
 import pir.lower_memory
 import pir.lower_globals
+import pir.lower_stores
 import pir.lower_owned
 import pir.lower_structs
 import pir.lower_regions
@@ -820,6 +821,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
         named: named,
         owned: false,
         lets: [],
+        globalStores: HashMap<U64, Int>(),
         letOf: HashMap<U64, Int>(),
         boundLets: [],
         written: Vec<Bool>.filled(f.writes.ast.length, false),

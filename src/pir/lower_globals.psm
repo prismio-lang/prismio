@@ -1,5 +1,5 @@
 // Module-level values, for pir.lower: a read is the walk's load of the global, lent where it
-// lies, and a write is the walk's statement over the value handed to it.
+// lies.
 
 import std.string
 import ast.nodes
@@ -8,7 +8,6 @@ import pir.graph
 import pir.builder
 import pir.plan
 import pir.lower_state
-import pir.lower_memory
 
 // The walk's load where the source reads it, so what is used is what the global held then.
 public fn pirLowerGlobal(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
@@ -24,22 +23,4 @@ public fn pirLowerGlobal(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     }
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
-}
-
-public fn pirLowerGlobalSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
-    let statement = pirAssignmentTo(l.body, f.nodeAst[node])
-    if (nodeIsNull(statement) or f.opCount[node] != 1 or f.resCount[node] != 0) {
-        pirRefuse(l, "a global write of another form")
-        return
-    }
-    let written = ptr_to_node(statement)
-    let value = pirOperandAt(f, node, 0)
-    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
-        pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
-        return
-    }
-    let operand = pirOperandOf(program, f, l, value)
-    if (l.ok == false) { return }
-    pirEmitStep(l, PirLowOp.ARG, written.child2, operand, 0)
-    pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
 }

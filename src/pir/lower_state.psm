@@ -181,6 +181,8 @@ public struct PirLowering {
     // value the one it is another name of, or -1.
     public owned: Bool,
     public lets: Vec<Ptr>,
+    // The targets of the assignments that write a global, not a local.
+    public globalStores: HashMap<U64, Int>,
     public letOf: HashMap<U64, Int>,
     public boundLets: Vec<Int>,
     // Which of the builder's writes a step has replayed, and for each open loop how many

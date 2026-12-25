@@ -458,7 +458,16 @@ _PIR_MEMORY_FIXTURES = {
     "test_740_pir_lent_globals.psm": (
         ["readNumbers__Void", "readText__Void", "readStruct__Void", "readMap__Void", "readNested__Void",
          "beforeAndAfter__Void", "acrossReplace__Void", "growInLoop__Void", "sumWords__Void",
-         "shadowed__List_Int"],
+         "shadowed__List_Int", "argumentsInOrder__Void", "argumentsInOrderKept__Void"],
+        [[]]),
+    "test_741_pir_stores.psm": (
+        ["setLiteral__Void", "setMade__Int", "setFromParameter__String", "setFromField__Void",
+         "setVec__Int", "setItem__Int", "setStruct__Int", "setMap__Void", "setNumbers__Int",
+         "writeLiteral__Struct_Holder", "writeMade__Struct_Holder_Int",
+         "writeFromParameter__Struct_Holder_String", "writeFromField__Struct_Holder",
+         "writeFromGlobal__Struct_Holder", "writeItem__Struct_Holder_Int", "writeVec__Struct_Holder_Int",
+         "writeNumbers__Struct_Holder_Int", "writeGlobalField__Int", "writeLocal__Struct_Holder_Int",
+         "writeLocalInArm__Struct_Holder_Int", "writeTwice__Struct_Holder"],
         [[]]),
 }
 
