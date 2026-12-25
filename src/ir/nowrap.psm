@@ -43,6 +43,7 @@ import ast.types
 import common.text
 import common.diagnostics
 import common.source_files
+import std.io
 import std.map
 import std.string
 import common.lang_items
@@ -224,7 +225,16 @@ internal fn nowrapImplied(expr: ASTNode) -> Bool {
     // of the walk's marks where there are any (paramRangesKeepsNames).
     if (pirFactsActive() and pirFactsNoWrap(node_to_ptr(expr))) { return true }
     if (irNowrapPass == 0) { return false }
-    return ir_nowrap_of(node_to_ptr(expr)) == irNowrapPass
+    let marked = ir_nowrap_of(node_to_ptr(expr)) == irNowrapPass
+    if (marked) { nowrapTraceGap("nsw", expr) }
+    return marked
+}
+
+// One line for a question the walk's marks answered better than PIR's facts did.
+private fn nowrapTraceGap(kind: String, expr: ASTNode) {
+    if (pirFactsActive() == false or ir_pir_gaps_traced() == false) { return }
+    eprint("pir gap: ".concat(kind, " ", diag_file_path(expr.file), ":", expr.line.toString(), ":",
+                                   expr.col.toString(), "\n"))
 }
 
 // ---------------------------------------------------------------------------
@@ -1347,7 +1357,9 @@ private fn nowrapMarkInRange(w: NowrapWalk, f: NowrapFacts, e: ASTNode) {
 // Whether the active pass proved this fixed array access in range.
 internal fn nowrapIndexInRange(access: ASTNode) -> Bool {
     if (irNowrapPass == 0) { return false }
-    return ir_nowrap_of(node_to_ptr(access)) == irNowrapPass
+    let marked = ir_nowrap_of(node_to_ptr(access)) == irNowrapPass
+    if (marked) { nowrapTraceGap("index", access) }
+    return marked
 }
 
 // What a `Vec` operation that ran says. A read or store had its index in range, or its
@@ -1672,9 +1684,16 @@ internal fn nowrapRemainderForm(expr: ASTNode) -> Int {
     if (pirFactsActive() == false or nowrapIsSignedDivision(expr) == false) { return marked }
     let dividend = pirUnknown()
     let divisor = pirUnknown()
-    if (pirFactsDivision(node_to_ptr(expr), dividend, divisor) == false) { return marked }
-    let form = nowrapDivisionForm(expr, dividend, divisor)
-    if (nowrapFormRank(marked) > nowrapFormRank(form)) { return marked }
+    let mut form = REM_KEEP
+    if (pirFactsDivision(node_to_ptr(expr), dividend, divisor)) {
+        form = nowrapDivisionForm(expr, dividend, divisor)
+    }
+    if (nowrapFormRank(marked) > nowrapFormRank(form)) {
+        if (ir_pir_gaps_traced()) {
+            nowrapTraceGap("rem ".concat(marked.toString(), " over ", form.toString()), expr)
+        }
+        return marked
+    }
     return form
 }
 
