@@ -79,19 +79,6 @@ refusal.
 Not followed at all: a call through a function value, a function with no body in the program, and a value put into a
 container and read back out.
 
-### A `sink` parameter passed through another `sink` call is released twice
-
-Found 2026-12-25 and re-run that day; it predates the PIR emission work and is the same with and without
-`--pir-emit`. `--verify` reports one violation:
-
-```
-fn back(sink s: String) -> String { return s }
-fn take(sink s: String) -> Int { return s.length }
-fn g(sink s: String) -> Int { return take(back(s)) }    // `s` of more than twelve bytes
-```
-
-`g` still releases `s` on its way out, though `back` took it and handed it to `take`.
-
 ### A Vec or struct put in a second holder can be released by both
 
 2026-12-23, the same on 0.4.0 before `handed_moves.psm`; AddressSanitizer reports each at scope end, and `--verify`
@@ -221,6 +208,18 @@ an argument back and an argument may be someone else's text; where that call bui
 (re-run 2026-12-25). `irHoistOne` binds a temporary ahead of the statement only where nothing before it has an
 effect. A temporary lent inside a `return` of a reference leaks for a related reason: the returned value could be a
 part of it, so only a `return` of a number binds it.
+
+### A result that may be the caller's own `sink` argument is not released
+
+Run 2026-12-25. With `back(sink s) -> String { return s }`, the result of `back(s)` inside `fn g(sink s: String)` belongs
+to `g`'s caller, so `g` does not release it (`../tests/test_701_handed_back_parameter.psm`; it used to, a double free).
+Four shapes leak one block each for it:
+
+- `take(some(s, k))`, where `some` hands back `s` on one path and new text on the other: the new text.
+- `let mut t = back(s)` and then `t = make(2)`: the value assigned.
+- The same `g` as a method called through a trait object, whose caller releases no `sink` argument.
+- `take(back(make(2)))` in a program where another function drops what `back` handed it of its own parameter.
+  `callFnResultHeld` answers for `back` as a whole, not for one call of it.
 
 ### A module-level value releases nothing
 

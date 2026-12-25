@@ -172,10 +172,12 @@ private fn pirAifEmitCoalesce(f: PirFunc, st: PirAifState, node: Int, scope: Int
     let branchReg = f.nodeTarget[node]
     let mut argPtr = e.child2
     let mut index = 0
+    let mut given: Vec<Int> = []
     for r in (branchReg + 1)..<f.regKind.length {
         if (f.regParent[r] != branchReg or nodeIsNull(argPtr)) { continue }
         let arg = ptr_to_node(argPtr)
         let value = pirAifArmValue(f, st, r)
+        given.push(value)
         if (aifArgIsTemporary(arg)) {
             aif_con_arg(aif_key_param(calleeId, index), value)
         } else {
@@ -187,7 +189,14 @@ private fn pirAifEmitCoalesce(f: PirFunc, st: PirAifState, node: Int, scope: Int
 
     let result = aifVsOfKey(aif_key_ret(calleeId))
     aif_note_call_result(callPtr, result, calleeId)
+    aif_note_call_given(callPtr, st.fid, given)
     pirAifSetVal(st, pirResultAt(f, node, f.resCount[node] - 1), result, false)
+}
+
+private fn pirAifArguments(base: Int, count: Int) -> Vec<Int> {
+    let mut given: Vec<Int> = []
+    for i in 0..<count { given.push(aif_argv_get(base, i)) }
+    return given
 }
 
 // A call through a trait object, over operands PIR has already evaluated.
@@ -222,6 +231,7 @@ private fn pirAifEmitDynCall(f: PirFunc, st: PirAifState, node: Int, scope: Int)
             aif_con_arg(aif_key_param(target, i), av)
         }
     }
+    let given = pirAifArguments(base, f.opCount[node])
     aif_argv_end(base)
     let mut result = all
     if (target < 0) {
@@ -230,6 +240,7 @@ private fn pirAifEmitDynCall(f: PirFunc, st: PirAifState, node: Int, scope: Int)
         aif_call_edge(st.fid, target, scope)
         result = aifVsOfKey(aif_key_ret(target))
         aif_note_call_result(callPtr, result, target)
+        aif_note_call_given(callPtr, st.fid, given)
     }
     // An `inout` write-back is a result too, after the call's own, if it has one.
     if (f.resCount[node] > 0 and f.valFrom[pirResultAt(f, node, 0)] < 0) {
@@ -356,6 +367,7 @@ private fn pirAifEmitCall(program: PirProgram, f: PirFunc, st: PirAifState,
             aliasedAny = true
         }
     }
+    let given = pirAifArguments(base, argc)
     aif_argv_end(base)
 
     if (known == false) {
@@ -373,6 +385,7 @@ private fn pirAifEmitCall(program: PirProgram, f: PirFunc, st: PirAifState,
     if (known) {
         resVs = aifVsOfKey(aif_key_ret(calleeId))
         aif_note_call_result(callPtr, resVs, calleeId)
+        aif_note_call_given(callPtr, st.fid, given)
     } else if (readsElement) {
         resVs = element
         if (elemReadOf >= 0 and elemReadOf < argGlobal.length) { resGlobal = argGlobal[elemReadOf] }
