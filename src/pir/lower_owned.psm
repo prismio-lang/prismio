@@ -211,7 +211,7 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     let stmt = ptr_to_node(at)
     if (stmt.kind == NodeKind.VARIABLE_DECL) {
         // A binding the walk declares where the call or literal that initialises it is emitted.
-        if (pirBindsNumber(program, stmt) or pirBindsElement(stmt)) {
+        if (pirBindsNumber(program, stmt) or pirBindsElement(stmt) or nodeIsNull(stmt.child2)) {
             // Emitted from the builder's record of the write (pirLowerWrite).
         } else if (nodeExists(stmt.child2) and pirIsMade(stmt.child2)) {
             l.letOf.insert(addressOf(stmt.child2) as U64, l.lets.length)
@@ -512,6 +512,15 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
         pirOwnedAssign(f, l, write)
         return
     }
+    // With no value there is only the storage the walk's declaration makes. An array's is
+    // declared by its own node (pirLowerArrayZero).
+    if (stmt.kind == NodeKind.VARIABLE_DECL and nodeIsNull(stmt.child2)) {
+        if (nodeHasType(stmt) and nodeGetType(stmt).kind == TypeKind.ARRAY) { return }
+        let declared = f.writes.value[write]
+        let made = pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
+        if (declared >= 0) { pirName(l, declared, made) }
+        return
+    }
     if (stmt.kind == NodeKind.VARIABLE_DECL and nodeExists(stmt.child2) and pirBindsElement(stmt) == false
             and pirBindsNumber(program, stmt) == false and pirIsSecondName(stmt.child2)) {
         pirOwnedSecondLet(f, l, write)
@@ -533,7 +542,12 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
             pirEmitStep(l, PirLowOp.ARG, stmt.child2, operand, 0)
         }
     }
-    pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
+    let declared = pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
+    // The walk read the element itself, so the value is what the name now holds.
+    if (stmt.kind == NodeKind.VARIABLE_DECL and value >= 0 and pirBindsElement(stmt) and l.known[value] == false) {
+        l.typed[value] = at
+        pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
+    }
 }
 
 // An assignment to an owned local: the walk's statement makes the value, over the arguments

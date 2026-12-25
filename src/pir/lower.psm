@@ -929,7 +929,9 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
         }
         // The walk hoists and versions a loop's accesses, by the names they read.
         // So are the names a `let` or an assignment gives a value a second time.
-        if (why.equals("a collection accessed in a loop") or (why.equals("") == false and pirNamesTwice(decl))) {
+        // And a temporary a frame struct holds is released from a scope.
+        if (why.equals("a collection accessed in a loop") or why.equals("a temporary field of a frame struct")
+                or (why.equals("") == false and pirNamesTwice(decl))) {
             why = pirLowerFunction(program, decl, program.funcs[i], true, steps)
         }
         if (why.equals("")) {

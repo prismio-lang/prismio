@@ -49,9 +49,10 @@ public fn pirReadsBorrow(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
 // `let` declared it (pir.lower_owned).
 public fn pirReadsElementLet(f: PirFunc, l: PirLowering, value: Int, argPtr: Ptr) -> Bool {
     let n = ptr_to_node(argPtr)
-    let node = f.valDef[value]
+    let same = pirSameAs(l, value)
+    let node = f.valDef[same]
     return l.named and node >= 0 and f.op[node] == PirOp.ELEM and n.kind == NodeKind.IDENTIFIER_EXPR
-        and n.s1.equals(f.valBinding[value])
+        and n.s1.equals(f.valBinding[same])
 }
 
 private fn pirIsFieldResult(program: PirProgram, f: PirFunc, value: Int) -> Bool {
@@ -414,5 +415,8 @@ public fn pirLowerArrayZero(program: PirProgram, f: PirFunc, l: PirLowering, nod
     }
     let value = pirResultAt(f, node, 0)
     l.typed[value] = f.nodeAst[node]
-    pirName(l, value, pirEmitStep(l, PirLowOp.ARRAY_ZERO, f.nodeAst[node], 0, 0))
+    // Where names are kept the walk's declaration makes the storage.
+    let mut made = PirLowOp.ARRAY_ZERO
+    if (l.named) { made = PirLowOp.STATEMENT }
+    pirName(l, value, pirEmitStep(l, made, f.nodeAst[node], 0, 0))
 }

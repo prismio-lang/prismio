@@ -1,0 +1,51 @@
+// A `let` with no value makes only storage, which the walk's declaration does. A loop's
+// element is declared by the walk too, so a branch that carries it reads it from the slot.
+// A nested literal's temporary in a function that owns nothing takes the retry with names
+// kept. The harness asserts the names pir.lower took.
+
+import std.io
+import std.string
+
+struct Inner {
+    public tag: String,
+    public count: Int,
+}
+
+struct Outer {
+    public inner: Inner,
+    public size: Int,
+}
+
+fn word(n: Int) -> String { return "a rather long word to own, number ".concat(n.toString()) }
+
+fn zeroed(n: Int) -> Int {
+    let mut table: Array<Int, 4>
+    for i in 0..<4 { table[i] = n + i }
+    let extra = word(n)
+    return table[3] + extra.length
+}
+
+fn counted(prefix: String) -> Int {
+    let mut words: Vec<String> = []
+    words.push(word(1))
+    words.push(word(2))
+    let mut found = 0
+    for line in words {
+        if (line.length > 3 and line.startsWith(prefix)) { found = found + 1 }
+    }
+    return found
+}
+
+fn nested(n: Int) -> Outer {
+    return Outer { inner: Inner { tag: word(n), count: n }, size: n }
+}
+
+fn main() -> Int {
+    let mut total = 0
+    for i in 0..<6 {
+        let o = nested(i)
+        total = total + zeroed(i) + counted("a rather") + o.size + o.inner.tag.length
+    }
+    println(total.toString())
+    return 0
+}
