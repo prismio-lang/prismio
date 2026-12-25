@@ -1,0 +1,46 @@
+// A `Ptr?` is the pointer itself, null for `none`: passed, returned, stored in a table and
+// asked about. Also run with `--pir-emit --verify` (pir_stored_values).
+import std.io
+import std.map
+
+extern fn malloc(size: Usize) -> Ptr
+extern fn free(block: Ptr)
+
+fn some(p: Ptr, n: Int) -> Ptr? {
+    if (n == 0) { return none }
+    return p
+}
+
+fn passed(p: Ptr?) -> Ptr? { return p }
+
+fn counted(p: Ptr?) -> Int {
+    if let q = p { return 1 }
+    return 0
+}
+
+fn asked(p: Ptr, n: Int) -> Int {
+    let found = some(p, n)
+    let mut total = counted(found) + counted(passed(found)) * 10
+    if (found == none) { total = total + 100 }
+    let q = some(p, n) ?? p
+    if (q != p) { total = total + 1000 }
+    return total
+}
+
+fn tabled(p: Ptr, n: Int) -> Int {
+    let mut seen = HashMap<Int, Ptr>()
+    for i in 0..<n { seen.set(i, p) }
+    let mut list: Vec<Ptr> = []
+    list.push(p)
+    let last = list.pop()
+    return counted(seen.get(0)) + counted(seen.get(n + 1)) * 10 + counted(last) * 100 + counted(list.pop()) * 1000
+}
+
+fn main() -> Int {
+    let p = malloc(16 as Usize)
+    println(asked(p, 1).toString())
+    println(asked(p, 0).toString())
+    println(tabled(p, 3).toString())
+    free(p)
+    return 0
+}

@@ -1057,22 +1057,24 @@ def run_pir_contents_test():
     return True
 
 
-@harness_test(suite="pir", reads=["tests/test_824_pir_stored_values.psm"])
+@harness_test(suite="pir", reads=["tests/test_824_pir_stored_values.psm",
+                                  "tests/test_825_pir_nullable_pointers.psm"])
 def run_pir_stored_values_test():
     """Under `--pir-emit` a stored literal or moved local leaves the answers and the ledger
     what they are."""
     print(f"\n{BLUE}--- Running pir_stored_values ---{RESET}")
     exe = scratch() / ("stored" + (".exe" if platform.system() == "Windows" else ""))
-    said = []
-    for emit in ([], ["--pir-emit"]):
-        built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / "test_824_pir_stored_values.psm"),
-                             "--verify", *emit, "-o", str(exe)])
-        ran = run_command([str(exe)]) if built.returncode == 0 else built
-        ledger = re.search(r"(\d+) allocated, (\d+) released, (\d+) leaked, (\d+) violation",
-                           (ran.stdout or "") + (ran.stderr or ""))
-        said.append((ran.returncode, [x for x in (ran.stdout or "").splitlines() if not x.startswith("aif-")], ledger.groups() if ledger else None))
-    if said[0] != said[1] or said[0][2] is None or said[0][2][3] != "0":
-        print(f"{RED}[FAIL] pir stored values: {said[0]} against {said[1]}{RESET}")
-        return False
+    for name in ("test_824_pir_stored_values.psm", "test_825_pir_nullable_pointers.psm"):
+        said = []
+        for emit in ([], ["--pir-emit"]):
+            built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / name), "--verify", *emit, "-o", str(exe)])
+            ran = run_command([str(exe)]) if built.returncode == 0 else built
+            ledger = re.search(r"(\d+) allocated, (\d+) released, (\d+) leaked, (\d+) violation",
+                               (ran.stdout or "") + (ran.stderr or ""))
+            said.append((ran.returncode, [x for x in (ran.stdout or "").splitlines() if not x.startswith("aif-")],
+                         ledger.groups() if ledger else None))
+        if said[0] != said[1] or said[0][2] is None or said[0][2][3] != "0":
+            print(f"{RED}[FAIL] pir stored values: {name}: {said[0]} against {said[1]}{RESET}")
+            return False
     print(f"{GREEN}[PASS] pir stored values: answers and ledger unchanged{RESET}")
     return True

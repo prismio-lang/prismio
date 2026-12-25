@@ -113,7 +113,7 @@ public fn pirResultIsHeld(program: PirProgram, f: PirFunc, l: PirLowering, node:
     if (pirHolds(program, f, value, PirHeldAs.CALL_RESULT)) {
         // A pointer an extern hands over is released by the binding that takes it, which
         // the walk declares and no step here does.
-        if (program.types.kind[f.valType[value]] == PirTypeKind.PTR
+        if ((program.types.kind[f.valType[value]] == PirTypeKind.PTR or pirIsNullablePtr(program.types, f.valType[value]))
                 and pirReturnContract(f.nodeAst[node]).startsWith("produce")) {
             pirRefuse(l, "a pointer the caller releases")
             return false

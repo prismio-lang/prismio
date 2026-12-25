@@ -105,8 +105,19 @@ private fn pirIsLendable(types: PirTypes, valueType: Int) -> Bool {
     return pirIsOwnedType(types, valueType) or kind == PirTypeKind.DYN or pirIsBorrowedCollection(types, valueType)
 }
 
+// A `Ptr?` is the pointer itself, null for `none`. It owns nothing, so it is passed,
+// returned and answered as a `Ptr` is; what asks whether it is there is left to the walk.
+public fn pirIsNullablePtr(types: PirTypes, valueType: Int) -> Bool {
+    return types.kind[valueType] == PirTypeKind.OPTIONAL and types.child[valueType] >= 0
+        and types.kind[types.child[valueType]] == PirTypeKind.PTR
+}
+
 public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
     if (pirIsNumber(program.types, valueType)) { return true }
+    if ((heldAs == PirHeldAs.PARAMETER or heldAs == PirHeldAs.RETURNED or heldAs == PirHeldAs.CALL_RESULT
+            or heldAs == PirHeldAs.ARGUMENT) and pirIsNullablePtr(program.types, valueType)) {
+        return true
+    }
     let owned = pirIsOwnedType(program.types, valueType)
     let borrowed = owned or program.types.kind[valueType] == PirTypeKind.DYN
         or pirIsBorrowedCollection(program.types, valueType)
