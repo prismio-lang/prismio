@@ -298,6 +298,13 @@ programs is in the differential's source list.
 `n > 0`. Run 2026-12-05: three calls, two releases. A temporary `Vec` that is sliced in an argument is
 likewise not released (`total(made()[0..<2])`, `tests/test_522_slice_lifetimes.psm`: 1 block).
 
+### A local moved on some paths only is not released on the others
+
+A `String` built in a loop and pushed on one branch, only read on the other, is never released on the
+other: five turns of `let part = "…".concat(i.toString())` with `if i % 2 == 0 { parts.push(part) }` leak
+2 blocks. The walk and `--pir-emit` alike (run 2026-12-26,
+`armed` in `tests/test_824_pir_stored_values.psm`).
+
 ### A view assigned to an owning local leaks the value it replaced
 
 Run 2026-12-05: `let mut last = make(100)  for step in 0..<40 { last = slots[step % 4] }`, where `make` builds a struct

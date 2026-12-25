@@ -11,6 +11,7 @@
 // expect-trap: divisor => index 299 is out of range for an array of length 8
 // expect-trap: cast => index 4294 is out of range for an array of length 8
 // expect-trap: global => index 48 is out of range for an array of length 4
+// expect-trap: made => index 40 is out of range for an array of length 4
 // An index past the end stops the program, also where `--pir-emit` drops the checks it can
 // prove: each case is one access that the facts must not take for one of those.
 import std.io
@@ -136,6 +137,17 @@ fn globalShadowed(n: Int) -> Int {
     for i in 0..<n { total = total + table[(((n as U8) as Int) * 12) % 100] }
     return total
 }
+fn wanted(n: Int) -> Int? {
+    if (n == 0) { return none }
+    return 40
+}
+// An index a `??` made, in a function that keeps names, is not known.
+fn madeIndex(n: Int) -> Int {
+    let held = Vec<Int>.filled(2, 0)
+    let mut a: Array<Int, 4>
+    let i = wanted(n) ?? 0
+    return a[i] + held.length
+}
 fn main() -> Int {
     let name = process.args[1]
     let n = process.args.count + 2
@@ -151,6 +163,7 @@ fn main() -> Int {
     if (name.equals("divisor")) { println(divisorMoved(n).toString()) }
     if (name.equals("cast")) { println(castTruncated(n).toString()) }
     if (name.equals("global")) { println(globalShadowed(n).toString()) }
+    if (name.equals("made")) { println(madeIndex(n).toString()) }
     if (name.equals("negative")) { println(negative(n).toString()) }
     return 0
 }
