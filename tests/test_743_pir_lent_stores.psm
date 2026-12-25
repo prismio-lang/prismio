@@ -1,0 +1,62 @@
+// A value lent from where it lies, pushed or stored into an element: the walk copies or keeps
+// it as it would. And a local bound to an element, read in a function that otherwise needs no
+// names. Under `--pir-emit` the functions below are lowered (tests/harness/pir.py).
+
+import std.io
+import std.string
+
+struct Entry {
+    name: String,
+    score: Int
+}
+
+struct Store {
+    title: String,
+    words: Vec<String>,
+    entries: Vec<Entry>
+}
+
+let mut seen: Vec<String>
+
+fn pushField(inout out: Vec<String>, st: Store) { out.push(st.title) }
+
+fn pushElement(inout out: Vec<String>, st: Store, i: Int) { out.push(st.words[i]) }
+
+fn pushGlobal(inout out: Vec<String>) { out.push(seen[0]) }
+
+fn setElement(inout out: Vec<String>, st: Store, i: Int) { out[i] = st.words[i] }
+
+fn pushAll(inout out: Vec<String>, st: Store) {
+    for i in 0..<st.words.length { out.push(st.words[i]) }
+}
+
+fn textLength(s: String) -> Int { return s.length }
+
+fn wordLength(st: Store) -> Int {
+    let word = st.words[0]
+    return textLength(word) + word.length
+}
+
+fn main() {
+    let st = Store { title: "a title long enough to own memory".clone(), words: [], entries: [] }
+    let mut words: Vec<String> = []
+    words.push("the first word, long enough to own its memory".clone())
+    words.push("the second word, long enough to own its memory".clone())
+    let full = Store { title: "a title long enough to own memory".clone(), words: words, entries: [] }
+    seen = []
+    seen.push("a global word, long enough to own its memory".clone())
+
+    let mut out: Vec<String> = []
+    pushField(out, st)
+    pushElement(out, full, 1)
+    pushGlobal(out)
+    setElement(out, full, 0)
+    pushAll(out, full)
+    assert(out.length == 5, "five words")
+    assert(out[0].equals(full.words[0]), "set over the first")
+    assert(out[1].equals(full.words[1]), "an element pushed")
+    assert(out[2].equals(seen[0]), "a global's element pushed")
+    assert(out[4].equals(full.words[1]), "all of them")
+    assert(wordLength(full) == full.words[0].length * 2, "a local bound to an element")
+    println(out.length.toString())
+}

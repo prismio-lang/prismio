@@ -195,6 +195,21 @@ private fn pirIsTakenOver(program: PirProgram, f: PirFunc, l: PirLowering, value
         and nodeGetType(list).kind == TypeKind.LIST and inlineElemSizeOfList(list) == 0
 }
 
+// The operand to hand a push or a store: -1 for a local the walk reads by its name.
+private fn pirStoredValue(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, valuePtr: Ptr) -> Int {
+    if (pirReadsElementLet(f, l, value, valuePtr)) { return -1 }
+    return pirOperandOf(program, f, l, value)
+}
+
+// What a push or an element's store takes without a release here: a number, a temporary the
+// collection takes over, or a value lent from where it lies, which the walk copies or keeps.
+private fn pirIsStorable(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, valuePtr: Ptr, listPtr: Ptr) -> Bool {
+    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) or pirIsTakenOver(program, f, l, value, listPtr)) { return true }
+    return pirHolds(program, f, value, PirHeldAs.LENT) and pirIsTemporary(l, value) == false
+        and (pirReadsBorrow(f, value, valuePtr) or pirReadsVersion(f, l, value, valuePtr)
+            or pirReadsElementLet(f, l, value, valuePtr))
+}
+
 // `v[i] = x` on a Vec or a slice, which sema made a call, and on an array, which it did not.
 public fn pirLowerElementSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
@@ -220,18 +235,18 @@ public fn pirLowerElementSet(program: PirProgram, f: PirFunc, l: PirLowering, no
         return
     }
     let stored = pirOperandAt(f, node, 2)
-    if (pirHolds(program, f, stored, PirHeldAs.COMPUTED) == false and pirIsTakenOver(program, f, l, stored, basePtr) == false) {
+    if (pirIsStorable(program, f, l, stored, valuePtr, basePtr) == false) {
         pirRefuseHeld(program, f, l, stored, PirHeldAs.COMPUTED)
         return
     }
     let base = pirCollection(program, f, l, node, basePtr)
     if (l.ok == false) { return }
     let index = pirOperandOf(program, f, l, pirOperandAt(f, node, 1))
-    let value = pirOperandOf(program, f, l, stored)
+    let value = pirStoredValue(program, f, l, stored, valuePtr)
     if (l.ok == false) { return }
     if (base >= 0) { pirEmitStep(l, PirLowOp.ARG, basePtr, base, 0) }
     pirEmitStep(l, PirLowOp.ARG, indexPtr, index, 0)
-    pirEmitStep(l, PirLowOp.ARG, valuePtr, value, 0)
+    if (value >= 0) { pirEmitStep(l, PirLowOp.ARG, valuePtr, value, 0) }
     if (nodeExists(statement)) {
         pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
     } else {
@@ -249,16 +264,17 @@ public fn pirLowerPush(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         return
     }
     let stored = pirOperandAt(f, node, 1)
-    if (pirHolds(program, f, stored, PirHeldAs.COMPUTED) == false and pirIsTakenOver(program, f, l, stored, written.child2) == false) {
+    let valuePtr = ptr_to_node(written.child2).next
+    if (pirIsStorable(program, f, l, stored, valuePtr, written.child2) == false) {
         pirRefuseHeld(program, f, l, stored, PirHeldAs.COMPUTED)
         return
     }
     let base = pirCollection(program, f, l, node, written.child2)
     if (l.ok == false) { return }
-    let value = pirOperandOf(program, f, l, stored)
+    let value = pirStoredValue(program, f, l, stored, valuePtr)
     if (l.ok == false) { return }
     if (base >= 0) { pirEmitStep(l, PirLowOp.ARG, written.child2, base, 0) }
-    pirEmitStep(l, PirLowOp.ARG, ptr_to_node(written.child2).next, value, 0)
+    if (value >= 0) { pirEmitStep(l, PirLowOp.ARG, valuePtr, value, 0) }
     pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
     pirDispose(l, stored)
 }

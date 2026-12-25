@@ -476,6 +476,11 @@ _PIR_MEMORY_FIXTURES = {
          "putMaybe__Struct_Grid_Int_Int", "shorten__List_Int_Int", "shortenRows__List_List_Int_Int",
          "shortenNames__List_String_Int", "roomFor__List_Int_Int"],
         [[]]),
+    "test_743_pir_lent_stores.psm": (
+        ["pushField__List_String_Struct_Store", "pushElement__List_String_Struct_Store_Int",
+         "pushGlobal__List_String", "setElement__List_String_Struct_Store_Int",
+         "pushAll__List_String_Struct_Store", "wordLength__Struct_Store"],
+        [[]]),
 }
 
 

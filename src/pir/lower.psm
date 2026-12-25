@@ -926,7 +926,10 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
             why = pirLowerFunction(program, decl, program.funcs[i], false, steps)
         }
         // The walk hoists and versions a loop's accesses, by the names they read.
-        if (why.equals("a collection accessed in a loop")) {
+        // A local bound to a field or an element is declared only where names are kept.
+        if (why.equals("a collection accessed in a loop") or why.equals("a borrowed argument that is no parameter or field")
+                or why.equals("a field of something that is no borrowed struct")
+                or why.equals("a collection that is no borrowed one")) {
             why = pirLowerFunction(program, decl, program.funcs[i], true, steps)
         }
         if (why.equals("")) {
