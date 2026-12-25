@@ -1632,16 +1632,18 @@ reaches another. `nowrap`'s walk cannot be deleted until PIR has both kinds of f
 
 **What PIR's facts alone miss (measured 2026-12-25).** `PRISMIO_PIR_WALK_MARKS=0` leaves a lowered function
 PIR's facts alone, and `PRISMIO_PIR_GAPS=1` prints each `nsw`, `%` form and in-range index the walk answered
-better. Over `tests/`, the hosted benchmarks, the probes and `src/main.psm`: 461 places (279 indexes, 139 `nsw`,
-43 forms); the compiler's own sources hold 40 of them. Alone, PIR is 7.9% slower than it is with the marks
+better. Over `tests/`, the hosted benchmarks, the probes and `src/main.psm`: 461 answers at 450 places (279 indexes, 139 `nsw`,
+43 forms); the compiler's own sources hold 40 of them. Two probes built only for Linux are not covered. Alone, PIR is 7.9% slower than it is with the marks
 (geometric mean, 73 hosted benchmarks, best of 5) and 6.1% slower than the walk. Six carry it:
 `vector_iteration` 3.75x, `strided_memory` 3.23x, `branch_mispredict` 2.68x, `vector_dot` 2.21x,
 `random_gather` 2.13x and `graph_bfs` 1.91x. The first five sum elements `% 1000000007`, which needs what the
 `Vec` holds; `graph_bfs` also needs its in-range indexes.
 
-Turning the walk's rules off one at a time says which of them each place needs (a place may need several):
+Turning the walk's rules off one at a time says which of them each answer used (an answer may use several). This
+counts what the walk used, not what PIR lacks: PIR has its own narrowing after an access, its own conditions and
+loop invariants, and may get some of these once it knows what a `Vec` holds.
 
-| Rule of the walk | Places |
+| Rule of the walk | Answers |
 |---|---:|
 | What an access that ran says of its subscript | 112 |
 | What a list or array holds | 82 |
@@ -1651,9 +1653,10 @@ Turning the walk's rules off one at a time says which of them each place needs (
 | Loop invariants | 40 |
 | Calls, subscript sums, divided conditions, counters, strides, `min`/`max` | 38 together |
 
-191 of the 279 indexes need none of these: PIR has no question for an index in range at all, so its own
-intervals are never asked. No rule of the walk relates two
-locals: it holds one interval per name, as PIR does.
+For 191 of the 279 indexes no single switched rule was necessary. PIR has no question for an index in range at
+all, so whether its intervals would prove them is untested. The walk holds one interval per name, as PIR does,
+and relates a local to another only through a division (`y = x / c`), so nothing here calls for a
+difference-bound domain.
 
 **What a new form has to respect.** Each of these was a bug first:
 

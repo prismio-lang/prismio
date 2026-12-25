@@ -331,8 +331,8 @@ internal fn paramRangesEntry(func: ASTNode) -> NowrapFacts {
 }
 
 // Whether the lowered function reads locals back by name. PIR's facts say nothing of what a
-// Vec's elements hold or how two locals compare, which the walk's marks do and such a
-// function's loops rely on, so it is given both.
+// Vec's elements hold, which the walk's marks do and such a function's loops rely on, so it
+// is given both.
 internal fn paramRangesKeepsNames(lowered: Int) -> Bool {
     for step in pirPlanStepStart(lowered)..<pirPlanStepEnd(lowered) {
         let op = pirPlanStepOp(step)
