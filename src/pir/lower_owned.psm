@@ -107,6 +107,11 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
             and ptr_to_node(n.child1).kind == NodeKind.INDEX_EXPR) {
         l.lentAt.insert(addressOf(n.child2) as U64, 1)
     }
+    // A call read through a field: what the walk releases of it, its emitters decide.
+    if (n.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(n.child1)
+            and ptr_to_node(n.child1).kind == NodeKind.CALL_EXPR) {
+        l.lentAt.insert(addressOf(n.child1) as U64, 1)
+    }
     if (n.kind == NodeKind.MATCH_ARM and n.s2.equals("") == false and nodeExists(n.child1)
             and ptr_to_node(n.child1).kind == NodeKind.CALL_EXPR) {
         let mut binder = ptr_to_node(n.child1).child2
@@ -416,7 +421,8 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         if (ptr_to_node(written.child1).kind == NodeKind.IDENTIFIER_EXPR) {
             unbound = pirIsParam(l, value, written.child1) == false
         } else {
-            unbound = l.owned
+            // A field's value is the holder's, and the walk's return copies what must outlive it.
+            unbound = l.owned and ptr_to_node(written.child1).kind != NodeKind.MEMBER_ACCESS_EXPR
         }
     }
     if (unbound) {

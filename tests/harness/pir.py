@@ -542,7 +542,10 @@ def run_pir_emit_owned_test():
                                                      "returned__Int", "main")),
                 ("test_649_pir_payload_match.psm", ("pick__Int", "measure__Struct_Shape",
                                                     "partly__Struct_Shape", "textOf__Struct_Shape",
-                                                    "held__Int", "matched__Int", "main")))
+                                                    "held__Int", "matched__Int", "main")),
+                ("test_760_pir_temporary_fields.psm", ("scalar__Int", "measured__Int", "compared__Int",
+                                                       "lent__Int", "joined__Int", "tested__Int",
+                                                       "last__Struct_Holder", "returned__Int", "main")))
     problems = []
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)

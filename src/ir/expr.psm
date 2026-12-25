@@ -7969,7 +7969,13 @@ private fn generateCall(expr: ASTNode) -> String {
 internal fn generateExpression(expr: ASTNode) -> String {
     if (irHandedAny()) {
         let handed = irHandedValue(node_to_ptr(expr))
-        if (handed.equals("") == false) { return handed }
+        if (handed.equals("") == false) {
+            if (expr.kind == NodeKind.MEMBER_ACCESS_EXPR) {
+                let root = irHandedRoot(node_to_ptr(expr))
+                if (root.equals("") == false) { irMemberRootValue = root.clone() }
+            }
+            return handed
+        }
     }
     match (expr.kind) {
         NodeKind.LITERAL_EXPR => { return generateLiteral(expr) }

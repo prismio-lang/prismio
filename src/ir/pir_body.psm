@@ -228,6 +228,9 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             PirLowOp.CALL => {
                 value = generateExpression(node)
                 irHandedClear()
+                if (node.kind == NodeKind.MEMBER_ACCESS_EXPR) {
+                    irHandedKeepRoot(pirPlanStepAst(step), irMemberRootValue)
+                }
             }
             // The labels and branches of generateIf.
             PirLowOp.IF => {

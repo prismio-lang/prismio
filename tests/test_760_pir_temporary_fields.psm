@@ -1,0 +1,62 @@
+// A call read through a field, with nothing binding what it answered. Whether the walk releases
+// the struct, and where, is asked of its emitters, so the value handed over has to name the
+// struct at the root of its chain. The harness asserts the names pir.lower took.
+
+import std.io
+import std.string
+
+struct Inner {
+    public count: Int,
+    public tag: String,
+}
+
+struct Holder {
+    public name: String,
+    public inner: Inner,
+}
+
+fn make(n: Int) -> Holder {
+    return Holder {
+        name: "a rather long holder name ".concat(n.toString()),
+        inner: Inner { count: n, tag: "a rather long inner tag ".concat(n.toString()) },
+    }
+}
+
+fn scalar(n: Int) -> Int { return make(n).inner.count + make(n + 1).inner.count }
+
+fn measured(n: Int) -> Int { return make(n).name.length + make(n).inner.tag.length }
+
+fn compared(n: Int) -> Int {
+    if (make(n).name == "a rather long holder name 3") { return 1 }
+    if (make(n).inner.tag != "a rather long inner tag 4") { return 2 }
+    return 3
+}
+
+fn take(s: String) -> Int { return s.length }
+
+fn lent(n: Int) -> Int { return take(make(n).name) + take(make(n).inner.tag) }
+
+fn joined(n: Int) -> Int { return make(n).name.concat(make(n + 1).inner.tag).length }
+
+fn tested(n: Int) -> Int {
+    let mut i = 0
+    while (make(i).inner.count < n) { i = i + 1 }
+    return i
+}
+
+fn last(h: Holder) -> String { return h.inner.tag }
+
+fn returned(n: Int) -> Int {
+    let h = make(n)
+    let t = last(h)
+    return t.length
+}
+
+fn main() -> Int {
+    let mut total = 0
+    for i in 0..<6 {
+        total = total + scalar(i) + measured(i) + compared(i) + lent(i) + joined(i) + tested(i) + returned(i)
+    }
+    println(total.toString())
+    return 0
+}

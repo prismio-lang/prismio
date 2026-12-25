@@ -24,3 +24,23 @@ internal fn irHandedValue(node: Ptr) -> String {
 }
 
 internal fn irHandedClear() { irHandedCount = 0 }
+
+// The value at the root of each member chain a step emitted (ir.context's
+// irMemberRootValue). Handing over the chain's value must restore it, for the release the
+// walk places after whatever the chain is given to.
+private let mut irHandedRoots: HashMap<U64, String>
+private let mut irHandedRootsMade = false
+
+internal fn irHandedKeepRoot(node: Ptr, root: String) {
+    if (irHandedRootsMade == false) {
+        irHandedRoots = HashMap<U64, String>()
+        irHandedRootsMade = true
+    }
+    irHandedRoots.insert(addressOf(node) as U64, root.clone())
+}
+
+// "" for a node no chain was emitted at.
+internal fn irHandedRoot(node: Ptr) -> String {
+    if (irHandedRootsMade == false) { return "".clone() }
+    return irHandedRoots.getOr(addressOf(node) as U64, "".clone())
+}

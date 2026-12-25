@@ -83,6 +83,12 @@ private fn pirReadsLocal(l: PirLowering, value: Int, objectPtr: Ptr) -> Bool {
     return ptr_to_node(objectPtr).kind == NodeKind.IDENTIFIER_EXPR and pirIsBound(l, value)
 }
 
+// Whether `objectPtr` is the call that made `value`, which nothing binds: the value is
+// handed over for it.
+private fn pirReadsTemporary(f: PirFunc, l: PirLowering, value: Int, objectPtr: Ptr) -> Bool {
+    return pirIsTemporary(l, value) and f.nodeAst[f.valDef[value]] == objectPtr
+}
+
 // The object `node` reads or writes through: a borrowed struct, handed over for `objectPtr`.
 private fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, objectPtr: Ptr) -> Int {
     let object = pirOperandAt(f, node, 0)
@@ -90,7 +96,8 @@ private fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     if (pirReadsElementLet(f, l, object, objectPtr)) { return -1 }
     if (program.types.kind[f.valType[object]] != PirTypeKind.STRUCT
             or (pirReadsBorrow(f, object, objectPtr) == false and pirReadsVersion(f, l, object, objectPtr) == false
-                and pirReadsLocal(l, object, objectPtr) == false)) {
+                and pirReadsLocal(l, object, objectPtr) == false
+                and pirReadsTemporary(f, l, object, objectPtr) == false)) {
         pirRefuse(l, "a field of something that is no borrowed struct")
         return 0
     }
@@ -124,6 +131,7 @@ public fn pirLowerField(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     if (object >= 0) { pirEmitStep(l, PirLowOp.ARG, written.child1, object, 0) }
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+    pirDispose(l, pirOperandAt(f, node, 0))
 }
 
 public fn pirLowerFieldSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
