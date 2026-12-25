@@ -84,8 +84,13 @@ private fn irPirReleaseCaches(e: PirEmission, floor: Int, end: Int) {
     }
 }
 
-// Releases what the binding in `slot` holds, where its declaration made it droppable.
-internal fn irPirRelease(e: PirEmission, slot: String) {
+// Releases what the binding in `slot` holds, where its declaration made it droppable and
+// `at` is not a `return` that carries it out.
+internal fn irPirRelease(e: PirEmission, at: Ptr, slot: String) {
+    let stmt = ptr_to_node(at)
+    if (stmt.kind == NodeKind.RETURN_STATEMENT and nodeExists(stmt.child1) and returnKeptSlot(stmt).equals(slot)) {
+        return
+    }
     for i in 0..<ir_drop_count(0) {
         if (ir_drop_slot(0, i).equals(slot)) {
             irPirReleaseCaches(e, 0, i)

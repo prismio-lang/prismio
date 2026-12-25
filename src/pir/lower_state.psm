@@ -203,6 +203,8 @@ public struct PirLowering {
     // The right-hand sides of assignments to owned locals, and those of them whose call or
     // literal waits for the assignment to make it.
     public assigned: HashMap<U64, Int>,
+    // The `let`s and assignments that give a value a second name.
+    public seconds: Vec<Ptr>,
     public deferred: HashMap<U64, Int>,
     public scopeMarks: Vec<Int>,
     public same: Vec<Int>,

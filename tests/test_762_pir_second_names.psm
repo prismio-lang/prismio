@@ -1,0 +1,98 @@
+// A value named twice: `let b = a`, `let x = p.field`, `x = y`. Which name releases it is the
+// walk's to decide, so PIR declares each as the walk does and releases whatever that leaves
+// droppable. The harness asserts the names pir.lower took.
+
+import std.io
+import std.string
+
+struct Item {
+    public label: String,
+    public size: Int,
+}
+
+struct Box {
+    public item: Item,
+    public name: String,
+    public counts: Vec<Int>,
+}
+
+fn word(n: Int) -> String { return "a rather long word to own, number ".concat(n.toString()) }
+
+fn item(n: Int) -> Item { return Item { label: word(n), size: n } }
+
+fn box(n: Int) -> Box {
+    let counts: Vec<Int> = [n, n + 1]
+    return Box { item: item(n), name: word(n + 1), counts: counts }
+}
+
+fn moved(n: Int) -> Int {
+    let a = word(n)
+    let b = a
+    return b.length
+}
+
+fn carried(n: Int) -> String {
+    let a = word(n)
+    let other = word(n + 1)
+    let b = a
+    if (other.length > n) { return b }
+    return other
+}
+
+fn borrowed(b: Box) -> Int {
+    let inner = b.item
+    let name = inner.label
+    let counts = b.counts
+    return name.length + counts[1] + inner.size
+}
+
+fn fromLocal(n: Int) -> Int {
+    let b = box(n)
+    let inner = b.item
+    let name = b.name
+    return name.length + inner.size + b.counts.length
+}
+
+// Assigned from a parameter, which is nobody's here. (A String assigned from a local that
+// owns leaks, in the walk and so here: not this fixture's subject.)
+fn reassigned(n: Int, given: Item) -> Int {
+    let mut current = given
+    let mut total = current.size
+    for i in 0..<n {
+        current = given
+        total = total + current.label.length
+    }
+    return total
+}
+
+fn fieldAssigned(n: Int, given: String) -> Int {
+    let mut s = given
+    if (n > 1) { s = given }
+    return s.length
+}
+
+fn picked(b: Box, n: Int) -> Int {
+    let mut current = b.item
+    if (n > 3) {
+        let next = b.item
+        current = next
+    }
+    return current.size + current.label.length
+}
+
+fn arrays(n: Int) -> Int {
+    let table = [n, n + 1, n + 2]
+    let extra = word(n)
+    return table[1] + extra.length
+}
+
+fn main() -> Int {
+    let mut total = 0
+    let shared = box(7)
+    for i in 0..<6 {
+        total = total + moved(i) + carried(i).length + borrowed(shared) + fromLocal(i)
+        total = total + reassigned(i, shared.item) + fieldAssigned(i, shared.name) + picked(shared, i) + arrays(i)
+    }
+    println(total.toString())
+    return 0
+}

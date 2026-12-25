@@ -839,6 +839,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
         heldAt: [],
         heldOperand: [],
         assigned: HashMap<U64, Int>(),
+        seconds: [],
         deferred: HashMap<U64, Int>(),
         scopeMarks: [],
         same: Vec<Int>.filled(f.valDef.length, -1),
@@ -895,6 +896,10 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
     return l.why.clone()
 }
 
+private fn pirNamesTwice(decl: ASTNode) -> Bool {
+    return astAnyChain(decl.child2, |n: ASTNode| pirIsSecondNaming(n))
+}
+
 private fn pirBreaksWhile(decl: ASTNode) -> Bool {
     return astAnyChain(decl.child2, |n: ASTNode| pirIsBrokenWhile(n))
 }
@@ -923,7 +928,8 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
             why = pirLowerFunction(program, decl, program.funcs[i], false, steps)
         }
         // The walk hoists and versions a loop's accesses, by the names they read.
-        if (why.equals("a collection accessed in a loop")) {
+        // So are the names a `let` or an assignment gives a value a second time.
+        if (why.equals("a collection accessed in a loop") or (why.equals("") == false and pirNamesTwice(decl))) {
             why = pirLowerFunction(program, decl, program.funcs[i], true, steps)
         }
         if (why.equals("")) {
