@@ -32,9 +32,11 @@ internal fn irPirScopeBegin(e: PirEmission) {
 }
 
 // An argument the call emitter is handed. Where the function's `let`s are declared, a name
-// is read from its slot, as the walk reads it.
+// is read from its slot, as the walk reads it. A global's is handed over all the same: it
+// was loaded where it is written, and a later argument's call may have replaced it since.
 internal fn irPirArgument(e: PirEmission, at: Ptr, value: String) {
-    if (e.scoped and ptr_to_node(at).kind == NodeKind.IDENTIFIER_EXPR) { return }
+    let written = ptr_to_node(at)
+    if (e.scoped and written.kind == NodeKind.IDENTIFIER_EXPR and ir_var_is_global(written.s1) != 1) { return }
     irHandOver(at, value)
 }
 
