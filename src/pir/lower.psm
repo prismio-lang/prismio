@@ -647,8 +647,11 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             node = f.nodeNext[node]
             continue
         }
-        pirLowerTraps(program, f, l, reg, from, node)
-        from = node
+        // A drop is numbered after what follows it too, and may stand before what a trap reads.
+        if (f.op[node] != PirOp.DROP) {
+            pirLowerTraps(program, f, l, reg, from, node)
+            from = node
+        }
         if (pirLowerDispatch(program, f, l, node, outer)) {
             pirLowerWrites(program, f, l, reg, node)
             node = f.nodeNext[node]
