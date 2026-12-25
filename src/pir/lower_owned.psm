@@ -46,6 +46,25 @@ private fn pirHas(values: Vec<Int>, value: Int) -> Bool {
     return false
 }
 
+// Which of the branch's operands every arm hands back as its `k`th result, untouched, or -1.
+public fn pirPassedThrough(f: PirFunc, branch: Int, k: Int) -> Int {
+    let mut through = -1
+    for reg in 0..<f.regKind.length {
+        if (f.regKind[reg] != PirRegionKind.ARM or f.regNode[reg] != branch) { continue }
+        let mut node = f.regHead[reg]
+        while (node >= 0 and f.nodeNext[node] >= 0) { node = f.nodeNext[node] }
+        if (node < 0 or f.op[node] != PirOp.EXIT or k >= f.opCount[node]) { return -1 }
+        let given = pirOperandAt(f, node, k)
+        let mut port = -1
+        for j in 0..<f.regPortCount[reg] {
+            if (pirPortAt(f, reg, j) == given) { port = j }
+        }
+        if (port < 0 or (through >= 0 and port + 1 != through) or port + 1 >= f.opCount[branch]) { return -1 }
+        through = port + 1
+    }
+    return through
+}
+
 // Whether `value` is a parameter, which no `let` binds and nothing here releases.
 private fn pirIsParameter(l: PirLowering, value: Int) -> Bool {
     let same = pirSameAs(l, value)
@@ -648,6 +667,12 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
         }
     }
     let declared = pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
+    // A number the statement itself made, as a `??`'s is, is read back from the local.
+    if (value >= 0 and l.known[value] and l.made[value] >= 0 and l.steps[l.made[value]].op == PirLowOp.NOTHING
+            and pirIsPlain(program.types, f.valType[value])) {
+        l.typed[value] = named
+        pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
+    }
     // The walk read the element itself, so the value is what the name now holds.
     if (stmt.kind == NodeKind.VARIABLE_DECL and value >= 0 and pirBindsElement(stmt) and l.known[value] == false) {
         l.typed[value] = at
@@ -881,7 +906,14 @@ public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     if (f.resCount[node] == 0) { return }
     // The assignment it is the right-hand side of makes it (pirOwnedAssign).
     if (l.assigned.contains(addressOf(f.nodeAst[node]) as U64)) { return }
-    let value = pirResultAt(f, node, 0)
+    // A `??` may pass a local on beside its value, which is what the call answers.
+    let mut answer = 0
+    if (f.op[node] == PirOp.BRANCH) {
+        for k in 0..<f.resCount[node] {
+            if (pirPassedThrough(f, node, k) < 0) { answer = k }
+        }
+    }
+    let value = pirResultAt(f, node, answer)
     // An `inout` argument given back is what it was, and nobody's result.
     if (l.version[value] < 0 or f.valFrom[value] >= 0) { return }
     // Nothing releases a struct an extern lends.

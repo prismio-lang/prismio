@@ -1,5 +1,5 @@
 // What a push or an element's store takes that no release here is due for: a literal, and a
-// local whose move is the emitter's to make; and a `return` from inside a `for` over a temporary. Also run with `--pir-emit --verify`
+// local whose move is the emitter's to make; a `return` from inside a `for` over a temporary; and a `??` beside a local it only passes on. Also run with `--pir-emit --verify`
 // (pir_stored_values).
 import std.io
 import std.string
@@ -42,8 +42,39 @@ fn found(ledger: String, key: String) -> String {
     return "".clone()
 }
 
+// `work.pop() ?? 0` hands `work` on through both sides.
+fn drained(n: Int) -> Int {
+    let mut work: Vec<Int> = []
+    let mut kept: Vec<Int> = []
+    for i in 0..<n { work.push(i) }
+    let mut total = 0
+    while (work.length > 0) {
+        let k = work.pop() ?? 0
+        kept.push(k)
+        total = total * 2 + k
+    }
+    let empty = work.pop() ?? 7
+    return total + empty + kept.length
+}
+
+fn twice(n: Int) -> Int? {
+    if (n == 0) { return none }
+    return 2
+}
+
+// What a `??` makes is read back where the function also holds something to release.
+fn held(n: Int) -> Int {
+    let name = Name { text: "a name longer than twelve bytes" }
+    let once = twice(n) ?? 0
+    let mut again = 0
+    again = twice(n) ?? 5
+    return once * 100 + again * 10 + name.text.length
+}
+
 fn main() -> Int {
     println(literals(3).toString())
+    println(drained(5).toString())
+    println(held(3).toString())
     println(moved(4).toString())
     let ledger = "a key longer than twelve bytes\ta value longer than twelve\nc\td"
     println(found(ledger, "a key longer than twelve bytes"))

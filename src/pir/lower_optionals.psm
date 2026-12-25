@@ -110,7 +110,28 @@ public fn pirLowerCoalesce(program: PirProgram, f: PirFunc, l: PirLowering, bran
         let test = f.valDef[pirOperandAt(f, branch, 0)]
         if (test >= 0 and f.op[test] == PirOp.IS_SOME) { left = pirOperandAt(f, test, 0) }
     }
-    if (f.resCount[branch] != 1 or left < 0 or optional.kind == NodeKind.NONE_LITERAL_EXPR) {
+    // Its value is one result. Any other is something both arms only pass on, which keeps
+    // the name it had.
+    let mut answer = -1
+    let mut answers = 0
+    for k in 0..<f.resCount[branch] {
+        let through = pirPassedThrough(f, branch, k)
+        if (through < 0) {
+            answer = k
+            answers = answers + 1
+            continue
+        }
+        let result = pirResultAt(f, branch, k)
+        let same = pirSameAs(l, pirOperandAt(f, branch, through))
+        if (l.known[same] == false) {
+            pirRefuse(l, "a `??` beside a value nothing names")
+            return
+        }
+        l.same[result] = same
+        l.typed[result] = l.typed[same]
+        pirName(l, result, l.made[same])
+    }
+    if (answers != 1 or left < 0 or optional.kind == NodeKind.NONE_LITERAL_EXPR) {
         pirRefuse(l, "a `??` of another form")
         return
     }
@@ -123,7 +144,7 @@ public fn pirLowerCoalesce(program: PirProgram, f: PirFunc, l: PirLowering, bran
         pirRefuse(l, "a `??` fallback that reads a local")
         return
     }
-    let value = pirResultAt(f, branch, 0)
+    let value = pirResultAt(f, branch, answer)
     if (pirIsNumber(program.types, f.valType[value]) == false and pirIsOwnedType(program.types, f.valType[value]) == false) {
         pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
         return
