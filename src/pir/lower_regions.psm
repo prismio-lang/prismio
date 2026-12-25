@@ -80,23 +80,14 @@ private fn pirMapBlock(l: PirLowering, block: Ptr, around: Int, record: Bool) {
     }
 }
 
-// Whether a `let` of `block` needs the block's own scope: it takes a name another `let` or
-// a parameter has, or a debugger is to see it end. No step opens a scope for a `region` or
-// `scope` block, and after it the inner slot would answer for the outer name.
-private fn pirRegionNeedsScope(l: PirLowering, block: Ptr) -> Bool {
+// Whether `block` declares a local of its own. No step opens a scope for a `region` or
+// `scope` block, so in a function that keeps names the local would answer for its name after
+// the block, over an outer local, a parameter or a global, and a debugger would see it there.
+private fn pirRegionDeclares(block: Ptr) -> Bool {
     let mut p = ptr_to_node(block).child1
     while (nodeExists(p)) {
-        let stmt = ptr_to_node(p)
-        if (stmt.kind == NodeKind.VARIABLE_DECL) {
-            if (ir_debug_enabled() != 0) { return true }
-            for name in l.paramNames {
-                if (name.equals(stmt.s1)) { return true }
-            }
-            for other in l.lets {
-                if (other != p and ptr_to_node(other).s1.equals(stmt.s1)) { return true }
-            }
-        }
-        p = stmt.next
+        if (ptr_to_node(p).kind == NodeKind.VARIABLE_DECL) { return true }
+        p = ptr_to_node(p).next
     }
     return false
 }
@@ -116,7 +107,7 @@ private fn pirMapStatement(l: PirLowering, at: Ptr, around: Int, record: Bool) {
     } else if (n.kind == NodeKind.IF_STATEMENT and nodeExists(n.child2) and tagsBlockUnchecked(ptr_to_node(n.child2))) {
         inside = pirBracketNew(l, at, false, around)
     } else if (n.kind == NodeKind.REGION_STATEMENT) {
-        if (l.named and pirRegionNeedsScope(l, n.child1)) { pirRefuse(l, "a `region` or `scope` whose `let` needs its scope") }
+        if (l.named and pirRegionDeclares(n.child1)) { pirRefuse(l, "a `let` in a `region` or `scope` block") }
         inside = pirBracketNew(l, at, true, around)
     }
     pirMapBracket(l, at, inside, record)

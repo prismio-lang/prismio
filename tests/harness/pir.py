@@ -768,7 +768,7 @@ def run_pir_debug_test():
     """A debug build under `--pir-emit`: the same answers as the walk's, and for every
     function of the fixture the walk's variables, scopes and lines."""
     print(f"\n{BLUE}--- Running pir_debug ---{RESET}")
-    names = {"pick", "classify", "shadow", "owned", "early", "sum", "main", "check", "regionShadow"}
+    names = {"pick", "classify", "shadow", "owned", "early", "sum", "main", "check"}
     source = str(TEST_DIR / "test_800_pir_debug.psm")
     problems = []
     exe_suffix = ".exe" if platform.system() == "Windows" else ""
@@ -795,7 +795,7 @@ def run_pir_debug_test():
             if tag == "pir":
                 lowered = set(re.findall(r"^pir lowered: (\w+?)__", built.stdout or "", re.M))
                 lowered |= set(re.findall(r"^pir lowered: (main)$", built.stdout or "", re.M))
-                missing = names - lowered - {"regionShadow"}
+                missing = names - lowered
                 if missing:
                     problems.append(f"-g no longer lowers {sorted(missing)}, so nothing was compared")
         if len(metadata) == 2:

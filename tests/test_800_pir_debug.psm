@@ -82,20 +82,40 @@ fn sum(v: Vec<Int>) -> Int {
     return acc
 }
 
-// A `let` in a `region` or `scope` block that takes an outer name. No step opens a scope
-// for such a block, so the function is the walk's.
-fn regionShadow(n: Int) -> Int {
+// A `let` in a `region` or `scope` block that takes an outer name, one shape a function:
+// no step opens a scope for such a block, so each is the walk's.
+fn textInRegion(n: Int) -> Int {
     let x = n + 1
     let mut got = 0
     region inner {
         let x = "a long enough string to allocate ".concat(n.toString())
         got = x.length
     }
+    return got + x
+}
+
+fn numberInRegion(n: Int) -> Int {
+    let keep = "a long enough string to keep names ".concat(n.toString())
+    let mut x = n + 1
+    let mut got = 0
+    region inner {
+        let x = 500
+        got = x
+    }
+    if (n > 0) { x += 1 }
+    return got + x + keep.length
+}
+
+fn numberInScope(n: Int) -> Int {
+    let keep = "a long enough string to keep names ".concat(n.toString())
+    let mut x = n + 1
+    let mut got = 0
     scope {
         let x = 500
-        got += x
+        got = x
     }
-    return got + x
+    for i in 0..<3 { x += i }
+    return got + x + keep.length
 }
 
 fn check(name: String, got: Int, expected: Int) -> Int {
@@ -116,7 +136,9 @@ fn main() -> Int {
     let mut v: Vec<Int> = []
     for i in 0..<5 { v.push(i * i) }
     bad += check("sum", sum(v), 30)
-    bad += check("region", regionShadow(3), 538)
+    bad += check("textInRegion", textInRegion(3), 38)
+    bad += check("numberInRegion", numberInRegion(3), 541)
+    bad += check("numberInScope", numberInScope(3), 543)
     let p = P { a: 1, b: 2 }
     let both = p.a > 0 and p.b > 1
     if (both == false) { bad += 1 }
