@@ -1,0 +1,70 @@
+// Optionals through pir.lower: references as parameters, results and call results, numbers
+// kept in locals, their operators, `expect` and `??`. The harness asserts the names it lowered.
+
+import std.io
+import std.string
+
+struct Node {
+    value: Int,
+    next: Node?
+}
+
+fn line(n: Int) -> String? {
+    if (n == 0) { return none }
+    return "a line long enough to be on the heap ".concat(n.toString())
+}
+
+fn build(depth: Int) -> Node? {
+    if (depth == 0) { return none }
+    let rest = build(depth - 1)
+    return Node { value: depth, next: rest }
+}
+
+fn sum(list: Node?) -> Int {
+    if (list == none) { return 0 }
+    let node = expect(list)
+    return sum(node.next) + node.value
+}
+
+fn measured(n: Int) -> Int {
+    let text = line(n)
+    if (text == none) { return 0 }
+    return expect(text).length
+}
+
+fn spells(n: Int, start: String) -> Bool {
+    let text = line(n) ?? "".clone()
+    return text.startsWith(start)
+}
+
+fn half(n: Int) -> Int? {
+    if (n % 2 == 1) { return none }
+    return n / 2
+}
+
+fn narrowed(n: Int) -> Int? {
+    let wide = half(n)
+    if (wide == none) { return none }
+    let value = expect(wide)
+    if (value > 100) { return none }
+    return value
+}
+
+fn chosen(n: Int) -> Int {
+    let mut best: Int? = none
+    for i in 0..<n {
+        if (i % 3 == 0) { best = half(i + 1) }
+    }
+    return best ?? 0 - 1
+}
+
+fn main() -> Int {
+    println(sum(build(5)).toString())
+    println((measured(0) + measured(7)).toString())
+    println(spells(3, "a line").toString())
+    println(spells(0, "a line").toString())
+    println((narrowed(12) ?? 0 - 1).toString())
+    println((narrowed(13) ?? 0 - 1).toString())
+    println(chosen(10).toString())
+    return 0
+}

@@ -3,13 +3,16 @@
 // which run nothing and are read by name.
 
 import std.string
+import std.sys
 import ast.nodes
 import common.lang_items
+import ir.expr
 import pir.types
 import pir.graph
 import pir.plan
 import pir.lower_state
 import pir.lower_memory
+import pir.lower_owned
 
 // Whether `node` is the call sema writes for `??`, which the graph holds as a branch.
 public fn pirIsCoalesce(node: Ptr) -> Bool {
@@ -18,26 +21,122 @@ public fn pirIsCoalesce(node: Ptr) -> Bool {
         and langNameIsInstance(ptr_to_node(n.child1).s1, LangItem.OPTION_COALESCE)
 }
 
-// `x ?? y`: the branch's arms are not lowered, the walk builds its own.
+// Whether the walk's read of the name `side` writes finds `value`. Where the function's
+// `let`s are declared a name is read from its slot, so one has to hold it.
+public fn pirSlotHolds(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, side: Ptr) -> Bool {
+    let n = ptr_to_node(side)
+    if (l.named == false or n.kind != NodeKind.IDENTIFIER_EXPR) { return true }
+    if (pirReadsVersion(f, l, value, side) or pirReadsParameter(f, value, side)) { return true }
+    return pirBoundAs(l, value, n.s1) or (n.s1.equals(f.valName[value]) and pirIsNamedLocal(program, f, l, value))
+}
+
+// An operator on a `T?`: the walk's emitter looks at each side's syntax to tell a `none`
+// apart, so it emits the whole expression over the sides handed to it.
+public fn pirLowerOptionalOperator(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.BINARY_EXPR or f.opCount[node] != 2 or f.resCount[node] != 1) {
+        pirRefuse(l, "an operator on an optional")
+        return
+    }
+    let value = pirResultAt(f, node, 0)
+    if (l.known[value]) { return }
+    let mut args: Vec<Ptr> = []
+    let mut operands: Vec<Int> = []
+    for k in 0..<2 {
+        let mut side = written.child1
+        if (k == 1) { side = written.child2 }
+        let kind = ptr_to_node(side).kind
+        // What the walk makes from the syntax alone.
+        if (kind == NodeKind.NONE_LITERAL_EXPR or kind == NodeKind.LITERAL_EXPR) { continue }
+        let operand = pirOperandAt(f, node, k)
+        if (pirSlotHolds(program, f, l, operand, side) == false) {
+            pirRefuse(l, "an operator on a local no slot holds")
+            return
+        }
+        // Both are made before either is handed over: a call clears what was.
+        operands.push(pirOperandOf(program, f, l, operand))
+        args.push(side)
+        if (l.ok == false) { return }
+    }
+    for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, args[i], operands[i], 0) }
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}
+
+// Whether every name under `at`, but a callee's, is one of `names`.
+private fn pirReadsOnly(at: Ptr, names: Vec<String>) -> Bool {
+    let mut p = at
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.IDENTIFIER_EXPR) {
+            let mut known = false
+            for name in names {
+                if (name.equals(n.s1)) { known = true }
+            }
+            if (known == false) { return false }
+        }
+        if (n.kind != NodeKind.CALL_EXPR and pirReadsOnly(n.child1, names) == false) { return false }
+        if (pirReadsOnly(n.child2, names) == false or pirReadsOnly(n.child3, names) == false) { return false }
+        p = n.next
+    }
+    return true
+}
+
+// Whether the walk's own statement makes the value of type `valueType` written at `at`: a
+// `return` pir.lower_owned makes, or, where names are kept, a `let` or an assignment.
+private fn pirWalkMakes(program: PirProgram, f: PirFunc, l: PirLowering, at: Ptr, valueType: Int) -> Bool {
+    if (l.returnedAll.contains(addressOf(at) as U64)) {
+        return l.named or pirIsOwnedType(program.types, valueType)
+            or (f.returnTypes.length > 0 and program.types.kind[f.returnTypes[0]] == PirTypeKind.OPTIONAL)
+    }
+    if (l.named == false) { return false }
+    if (l.letOf.contains(addressOf(at) as U64)) { return true }
+    for write in f.writes.ast {
+        if (ptr_to_node(write).child2 == at) { return true }
+    }
+    return false
+}
+
+// `x ?? y`: the walk's emitter builds both arms, so the graph's are not lowered. It is handed
+// the left side and generates the fallback from its syntax, which may read only what has a
+// slot: anything where names are kept, else the parameters.
 public fn pirLowerCoalesce(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int) {
-    let optionalPtr = ptr_to_node(f.nodeAst[branch]).child2
-    let fallback = ptr_to_node(ptr_to_node(optionalPtr).next)
+    let at = f.nodeAst[branch]
+    let optionalPtr = ptr_to_node(at).child2
+    let optional = ptr_to_node(optionalPtr)
     // The condition is `is_some` of the left side, which says what value that side is.
     let mut left = -1
     if (f.opCount[branch] > 0) {
         let test = f.valDef[pirOperandAt(f, branch, 0)]
         if (test >= 0 and f.op[test] == PirOp.IS_SOME) { left = pirOperandAt(f, test, 0) }
     }
-    if (f.resCount[branch] != 1 or left < 0 or pirReadsParameter(f, left, optionalPtr) == false
-            or fallback.kind != NodeKind.LITERAL_EXPR) {
-        pirRefuse(l, "a `??` of something that is no parameter and literal")
+    if (f.resCount[branch] != 1 or left < 0 or optional.kind == NodeKind.NONE_LITERAL_EXPR) {
+        pirRefuse(l, "a `??` of another form")
+        return
+    }
+    // Where names are kept, every exit releases it with the scope.
+    if (l.named == false and irPirCoalesceSpills(at)) {
+        pirRefuse(l, "a `??` that keeps a temporary")
+        return
+    }
+    if (l.named == false and pirReadsOnly(optional.next, l.paramNames) == false) {
+        pirRefuse(l, "a `??` fallback that reads a local")
         return
     }
     let value = pirResultAt(f, branch, 0)
-    if (pirIsNumber(program.types, f.valType[value]) == false) {
+    if (pirIsNumber(program.types, f.valType[value]) == false and pirIsOwnedType(program.types, f.valType[value]) == false) {
         pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
         return
     }
-    l.typed[value] = f.nodeAst[branch]
-    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[branch], 0, 0))
+    if (pirSlotHolds(program, f, l, left, optionalPtr) == false) {
+        pirRefuse(l, "a `??` of a local no slot holds")
+        return
+    }
+    let operand = pirOperandOf(program, f, l, left)
+    if (l.ok == false) { return }
+    pirEmitStep(l, PirLowOp.ARG, optionalPtr, operand, 0)
+    l.typed[value] = at
+    let mut emitted = PirLowOp.CALL
+    if (pirWalkMakes(program, f, l, at, f.valType[value])) { emitted = PirLowOp.NOTHING }
+    pirName(l, value, pirEmitStep(l, emitted, at, 0, 0))
 }

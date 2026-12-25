@@ -58,6 +58,7 @@ private fn pirIsFieldResult(program: PirProgram, f: PirFunc, value: Int) -> Bool
     let kind = program.types.kind[f.valType[value]]
     return kind == PirTypeKind.STRUCT or kind == PirTypeKind.STRING or pirHolds(program, f, value, PirHeldAs.COMPUTED)
         or pirIsBorrowedCollection(program.types, f.valType[value])
+        or (kind == PirTypeKind.OPTIONAL and pirIsOwnedType(program.types, f.valType[value]))
 }
 
 // Whether `node` is written as a read of one element: `v[i]`, or the call sema made of it.

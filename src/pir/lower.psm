@@ -708,12 +708,16 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirLowerLength(program, f, l, node)
         } else if (f.op[node] == PirOp.EXPECT) {
             pirLowerPresence(program, f, l, node)
-        } else if (pirOwnedUnmade(f, l, node)) {
+            pirOwnedCall(program, f, l, node)
+        } else if (pirOwnedUnmade(f, l, node) or pirOwnedWraps(f, l, node)) {
             // The walk's `return` makes it.
         } else if (pirOwnedDrop(f, l, node)) {
             // The walk's scope releases it.
+        } else if (f.op[node] == PirOp.IS_SOME) {
+            // The test of the `??` that follows, whose emitter makes it.
         } else if (f.op[node] == PirOp.BRANCH and pirIsCoalesce(f.nodeAst[node])) {
             pirLowerCoalesce(program, f, l, node)
+            pirOwnedCall(program, f, l, node)
         } else if (f.op[node] == PirOp.BRANCH) {
             pirLowerBranch(program, f, l, node)
         } else if (f.op[node] == PirOp.EXIT) {

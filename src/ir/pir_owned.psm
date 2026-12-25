@@ -71,13 +71,13 @@ internal fn irPirBind(at: Ptr, value: String) -> String {
     return ir_get_var_slot(stmt.s1)
 }
 
-// The hidden bindings the walk declares around a loop that keeps its lists (ir/loop_reuse.psm)
-// stay in its drop list, which counts from the newest: those from `floor` newer than the drop
+// The hidden bindings no step knows of -- the walk's around a loop that keeps its lists
+// (ir/loop_reuse.psm), and the temporaries a `??` keeps -- stay in its drop list, which counts from the newest: those from `floor` newer than the drop
 // at `end` are released in their turn.
 private fn irPirReleaseCaches(e: PirEmission, floor: Int, end: Int) {
     for i in 0..<end {
         let slot = ir_drop_slot(floor, i)
-        if (slot.indexOf("$reuse.") >= 0 and e.released.contains(slot) == false) {
+        if ((slot.indexOf("$reuse.") >= 0 or slot.indexOf("coalescetmp.") >= 0) and e.released.contains(slot) == false) {
             generateDrop(floor, i)
             e.released.push(slot.clone())
         }

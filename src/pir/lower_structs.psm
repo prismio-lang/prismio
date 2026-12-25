@@ -18,6 +18,8 @@ private fn pirIsStoredField(program: PirProgram, f: PirFunc, value: Int) -> Bool
     let kind = program.types.kind[f.valType[value]]
     return pirIsNumber(program.types, f.valType[value])
         or kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT
+        // A reference's `T?` is its pointer.
+        or (kind == PirTypeKind.OPTIONAL and pirIsOwnedType(program.types, f.valType[value]))
 }
 
 private fn pirIsHeldElsewhere(source: Ptr) -> Bool {

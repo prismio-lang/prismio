@@ -17,7 +17,9 @@ import pir.builder
 import pir.plan
 import pir.lower_state
 import pir.lower_memory
+import pir.lower_optionals
 import ir.loop_reuse
+import ir.expr
 
 private fn pirIsOwnedValue(program: PirProgram, f: PirFunc, value: Int) -> Bool {
     return pirIsOwnedType(program.types, f.valType[value])
@@ -56,6 +58,12 @@ private fn pirIsParameter(l: PirLowering, value: Int) -> Bool {
 public fn pirIsBound(l: PirLowering, value: Int) -> Bool {
     if (pirHas(l.binderValues, pirSameAs(l, value))) { return true }
     return pirBindingOf(l, value) >= 0 or pirHas(l.pending, pirSameAs(l, value))
+}
+
+// Whether the binding that holds `value` is declared under `name`.
+public fn pirBoundAs(l: PirLowering, value: Int, name: String) -> Bool {
+    let i = pirBindingOf(l, value)
+    return i >= 0 and l.boundName[i].equals(name)
 }
 
 // Whether `value` is an owned result still waiting for what releases or takes it.
@@ -98,6 +106,12 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
         l.discarded.insert(addressOf(n.child1) as U64, 1)
     }
     if (n.kind == NodeKind.RETURN_STATEMENT and nodeExists(n.child1)) {
+        // What a written wrapping is around is returned too.
+        if (ptr_to_node(n.child1).kind == NodeKind.CAST_EXPR and nodeExists(ptr_to_node(n.child1).child1)) {
+            let inner = ptr_to_node(n.child1).child1
+            l.returnedAll.insert(addressOf(inner) as U64, 1)
+            l.lentAt.insert(addressOf(inner) as U64, 1)
+        }
         l.returnedAll.insert(addressOf(n.child1) as U64, 1)
         if (pirIsTextLiteral(n.child1)) { l.returned.insert(addressOf(n.child1) as U64, 1) }
         l.lentAt.insert(addressOf(n.child1) as U64, 1)
@@ -149,11 +163,12 @@ private fn pirScanBlock(program: PirProgram, l: PirLowering, block: Ptr) {
     }
 }
 
-// Whether `node` is typed a number, which a `let` or an assignment binds with no release.
+// Whether `node` is typed a number or a number's `T?`, which a `let` or an assignment binds
+// with no release.
 private fn pirBindsNumber(program: PirProgram, node: ASTNode) -> Bool {
     if (nodeHasType(node) == false) { return false }
     let id = pirTypeIntern(program.types, nodeGetType(node))
-    return pirTypeIsValid(program.types, id) and pirIsNumber(program.types, id)
+    return pirTypeIsValid(program.types, id) and pirIsPlain(program.types, id)
 }
 
 // Whether `node` makes a value of its own, which a `let` takes.
@@ -379,11 +394,11 @@ public fn pirOwnedUnmade(f: PirFunc, l: PirLowering, node: Int) -> Bool {
     if (ptr_to_node(at).kind == NodeKind.RETURN_STATEMENT) { at = ptr_to_node(at).child1 }
     if (nodeIsNull(at) or l.returnedAll.contains(addressOf(at) as U64) == false) { return false }
     let written = ptr_to_node(at)
-    if (written.kind == NodeKind.NONE_LITERAL_EXPR) { return true }
-    if (op != PirOp.WRAP) { return false }
     // Sema writes the wrapping as a cast around what is returned.
     let mut inner = at
-    if (written.kind == NodeKind.CAST_EXPR) { inner = written.child1 }
+    if (written.kind == NodeKind.CAST_EXPR and nodeExists(written.child1)) { inner = written.child1 }
+    if (written.kind == NodeKind.NONE_LITERAL_EXPR or ptr_to_node(inner).kind == NodeKind.NONE_LITERAL_EXPR) { return true }
+    if (op != PirOp.WRAP) { return false }
     let wrapped = ptr_to_node(inner).kind
     if (wrapped == NodeKind.IDENTIFIER_EXPR) {
         return l.named or pirIsParam(l, pirOperandAt(f, node, 0), inner)
@@ -391,12 +406,44 @@ public fn pirOwnedUnmade(f: PirFunc, l: PirLowering, node: Int) -> Bool {
     return wrapped == NodeKind.LITERAL_EXPR
 }
 
+// The expression a returned wrapping into `T?` is around, or null where `node` is no such
+// wrapping.
+private fn pirWrappedReturn(f: PirFunc, l: PirLowering, node: Int) -> Ptr {
+    if (f.op[node] != PirOp.WRAP or f.opCount[node] != 1) { return ptr_null() }
+    let mut at = f.nodeAst[node]
+    if (ptr_to_node(at).kind == NodeKind.RETURN_STATEMENT) { at = ptr_to_node(at).child1 }
+    if (nodeIsNull(at) or l.returnedAll.contains(addressOf(at) as U64) == false) { return ptr_null() }
+    if (ptr_to_node(at).kind == NodeKind.CAST_EXPR) { return ptr_to_node(at).child1 }
+    return at
+}
+
+// Whether `node` wraps a returned value: the walk's `return` wraps it, over the value inside.
+public fn pirOwnedWraps(f: PirFunc, l: PirLowering, node: Int) -> Bool {
+    return nodeExists(pirWrappedReturn(f, l, node))
+}
+
+// The value whose binding a `return` of `value`, written `returned`, does not release:
+// `let s = expect(q); return s` keeps `q`, which holds what `s` reads (returnKeptSlot).
+private fn pirKeptOnReturn(l: PirLowering, returned: ASTNode, value: Int) -> Int {
+    if (returned.kind != NodeKind.IDENTIFIER_EXPR) { return value }
+    let source = irUnwrapSourceIn(l.body, returned.s1)
+    if (source.equals("")) { return value }
+    let mut i = l.boundName.length - 1
+    while (i >= 0 and l.boundName[i].equals(source) == false) { i = i - 1 }
+    if (i < 0) { return value }
+    return l.boundValue[i]
+}
+
 // A `return` of an owning function, or of an owned value: the value, then every open
 // scope's releases, then out.
 public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
-    let value = pirOperandAt(f, node, 0)
+    let mut value = pirOperandAt(f, node, 0)
     let from = f.valDef[value]
     let unmade = from >= 0 and pirOwnedUnmade(f, l, from)
+    // A computed value wrapped into `T?`: the walk wraps what is handed to it inside.
+    let mut wrapped = ptr_null()
+    if (from >= 0 and unmade == false) { wrapped = pirWrappedReturn(f, l, from) }
+    if (nodeExists(wrapped)) { value = pirOperandAt(f, from, 0) }
     let owned = pirIsOwnedValue(program, f, value)
     // An optional's `return` is made by the walk too, which wraps a bare value.
     let optional = f.returnTypes.length > 0 and program.types.kind[f.returnTypes[0]] == PirTypeKind.OPTIONAL
@@ -410,7 +457,7 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     // A literal is nobody's, and a name no `let` here declares is a parameter's.
     let literal = pirIsTextLiteral(written.child1)
     let mut unbound = false
-    if (owned and literal == false and pirBindingOf(l, value) < 0 and pirIsLentStruct(program, f, value) == false
+    if (owned and literal == false and unmade == false and pirBindingOf(l, value) < 0 and pirIsLentStruct(program, f, value) == false
             and pirHas(l.pending, pirSameAs(l, value)) == false
             and pirHas(l.binderValues, pirSameAs(l, value)) == false) {
         if (ptr_to_node(written.child1).kind == NodeKind.IDENTIFIER_EXPR) {
@@ -425,13 +472,27 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     }
     let mut operand = 0
     if (unmade) { operand = pirEmitStep(l, PirLowOp.NOTHING, at, 0, 0) }
+    else if (nodeExists(wrapped)) {
+        if (pirSlotHolds(program, f, l, value, wrapped) == false) {
+            pirRefuse(l, "a wrapped local no slot holds")
+            return true
+        }
+        let inner = pirOperandOf(program, f, l, value)
+        if (l.ok == false) { return true }
+        // Nothing that emits a call may come between this and the `return`.
+        pirEmitStep(l, PirLowOp.ARG, wrapped, inner, 0)
+        operand = pirEmitStep(l, PirLowOp.NOTHING, at, 0, 0)
+    }
     else { operand = pirOperandOf(program, f, l, value) }
     if (l.ok == false) { return true }
     let prepared = pirEmitStep(l, PirLowOp.RETURN_VALUE, at, operand, 0)
     let mut carried = -1
     if (owned) {
-        carried = pirSameAs(l, value)
-        pirDispose(l, value)
+        // A name the walk wraps itself is still what is handed out.
+        let mut handed = value
+        if (unmade and f.op[from] == PirOp.WRAP and f.opCount[from] == 1) { handed = pirOperandAt(f, from, 0) }
+        carried = pirKeptOnReturn(l, ptr_to_node(written.child1), pirSameAs(l, handed))
+        pirDispose(l, handed)
     }
     pirReleaseFrom(l, at, 0, carried)
     pirEmitStep(l, PirLowOp.OWNED_RETURN, at, prepared, 0)
@@ -470,7 +531,7 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
         if (value < 0) { return }
         let source = ptr_to_node(stmt.child2)
         if (source.kind != NodeKind.LITERAL_EXPR and source.kind != NodeKind.IDENTIFIER_EXPR
-                and (stmt.kind != NodeKind.VARIABLE_DECL or pirBindsElement(stmt) == false)) {
+                and source.kind != NodeKind.NONE_LITERAL_EXPR and (stmt.kind != NodeKind.VARIABLE_DECL or pirBindsElement(stmt) == false)) {
             let operand = pirOperandOf(program, f, l, value)
             if (l.ok == false) { return }
             pirEmitStep(l, PirLowOp.ARG, stmt.child2, operand, 0)
@@ -617,9 +678,9 @@ private fn pirNameNode(f: PirFunc, l: PirLowering, name: String) -> Ptr {
     return f.writes.ast[write]
 }
 
-// Whether `value` is a number local under its own name, so its slot is where it is kept.
+// Whether `value` is a local that owns nothing, under its own name, so its slot is where it is kept.
 public fn pirIsNamedLocal(program: PirProgram, f: PirFunc, l: PirLowering, value: Int) -> Bool {
-    if (l.named == false or pirIsNumber(program.types, f.valType[value]) == false) { return false }
+    if (l.named == false or pirIsPlain(program.types, f.valType[value]) == false) { return false }
     let name = f.valName[value]
     return name.equals("") == false and name.startsWith("$") == false and nodeExists(pirNameNode(f, l, name))
 }
