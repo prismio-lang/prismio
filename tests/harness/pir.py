@@ -1070,7 +1070,7 @@ def run_pir_stored_values_test():
         ran = run_command([str(exe)]) if built.returncode == 0 else built
         ledger = re.search(r"(\d+) allocated, (\d+) released, (\d+) leaked, (\d+) violation",
                            (ran.stdout or "") + (ran.stderr or ""))
-        said.append((ran.returncode, (ran.stdout or "").split()[:2], ledger.groups() if ledger else None))
+        said.append((ran.returncode, [x for x in (ran.stdout or "").splitlines() if not x.startswith("aif-")], ledger.groups() if ledger else None))
     if said[0] != said[1] or said[0][2] is None or said[0][2][3] != "0":
         print(f"{RED}[FAIL] pir stored values: {said[0]} against {said[1]}{RESET}")
         return False

@@ -1,5 +1,5 @@
 // What a push or an element's store takes that no release here is due for: a literal, and a
-// local whose move is the emitter's to make. Also run with `--pir-emit --verify`
+// local whose move is the emitter's to make; and a `return` from inside a `for` over a temporary. Also run with `--pir-emit --verify`
 // (pir_stored_values).
 import std.io
 import std.string
@@ -33,8 +33,20 @@ fn moved(n: Int) -> Int {
     return total
 }
 
+// The collection a `for` walks is held by the loop, on every way out.
+fn found(ledger: String, key: String) -> String {
+    for line in ledger.split("\n") {
+        let row = line.split("\t")
+        if (row.length == 2 and row[0].equals(key)) { return row[1].clone() }
+    }
+    return "".clone()
+}
+
 fn main() -> Int {
     println(literals(3).toString())
     println(moved(4).toString())
+    let ledger = "a key longer than twelve bytes\ta value longer than twelve\nc\td"
+    println(found(ledger, "a key longer than twelve bytes"))
+    println(found(ledger, "absent").length.toString())
     return 0
 }

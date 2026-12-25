@@ -335,7 +335,8 @@ public fn pirOwnedClose(l: PirLowering, at: Ptr) {
 public fn pirOwnedPorts(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, arm: Int) {
     for j in 0..<f.regPortCount[arm] {
         let port = pirPortAt(f, arm, j)
-        if (l.version[port] < 0) { continue }
+        // What a `for` walks is the loop emitter's, which holds and releases it.
+        if (l.version[port] < 0 or f.valName[port].startsWith("$for_")) { continue }
         if (pirIsOwnedValue(program, f, port) == false or j + 1 >= f.opCount[branch]) {
             pirRefuse(l, "a port of another owned type")
             return
