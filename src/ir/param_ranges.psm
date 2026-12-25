@@ -330,16 +330,22 @@ internal fn paramRangesEntry(func: ASTNode) -> NowrapFacts {
     return facts
 }
 
+// Whether the instructions say enough to read facts off. A loop the walk emits has none for
+// its condition or bounds, and a local read back from its slot none that say what it holds,
+// so such a function keeps the walk's marks.
+internal fn paramRangesReadsPir(lowered: Int) -> Bool {
+    for step in pirPlanStepStart(lowered)..<pirPlanStepEnd(lowered) {
+        let op = pirPlanStepOp(step)
+        if (op == PirLowOp.WALK_LOOP or op == PirLowOp.NAME_LOAD) { return false }
+    }
+    return true
+}
+
 // The facts of the lowered function `func`, for the emitter to ask until pirFactsEnd:
 // what every caller passes and every call answers, as the table has them.
 internal fn paramRangesAnalysePir(func: ASTNode, lowered: Int) {
     pirFactsBegin()
-    // A loop the walk emits has no instructions for its condition or bounds, and a local read
-    // back from its slot none that say what it holds, so the function keeps the walk's marks.
-    for step in pirPlanStepStart(lowered)..<pirPlanStepEnd(lowered) {
-        let op = pirPlanStepOp(step)
-        if (op == PirLowOp.WALK_LOOP or op == PirLowOp.NAME_LOAD) { return }
-    }
+    if (paramRangesReadsPir(lowered) == false) { return }
     if (tagsFunctionUnchecked(func)) { pirFactsUnchecked() }
     let symbol = functionSymbolName(func)
     let mut params: Vec<Ptr> = []

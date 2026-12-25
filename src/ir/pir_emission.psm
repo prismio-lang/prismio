@@ -63,7 +63,12 @@ public struct PirEmission {
     public walkedFrom: Vec<Int>,
     public walkedTo: Vec<Int>,
     public returnValue: String,
-    public returnType: String
+    public returnType: String,
+    // `-g` (ir.pir_debug): the statement each node is written in, and the source block of
+    // each open scope, or null.
+    public debug: Bool,
+    public statements: HashMap<U64, Ptr>,
+    public blocks: Vec<Ptr>
 }
 
 public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
@@ -104,8 +109,56 @@ public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
         walkedFrom: [],
         walkedTo: [],
         returnValue: "".clone(),
-        returnType: "".clone()
+        returnType: "".clone(),
+        debug: false,
+        statements: HashMap<U64, Ptr>(),
+        blocks: []
     }
+}
+
+// Readies `e` for the next function. What an emission allocates is never released, so one
+// serves them all; every field but the parameters, which the caller refills, is emptied here.
+public fn pirEmissionReset(e: PirEmission) {
+    e.params.clear()
+    e.paramSlots.clear()
+    e.values.clear()
+    e.shorts.clear()
+    e.matchEnds.clear()
+    e.switches.clear()
+    e.cases.clear()
+    e.nextCase.clear()
+    e.defaults.clear()
+    e.falls.clear()
+    e.selectors.clear()
+    e.subjects.clear()
+    e.matches.clear()
+    e.binderScopes.clear()
+    e.elses.clear()
+    e.ends.clear()
+    e.slots.clear()
+    e.loopEnds.clear()
+    e.conts.clear()
+    e.headers.clear()
+    e.endValues.clear()
+    e.stepValues.clear()
+    e.upLabels.clear()
+    e.increments.clear()
+    e.loopDepths.clear()
+    e.taskSlots.clear()
+    e.taskOuters.clear()
+    e.scoped = false
+    e.released.clear()
+    e.floors.clear()
+    e.first = 0
+    e.retStore = "".clone()
+    e.walked.clear()
+    e.walkedFrom.clear()
+    e.walkedTo.clear()
+    e.returnValue = "".clone()
+    e.returnType = "".clone()
+    e.debug = false
+    e.statements.clear()
+    e.blocks.clear()
 }
 
 // An earlier instruction's value, or a parameter read from its slot as the statements' walk

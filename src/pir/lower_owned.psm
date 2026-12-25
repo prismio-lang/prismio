@@ -518,8 +518,10 @@ private fn pirWritePlace(f: PirFunc, reg: Int, after: Int) -> Int {
 // Indexes the builder's writes by where they stand and by the name they give.
 private fn pirIndexWrites(f: PirFunc, l: PirLowering) {
     let count = f.writes.ast.length
-    l.writeFirst = Vec<Int>.filled(f.regKind.length + f.op.length, -1)
-    l.writeNext = Vec<Int>.filled(count, -1)
+    l.writeFirst.clear()
+    for _ in 0..<f.regKind.length + f.op.length { l.writeFirst.push(-1) }
+    l.writeNext.clear()
+    for _ in 0..<count { l.writeNext.push(-1) }
     // Backwards, so each chain and each name starts at the earliest write.
     let mut i = count - 1
     while (i >= 0) {

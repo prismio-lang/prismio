@@ -244,6 +244,144 @@ public struct PirLowering {
     public why: String
 }
 
+// One lowering serves every function, one after another: what a function's lowering
+// allocates is never released, so its containers are emptied and filled again.
+public fn pirLoweringNew() -> PirLowering {
+    return PirLowering {
+        steps: [],
+        made: [],
+        known: [],
+        typed: [],
+        scoped: [],
+        loopRegions: [],
+        loopMarks: [],
+        nextSlots: [],
+        breakSlots: [],
+        breakMarks: [],
+        named: false,
+        owned: false,
+        lets: [],
+        letOf: HashMap<U64, Int>(),
+        boundLets: [],
+        written: [],
+        writeFirst: [],
+        writeNext: [],
+        nameWrite: HashMap<String, Int>(),
+        loopBound: [],
+        skipTo: -1,
+        boundValue: [],
+        boundStep: [],
+        boundName: [],
+        binders: HashMap<U64, Int>(),
+        binderValues: [],
+        sinkNames: [],
+        filled: HashMap<U64, Int>(),
+        nested: HashMap<U64, Int>(),
+        heldFor: [],
+        heldAt: [],
+        heldOperand: [],
+        assigned: HashMap<U64, Int>(),
+        deferred: HashMap<U64, Int>(),
+        scopeMarks: [],
+        same: [],
+        pending: [],
+        disposed: [],
+        discarded: HashMap<U64, Int>(),
+        keptInits: HashMap<U64, Int>(),
+        lentAt: HashMap<U64, Int>(),
+        returned: HashMap<U64, Int>(),
+        returnedAll: HashMap<U64, Int>(),
+        hidden: false,
+        paramNames: [],
+        blocker: "".clone(),
+        version: [],
+        slots: 0,
+        body: ptr_null(),
+        bracketAt: [],
+        bracketArena: [],
+        bracketParent: [],
+        bracketOf: HashMap<U64, Int>(),
+        open: [],
+        runFirst: [],
+        runCount: [],
+        runOf: HashMap<U64, Int>(),
+        run: 0 - 1,
+        ok: true,
+        why: "".clone()
+    }
+}
+
+// Readies `l` for a function of `values` values and `writes` writes whose block is `body`.
+// Every field of PirLowering is set here: one left out keeps the last function's.
+public fn pirLoweringStart(l: PirLowering, values: Int, writes: Int, body: Ptr, named: Bool) {
+    l.steps.clear()
+    l.made.clear()
+    l.known.clear()
+    l.typed.clear()
+    l.scoped.clear()
+    l.loopRegions.clear()
+    l.loopMarks.clear()
+    l.nextSlots.clear()
+    l.breakSlots.clear()
+    l.breakMarks.clear()
+    l.lets.clear()
+    l.letOf.clear()
+    l.boundLets.clear()
+    l.written.clear()
+    l.writeFirst.clear()
+    l.writeNext.clear()
+    l.nameWrite.clear()
+    l.loopBound.clear()
+    l.boundValue.clear()
+    l.boundStep.clear()
+    l.boundName.clear()
+    l.binders.clear()
+    l.binderValues.clear()
+    l.sinkNames.clear()
+    l.filled.clear()
+    l.nested.clear()
+    l.heldFor.clear()
+    l.heldAt.clear()
+    l.heldOperand.clear()
+    l.assigned.clear()
+    l.deferred.clear()
+    l.scopeMarks.clear()
+    l.same.clear()
+    l.pending.clear()
+    l.disposed.clear()
+    l.discarded.clear()
+    l.keptInits.clear()
+    l.lentAt.clear()
+    l.returned.clear()
+    l.returnedAll.clear()
+    l.paramNames.clear()
+    l.version.clear()
+    l.bracketAt.clear()
+    l.bracketArena.clear()
+    l.bracketParent.clear()
+    l.bracketOf.clear()
+    l.open.clear()
+    l.runFirst.clear()
+    l.runCount.clear()
+    l.runOf.clear()
+    l.named = named
+    l.owned = false
+    l.skipTo = -1
+    l.hidden = false
+    l.blocker = "".clone()
+    l.slots = 0
+    l.body = body
+    l.run = 0 - 1
+    l.ok = true
+    l.why = "".clone()
+    for _ in 0..<values { l.made.push(0) }
+    for _ in 0..<values { l.known.push(false) }
+    for _ in 0..<values { l.typed.push(ptr_null()) }
+    for _ in 0..<values { l.same.push(0 - 1) }
+    for _ in 0..<values { l.version.push(0) }
+    for _ in 0..<writes { l.written.push(false) }
+}
+
 public fn pirEmitStep(l: PirLowering, op: PirLowOp, ast: Ptr, left: Int, right: Int) -> Int {
     let at = l.steps.length
     l.steps.push(PirLowStep { op: op, ast: ast, left: left, right: right })

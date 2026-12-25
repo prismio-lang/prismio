@@ -17,6 +17,7 @@ import ir.handed
 import ir.pir_emission
 import ir.pir_owned
 import ir.pir_regions
+import ir.pir_debug
 
 private fn pirSlotName(slot: Int) -> String {
     return "pir.".concat(slot.toString())
@@ -25,32 +26,39 @@ private fn pirSlotName(slot: Int) -> String {
 // The function being emitted, for the walk's loops to ask for their bodies back, and the
 // loops of it the walk is emitting, innermost last.
 private let mut irPirActive: Vec<PirEmission>
+private let mut irPirReady = false
+private let mut irPirEmitting = false
 
 internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
-    let mut params: Vec<Ptr> = []
+    if (irPirReady == false) {
+        let mut unfilled: Vec<Ptr> = []
+        irPirActive = []
+        irPirActive.push(pirEmissionNew(unfilled))
+        irPirReady = true
+    }
+    let e = irPirActive[0]
+    pirEmissionReset(e)
     let mut p = func.child1
     while (nodeExists(p)) {
-        params.push(p)
+        e.params.push(p)
         p = ptr_to_node(p).next
     }
-
-    let e = pirEmissionNew(params)
     for at in e.params { e.paramSlots.push(ir_get_var_slot(ptr_to_node(at).s1)) }
     let start = pirPlanStepStart(lowered)
     let end = pirPlanStepEnd(lowered)
     e.first = start
     e.retStore = retStore.clone()
     for _ in start..<end { e.values.push("".clone()) }
-    irPirActive = []
-    irPirActive.push(e)
-    irPirRun(irPirActive[0], start, end)
-    irPirActive = []
+    irPirDebugPrepare(e, func.child2)
+    irPirEmitting = true
+    irPirRun(e, start, end)
+    irPirEmitting = false
 }
 
 // Emits the body of `stmt`, a loop the walk has open, where it is the innermost one a step
 // asked the walk for. False for any other loop.
 internal fn irPirLoopBody(stmt: ASTNode) -> Bool {
-    if (irPirActive.length == 0) { return false }
+    if (irPirEmitting == false) { return false }
     let e = irPirActive[0]
     let depth = e.walked.length - 1
     if (depth < 0 or e.walked[depth] != node_to_ptr(stmt)) { return false }
@@ -71,6 +79,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
         let left = pirPlanStepLeft(step)
         let right = pirPlanStepRight(step)
         let mut value = ""
+        irPirDebugStep(e, step)
         match (pirPlanStepOp(step)) {
             PirLowOp.COMPUTE => {
                 if (node.kind == NodeKind.BINARY_EXPR) {
@@ -348,9 +357,11 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             PirLowOp.WALK_LOOP_END => {}
             PirLowOp.BODY_BEGIN => {
                 irPirScopeBegin(e)
+                irPirDebugScopeOpen(e, loopBodyOf(node))
                 e.floors.push(ir_scope_drop_floor())
             }
             PirLowOp.BODY_END => {
+                irPirDebugScopeClose(e)
                 irPirScopeEnd(e)
                 let _ = e.floors.pop()
             }
@@ -466,8 +477,14 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 ir_br_numbered(header)
                 irLoopHintsEnd(node, header)
             }
-            PirLowOp.SCOPE_BEGIN => { irPirScopeBegin(e) }
-            PirLowOp.SCOPE_END => { irPirScopeEnd(e) }
+            PirLowOp.SCOPE_BEGIN => {
+                irPirScopeBegin(e)
+                irPirDebugScopeOpen(e, pirPlanStepAst(step))
+            }
+            PirLowOp.SCOPE_END => {
+                irPirDebugScopeClose(e)
+                irPirScopeEnd(e)
+            }
             PirLowOp.BIND => { value = irPirBind(pirPlanStepAst(step), pirStepValue(e, left)) }
             PirLowOp.RELEASE => { irPirRelease(e, e.values[left]) }
             PirLowOp.RETURN_VALUE => { irPirReturnValue(e, node, pirStepValue(e, left)) }

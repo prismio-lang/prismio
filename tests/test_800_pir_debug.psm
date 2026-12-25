@@ -1,0 +1,147 @@
+// `--pir-emit` in a debug build: every shape here is emitted from PIR with the walk's
+// variables, scopes and lines (the `pir` suite compares the two builds' metadata), and
+// `regionShadow` must answer for the outer name after its blocks in every build.
+
+import std.io
+import std.string
+
+struct P { a: Int, b: Int }
+
+fn pick(s: String) -> Int {
+    if (s.equals("one")) { return 1 }
+    if (s.equals("two")) { return 2 }
+    if (s.equals("three")) { return 3 }
+    if (s.equals("four")) { return 4 }
+    return 0
+}
+
+fn classify(n: Int) -> Int {
+    let mut total = 0
+    if (n < 0) {
+        total = 1
+    } else if (n == 0) {
+        let z = 5
+        total = z + 1
+    } else {
+        total = n * 2
+    }
+    match (n) {
+        0 => {
+            total += 10
+        }
+        3 => {
+            let inner = total + 1
+            total = inner
+        }
+        _ => {}
+    }
+    return total
+}
+
+fn shadow(n: Int) -> Int {
+    let x = n + 1
+    if (x > 2) {
+        let x = x * 10
+        println(x.toString())
+    }
+    unsafe {
+        let x = 77
+        println(x.toString())
+    }
+    println(x.toString())
+    return x
+}
+
+fn owned(n: Int) -> Int {
+    let mut count = 0
+    for i in 0..<n {
+        let s = "a fairly long string ".concat(i.toString())
+        if (i == 1) { continue }
+        if (i == 3) { break }
+        count += s.length
+    }
+    return count
+}
+
+fn early(n: Int) -> Int {
+    let s = "another long prefix ".concat(n.toString())
+    if (n > 5) {
+        return 0 - s.length
+    }
+    let y = s.length + n
+    return y
+}
+
+fn sum(v: Vec<Int>) -> Int {
+    let mut acc = 0
+    let mut i = 0
+    while (i < v.length) {
+        acc += v[i]
+        i += 1
+    }
+    return acc
+}
+
+// A `let` in a `region` or `scope` block that takes an outer name, one shape a function:
+// no step opens a scope for such a block, so each is the walk's.
+fn textInRegion(n: Int) -> Int {
+    let x = n + 1
+    let mut got = 0
+    region inner {
+        let x = "a long enough string to allocate ".concat(n.toString())
+        got = x.length
+    }
+    return got + x
+}
+
+fn numberInRegion(n: Int) -> Int {
+    let keep = "a long enough string to keep names ".concat(n.toString())
+    let mut x = n + 1
+    let mut got = 0
+    region inner {
+        let x = 500
+        got = x
+    }
+    if (n > 0) { x += 1 }
+    return got + x + keep.length
+}
+
+fn numberInScope(n: Int) -> Int {
+    let keep = "a long enough string to keep names ".concat(n.toString())
+    let mut x = n + 1
+    let mut got = 0
+    scope {
+        let x = 500
+        got = x
+    }
+    for i in 0..<3 { x += i }
+    return got + x + keep.length
+}
+
+fn check(name: String, got: Int, expected: Int) -> Int {
+    if (got == expected) { return 0 }
+    println("FAIL: ".concat(name, " ", got.toString(), " want ", expected.toString()))
+    return 1
+}
+
+fn main() -> Int {
+    let mut bad = 0
+    bad += check("pick", pick("three"), 3)
+    bad += check("classify0", classify(0), 16)
+    bad += check("classify3", classify(3), 7)
+    bad += check("shadow", shadow(4), 5)
+    bad += check("owned", owned(6), 44)
+    bad += check("early", early(2), 23)
+    bad += check("late", early(9), -21)
+    let mut v: Vec<Int> = []
+    for i in 0..<5 { v.push(i * i) }
+    bad += check("sum", sum(v), 30)
+    bad += check("textInRegion", textInRegion(3), 38)
+    bad += check("numberInRegion", numberInRegion(3), 541)
+    bad += check("numberInScope", numberInScope(3), 543)
+    let p = P { a: 1, b: 2 }
+    let both = p.a > 0 and p.b > 1
+    if (both == false) { bad += 1 }
+    if (bad == 0) { println("PASS: debug under pir-emit") }
+    return bad
+}

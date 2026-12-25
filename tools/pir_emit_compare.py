@@ -4,6 +4,7 @@
     python3 tools/pir_emit_compare.py --compiler .prismio/build/release/prismio
     python3 tools/pir_emit_compare.py --compiler <c> tests/pir_emit_calls.psm --why
     python3 tools/pir_emit_compare.py --compiler <new> --against <old>
+    python3 tools/pir_emit_compare.py --compiler <c> --build-flag=--debug
 
 Each program is built to `-O3` IR twice and each function compared with its value names,
 labels and metadata numbers renamed in order of appearance, so "0 differ" means the same
@@ -102,10 +103,10 @@ def build(compiler, source, flags, out):
 
 def one(source, args, scratch):
     work = tempfile.mkdtemp(dir=scratch)
-    level = [] if args.raw or args.against else ["-O3"]
+    level = args.build_flag + ([] if args.raw or args.against else ["-O3"])
     result = {"source": os.path.relpath(source, REPO), "lowered": 0, "why": [], "differ": [], "renamed": 0, "moved": [], "broken": ""}
     if args.against:
-        for flag in ([], ["--pir-emit"]):
+        for flag in (level, level + ["--pir-emit"]):
             texts = []
             for compiler in (args.against, args.compiler):
                 text, said = build(compiler, source, flag, os.path.join(work, "x.ll"))
@@ -148,6 +149,7 @@ def main():
     parser.add_argument("--moved", action="store_true")
     parser.add_argument("--min-lowered", type=int, default=0)
     parser.add_argument("--jobs", type=int, default=6)
+    parser.add_argument("--build-flag", action="append", default=[], help="passed to every build")
     parser.add_argument("programs", nargs="*")
     args = parser.parse_args()
     args.compiler, copy = under_neutral_name(args.compiler)

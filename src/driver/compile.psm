@@ -514,9 +514,8 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
 
     // The stage-A plan (docs/PIR_PLAN.md §20) is made before the analysis, which reads
     // it: a read that moves its value out is no view of what it was read from.
-    // A debug build keeps the statements' walk, which declares their locals. Set before
-    // PIR is built: what is emitted from it is built another way.
-    let pirEmitting = options.pirEmit and options.debug == false and options.debugInfo == false
+    // Set before PIR is built: what is emitted from it is built another way.
+    let pirEmitting = options.pirEmit
     pirKeepSites(pirEmitting)
     pirPlanReset()
     let mut planned: Vec<PirProgram> = []

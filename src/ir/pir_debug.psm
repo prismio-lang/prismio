@@ -1,0 +1,132 @@
+// `-g` in a function emitted from PIR (ir.pir_body): the line each step belongs to, and the
+// source block each open scope is.
+//
+// The walk locates by statement, so a step takes the line of the statement its node is
+// written in. A step's node is not always the code it emits (a slot is typed or named by
+// whichever write came first), and those keep the line already standing.
+
+import std.string
+import std.map
+import std.sys
+import ast.nodes
+import ir.bridge
+import aifcore.extents
+import ir.debug
+import ir.pir_emission
+import pir.plan
+
+// Maps `first` and what follows it, and everything under them, to the statement that holds
+// each. A block's children are statements, and so is an `else if`.
+private fn irPirDebugMap(e: PirEmission, first: Ptr, statement: Ptr) {
+    let mut p = first
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        let mut holder = statement
+        if (nodeIsNull(holder) or n.kind == NodeKind.IF_STATEMENT) { holder = p }
+        e.statements.insert(addressOf(p) as U64, holder)
+        let inner = if (n.kind == NodeKind.BLOCK) { ptr_null() } else { holder }
+        irPirDebugMap(e, n.child1, inner)
+        irPirDebugMap(e, n.child2, inner)
+        irPirDebugMap(e, n.child3, inner)
+        p = n.next
+    }
+}
+
+internal fn irPirDebugPrepare(e: PirEmission, body: Ptr) {
+    e.debug = ir_debug_enabled() != 0
+    if (e.debug) { irPirDebugMap(e, body, ptr_null()) }
+}
+
+private fn irPirDebugIsJump(at: Ptr) -> Bool {
+    let kind = ptr_to_node(at).kind
+    return kind == NodeKind.RETURN_STATEMENT or kind == NodeKind.BREAK_STATEMENT
+        or kind == NodeKind.CONTINUE_STATEMENT
+}
+
+// Where `step` stands, before it emits.
+internal fn irPirDebugStep(e: PirEmission, step: Int) {
+    if (e.debug == false) { return }
+    let op = pirPlanStepOp(step)
+    let at = pirPlanStepAst(step)
+    match (op) {
+        // Their node types or names a slot.
+        PirLowOp.STORE => { return }
+        PirLowOp.LOAD => { return }
+        PirLowOp.NAME_LOAD => { return }
+        // A branch out of an arm keeps its closing brace's line, as generateIf's does.
+        PirLowOp.ELSE => { return }
+        PirLowOp.END_IF => { return }
+        PirLowOp.SHORT_END => { return }
+        PirLowOp.MATCH_ARM_END => { return }
+        PirLowOp.MATCH_END => { return }
+        PirLowOp.SCOPE_BEGIN => { return }
+        PirLowOp.SCOPE_END => { return }
+        PirLowOp.BODY_BEGIN => { return }
+        PirLowOp.BODY_END => { return }
+        // An arena opens before its block's first line, and closes on its closing brace.
+        PirLowOp.REGION_BEGIN => {
+            if (ptr_to_node(at).kind != NodeKind.REGION_STATEMENT) { return }
+        }
+        PirLowOp.REGION_END => {
+            let written = ptr_to_node(at)
+            // One narrowed to some statements closes after the last of them.
+            if (written.kind != NodeKind.REGION_STATEMENT and aif_arena_range_first(at) >= 0) { return }
+            let block = if (written.kind == NodeKind.REGION_STATEMENT) { written.child1 } else { at }
+            debugAtBlockEnd(ptr_to_node(block))
+            return
+        }
+        PirLowOp.UNCHECKED_END => { return }
+        PirLowOp.WALK_LOOP_END => { return }
+        // A release or a jump no statement writes is the block's closing brace's.
+        PirLowOp.RELEASE => {
+            if (irPirDebugIsJump(at) == false) {
+                irPirDebugAtEnd(e)
+                return
+            }
+        }
+        // Past the last statement of a block whose arms all left it.
+        PirLowOp.UNREACHABLE => {
+            irPirDebugAtEnd(e)
+            return
+        }
+        PirLowOp.JUMP => {
+            if (irPirDebugIsJump(at) == false) {
+                irPirDebugAtEnd(e)
+                return
+            }
+        }
+        _ => { }
+    }
+    let statement = e.statements.getOr(addressOf(at) as U64, ptr_null())
+    if (nodeExists(statement)) { debugAt(ptr_to_node(statement)) }
+}
+
+// A scope opening for `at`: a block of its own in the source, or a scope the source does
+// not write (an arm of an `and`), which the debugger is not told of.
+internal fn irPirDebugScopeOpen(e: PirEmission, at: Ptr) {
+    if (e.debug == false) { return }
+    let mut block = ptr_null()
+    if (nodeExists(at) and ptr_to_node(at).kind == NodeKind.BLOCK) {
+        block = at
+        debugPushScope(ptr_to_node(at))
+    }
+    e.blocks.push(block)
+}
+
+private fn irPirDebugAtEnd(e: PirEmission) {
+    let mut i = e.blocks.length - 1
+    while (i >= 0 and nodeIsNull(e.blocks[i])) { i = i - 1 }
+    if (i >= 0) { debugAtBlockEnd(ptr_to_node(e.blocks[i])) }
+}
+
+// Before the scope's end: what leaves it belongs to its closing brace.
+internal fn irPirDebugScopeClose(e: PirEmission) {
+    if (e.debug == false) { return }
+    // A null entry pops as no entry, so the last one is read where it lies.
+    let block = e.blocks[e.blocks.length - 1]
+    e.blocks.truncate(e.blocks.length - 1)
+    if (nodeExists(block)) {
+        debugAtBlockEnd(ptr_to_node(block))
+        debugPopScope()
+    }
+}

@@ -478,19 +478,22 @@ private fn generateFunction(func: ASTNode) {
         // fixed-array subscript may have a check the walk's facts make unnecessary.
         // And a parameter's range can settle a `%` with no loop in sight: a generator's step is
         // a function of one line, called from the loop that matters.
-        let entry = paramRangesEntry(func)
-        if (irFunctionPinsLocals == false
-                and (irFunctionHasLoop or moduleTreeIndexesArray(func.child2) or entry.names.length > 0)) {
-            irNowrapPass = nowrapAnalyse(func, entry)
+        // Statement by statement, unless PIR lowered this one.
+        let lowered = pirPlanStepsOf(node_to_ptr(func))
+        let fromPir = lowered >= 0 and viewParams.length == 0
+        // PIR's facts answer for a lowered function but for its array subscripts, which are
+        // only ever asked of the walk's marks.
+        let indexes = moduleTreeIndexesArray(func.child2)
+        if (irFunctionPinsLocals == false and (indexes or fromPir == false or paramRangesReadsPir(lowered) == false)) {
+            let entry = paramRangesEntry(func)
+            if (irFunctionHasLoop or indexes or entry.names.length > 0) { irNowrapPass = nowrapAnalyse(func, entry) }
         }
 
         if (irFunctionHasLoop) {
             irReductionPass = reductionsAnalyse(func)
         }
 
-        // Statement by statement, unless PIR lowered this one.
-        let lowered = pirPlanStepsOf(node_to_ptr(func))
-        if (lowered >= 0 and viewParams.length == 0) {
+        if (fromPir) {
             if (irBorrowedTempCounter != hoisted) { pirRejected("a temporary was given a binding after lowering") }
             if (irFunctionPinsLocals == false) { paramRangesAnalysePir(func, lowered) }
             generatePirBody(func, lowered, retSigType)
@@ -2912,7 +2915,8 @@ public fn generateModulePir(module: ASTNode, planned: Vec<PirProgram>, explain: 
             }
             at = function.next
         }
-        println("pir emit: ".concat(pirLowerFunctions(planned[0], explain).toString(), " function(s)"))
+        let lowered = pirLowerFunctions(planned[0], explain)
+        if (explain) { println("pir emit: ".concat(lowered.toString(), " function(s)")) }
     }
 
     // Second pass: functions

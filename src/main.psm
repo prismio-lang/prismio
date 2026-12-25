@@ -141,6 +141,8 @@ private fn cliEmitLibrary(sourceIndex: Int) -> Int {
     let mut output = ""
     let mut targets: Vec<String> = []
     let mut freestandingTargets: Vec<String> = []
+    let mut pirEmit = false
+    let mut pirCoverage = false
     let parser = cliArgParser(2)
     while (parser.hasNext()) {
         if (parser.index == sourceIndex) {
@@ -149,6 +151,16 @@ private fn cliEmitLibrary(sourceIndex: Int) -> Int {
         }
         let option = parser.peek()
         let optionId = parser.optionId("emit")
+        if (optionId.equals("pir-emit")) {
+            pirEmit = true
+            parser.advance()
+            continue
+        }
+        if (optionId.equals("pir-coverage")) {
+            pirCoverage = true
+            parser.advance()
+            continue
+        }
         let mut flagName = ""
         if (optionId.equals("emit")) {
             flagName = "--emit".clone()
@@ -190,7 +202,7 @@ private fn cliEmitLibrary(sourceIndex: Int) -> Int {
         pointAtUsage()
         return 1
     }
-    return emitPlib(path, module, targets, freestandingTargets, output)
+    return emitPlib(path, module, targets, freestandingTargets, output, pirEmit, pirCoverage)
 }
 
 private fn cliEmitRequested() -> Bool {
@@ -363,6 +375,7 @@ private fn cliCheck() -> Int {
 private fn cliTestFile(sourceIndex: Int) -> Int {
     let mut filters: Vec<String> = []
     let mut depsFile = ""
+    let mut pirEmit = false
     let parser = cliArgParser(2)
     while (parser.hasNext()) {
         if (parser.index == sourceIndex) {
@@ -375,6 +388,9 @@ private fn cliTestFile(sourceIndex: Int) -> Int {
             let path = consumeEmitEqPath(parser, "--emit-deps=", "--emit-deps")
             if (path == none) { return 1 }
             depsFile = expect(path)
+        } else if (optionId.equals("pir-emit")) {
+            pirEmit = true
+            parser.advance()
         } else if (arg.startsWith("-")) {
             diag_error_code(DIAG_CLI_TEST_UNKNOWN_ARGUMENT, "unknown argument ".concat(diagQuote(arg)))
             diag_note("`prismio test <file.psm>` takes the names of tests to run")
@@ -388,6 +404,7 @@ private fn cliTestFile(sourceIndex: Int) -> Int {
     let options = compileOptions()
     options.overflowChecks = true
     options.contractChecks = true
+    options.pirEmit = pirEmit
     return testSourceFile(process.args[sourceIndex], filters, options)
 }
 
