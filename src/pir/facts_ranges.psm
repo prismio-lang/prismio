@@ -294,6 +294,38 @@ private fn pirLocalUnchanged(w: PirRangeWalk, load: Int, here: Int, place: Int) 
     return true
 }
 
+// What the local at `place` just came to say of another: where it is `let y = a / c` or
+// `a % c` of a constant `a` at zero or above and a known `c`, `y` in [l, h] narrows `a`.
+private fn pirNarrowDivided(w: PirRangeWalk, env: Int, place: Int) {
+    if (pirEnvIsLive(env) == false) { return }
+    let declared = pirLocalConstant(w.locals, w.locals.names[place])
+    if (nodeIsNull(declared) or nodeIsNull(ptr_to_node(declared).child2)) { return }
+    let n = ptr_to_node(ptr_to_node(declared).child2)
+    if (n.kind != NodeKind.BINARY_EXPR or (n.s1.equals("/") == false and n.s1.equals("%") == false)) { return }
+    let left = ptr_to_node(n.child1)
+    if (left.kind != NodeKind.IDENTIFIER_EXPR or nodeIsNull(pirLocalConstant(w.locals, left.s1))) { return }
+    let from = pirLocalOf(w.locals, left.s1)
+    let right = ptr_to_node(n.child2)
+    if (from < 0 or (right.kind != NodeKind.LITERAL_EXPR and right.kind != NodeKind.IDENTIFIER_EXPR)) { return }
+    let divisor = if (right.kind == NodeKind.LITERAL_EXPR) {
+        pirLiteral(right)
+    } else {
+        pirNamed(w, env, right.s1, pirUnknown())
+    }
+    if (pirBounded(divisor) == false or divisor.lo != divisor.hi) { return }
+    let cell = pirLocalCell(w, from)
+    let out = pirDividendNarrowed(n.s1.equals("/"), pirRead(w, env, pirLocalCell(w, place)),
+                                  pirRead(w, env, cell), divisor.lo)
+    if (pirBounded(out) == false and out.lo <= out.hi) { return }
+    pirNarrow(w, env, cell, out.lo, out.hi)
+}
+
+// Narrows the local at `place`, and what that says of others.
+private fn pirNarrowLocal(w: PirRangeWalk, env: Int, place: Int, lo: I64, hi: I64) {
+    pirNarrow(w, env, pirLocalCell(w, place), lo, hi)
+    pirNarrowDivided(w, env, place)
+}
+
 private fn pirNarrowDividend(w: PirRangeWalk, env: Int, here: Int, step: Int, cell: Int) {
     let from = pirCell(w, pirLeft(w, step))
     let divisor = pirRead(w, env, pirCell(w, pirRight(w, step)))
@@ -320,7 +352,7 @@ private fn pirNarrowValue(w: PirRangeWalk, env: Int, here: Int, cell: Int, lo: I
         let name = pirReadName(pirAt(w, step))
         let place = pirLocalOf(w.locals, name)
         if (place >= 0 and pirLocalUnchanged(w, step, here, place)) {
-            pirNarrow(w, env, pirLocalCell(w, place), lo, hi)
+            pirNarrowLocal(w, env, place, lo, hi)
         }
         return
     }
@@ -415,6 +447,16 @@ private fn pirDeclaredLength(w: PirRangeWalk, env: Int, at: Int, slot: Int) {
         }
     }
     pirSetLength(w, env, slot, lo, hi)
+    // An index into it is what a loop most often stores elsewhere, and a container can only
+    // be widened, never narrowed back: a queue of checked indices stops at the length.
+    if (hi >= 1 as I64 and hi < 2147483647 as I64) { pirThresholdAdd(w, hi - 1 as I64) }
+}
+
+private fn pirThresholdAdd(w: PirRangeWalk, value: I64) {
+    for i in 0..<w.thresholds.length {
+        if (w.thresholds[i] == value) { return }
+    }
+    w.thresholds.push(value)
 }
 
 // The length of the container `slot`, or of anything where no path set one.
@@ -425,7 +467,7 @@ private fn pirLengthRead(w: PirRangeWalk, env: Int, slot: Int) -> PirInterval {
 // The index the element access or length written at `node` cannot reach: what it reads is
 // at least this long. 0 where nothing says.
 private fn pirAccessLength(w: PirRangeWalk, env: Int, node: ASTNode) -> I64 {
-    let slot = pirHeldOf(w.held, pirHeldBase(node))
+    let slot = pirHeldIn(w, node)
     if (slot >= 0) { return pirLengthRead(w, env, slot).lo }
     if (node.kind != NodeKind.INDEX_EXPR or nodeIsNull(node.child1)) { return 0 as I64 }
     let base = ptr_to_node(node.child1)
@@ -438,7 +480,7 @@ private fn pirAccessLength(w: PirRangeWalk, env: Int, node: ASTNode) -> I64 {
 // The largest index a checked access written at `node` can have run with.
 private fn pirLastIndex(w: PirRangeWalk, env: Int, node: ASTNode) -> I64 {
     let mut last = 2147483646 as I64
-    let slot = pirHeldOf(w.held, pirHeldBase(node))
+    let slot = pirHeldIn(w, node)
     if (slot >= 0) {
         let length = pirLengthRead(w, env, slot)
         if (length.hi >= 1 as I64 and length.hi <= 2147483647 as I64) { last = length.hi - 1 as I64 }
@@ -481,12 +523,18 @@ private fn pirHeldRead(w: PirRangeWalk, env: Int, slot: Int) -> PirInterval {
     return pirRead(w, env, pirHeldCell(w, slot))
 }
 
+// Which followed container the element access or length written at `node` is of, or -1.
+private fn pirHeldIn(w: PirRangeWalk, node: ASTNode) -> Int {
+    if (w.held.decls.length == 0) { return -1 }
+    return pirHeldOf(w.held, pirHeldBase(node))
+}
+
 // Which followed container the element access written at `node` reads, or -1.
 private fn pirHeldAccessed(w: PirRangeWalk, node: ASTNode) -> Int {
     if (w.held.decls.length == 0) { return -1 }
     let reads = node.kind == NodeKind.INDEX_EXPR or pirListOp(node) == PirListOp.GET
     if (reads == false) { return -1 }
-    let slot = pirHeldOf(w.held, pirHeldBase(node))
+    let slot = pirHeldIn(w, node)
     if (slot < 0 or w.held.counted[slot] == false) { return -1 }
     return slot
 }
@@ -512,6 +560,32 @@ private fn pirHeldAlsoHolds(w: PirRangeWalk, env: Int, slot: Int, value: PirInte
     pirEnvSet(env, place, lo, hi)
 }
 
+// What the literal `init` puts in the container `slot` at step `at`. Its elements' values are
+// the arguments just before, met in one pass back: a table has thousands.
+private fn pirHeldLiteral(w: PirRangeWalk, env: Int, at: Int, slot: Int, init: ASTNode) {
+    let mut arguments = 0
+    while (at - 1 - arguments >= 0 and pirOp(w, at - 1 - arguments) == PirLowOp.ARG) { arguments = arguments + 1 }
+    let mut element = init.child1
+    if (chainLength(element) != arguments) {
+        while (nodeExists(element)) {
+            pirHeldAlsoHolds(w, env, slot, pirSyntax(w, env, element))
+            element = ptr_to_node(element).next
+        }
+        return
+    }
+    let mut step = at - arguments
+    while (nodeExists(element)) {
+        let value = if (pirPlanStepAst(w.start + step) == element) {
+            pirRead(w, env, pirCell(w, pirLeft(w, step)))
+        } else {
+            pirSyntax(w, env, element)
+        }
+        pirHeldAlsoHolds(w, env, slot, value)
+        element = ptr_to_node(element).next
+        step = step + 1
+    }
+}
+
 // The container `slot` is made at step `at`, holding what its declaration gives it.
 private fn pirHeldDeclared(w: PirRangeWalk, env: Int, at: Int, slot: Int) {
     pirDeclaredLength(w, env, at, slot)
@@ -526,11 +600,7 @@ private fn pirHeldDeclared(w: PirRangeWalk, env: Int, at: Int, slot: Int) {
     }
     let init = ptr_to_node(w.held.inits[slot])
     if (init.kind == NodeKind.ARRAY_LITERAL_EXPR) {
-        let mut element = init.child1
-        while (nodeExists(element)) {
-            pirHeldAlsoHolds(w, env, slot, pirGiven(w, env, at, element))
-            element = ptr_to_node(element).next
-        }
+        pirHeldLiteral(w, env, at, slot, init)
         return
     }
     if (init.kind == NodeKind.CALL_EXPR and nodeExists(init.child1)) {
@@ -672,8 +742,8 @@ private fn pirCompute(w: PirRangeWalk, env: Int, step: Int) {
 private fn pirCallResult(w: PirRangeWalk, env: Int, step: Int) {
     let cell = w.params + step
     pirSet(w, env, cell, pirCellTop(w, cell))
-    if (pirListOp(pirAt(w, step)) == PirListOp.SIZE and w.held.decls.length > 0) {
-        let slot = pirHeldOf(w.held, pirHeldBase(pirAt(w, step)))
+    if (w.held.decls.length > 0 and pirListOp(pirAt(w, step)) == PirListOp.SIZE) {
+        let slot = pirHeldIn(w, pirAt(w, step))
         if (slot >= 0) { pirSet(w, env, cell, pirLengthRead(w, env, slot)) }
     }
     let element = pirElementRead(w, env, step)
@@ -922,6 +992,10 @@ private fn pirWalkOne(w: PirRangeWalk, env: Int, at: Int) {
         pirAccessed(w, env, at)
         pirWritten(w, env, at)
         pirHeldStep(w, env, at)
+        // An element a `let` reads itself ran, so its subscript was in range. After the
+        // write, so that the read is never proved by having run.
+        let written = pirAt(w, at)
+        if (written.kind == NodeKind.VARIABLE_DECL and pirIsChecked(w, at)) { pirRan(w, env, written.child2) }
     } else if (op == PirLowOp.NAME_LOAD) {
         let name = pirReadName(pirAt(w, at))
         pirSet(w, env, w.params + at, pirNamed(w, env, name, pirCellTop(w, w.params + at)))
@@ -1265,7 +1339,7 @@ private fn pirSyntax(w: PirRangeWalk, env: Int, at: Ptr) -> PirInterval {
         return pirUnknown()
     }
     if (pirListOp(n) == PirListOp.SIZE) {
-        let slot = pirHeldOf(w.held, pirHeldBase(n))
+        let slot = pirHeldIn(w, n)
         if (slot >= 0) { return pirLengthRead(w, env, slot) }
     }
     if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)
@@ -1366,12 +1440,16 @@ private fn pirBounds(w: PirRangeWalk, env: Int, at: Int) {
     w.holdsLo[at] = 1 as I64
     w.holdsHi[at] = 0 as I64
     if (pirBounded(first) == false or pirBounded(last) == false) { return }
-    w.holdsLo[at] = pirLower(first.lo, last.lo)
-    w.holdsHi[at] = pirHigher(first.hi, last.hi)
-    // Counting up, the excluded end is left out.
-    if (forDirection(written) == 1 and written.i1 != 1) {
+    // The excluded end is left out on whichever side it is: a loop counts up while `i < b`,
+    // and down while `i > b` where `a` is above `b`, which is picked at run time where it is
+    // not known here.
+    let mut edge = 0 as I64
+    if (written.i1 != 1) { edge = 1 as I64 }
+    w.holdsLo[at] = pirLower(first.lo, last.lo + edge)
+    w.holdsHi[at] = pirHigher(first.hi, last.hi - edge)
+    if (forDirection(written) == 1) {
         w.holdsLo[at] = first.lo
-        w.holdsHi[at] = last.hi - 1 as I64
+        w.holdsHi[at] = last.hi - edge
     }
 }
 
@@ -1415,12 +1493,46 @@ private fn pirRan(w: PirRangeWalk, env: Int, at: Ptr) {
         return
     }
     let subscript = pirSubscriptOf(n, false)
-    if (nodeExists(subscript) and ptr_to_node(subscript).kind == NodeKind.IDENTIFIER_EXPR
-            and pirBoundsSubscript(n)) {
-        let place = pirLocalOf(w.locals, ptr_to_node(subscript).s1)
-        if (place >= 0 and w.locals.unseen[place] == false) {
-            pirNarrow(w, env, pirLocalCell(w, place), 0 as I64, 2147483646 as I64)
+    if (nodeExists(subscript) and pirBoundsSubscript(n)) {
+        pirSubscriptRan(w, env, ptr_to_node(subscript), pirLastIndex(w, env, n))
+    }
+}
+
+// The place of the `Int` local `n` names, where the walk can say something of it, or -1.
+private fn pirNarrowable(w: PirRangeWalk, n: ASTNode) -> Int {
+    if (n.kind != NodeKind.IDENTIFIER_EXPR or pirIsInt(n) == false) { return -1 }
+    let place = pirLocalOf(w.locals, n.s1)
+    if (place < 0 or w.locals.unseen[place]) { return -1 }
+    return place
+}
+
+// What a subscript that was in [0, last] says of the local it is written over: a name, a name
+// converted, or a name plus or minus a literal. A `name + k` that wrapped is negative, so out
+// of range. A `name - k` that wrapped is in [Int.MAX - k + 1, Int.MAX], which an index below
+// `last` reaches only where `last + k` passes `Int`'s largest value.
+private fn pirSubscriptRan(w: PirRangeWalk, env: Int, sub: ASTNode, last: I64) {
+    if (sub.kind == NodeKind.CAST_EXPR and nodeExists(sub.child1)) {
+        // Whatever type it has: a value past `Int` converts to a negative index.
+        let inner = ptr_to_node(sub.child1)
+        if (inner.kind != NodeKind.IDENTIFIER_EXPR) { return }
+        let place = pirLocalOf(w.locals, inner.s1)
+        if (place >= 0 and w.locals.unseen[place] == false) { pirNarrowLocal(w, env, place, 0 as I64, last) }
+        return
+    }
+    let mut shift = 0 as I64
+    if (sub.kind == NodeKind.IDENTIFIER_EXPR) {
+        let place = pirNarrowable(w, sub)
+        if (place >= 0) { pirNarrowLocal(w, env, place, 0 as I64, last) }
+    } else if (sub.kind == NodeKind.BINARY_EXPR and (sub.s1.equals("+") or sub.s1.equals("-"))) {
+        let k = pirLiteral(ptr_to_node(sub.child2))
+        if (pirBounded(k) == false or k.lo < 0 as I64) { return }
+        shift = k.lo
+        if (sub.s1.equals("-")) {
+            if (last + shift > 2147483647 as I64) { return }
+            shift = 0 - shift
         }
+        let place = pirNarrowable(w, ptr_to_node(sub.child1))
+        if (place >= 0) { pirNarrowLocal(w, env, place, 0 - shift, last - shift) }
     }
 }
 
@@ -1446,19 +1558,44 @@ private fn pirCondition(w: PirRangeWalk, env: Int, at: Ptr, holds: Bool) {
             named = n.child2
             other = n.child1
         }
-        let operand = ptr_to_node(named)
+        // A name, or a name plus or minus a literal.
+        let written = ptr_to_node(named)
+        let mut under = named
+        let mut shift = 0 as I64
+        if (written.kind == NodeKind.BINARY_EXPR and (written.s1.equals("+") or written.s1.equals("-"))) {
+            let k = pirLiteral(ptr_to_node(written.child2))
+            if (pirBounded(k) == false) { continue }
+            shift = k.lo
+            if (written.s1.equals("-")) { shift = 0 - shift }
+            under = written.child1
+        }
+        let operand = ptr_to_node(under)
         if (operand.kind != NodeKind.IDENTIFIER_EXPR) { continue }
         let place = pirLocalOf(w.locals, operand.s1)
         if (place < 0 or w.locals.unseen[place]) { continue }
         let cell = pirLocalCell(w, place)
         let held = pirRead(w, env, cell)
-        let bound = pirSyntax(w, env, other)
+        if (shift != 0 as I64) {
+            // Only a sum that cannot wrap says anything of the name in it.
+            let top = pirTypeTop(written)
+            held.lo = held.lo + shift
+            held.hi = held.hi + shift
+            if (pirBounded(held) == false or held.lo < top.lo or held.hi > top.hi) { continue }
+        }
+        // What nothing is known of is still a value of its type: `i < n` keeps `i + 1`
+        // from wrapping whatever `n` is.
+        let mut bound = pirSyntax(w, env, other)
+        if (pirBounded(bound) == false) { bound = pirTypeTop(ptr_to_node(other)) }
         let a = if (side == 1) { pirInterval(bound.lo, bound.hi) } else { pirInterval(held.lo, held.hi) }
         let b = if (side == 1) { pirInterval(held.lo, held.hi) } else { pirInterval(bound.lo, bound.hi) }
         if (pirBounded(a) == false and pirBounded(b) == false) { continue }
         let narrowed = pirCompared(op, a, b)
-        if (side == 0 and narrowed.left) { pirNarrow(w, env, cell, narrowed.a.lo, narrowed.a.hi) }
-        if (side == 1 and narrowed.right) { pirNarrow(w, env, cell, narrowed.b.lo, narrowed.b.hi) }
+        if (side == 0 and narrowed.left) {
+            pirNarrowLocal(w, env, place, narrowed.a.lo - shift, narrowed.a.hi - shift)
+        }
+        if (side == 1 and narrowed.right) {
+            pirNarrowLocal(w, env, place, narrowed.b.lo - shift, narrowed.b.hi - shift)
+        }
     }
 }
 
@@ -1588,7 +1725,9 @@ private fn pirPlaceCells(w: PirRangeWalk) {
         let mut tracked = false
         let held = cell - w.heldBase
         if (held >= 0 and held < w.held.decls.length * 2) {
-            if (held % 2 == 1) {
+            if (w.held.failed[held / 2]) {
+                tracked = false
+            } else if (held % 2 == 1) {
                 top = pirInterval(0 as I64, 2147483647 as I64)
                 tracked = true
             } else if (w.held.counted[held / 2]) {

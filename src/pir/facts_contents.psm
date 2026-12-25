@@ -87,12 +87,20 @@ private fn pirHeldFail(held: PirHeld, name: String) {
     if (at >= 0) { held.failed[at] = true }
 }
 
-// Whether `n`, a declaration, is of a list or of an array of a known length.
+// Whether `n`, a declaration, is of a list or of an array of a known length that something
+// can be said of: it holds integers, or starts at a length above zero.
 private fn pirHeldDeclares(n: ASTNode) -> Bool {
     if (n.kind != NodeKind.VARIABLE_DECL or nodeHasType(n) == false) { return false }
     let t = nodeGetType(n)
     if (nodeIsNull(t.child)) { return false }
-    return t.kind == TypeKind.LIST or (t.kind == TypeKind.ARRAY and t.length > 0)
+    if (t.kind == TypeKind.ARRAY) { return t.length > 0 }
+    if (t.kind != TypeKind.LIST) { return false }
+    if (pirTypeWidth(ptr_to_type(t.child)) > 0) { return true }
+    if (nodeIsNull(n.child2)) { return false }
+    let init = ptr_to_node(n.child2)
+    if (init.kind == NodeKind.ARRAY_LITERAL_EXPR) { return nodeExists(init.child1) }
+    if (init.kind != NodeKind.CALL_EXPR or nodeIsNull(init.child1)) { return false }
+    return ptr_to_node(init.child1).s1.equals("list_new_filled")
 }
 
 private fn pirHeldCollect(held: PirHeld, at: Ptr) {
@@ -152,8 +160,9 @@ private fn pirHeldMentions(held: PirHeld, at: Ptr, closed: Bool) {
     while (nodeExists(p)) {
         let n = ptr_to_node(p)
         let inner = closed or n.kind == NodeKind.CLOSURE_EXPR
-        let base = pirHeldBase(n)
-        if (closed == false and base.equals("") == false) {
+        let accessing = closed == false and (n.kind == NodeKind.INDEX_EXPR or n.kind == NodeKind.CALL_EXPR)
+        let base = if (accessing) { pirHeldBase(n) } else { "".clone() }
+        if (base.equals("") == false) {
             if (n.kind == NodeKind.INDEX_EXPR) {
                 // A range of it is a view, which may write it.
                 let slot = held.index.getOr(base.clone(), -1)

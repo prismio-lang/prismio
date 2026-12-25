@@ -4,6 +4,9 @@
 // expect-trap: early => index 0 is out of range for a Vec of length 0
 // expect-trap: again => index 1 is out of range for a Vec of length 1
 // expect-trap: negative => index -1 is out of range for an array of length 3
+// expect-trap: wrapped => index 2147483647 is out of range for a Vec of length 8
+// expect-trap: down => index 4 is out of range for a Vec of length 4
+// expect-trap: twice => index 4 is out of range for a Vec of length 4
 // An index past the end stops the program, also where `--pir-emit` drops the checks it can
 // prove: each case is one access that the facts must not take for one of those.
 import std.io
@@ -58,6 +61,30 @@ fn negative(n: Int) -> Int {
     for i in 0..<n { total = total + values[(1 - i) % 3] }
     return total
 }
+// `i + 4` wraps below 8, which says nothing of `i`.
+fn wrapped(n: Int) -> Int {
+    let values = Vec<Int>.filled(8, 1)
+    let mut i = 2147483647 - (n - 4)
+    let mut total = 0
+    if (i + 4 < 8) { total = total + values[i] }
+    return total
+}
+// Counting down from `n`, the start is the end left out on the other side: it is read.
+fn down(n: Int) -> Int {
+    let values = Vec<Int>.filled(n, 1)
+    let mut total = 0
+    let mut zero = n - n
+    for i in n..<zero { total = total + values[i] }
+    return total
+}
+// The first read is never proved by having run.
+fn twice(n: Int) -> Int {
+    let values = Vec<Int>.filled(n, 1)
+    let mut i = n
+    let first = values[i]
+    let second = values[i]
+    return first + second
+}
 fn main() -> Int {
     let name = process.args[1]
     let n = process.args.count + 2
@@ -66,6 +93,9 @@ fn main() -> Int {
     if (name.equals("grown")) { println(grownPast(n).toString()) }
     if (name.equals("early")) { println(earlyPast(n).toString()) }
     if (name.equals("again")) { println(againPast(n).toString()) }
+    if (name.equals("wrapped")) { println(wrapped(n).toString()) }
+    if (name.equals("down")) { println(down(n).toString()) }
+    if (name.equals("twice")) { println(twice(n).toString()) }
     if (name.equals("negative")) { println(negative(n).toString()) }
     return 0
 }
