@@ -1011,8 +1011,9 @@ def run_pir_remainder_forms_test():
         found = re.search(r"(\d+) allocated, (\d+) released, (\d+) leaked, (\d+) violation",
                           (ran.stdout or "") + (ran.stderr or ""))
         ledgers.append(found.groups() if found else None)
-    if len(counts) == 2 and counts[0] != counts[1]:
-        problems.append(f"remainders reduced differently: {counts[0]} against {counts[1]}")
+    # A form of PIR's may differ, but none leaves more divisions than the walk's.
+    if len(counts) == 2 and any(pir[0] > walk[0] for walk, pir in zip(*counts)):
+        problems.append(f"remainders cost more: {counts[1]} against the walk's {counts[0]}")
     if len(ledgers) == 2 and (ledgers[0] is None or ledgers[0] != ledgers[1] or ledgers[0][3] != "0"):
         problems.append(f"the ledgers differ: {ledgers[0]} against {ledgers[1]}")
     if problems:
@@ -1021,4 +1022,36 @@ def run_pir_remainder_forms_test():
             print(f"  {problem}")
         return False
     print(f"{GREEN}[PASS] pir remainder forms: as cheap as the walk's{RESET}")
+    return True
+
+
+@harness_test(suite="pir", reads=["tests/test_822_pir_contents.psm", "tests/test_822_pir_contents.out",
+                                  "tests/test_823_pir_index_bounds.psm"])
+def run_pir_contents_test():
+    """Under `--pir-emit`, what the facts claim of a list's elements and of an index leaves
+    the answers and the failures what they are."""
+    print(f"\n{BLUE}--- Running pir_contents ---{RESET}")
+    problems = []
+    exe = scratch() / ("facts" + (".exe" if platform.system() == "Windows" else ""))
+    built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / "test_822_pir_contents.psm"),
+                         "--pir-emit", "-o", str(exe)])
+    ran = run_command([str(exe)]) if built.returncode == 0 else built
+    wanted = (TEST_DIR / "test_822_pir_contents.out").read_text(encoding="utf-8")
+    if built.returncode != 0 or ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != wanted:
+        problems.append(f"contents: {elide_middle((ran.stdout or '') + (ran.stderr or ''))}")
+    bounds = TEST_DIR / "test_823_pir_index_bounds.psm"
+    built = run_command([str(PRISMIO_EXE), "build", str(bounds), "--pir-emit", "-o", str(exe)])
+    if built.returncode != 0:
+        problems.append(f"bounds did not build: {elide_middle(built.stderr or '')}")
+    else:
+        for case, message in re.findall(r"^// expect-trap: (\S+) => (.+)$", bounds.read_text(encoding="utf-8"), re.M):
+            ran = run_command([str(exe), case])
+            if ran.returncode == 0 or message not in (ran.stderr or ""):
+                problems.append(f"{case} did not stop with `{message}`: {elide_middle(ran.stderr or ran.stdout or '')}")
+    if problems:
+        print(f"{RED}[FAIL] pir contents{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] pir contents: answers and failures unchanged{RESET}")
     return True

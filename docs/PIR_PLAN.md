@@ -1624,39 +1624,33 @@ emitted, in order. The transfer rules are in `src/pir/facts_rules.psm`, shared w
 `tests/probes/facts_rules_check.psm` checks each one exhaustively over small intervals. A named local has a cell of
 the state (`src/pir/facts_locals.psm`), and the condition and bounds of a loop the walk emits are read from syntax.
 
-PIR's facts do not know what a `Vec`'s elements hold. So a function that reads locals by
-name is also given the walk's marks, and a `%` takes the cheaper form of the two (`nowrapRemainderForm`). With PIR's
-facts alone six hosted benchmarks ran 1.7x to 3.4x slower. The walk's marks are safe to use because `--pir-emit` keeps
-one node for each place the source writes an operator (`pirKeepSites`): what a guard proves of one `a + b` never
-reaches another. `nowrap`'s walk cannot be deleted until PIR has both kinds of fact.
+**The facts are PIR's own (2026-12-26).** A function emitted from PIR is not walked: `nowrap`'s range pass runs only
+for the refused functions, and for what every caller passes and every call answers, which seed PIR's facts.
+What made that possible:
 
-**What PIR's facts alone miss (measured 2026-12-25).** `PRISMIO_PIR_WALK_MARKS=0` leaves a lowered function
-PIR's facts alone, and `PRISMIO_PIR_GAPS=1` prints each `nsw`, `%` form and in-range index the walk answered
-better. Over `tests/`, the hosted benchmarks, the probes and `src/main.psm`: 461 answers at 450 places (279 indexes, 139 `nsw`,
-43 forms); the compiler's own sources hold 40 of them. Two probes built only for Linux are not covered. Alone, PIR is 7.9% slower than it is with the marks
-(geometric mean, 73 hosted benchmarks, best of 5) and 6.1% slower than the walk. Six carry it:
-`vector_iteration` 3.75x, `strided_memory` 3.23x, `branch_mispredict` 2.68x, `vector_dot` 2.21x,
-`random_gather` 2.13x and `graph_bfs` 1.91x. The first five sum elements `% 1000000007`, which needs what the
-`Vec` holds; `graph_bfs` also needs its in-range indexes.
+- `src/pir/facts_contents.psm`: what a local list or array holds and how long it is, two cells of the state. A
+  store joins the contents; a `push` adds one to the length. Followed only where the name is bound once and
+  every mention is an element access, a `push` or a length, and every store is an instruction.
+- An index in range is a question of its own (`pirFactsInRange`), asked before the access narrows anything.
+- A test on `y = a / c` or `a % c` narrows `a`; a test on `x + k` narrows `x` where the sum cannot wrap; an
+  element a `let` reads narrows its subscript; a range `for` leaves its end out whichever way it counts; a
+  length is a widening threshold, since a container can only be widened.
 
-Turning the walk's rules off one at a time says which of them each answer used (an answer may use several). This
-counts what the walk used, not what PIR lacks: PIR has its own narrowing after an access, its own conditions and
-loop invariants, and may get some of these once it knows what a `Vec` holds.
+Measured before the walk's marks went, over `tests/`, the hosted benchmarks, the probes and `src/main.psm`, the
+walk answered better than PIR at 450 places, then at 72 answers: 59 `nsw`, 9 indexes and 4 `%` forms, in `std`'s
+sort, test fixtures, `lz4_compress` and counters of the compiler's own loops. The one benchmark among them keeps
+4 checks and 8 `nsw` fewer than the walk: its hash table's contents widen past the input's length before the
+loop's bound is known, and a cell that only grows cannot come back. 12 widening rounds in place of 6 gets the
+`nsw` back and not the checks, and was not taken.
 
-| Rule of the walk | Answers |
-|---|---:|
-| What an access that ran says of its subscript | 112 |
-| What a list or array holds | 82 |
-| A list's length | 72 |
-| Conditions | 53 |
-| Loop residues | 41 |
-| Loop invariants | 40 |
-| Calls, subscript sums, divided conditions, counters, strides, `min`/`max` | 38 together |
+The hosted benchmarks, best of five: `--pir-emit` is 5.4% to 6.5% faster than the walk in geometric mean over 73.
+One build timed against itself differed by up to 11% on single benchmarks, so smaller differences are noise.
+Building `src/main.psm` with the flag takes 2.5% more instructions and 7% more peak memory than without (103.5
+against 100.9 G, 2.67 against 2.49 GB). Seeding a list's contents from a literal of thousands was quadratic
+and cost 6% by itself.
 
-For 191 of the 279 indexes no single switched rule was necessary. PIR has no question for an index in range at
-all, so whether its intervals would prove them is untested. The walk holds one interval per name, as PIR does,
-and relates a local to another only through a division (`y = x / c`), so nothing here calls for a
-difference-bound domain.
+The walk and the AST range passes cannot go yet: the refused functions use the walk, parameter and result ranges
+are collected by its record walk, which has to see every call, and the guarded loop versions are the AST passes'.
 
 **What a new form has to respect.** Each of these was a bug first:
 
@@ -1693,8 +1687,7 @@ Clearing the graphs before code generation gives back nothing, since a cleared `
 
 **Left, in order.**
 
-1. Facts for what a `Vec`'s elements hold and how long it is, and a question for an index in range, so that
-   the walk's range pass can go.
+1. Done (2026-12-26): a function emitted from PIR takes no mark from the walk's range pass.
 2. The 195 refusals in the compiler: computed `String`s (31), an owned value no `let` binds (24), an operand computed on
    another path (23), a field computed after a struct that is copied (19), other forms of `??` (12) and a counted
    element (11). Then a scope step for `region` and `scope` blocks, and loops and their versions as steps of their own.

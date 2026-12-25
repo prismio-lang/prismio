@@ -61,8 +61,6 @@ private let mut factsOpened = false
 private let mut nowrapSwitch = 0
 private let mut proofSwitch = 0
 private let mut traceSwitch = 0
-private let mut walkMarksSwitch = 0
-private let mut gapSwitch = 0
 
 // A zero-filled global `Vec` or `HashMap` is not an empty one.
 private fn factsOpen() {
@@ -223,25 +221,6 @@ public fn ir_nowrap_marked(node: Ptr) -> Int {
 // what the guards do, which a comparison against an older compiler cannot: that one differs in both.
 private fn switchIsOff(name: String) -> Bool {
     return (process.env(name) ?? "").equals("0")
-}
-
-// Two more measurement switches, for the walk's marks in a function emitted from PIR
-// (docs/PIR_PLAN.md §20.6). `PRISMIO_PIR_WALK_MARKS=0` leaves such a function PIR's facts alone,
-// and `PRISMIO_PIR_GAPS=1` prints each question the walk answered better than they did.
-public fn ir_pir_walk_marks() -> Bool {
-    if (walkMarksSwitch == 0) {
-        walkMarksSwitch = 2
-        if (switchIsOff("PRISMIO_PIR_WALK_MARKS")) { walkMarksSwitch = 1 }
-    }
-    return walkMarksSwitch == 2
-}
-
-public fn ir_pir_gaps_traced() -> Bool {
-    if (gapSwitch == 0) {
-        gapSwitch = 1
-        if ((process.env("PRISMIO_PIR_GAPS") ?? "").equals("1")) { gapSwitch = 2 }
-    }
-    return gapSwitch == 2
 }
 
 public fn ir_nowrap_of(node: Ptr) -> Int {
