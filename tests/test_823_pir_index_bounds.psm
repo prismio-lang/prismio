@@ -7,6 +7,10 @@
 // expect-trap: wrapped => index 2147483647 is out of range for a Vec of length 8
 // expect-trap: down => index 4 is out of range for a Vec of length 4
 // expect-trap: twice => index 4 is out of range for a Vec of length 4
+// expect-trap: capacity => index 100 is out of range for an array of length 4
+// expect-trap: divisor => index 299 is out of range for an array of length 8
+// expect-trap: cast => index 4294 is out of range for an array of length 8
+// expect-trap: global => index 48 is out of range for an array of length 4
 // An index past the end stops the program, also where `--pir-emit` drops the checks it can
 // prove: each case is one access that the facts must not take for one of those.
 import std.io
@@ -85,6 +89,53 @@ fn twice(n: Int) -> Int {
     let second = values[i]
     return first + second
 }
+// `capacity` is not the length.
+fn capacityPast(n: Int) -> Int {
+    let mut v: Vec<Int> = Vec<Int>.withCapacity(100)
+    let mut a: Array<Int, 4>
+    let mut total = v.length
+    for i in 0..<n { total = total + a[v.capacity] }
+    return total
+}
+// A test on `y` says of `a` only what the divisor `y` was made with says.
+fn divisorMoved(n: Int) -> Int {
+    let mut short: Array<Int, 8>
+    let a = ((n as U8) as Int) * 74 + 3
+    let mut d = 100
+    let y = a / d
+    d = 2
+    let mut total = d
+    let mut k = 0
+    while (y < 3 and k < n) {
+        total = total + short[a]
+        k = k + 1
+    }
+    return total
+}
+// An `I64` cut to an `Int` in range is not itself in range.
+fn castTruncated(n: Int) -> Int {
+    let short = Vec<Int>.filled(8, 1)
+    let mut x: I64 = (n as I64) * (1073741824 as I64) + (3 as I64)
+    let mut t: Array<Int, 8>
+    let mut total = 0
+    for i in 0..<n {
+        let e = short[x as Int]
+        let k = (x / (1000000 as I64)) as Int
+        total = total + e + t[k]
+    }
+    return total
+}
+// Outside the block, `table` is the global and not the list that shadowed it.
+let table = [1, 2, 3, 4]
+fn globalShadowed(n: Int) -> Int {
+    let mut total = 0
+    if (n > 0) {
+        let table = Vec<Int>.filled(100, 0)
+        total = total + table[3]
+    }
+    for i in 0..<n { total = total + table[(((n as U8) as Int) * 12) % 100] }
+    return total
+}
 fn main() -> Int {
     let name = process.args[1]
     let n = process.args.count + 2
@@ -96,6 +147,10 @@ fn main() -> Int {
     if (name.equals("wrapped")) { println(wrapped(n).toString()) }
     if (name.equals("down")) { println(down(n).toString()) }
     if (name.equals("twice")) { println(twice(n).toString()) }
+    if (name.equals("capacity")) { println(capacityPast(n).toString()) }
+    if (name.equals("divisor")) { println(divisorMoved(n).toString()) }
+    if (name.equals("cast")) { println(castTruncated(n).toString()) }
+    if (name.equals("global")) { println(globalShadowed(n).toString()) }
     if (name.equals("negative")) { println(negative(n).toString()) }
     return 0
 }

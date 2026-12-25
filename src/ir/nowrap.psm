@@ -1386,11 +1386,13 @@ private fn nowrapMarkListInRange(w: NowrapWalk, f: NowrapFacts, e: ASTNode, list
 // a literal, was inside the array, whose last index is `last`.
 private fn nowrapAccessedAt(f: NowrapFacts, subPtr: Ptr, last: I64) {
     let mut sub = ptr_to_node(subPtr)
-    // `x as Int` that was in range was `x`, whatever integer type `x` has: a value past
+    // `x as Int` that was in range was `x`, for a type no wider than `Int`: a value past
     // `Int` would have converted to a negative index.
     if (sub.kind == NodeKind.CAST_EXPR and nodeExists(sub.child1)) {
         let inner = ptr_to_node(sub.child1)
-        if (inner.kind == NodeKind.IDENTIFIER_EXPR and nowrapHoldsFacts(inner)) {
+        // Only from a type no wider than `Int`: a wider one is cut to its low bits.
+        if (inner.kind == NodeKind.IDENTIFIER_EXPR and nowrapHoldsFacts(inner)
+                and nowrapTypeBits(nodeGetType(inner)) <= 32) {
             f.narrow(inner.s1, 0 as I64, last)
         }
         return

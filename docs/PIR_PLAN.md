@@ -1637,15 +1637,25 @@ What made that possible:
   length is a widening threshold, since a container can only be widened.
 
 Measured before the walk's marks went, over `tests/`, the hosted benchmarks, the probes and `src/main.psm`, the
-walk answered better than PIR at 450 places, then at 72 answers: 59 `nsw`, 9 indexes and 4 `%` forms, in `std`'s
-sort, test fixtures, `lz4_compress` and counters of the compiler's own loops. The one benchmark among them keeps
-4 checks and 8 `nsw` fewer than the walk: its hash table's contents widen past the input's length before the
-loop's bound is known, and a cell that only grows cannot come back. 12 widening rounds in place of 6 gets the
-`nsw` back and not the checks, and was not taken.
+walk answered 461 questions better than PIR, then 72: 59 `nsw`, 9 indexes and 4 `%` forms. They are in `std`'s
+`Vec` code, test fixtures, the compiler's own counters, and four benchmark files: `lz4_compress` and the lines
+next to it in `algorithms.psm`, `data_structures.psm:77` and `memory.psm:34`. So "at least as cheap as the
+walk" is not met everywhere: `lz4_compress` keeps 7 checks against 3 with the walk's marks, and 43 `nsw`
+against 51. Its hash table's contents widen past the input's length before the loop's bound is known, and a
+cell that only grows cannot come back. 12 widening rounds in place of 6 gets the `nsw` back and not the
+checks, and was not taken. Its time is about the walk's.
 
-The hosted benchmarks, best of five: `--pir-emit` is 5.4% to 6.5% faster than the walk in geometric mean over 73.
-One build timed against itself differed by up to 11% on single benchmarks, so smaller differences are noise.
-Building `src/main.psm` with the flag takes 2.5% more instructions and 7% more peak memory than without (103.5
+**What a claim here has to respect**, from five that were wrong and dropped a needed check:
+
+- A list's capacity is not its length.
+- What a test says of `y = a / d` it says of `a` only where neither is ever changed.
+- A value cut from a wider type and found in range was not itself in range. The walk had this one too.
+- A local that shadows a global shares its name with mentions that are the global's.
+- A `match` binder is a second binding of its name.
+
+The hosted benchmarks, best of five: `--pir-emit` is 6% faster than the walk in geometric mean over 73. One
+build timed against itself differed by up to 11% on single benchmarks, so smaller differences are noise.
+Building `src/main.psm` with the flag takes 2.3% more instructions and 7% more peak memory than without (103.3
 against 100.9 G, 2.67 against 2.49 GB). Seeding a list's contents from a literal of thousands was quadratic
 and cost 6% by itself.
 

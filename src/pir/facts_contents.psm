@@ -16,9 +16,10 @@ import std.sys
 import ast.nodes
 import ast.types
 import pir.facts_intervals
+import symbols.bindings
 
 // What the call `n` does to the list that is its first argument.
-internal enum PirListOp { NONE, GET, SET, PUSH, SIZE }
+internal enum PirListOp { NONE, GET, SET, PUSH, SIZE, CAPACITY }
 
 internal struct PirHeld {
     internal index: HashMap<String, Int>,
@@ -54,9 +55,9 @@ internal fn pirListOp(n: ASTNode) -> PirListOp {
     if (name.equals("list_get")) { return PirListOp.GET }
     if (name.equals("list_set")) { return PirListOp.SET }
     if (name.equals("list_push")) { return PirListOp.PUSH }
-    if (name.equals("list_len") or name.equals("list_length") or name.equals("list_capacity")) {
-        return PirListOp.SIZE
-    }
+    if (name.equals("list_len") or name.equals("list_length")) { return PirListOp.SIZE }
+    // It reads the list and no more: what it answers is not the length.
+    if (name.equals("list_capacity")) { return PirListOp.CAPACITY }
     return PirListOp.NONE
 }
 
@@ -132,6 +133,19 @@ private fn pirHeldCollect(held: PirHeld, at: Ptr) {
     }
 }
 
+// The names a `match` pattern binds.
+private fn pirHeldPattern(held: PirHeld, at: Ptr) {
+    let mut p = at
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.IDENTIFIER_EXPR) { pirHeldFail(held, n.s1) }
+        pirHeldPattern(held, n.child1)
+        pirHeldPattern(held, n.child2)
+        pirHeldPattern(held, n.child3)
+        p = n.next
+    }
+}
+
 // A second binding of a name, of any kind, makes a mention of it ambiguous.
 private fn pirHeldBound(held: PirHeld, at: Ptr) {
     let mut p = at
@@ -141,6 +155,7 @@ private fn pirHeldBound(held: PirHeld, at: Ptr) {
             pirHeldFail(held, n.s1)
             if (n.kind == NodeKind.FOR_STATEMENT) { pirHeldFail(held, n.s2) }
         }
+        if (n.kind == NodeKind.MATCH_ARM) { pirHeldPattern(held, n.child1) }
         pirHeldBound(held, n.child1)
         pirHeldBound(held, n.child2)
         pirHeldBound(held, n.child3)
@@ -203,6 +218,11 @@ internal fn pirHeldScan(held: PirHeld, params: Vec<Ptr>, body: Ptr) {
     pirHeldCollect(held, body)
     if (held.decls.length == 0) { return }
     for param in params { pirHeldFail(held, ptr_to_node(param).s1) }
+    // A global's name is its mention wherever the local that shadows it is out of scope.
+    for slot in 0..<held.decls.length {
+        let name: String = ptr_to_node(held.decls[slot]).s1
+        if (ir_var_is_global(name) != 0) { held.failed[slot] = true }
+    }
     pirHeldBound(held, body)
     pirHeldMentions(held, body, false)
 }

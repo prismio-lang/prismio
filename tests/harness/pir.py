@@ -1011,8 +1011,8 @@ def run_pir_remainder_forms_test():
         found = re.search(r"(\d+) allocated, (\d+) released, (\d+) leaked, (\d+) violation",
                           (ran.stdout or "") + (ran.stderr or ""))
         ledgers.append(found.groups() if found else None)
-    # A form of PIR's may differ, but none leaves more divisions than the walk's.
-    if len(counts) == 2 and any(pir[0] > walk[0] for walk, pir in zip(*counts)):
+    # A form of PIR's may differ, but costs no more: divisions, subtractions, two-sided steps.
+    if len(counts) == 2 and any(p > w for walk, pir in zip(*counts) for w, p in zip(walk, pir)):
         problems.append(f"remainders cost more: {counts[1]} against the walk's {counts[0]}")
     if len(ledgers) == 2 and (ledgers[0] is None or ledgers[0] != ledgers[1] or ledgers[0][3] != "0"):
         problems.append(f"the ledgers differ: {ledgers[0]} against {ledgers[1]}")

@@ -307,6 +307,8 @@ private fn pirNarrowDivided(w: PirRangeWalk, env: Int, place: Int) {
     let from = pirLocalOf(w.locals, left.s1)
     let right = ptr_to_node(n.child2)
     if (from < 0 or (right.kind != NodeKind.LITERAL_EXPR and right.kind != NodeKind.IDENTIFIER_EXPR)) { return }
+    // The divisor too: what it is here says nothing of a value it was changed from.
+    if (right.kind == NodeKind.IDENTIFIER_EXPR and nodeIsNull(pirLocalConstant(w.locals, right.s1))) { return }
     let divisor = if (right.kind == NodeKind.LITERAL_EXPR) {
         pirLiteral(right)
     } else {
@@ -1512,9 +1514,12 @@ private fn pirNarrowable(w: PirRangeWalk, n: ASTNode) -> Int {
 // `last` reaches only where `last + k` passes `Int`'s largest value.
 private fn pirSubscriptRan(w: PirRangeWalk, env: Int, sub: ASTNode, last: I64) {
     if (sub.kind == NodeKind.CAST_EXPR and nodeExists(sub.child1)) {
-        // Whatever type it has: a value past `Int` converts to a negative index.
+        // Only from a type no wider: a value past `Int` then converts to a negative index,
+        // where a wider one is cut to its low bits and may land anywhere.
         let inner = ptr_to_node(sub.child1)
-        if (inner.kind != NodeKind.IDENTIFIER_EXPR) { return }
+        if (inner.kind != NodeKind.IDENTIFIER_EXPR or nodeHasType(inner) == false) { return }
+        let width = pirTypeWidth(nodeGetType(inner))
+        if (width == 0 or width > 32) { return }
         let place = pirLocalOf(w.locals, inner.s1)
         if (place >= 0 and w.locals.unseen[place] == false) { pirNarrowLocal(w, env, place, 0 as I64, last) }
         return
