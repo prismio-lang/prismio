@@ -1645,7 +1645,8 @@ against 51. Its hash table's contents widen past the input's length before the l
 cell that only grows cannot come back. 12 widening rounds in place of 6 gets the `nsw` back and not the
 checks, and was not taken. Its time is about the walk's.
 
-**What a claim here has to respect**, from five that were wrong and dropped a needed check:
+**What a claim here has to respect.** The first four were wrong and dropped a needed check; the fifth was closed
+by inspection, with no program that shows it:
 
 - A list's capacity is not its length.
 - What a test says of `y = a / d` it says of `a` only where neither is ever changed.
