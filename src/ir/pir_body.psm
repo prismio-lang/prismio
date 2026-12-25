@@ -92,8 +92,10 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                                     if (right == 1) { rhsLabel } else { doneLabel })
                 ir_label_numbered(rhsLabel)
                 e.shorts.push(doneLabel)
+                e.shortArms.push(irArmBegin(node))
             }
             PirLowOp.SHORT_END => {
+                irArmEnd(expect(e.shortArms.pop()))
                 let doneLabel = expect(e.shorts.pop())
                 ir_br_numbered(doneLabel)
                 ir_label_numbered(doneLabel)

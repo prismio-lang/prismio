@@ -338,11 +338,16 @@ public fn pirLowerLength(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         return
     }
     let value = pirResultAt(f, node, 0)
-    let base = pirCollection(program, f, l, node, written.child2)
+    // A list a call made and nothing binds is measured and released by the walk's emitter.
+    let measured = pirOperandAt(f, node, 0)
+    let mut base = 0
+    if (pirReadsTemporary(f, l, measured, written.child2)) { base = pirOperandOf(program, f, l, measured) }
+    else { base = pirCollection(program, f, l, node, written.child2) }
     if (l.ok == false) { return }
     pirEmitStep(l, PirLowOp.ARG, written.child2, base, 0)
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+    pirDispose(l, measured)
 }
 
 // `[a, b, c]` of numbers, in the frame: the walk's emitter over the elements. One of nothing

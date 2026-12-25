@@ -781,7 +781,8 @@ public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     pirBind(l, decl, value, l.made[value])
 }
 
-// A drop pir.drops placed at a last use. The walk's scope releases the binding, by what
+// A drop pir.drops placed at a last use. The end of an `and` or `or` arm releases what was
+// made in it, as the walk does (irArmBegin). The walk's scope releases the binding, by what
 // the plan recorded of it, so there is nothing to emit; an arm's temporary is another case.
 public fn pirOwnedDrop(f: PirFunc, l: PirLowering, node: Int) -> Bool {
     // What an assignment replaces is released by the walk's statement.
@@ -792,7 +793,9 @@ public fn pirOwnedDrop(f: PirFunc, l: PirLowering, node: Int) -> Bool {
             return true
         }
     }
-    if (f.op[node] != PirOp.DROP or f.nodeName[node].equals("path") == false) { return false }
+    if (f.op[node] != PirOp.DROP) { return false }
+    if (f.nodeName[node].equals("arm")) { return true }
+    if (f.nodeName[node].equals("path") == false) { return false }
     return l.owned or pirHas(l.disposed, pirSameAs(l, pirOperandAt(f, node, 0)))
 }
 

@@ -17,6 +17,8 @@ public struct PirEmission {
     public values: Vec<String>,
     // The open `and`s and `or`s' end labels.
     public shorts: Vec<Int>,
+    // For each open one, the floor of the temporaries its right side releases.
+    public shortArms: Vec<Int>,
     // The open `match`es: end label, whether it is a `switch`, the next case label of one,
     // and in a compare chain the block the open arm's test falls to, or 0.
     public matchEnds: Vec<Int>,
@@ -72,6 +74,7 @@ public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
         paramSlots: [],
         values: [],
         shorts: [],
+        shortArms: [],
         matchEnds: [],
         switches: [],
         cases: [],
