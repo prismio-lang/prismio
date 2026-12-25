@@ -1356,6 +1356,7 @@ private fn nowrapMarkInRange(w: NowrapWalk, f: NowrapFacts, e: ASTNode) {
 
 // Whether the active pass proved this fixed array access in range.
 internal fn nowrapIndexInRange(access: ASTNode) -> Bool {
+    if (pirFactsActive() and pirFactsInRange(node_to_ptr(access))) { return true }
     if (irNowrapPass == 0) { return false }
     let marked = ir_nowrap_of(node_to_ptr(access)) == irNowrapPass
     if (marked) { nowrapTraceGap("index", access) }

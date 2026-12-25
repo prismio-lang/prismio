@@ -1,0 +1,71 @@
+// expect-trap: filled => index 4 is out of range for a Vec of length 4
+// expect-trap: array => index 4 is out of range for an array of length 4
+// expect-trap: grown => index 3 is out of range for a Vec of length 3
+// expect-trap: early => index 0 is out of range for a Vec of length 0
+// expect-trap: again => index 1 is out of range for a Vec of length 1
+// expect-trap: negative => index -1 is out of range for an array of length 3
+// An index past the end stops the program, also where `--pir-emit` drops the checks it can
+// prove: each case is one access that the facts must not take for one of those.
+import std.io
+import std.process
+
+fn filledPast(n: Int) -> Int {
+    let values = Vec<Int>.filled(n, 1)
+    let mut total = 0
+    for i in 0..n { total = total + values[i] }
+    return total
+}
+fn arrayPast(n: Int) -> Int {
+    let mut values: Array<Int, 4>
+    let mut total = 0
+    for i in 0..<n {
+        values[i] = i
+        total = total + values[i]
+    }
+    return total
+}
+// Pushed to, so longer than it was filled, but not as long as the loop goes.
+fn grownPast(n: Int) -> Int {
+    let mut values = Vec<Int>.filled(2, 1)
+    values.push(2)
+    let mut total = 0
+    for i in 0..<n { total = total + values[i] }
+    return total
+}
+// The first turn's push is not made yet when its index is read.
+fn earlyPast(n: Int) -> Int {
+    let mut values: Vec<Int> = []
+    let mut total = 0
+    for i in 0..<n {
+        total = total + values[i]
+        values.push(i)
+    }
+    return total
+}
+// A loop that declares it again each turn starts from nothing each turn.
+fn againPast(n: Int) -> Int {
+    let mut total = 0
+    for i in 0..<n {
+        let mut row: Vec<Int> = []
+        row.push(i)
+        total = total + row[i]
+    }
+    return total
+}
+fn negative(n: Int) -> Int {
+    let values = [5, 6, 7]
+    let mut total = 0
+    for i in 0..<n { total = total + values[(1 - i) % 3] }
+    return total
+}
+fn main() -> Int {
+    let name = process.args[1]
+    let n = process.args.count + 2
+    if (name.equals("filled")) { println(filledPast(n).toString()) }
+    if (name.equals("array")) { println(arrayPast(n + 1).toString()) }
+    if (name.equals("grown")) { println(grownPast(n).toString()) }
+    if (name.equals("early")) { println(earlyPast(n).toString()) }
+    if (name.equals("again")) { println(againPast(n).toString()) }
+    if (name.equals("negative")) { println(negative(n).toString()) }
+    return 0
+}

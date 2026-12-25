@@ -111,6 +111,9 @@ private let mut pirDividendLo: Vec<I64>
 private let mut pirDividendHi: Vec<I64>
 private let mut pirDivisorLo: Vec<I64>
 private let mut pirDivisorHi: Vec<I64>
+// By node address: 1 while every visit of the element access had its subscript inside what
+// it reads, else 0.
+private let mut pirInRangeAt: HashMap<U64, Int>
 // What the caller knows of the parameters and of call results, before the walk.
 private let mut pirSeedCell: Vec<Int>
 private let mut pirSeedLo: Vec<I64>
@@ -121,6 +124,7 @@ public fn pirFactsBegin() {
     pirFactsOn = false
     pirFactsUncheckedBody = false
     pirExactAt = HashMap<U64, Int>()
+    pirInRangeAt = HashMap<U64, Int>()
     pirDivisionAt = HashMap<U64, Int>()
     pirDividendLo = []
     pirDividendHi = []
@@ -152,6 +156,11 @@ public fn pirFactsActive() -> Bool { return pirFactsOn }
 // Whether the `+` or `-` written at `expr` cannot wrap.
 public fn pirFactsNoWrap(expr: Ptr) -> Bool {
     return pirExactAt.getOr(addressOf(expr) as U64, 0) == 1
+}
+
+// Whether the element access written at `access` needs no bounds check.
+public fn pirFactsInRange(access: Ptr) -> Bool {
+    return pirInRangeAt.getOr(addressOf(access) as U64, 0) == 1
 }
 
 // What the `/` or `%` written at `expr` can be over; false when it was never reached.
@@ -367,6 +376,104 @@ private fn pirAssume(w: PirRangeWalk, env: Int, here: Int, cell: Int, holds: Boo
 // ---------------------------------------------------------------------------
 
 private fn pirHeldCell(w: PirRangeWalk, slot: Int) -> Int { return w.heldBase + slot * 2 }
+private fn pirLengthCell(w: PirRangeWalk, slot: Int) -> Int { return w.heldBase + slot * 2 + 1 }
+
+private fn pirSetLength(w: PirRangeWalk, env: Int, slot: Int, lo: I64, hi: I64) {
+    let mut least = lo
+    let mut most = hi
+    if (least < 0 as I64) { least = 0 as I64 }
+    if (most > 2147483647 as I64) { most = 2147483647 as I64 }
+    if (least > most) { least = most }
+    pirSet(w, env, pirLengthCell(w, slot), pirInterval(least, most))
+}
+
+// How many elements the container `slot` is declared with.
+private fn pirDeclaredLength(w: PirRangeWalk, env: Int, at: Int, slot: Int) {
+    let declared = nodeGetType(ptr_to_node(w.held.decls[slot]))
+    if (declared.kind == TypeKind.ARRAY) {
+        pirSetLength(w, env, slot, declared.length as I64, declared.length as I64)
+        return
+    }
+    let mut lo = 0 as I64
+    let mut hi = 2147483647 as I64
+    if (nodeExists(w.held.inits[slot])) {
+        let init = ptr_to_node(w.held.inits[slot])
+        if (init.kind == NodeKind.ARRAY_LITERAL_EXPR) {
+            lo = chainLength(init.child1) as I64
+            hi = lo
+        } else if (init.kind == NodeKind.CALL_EXPR and nodeExists(init.child1)) {
+            let made: String = ptr_to_node(init.child1).s1
+            if (made.equals("list_new") or made.equals("list_new_with_capacity")) {
+                hi = 0 as I64
+            } else if (made.equals("list_new_filled") and nodeExists(init.child2)) {
+                let count = pirGiven(w, env, at, init.child2)
+                if (pirBounded(count)) {
+                    lo = count.lo
+                    hi = count.hi
+                }
+            }
+        }
+    }
+    pirSetLength(w, env, slot, lo, hi)
+}
+
+// The length of the container `slot`, or of anything where no path set one.
+private fn pirLengthRead(w: PirRangeWalk, env: Int, slot: Int) -> PirInterval {
+    return pirRead(w, env, pirLengthCell(w, slot))
+}
+
+// The index the element access or length written at `node` cannot reach: what it reads is
+// at least this long. 0 where nothing says.
+private fn pirAccessLength(w: PirRangeWalk, env: Int, node: ASTNode) -> I64 {
+    let slot = pirHeldOf(w.held, pirHeldBase(node))
+    if (slot >= 0) { return pirLengthRead(w, env, slot).lo }
+    if (node.kind != NodeKind.INDEX_EXPR or nodeIsNull(node.child1)) { return 0 as I64 }
+    let base = ptr_to_node(node.child1)
+    if (nodeHasType(base) == false) { return 0 as I64 }
+    let t = nodeGetType(base)
+    if (t.kind != TypeKind.ARRAY or t.length <= 0) { return 0 as I64 }
+    return t.length as I64
+}
+
+// The largest index a checked access written at `node` can have run with.
+private fn pirLastIndex(w: PirRangeWalk, env: Int, node: ASTNode) -> I64 {
+    let mut last = 2147483646 as I64
+    let slot = pirHeldOf(w.held, pirHeldBase(node))
+    if (slot >= 0) {
+        let length = pirLengthRead(w, env, slot)
+        if (length.hi >= 1 as I64 and length.hi <= 2147483647 as I64) { last = length.hi - 1 as I64 }
+        return last
+    }
+    if (node.kind == NodeKind.INDEX_EXPR and nodeExists(node.child1) and nodeHasType(ptr_to_node(node.child1))) {
+        let length = nodeGetType(ptr_to_node(node.child1)).length
+        if (length > 0) { last = (length - 1) as I64 }
+    }
+    return last
+}
+
+// Keeps whether the access written at `node`, about to run, has its subscript inside what it
+// reads. Asked before the access narrows anything by having run.
+private fn pirNoteAccess(w: PirRangeWalk, env: Int, node: Ptr, subscript: PirInterval) {
+    if (w.marking == false or pirEnvIsLive(env) == false) { return }
+    let n = ptr_to_node(node)
+    let inside = pirBounded(subscript) and subscript.lo >= 0 as I64
+        and subscript.hi < pirAccessLength(w, env, n)
+    let key = addressOf(node) as U64
+    let mut held = 0
+    if (inside and pirInRangeAt.getOr(key, 1) == 1) { held = 1 }
+    pirInRangeAt.set(key, held)
+}
+
+// The node the emitter asks about for the access step `at` performs, or null.
+private fn pirAccessNode(w: PirRangeWalk, at: Int) -> Ptr {
+    let written = pirAt(w, at)
+    if (pirOp(w, at) == PirLowOp.STATEMENT) {
+        if (written.kind != NodeKind.ASSIGNMENT_STATEMENT or nodeIsNull(written.child1)) { return ptr_null() }
+        if (ptr_to_node(written.child1).kind != NodeKind.INDEX_EXPR) { return ptr_null() }
+        return written.child1
+    }
+    return pirPlanStepAst(w.start + at)
+}
 
 // What an element of the container `slot` can be here: all its type holds where nothing is
 // known, as where it holds nothing yet.
@@ -407,6 +514,7 @@ private fn pirHeldAlsoHolds(w: PirRangeWalk, env: Int, slot: Int, value: PirInte
 
 // The container `slot` is made at step `at`, holding what its declaration gives it.
 private fn pirHeldDeclared(w: PirRangeWalk, env: Int, at: Int, slot: Int) {
+    pirDeclaredLength(w, env, at, slot)
     if (w.held.counted[slot] == false) { return }
     let place = w.place[pirHeldCell(w, slot)]
     if (place <= 0) { return }
@@ -450,8 +558,13 @@ private fn pirHeldStep(w: PirRangeWalk, env: Int, at: Int) {
         return
     }
     let slot = w.held.stores.getOr(key, -1)
-    if (slot < 0 or w.held.failed[slot] or w.held.counted[slot] == false) { return }
+    if (slot < 0 or w.held.failed[slot]) { return }
     let node = ptr_to_node(written)
+    if (pirListOp(node) == PirListOp.PUSH) {
+        let length = pirLengthRead(w, env, slot)
+        pirSetLength(w, env, slot, length.lo + 1 as I64, length.hi + 1 as I64)
+    }
+    if (w.held.counted[slot] == false) { return }
     let mut value = ptr_null()
     if (node.kind == NodeKind.ASSIGNMENT_STATEMENT) {
         value = node.child2
@@ -559,6 +672,10 @@ private fn pirCompute(w: PirRangeWalk, env: Int, step: Int) {
 private fn pirCallResult(w: PirRangeWalk, env: Int, step: Int) {
     let cell = w.params + step
     pirSet(w, env, cell, pirCellTop(w, cell))
+    if (pirListOp(pirAt(w, step)) == PirListOp.SIZE and w.held.decls.length > 0) {
+        let slot = pirHeldOf(w.held, pirHeldBase(pirAt(w, step)))
+        if (slot >= 0) { pirSet(w, env, cell, pirLengthRead(w, env, slot)) }
+    }
     let element = pirElementRead(w, env, step)
     if (pirBounded(element)) { pirSet(w, env, cell, element) }
     let seed = w.seed[step]
@@ -773,17 +890,16 @@ private fn pirIsChecked(w: PirRangeWalk, at: Int) -> Bool {
 private fn pirAccessed(w: PirRangeWalk, env: Int, at: Int) {
     let node = pirAt(w, at)
     let subscript = pirSubscriptOf(node, pirOp(w, at) == PirLowOp.STATEMENT)
-    if (nodeIsNull(subscript) or pirIsChecked(w, at) == false) { return }
+    if (nodeIsNull(subscript)) { return }
+    let asked = pirAccessNode(w, at)
+    if (w.marking and nodeExists(asked)) { pirNoteAccess(w, env, asked, pirGiven(w, env, at, subscript)) }
+    if (pirIsChecked(w, at) == false) { return }
     let mut step = at - 1
     while (step >= 0 and pirOp(w, step) == PirLowOp.ARG) {
         if (pirPlanStepAst(w.start + step) == subscript) {
-            let mut last = 2147483646 as I64
             let mut written = pirAt(w, at)
             if (written.kind == NodeKind.ASSIGNMENT_STATEMENT) { written = ptr_to_node(written.child1) }
-            if (written.kind == NodeKind.INDEX_EXPR and nodeHasType(ptr_to_node(written.child1))) {
-                let length = nodeGetType(ptr_to_node(written.child1)).length
-                if (length > 0) { last = (length - 1) as I64 }
-            }
+            let last = pirLastIndex(w, env, written)
             pirNarrowValue(w, env, at, pirCell(w, pirLeft(w, step)), 0 as I64, last)
             return
         }
@@ -1139,10 +1255,18 @@ private fn pirSyntax(w: PirRangeWalk, env: Int, at: Ptr) -> PirInterval {
         return pirNamed(w, env, n.s1, pirUnknown())
     }
     if (n.kind == NodeKind.CLOSURE_EXPR) { return pirUnknown() }
-    let held = pirHeldAccessed(w, n)
-    if (held >= 0) {
-        pirSyntaxChain(w, env, n.child2)
-        return pirHeldRead(w, env, held)
+    let subscript = pirSubscriptOf(n, false)
+    if (nodeExists(subscript) and pirListOp(n) != PirListOp.SET) {
+        let value = pirSyntax(w, env, subscript)
+        pirNoteAccess(w, env, at, value)
+        let held = pirHeldAccessed(w, n)
+        if (held >= 0) { return pirHeldRead(w, env, held) }
+        if (n.kind == NodeKind.INDEX_EXPR) { pirSyntaxChain(w, env, n.child1) }
+        return pirUnknown()
+    }
+    if (pirListOp(n) == PirListOp.SIZE) {
+        let slot = pirHeldOf(w.held, pirHeldBase(n))
+        if (slot >= 0) { return pirLengthRead(w, env, slot) }
     }
     if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)
             and ptr_to_node(n.child1).s1.equals("list_length")) {
@@ -1464,7 +1588,10 @@ private fn pirPlaceCells(w: PirRangeWalk) {
         let mut tracked = false
         let held = cell - w.heldBase
         if (held >= 0 and held < w.held.decls.length * 2) {
-            if (held % 2 == 0 and w.held.counted[held / 2]) {
+            if (held % 2 == 1) {
+                top = pirInterval(0 as I64, 2147483647 as I64)
+                tracked = true
+            } else if (w.held.counted[held / 2]) {
                 let element = ptr_to_type(w.held.elements[held / 2])
                 top = pirTop(pirTypeWidth(element), pirTypeUnsigned(element))
                 tracked = true
@@ -1520,13 +1647,16 @@ private fn pirThresholds(w: PirRangeWalk, at: Ptr) {
     pirThresholds(w, n.child2)
 }
 
-// Whether `n` is arithmetic the emitter asks about (pirNoteArithmetic).
+// Whether `n` is arithmetic or an element access the emitter asks about.
 private fn pirIsAsked(n: ASTNode) -> Bool {
+    if (n.kind == NodeKind.INDEX_EXPR or pirListOp(n) == PirListOp.GET or pirListOp(n) == PirListOp.SET) {
+        return true
+    }
     if (n.kind != NodeKind.BINARY_EXPR) { return false }
     return n.s1.equals("/") or n.s1.equals("%") or ((n.s1.equals("+") or n.s1.equals("-")) and pirIsInt(n))
 }
 
-// Whether the function body `body` has any arithmetic for facts to say something of.
+// Whether the function body `body` has anything for facts to say something of.
 public fn pirFactsAsked(body: Ptr) -> Bool {
     return astAnyChain(body, |n: ASTNode| pirIsAsked(n))
 }
