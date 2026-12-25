@@ -1,0 +1,55 @@
+// What a build mode must keep under `--pir-emit`: the checks of values nothing reads, the
+// contract clauses, and a test build. The `pir` suite runs `main` with an argument for each
+// trap, with and without the flag.
+
+import std.io
+import std.process
+import std.string
+
+fn unusedSum(a: Int) -> Int {
+    let x = a + 2147483000
+    return a
+}
+
+fn unusedQuotient(a: Int) -> Int {
+    let y = 10 / a
+    return 1
+}
+
+fn half(a: Int) -> Int
+    requires a > 0
+    ensures result >= 0
+{
+    let q = a / 2
+    return q
+}
+
+fn unusedInLoop(n: Int) -> Int {
+    let mut s = 0
+    for i in 0..<n {
+        let waste = i * 2000000000
+        s += 1
+    }
+    return s
+}
+
+fn named(n: Int) -> String {
+    let s = "a string long enough to allocate ".concat(n.toString())
+    return s
+}
+
+@test
+fn answersHold() {
+    assert(half(8) == 4)
+    assert(named(7).length == 34)
+}
+
+fn main() {
+    println("start")
+    let which = process.args.count
+    if (which == 2) { println(unusedSum(1000000).toString()) }
+    if (which == 3) { println(unusedQuotient(0).toString()) }
+    if (which == 4) { println(half(0 - 1).toString()) }
+    if (which == 5) { println(unusedInLoop(5).toString()) }
+    println("done")
+}

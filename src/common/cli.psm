@@ -220,13 +220,13 @@ private fn cliOptionSpecs() -> Vec<CliOptionSpec> {
     specs.push(CliOptionSpec {
         id: "pir-coverage", name: "--pir-coverage", syntax: "--pir-coverage",
         description: "Report PIR coverage and moves",
-        contexts: "|build|run|", form: CliOptionForm.EXACT,
+        contexts: "|build|run|emit|", form: CliOptionForm.EXACT,
         sourceArity: 0, valueArity: 0, developer: true
     })
     specs.push(CliOptionSpec {
         id: "pir-emit", name: "--pir-emit", syntax: "--pir-emit",
         description: "Emit number functions from PIR",
-        contexts: "|build|run|test|", form: CliOptionForm.EXACT,
+        contexts: "|build|run|test|emit|", form: CliOptionForm.EXACT,
         sourceArity: 0, valueArity: 0, developer: true
     })
     specs.push(CliOptionSpec {

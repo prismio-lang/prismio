@@ -141,6 +141,8 @@ private fn cliEmitLibrary(sourceIndex: Int) -> Int {
     let mut output = ""
     let mut targets: Vec<String> = []
     let mut freestandingTargets: Vec<String> = []
+    let mut pirEmit = false
+    let mut pirCoverage = false
     let parser = cliArgParser(2)
     while (parser.hasNext()) {
         if (parser.index == sourceIndex) {
@@ -149,6 +151,16 @@ private fn cliEmitLibrary(sourceIndex: Int) -> Int {
         }
         let option = parser.peek()
         let optionId = parser.optionId("emit")
+        if (optionId.equals("pir-emit")) {
+            pirEmit = true
+            parser.advance()
+            continue
+        }
+        if (optionId.equals("pir-coverage")) {
+            pirCoverage = true
+            parser.advance()
+            continue
+        }
         let mut flagName = ""
         if (optionId.equals("emit")) {
             flagName = "--emit".clone()
@@ -190,7 +202,7 @@ private fn cliEmitLibrary(sourceIndex: Int) -> Int {
         pointAtUsage()
         return 1
     }
-    return emitPlib(path, module, targets, freestandingTargets, output)
+    return emitPlib(path, module, targets, freestandingTargets, output, pirEmit, pirCoverage)
 }
 
 private fn cliEmitRequested() -> Bool {

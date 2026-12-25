@@ -25,7 +25,8 @@ import sema.fn_types
 import sema.trait_boxes
 
 public fn emitPlib(source: String, module: String, targets: Vec<String>,
-                   freestandingTargets: Vec<String>, output: String) -> Int {
+                   freestandingTargets: Vec<String>, output: String, pirEmit: Bool,
+                   pirCoverage: Bool) -> Int {
     setLibraryEmissionModule(module)
     setEntryModuleName(module)
     compiler_plib_begin()
@@ -36,15 +37,15 @@ public fn emitPlib(source: String, module: String, targets: Vec<String>,
     }
 
     // The host first: compiling it is also what reads the header that decides the other sections.
-    if (emitPlibSection(source, "", output, false) != 0) { return 1 }
+    if (emitPlibSection(source, "", output, false, pirEmit, pirCoverage) != 0) { return 1 }
     let header = diag_file_header(diag_add_file(source, ""))
 
     for target in targets {
-        if (emitPlibSection(source, target, output, false) != 0) { return 1 }
+        if (emitPlibSection(source, target, output, false, pirEmit, pirCoverage) != 0) { return 1 }
     }
     if (headerIsFreestanding(header)) {
         for target in freestandingTargets {
-            if (emitPlibSection(source, target, output, true) != 0) { return 1 }
+            if (emitPlibSection(source, target, output, true, pirEmit, pirCoverage) != 0) { return 1 }
         }
     }
 
@@ -61,7 +62,8 @@ public fn emitPlib(source: String, module: String, targets: Vec<String>,
 
 // One target's section ("" for the host): the module's IR as a build and as a `--verify` build
 // emit it.
-private fn emitPlibSection(source: String, target: String, output: String, freestanding: Bool) -> Int {
+private fn emitPlibSection(source: String, target: String, output: String, freestanding: Bool,
+                           pirEmit: Bool, pirCoverage: Bool) -> Int {
     if (targetSelect(target) == false) {
         diag_error_code(DIAG_DRIVER_PLIB_UNKNOWN_TARGET, "unknown target triple ".concat(diagQuote(target)))
         return 1
@@ -70,8 +72,8 @@ private fn emitPlibSection(source: String, target: String, output: String, frees
     let verify = compiler_temp_private_path(output, "plib.verify.ll")
     let previous = compiler_is_freestanding()
     if (freestanding) { compiler_set_freestanding(1) }
-    let mut status = emitPlibIr(source, normal, false)
-    if (status == 0) { status = emitPlibIr(source, verify, true) }
+    let mut status = emitPlibIr(source, normal, false, pirEmit, pirCoverage)
+    if (status == 0) { status = emitPlibIr(source, verify, true, pirEmit, false) }
     if (freestanding) { compiler_set_freestanding(previous) }
     if (status == 0 and compiler_plib_add_section(target, normal, verify) != 0) { status = 1 }
     deleteFile(normal)
@@ -79,11 +81,14 @@ private fn emitPlibSection(source: String, target: String, output: String, frees
     return status
 }
 
-private fn emitPlibIr(source: String, irFile: String, verify: Bool) -> Int {
+private fn emitPlibIr(source: String, irFile: String, verify: Bool, pirEmit: Bool,
+                      pirCoverage: Bool) -> Int {
     ir_renew_context()
     irResetNameCounters()
     let options = compileOptions()
     options.verify = verify
+    options.pirEmit = pirEmit
+    options.pirCoverage = pirCoverage
     options.installedRuntime = false
     options.quiet = true
     return compileSource(source, irFile, options)

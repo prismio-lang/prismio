@@ -2912,7 +2912,8 @@ public fn generateModulePir(module: ASTNode, planned: Vec<PirProgram>, explain: 
             }
             at = function.next
         }
-        println("pir emit: ".concat(pirLowerFunctions(planned[0], explain).toString(), " function(s)"))
+        let lowered = pirLowerFunctions(planned[0], explain)
+        if (explain) { println("pir emit: ".concat(lowered.toString(), " function(s)")) }
     }
 
     // Second pass: functions

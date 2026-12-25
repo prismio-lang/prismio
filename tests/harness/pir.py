@@ -397,7 +397,7 @@ def run_pir_emit_test():
         source = str(TEST_DIR / name)
         for checks in ([], ["--overflow-checks"]):
             outputs = []
-            for emit in ([], ["--pir-emit"]):
+            for emit in ([], ["--pir-emit", "--pir-coverage"]):
                 exe = scratch() / ("pir_emit" + exe_suffix)
                 built = run_command([str(PRISMIO_EXE), "build", source, *checks, *emit, "-o", str(exe)])
                 if built.returncode != 0:
@@ -813,4 +813,69 @@ def run_pir_debug_test():
             print(f"  {problem}")
         return False
     print(f"{GREEN}[PASS] pir debug: variables, scopes and lines as the walk's{RESET}")
+    return True
+
+
+@harness_test(suite="pir", reads=["tests/test_800_pir_debug.psm", "tests/test_801_pir_modes.psm"])
+def run_pir_modes_test():
+    """`--pir-emit` in the other build modes: the walk's output and traps at each
+    optimisation level and with the checks on, the same test run, and a precompiled library
+    emitted from PIR."""
+    print(f"\n{BLUE}--- Running pir_modes ---{RESET}")
+    problems = []
+    exe_suffix = ".exe" if platform.system() == "Windows" else ""
+    modes = str(TEST_DIR / "test_801_pir_modes.psm")
+    with tempfile.TemporaryDirectory(prefix="prismio-pir-modes-") as tmp:
+        exe = Path(tmp) / ("modes" + exe_suffix)
+
+        def ran(args):
+            done = subprocess.run([str(exe), *args], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace")
+            return done.returncode, done.stdout, done.stderr
+
+        for flags in (["-O0"], ["-Oz"], ["--overflow-checks", "--contract-checks"],
+                      ["--overflow-checks", "--contract-checks", "-g"],
+                      ["--overflow-checks", "--contract-checks", "--debug"],
+                      ["--strict-float", "--verify"]):
+            outcomes = []
+            for emit in ([], ["--pir-emit"]):
+                built = run_command([str(PRISMIO_EXE), "build", modes, *flags, *emit, "-o", str(exe)])
+                if built.returncode != 0:
+                    problems.append(f"{flags + emit} did not build: {elide_middle(built.stderr or '')}")
+                    break
+                results = [ran(["x"] * traps) for traps in range(5)]
+                if "--verify" in flags:
+                    # The ledger counts bytes, and a trap prints no ledger.
+                    results = [(code, out, "0 violation(s)" in err) for code, out, err in results]
+                outcomes.append(results)
+            if len(outcomes) == 2 and outcomes[0] != outcomes[1]:
+                problems.append(f"{flags} behaves differently: {outcomes[0]} against {outcomes[1]}")
+
+        tests = [run_command([str(PRISMIO_EXE), "test", modes, *emit]) for emit in ([], ["--pir-emit"])]
+        for done in tests:
+            if done.returncode != 0 or "1 passed, 0 failed" not in done.stdout:
+                problems.append(f"prismio test: {elide_middle((done.stdout or '') + (done.stderr or ''))}")
+        if tests[0].stdout != tests[1].stdout:
+            problems.append(f"prismio test printed {tests[1].stdout!r} under --pir-emit")
+
+        library = Path(tmp) / "shapes.psm"
+        library.write_text(
+            "import std.string\n\n"
+            "public fn area(w: Int, h: Int) -> Int {\n    return w * h\n}\n\n"
+            "public fn label(n: Int) -> String {\n"
+            "    let s = \"a label long enough to allocate \".concat(n.toString())\n"
+            "    return s\n}\n", encoding="utf-8")
+        plib = Path(tmp) / "shapes.plib"
+        emitted = run_command([str(PRISMIO_EXE), "build", str(library), "--emit", "plib", "--module",
+                               "shapes", "--pir-emit", "--pir-coverage", "-o", str(plib)])
+        if (emitted.returncode != 0 or not plib.exists()
+                or not re.search(r"pir lowered: area", emitted.stdout or "")):
+            problems.append(f"the library was not emitted from PIR: "
+                            f"{elide_middle((emitted.stdout or '') + (emitted.stderr or ''))}")
+    if problems:
+        print(f"{RED}[FAIL] pir modes{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] pir modes: levels, checks and test builds as the walk's{RESET}")
     return True
