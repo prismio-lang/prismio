@@ -662,6 +662,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         if (f.op[node] == PirOp.SPAWN) {
             pirLowerSpawn(program, f, l, node, spawned)
             spawned = 0 - 1
+        } else if (f.op[node] == PirOp.DYN_MAKE) {
+            pirLowerDynMake(program, f, l, node)
         } else if (f.op[node] == PirOp.JOIN) {
             pirLowerJoin(program, f, l, node)
             pirOwnedCall(program, f, l, node)

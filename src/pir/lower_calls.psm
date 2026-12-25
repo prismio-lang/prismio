@@ -92,7 +92,8 @@ public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node
             or kind == PirTypeKind.CHANNEL or (kind == PirTypeKind.OPTIONAL and pirIsOwnedType(program.types, f.valType[operand]))
             or pirIsBorrowedCollection(program.types, f.valType[operand]))
             and pirReadsBorrow(f, operand, argPtr) == false and pirReadsVersion(f, l, operand, argPtr) == false
-            and pirIsBound(l, operand) == false and ptr_to_node(argPtr).kind != NodeKind.ARRAY_LITERAL_EXPR) {
+            and pirIsBound(l, operand) == false and ptr_to_node(argPtr).kind != NodeKind.ARRAY_LITERAL_EXPR
+            and ptr_to_node(argPtr).kind != NodeKind.DYN_MAKE) {
         pirRefuse(l, "a borrowed argument that is no parameter or field")
         return
     }
