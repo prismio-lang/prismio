@@ -13,6 +13,7 @@ import pir.plan
 import pir.lower_state
 import pir.lower_memory
 import pir.lower_owned
+import ir.pir_owned
 import common.float_builtins
 import common.int_builtins
 import common.mem_builtins
@@ -38,7 +39,8 @@ private fn pirTakesValues(name: String) -> Bool {
         or name.equals("__builtin_string_len") or name.equals("__builtin_string_byte_at")
         or name.equals("__builtin_string_eq") or name.equals("__builtin_string_compare")
         or name.equals("__builtin_console_write") or name.equals("__builtin_array_len") or name.equals("slice_len")
-        or name.equals("list_swap")
+        or name.equals("list_swap") or name.equals("list_truncate") or name.equals("list_reserve")
+        or name.equals("list_capacity") or name.equals("__builtin_cstring_at")
         // The address arithmetic of a typed pointer, and the loads through one.
         or ptrOpKind(name) > 0 or ptrLoadBuiltin(name) or name.equals("__builtin_ptr_addr")
         or name.equals("__builtin_addr_ptr")
@@ -138,7 +140,8 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     } else {
         let declIndex = program.declBySymbol.getOr(written.s2.clone(), -1)
         if (declIndex < 0 or (pirIsBuiltinName(name) and pirOwnedBuiltin(name) == false
-                and name.equals("list_swap") == false)) {
+                and name.equals("list_swap") == false and name.equals("list_truncate") == false
+                and name.equals("list_reserve") == false and name.equals("list_capacity") == false)) {
             pirRefuse(l, "a callee codegen or the C runtime supplies")
             return
         }
@@ -154,8 +157,9 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     let answers = if (nodeGetType(written).kind == TypeKind.VOID) { 0 } else { 1 }
     if (answers == 1 and pirResultIsHeld(program, f, l, node) == false) { return }
     let mut given = answers
-    // The walk versions a loop's accesses, a swap among them.
-    if (name.equals("list_swap") and l.loopRegions.length > 0 and l.named == false) {
+    // The walk versions a loop's accesses, a swap or a change of length among them.
+    if ((name.equals("list_swap") or name.equals("list_truncate") or name.equals("list_reserve"))
+            and l.loopRegions.length > 0 and l.named == false) {
         pirRefuse(l, "a collection accessed in a loop")
         return
     }
@@ -190,6 +194,10 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
                 reboundAt.push(argPtr)
                 given = given + 1
             }
+        }
+        if (declared and irPirPassesElementView(written.s2, position, argPtr)) {
+            pirRefuse(l, "an element view the walk reads again")
+            return
         }
         pirLowerArgument(program, f, l, node, position, argPtr, args, operands)
         if (l.ok == false) { return }

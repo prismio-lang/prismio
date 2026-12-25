@@ -1,0 +1,26 @@
+// Module-level values, for pir.lower: a read is the walk's load of the global, lent where it
+// lies.
+
+import std.string
+import ast.nodes
+import pir.types
+import pir.graph
+import pir.builder
+import pir.plan
+import pir.lower_state
+
+// The walk's load where the source reads it, so what is used is what the global held then.
+public fn pirLowerGlobal(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    if (written.kind != NodeKind.IDENTIFIER_EXPR or f.resCount[node] != 1) {
+        pirRefuse(l, "a global read of another form")
+        return
+    }
+    let value = pirResultAt(f, node, 0)
+    if (pirHolds(program, f, value, PirHeldAs.LENT) == false) {
+        pirRefuseHeld(program, f, l, value, PirHeldAs.LENT)
+        return
+    }
+    l.typed[value] = f.nodeAst[node]
+    pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}

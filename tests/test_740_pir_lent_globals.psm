@@ -1,0 +1,130 @@
+// A global or a field holding a Vec, a String, a struct or a map is read where it lies. Under
+// `--pir-emit` the functions below are lowered (tests/harness/pir.py); either way each read
+// sees what the global or field held at that point in the source.
+
+import std.map
+import std.string
+
+struct Totals {
+    hits: Int,
+    label: String
+}
+
+struct Box {
+    items: Vec<Int>,
+    name: String,
+    totals: Totals
+}
+
+let mut numbers: Vec<Int>
+let mut words: Vec<String>
+let mut title: String
+let mut totals: Totals
+let mut counts: HashMap<Int, Int>
+let mut boxed: Box
+
+fn vecLength(v: Vec<Int>) -> Int { return v.length }
+
+fn textLength(s: String) -> Int { return s.length }
+
+fn hitsOf(t: Totals) -> Int { return t.hits }
+
+fn pairSum(a: Int, b: Int) -> Int { return a * 1000 + b }
+
+fn grow(n: Int) -> Int {
+    numbers.push(n)
+    return numbers.length
+}
+
+fn replace(n: Int) -> Int {
+    numbers = [n, n, n, n, n, n, n]
+    title = "replaced by a longer title than before"
+    return n
+}
+
+fn readNumbers() -> Int { return vecLength(numbers) + numbers.length }
+
+fn readText() -> Int { return textLength(title) + title.length }
+
+fn readStruct() -> Int { return hitsOf(totals) + totals.hits + totals.label.length }
+
+fn readMap() -> Int { return counts.count + counts.getOr(3, 9) }
+
+fn readNested() -> Int {
+    return vecLength(boxed.items) + textLength(boxed.name) + hitsOf(boxed.totals) + boxed.totals.label.length
+}
+
+// The length is read before the call that grows the Vec, the second one after it.
+fn beforeAndAfter() -> Int {
+    return pairSum(numbers.length, grow(5)) * 1000 + numbers.length
+}
+
+// The Vec is read again after the call that replaces it.
+fn acrossReplace() -> Int {
+    let before = numbers.length + title.length
+    let given = replace(3)
+    return before * 1000000 + (numbers.length + given) * 1000 + title.length
+}
+
+// Grown inside the loop that reads it.
+fn growInLoop() -> Int {
+    let mut total = 0
+    let mut i = 0
+    while (i < 40) {
+        total = total + numbers.length
+        numbers.push(i)
+        total = total + numbers[numbers.length - 1]
+        i = i + 1
+    }
+    return total
+}
+
+fn sumWords() -> Int {
+    let mut total = 0
+    for i in 0..<words.length {
+        total = total + textLength(words[i])
+    }
+    return total
+}
+
+// The Vec is read before the later argument's call replaces it, in a function that keeps
+// names as in one that does not.
+fn firstLength(v: Vec<Int>, n: Int) -> Int { return v.length * 100 + n }
+
+fn argumentsInOrder() -> Int { return firstLength(numbers, replace(2)) }
+
+fn argumentsInOrderKept() -> Int {
+    let tag = "kept".concat(" names")
+    return firstLength(numbers, replace(4)) * 100 + tag.length
+}
+
+// A parameter of a global's name is the parameter.
+fn shadowed(numbers: Vec<Int>) -> Int { return vecLength(numbers) }
+
+fn main() {
+    numbers = [1, 2, 3]
+    words = []
+    words.push("alpha")
+    words.push("gamma ray burst, too long to sit inline")
+    title = "first"
+    boxed = Box { items: [], name: "box", totals: Totals { hits: 2, label: "two" } }
+    totals = Totals { hits: 4, label: "four" }
+    counts = HashMap<Int, Int>()
+    counts.insert(3, 30)
+    boxed.items.push(1)
+
+    assert(readNumbers() == 6, "a global Vec")
+    assert(readText() == 10, "a global String")
+    assert(readStruct() == 12, "a global struct")
+    assert(readMap() == 31, "a global map")
+    assert(readNested() == 1 + 3 + 2 + 3, "fields of a global")
+    assert(beforeAndAfter() == 3004004, "reads on both sides of a push")
+    assert(acrossReplace() == 9010038, "a read after the global was replaced")
+    assert(growInLoop() == 1060 + 780, "grown in the loop that reads it")
+    assert(sumWords() == 44, "elements of a global Vec of Strings")
+    numbers = [1, 2, 3]
+    assert(argumentsInOrder() == 302, "the argument before the call that replaces it")
+    assert(argumentsInOrderKept() == 70410, "the same where names are kept")
+    let local: Vec<Int> = [1]
+    assert(shadowed(local) == 1, "a parameter over a global")
+}

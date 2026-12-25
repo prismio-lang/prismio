@@ -1,0 +1,161 @@
+// Writes to a global or a field: the walk's statement over the value, which converts, copies
+// and releases what the store displaces. Under `--pir-emit` the functions below are lowered
+// (tests/harness/pir.py); either way the same values are read back.
+
+import std.io
+import std.map
+import std.string
+
+struct Item {
+    id: Int,
+    name: String
+}
+
+struct Holder {
+    text: String,
+    other: String,
+    items: Vec<Int>,
+    item: Item,
+    count: Int,
+    wide: I64
+}
+
+let mut title: String
+let mut numbers: Vec<Int>
+let mut item: Item
+let mut counts: HashMap<Int, Int>
+let mut holder: Holder
+let mut total: I64
+let mut last: Int
+
+fn made(n: Int) -> String { return "a string long enough to own memory ".concat(n.toString()) }
+
+fn makeItem(n: Int) -> Item { return Item { id: n, name: made(n) } }
+
+fn fresh() {
+    holder = Holder { text: "t".clone(), other: "o".clone(), items: [], item: makeItem(0), count: 0, wide: 0 }
+}
+
+fn setLiteral() { title = "literal" }
+
+fn setMade(n: Int) { title = made(n) }
+
+fn setFromParameter(s: String) { title = s }
+
+fn setFromField() { title = holder.text }
+
+fn setVec(n: Int) { numbers = [n, n + 1, n + 2] }
+
+fn setItem(n: Int) { item = makeItem(n) }
+
+fn setStruct(n: Int) { item = Item { id: n, name: made(n) } }
+
+fn setMap() { counts = HashMap<Int, Int>() }
+
+fn setNumbers(n: Int) {
+    total = n as I64
+    last = n * 2
+}
+
+fn writeLiteral(h: Holder) { h.text = "written" }
+
+fn writeMade(h: Holder, n: Int) {
+    h.text = made(n)
+    h.other = made(n + 1)
+}
+
+fn writeFromParameter(h: Holder, s: String) { h.other = s }
+
+fn writeFromField(h: Holder) { h.other = h.text }
+
+fn writeFromGlobal(h: Holder) { h.text = title }
+
+fn writeItem(h: Holder, n: Int) { h.item = makeItem(n) }
+
+fn writeVec(h: Holder, n: Int) { h.items = [n, n, n] }
+
+fn writeNumbers(h: Holder, n: Int) {
+    h.count = n
+    h.wide = n as I64
+}
+
+fn writeGlobalField(n: Int) {
+    holder.text = made(n)
+    holder.count = n
+}
+
+// A local stored, moved or copied as the walk decides, and released only where it is not.
+fn writeLocal(h: Holder, n: Int) {
+    let text = made(n)
+    h.text = text
+    let kept = made(n + 1)
+    title = kept
+}
+
+fn writeLocalInArm(h: Holder, n: Int) {
+    let text = made(n)
+    if (n > 3) { h.text = text }
+}
+
+fn writeTwice(h: Holder) {
+    let mut i = 0
+    while (i < 20) {
+        h.text = made(i)
+        title = made(i + 1)
+        i = i + 1
+    }
+}
+
+fn readAll(h: Holder) -> Int {
+    return h.text.length * 1000000 + h.other.length * 10000 + h.items.length * 100 + h.item.id + h.count
+}
+
+fn main() {
+    fresh()
+    setLiteral()
+    assert(title.length == 7, "a literal")
+    setMade(7)
+    assert(title.length == made(7).length, "a call's result")
+    setFromParameter("from a parameter, long enough to own memory")
+    assert(title.equals("from a parameter, long enough to own memory"), "a parameter")
+    holder.text = "the holder's own text, long enough"
+    setFromField()
+    assert(title.equals("the holder's own text, long enough"), "a field")
+    setVec(4)
+    assert(numbers.length == 3 and numbers[2] == 6, "a Vec literal")
+    setItem(3)
+    assert(item.id == 3 and item.name.equals(made(3)), "a struct a call makes")
+    setStruct(9)
+    assert(item.id == 9 and item.name.equals(made(9)), "a struct literal")
+    setMap()
+    counts.insert(1, 2)
+    assert(counts.getOr(1, 0) == 2, "a map")
+    setNumbers(21)
+    assert(total == 21 and last == 42, "numbers")
+
+    writeLiteral(holder)
+    assert(holder.text.equals("written"), "a literal into a field")
+    writeMade(holder, 1)
+    assert(holder.text.equals(made(1)) and holder.other.equals(made(2)), "calls into fields")
+    writeFromParameter(holder, "lent by the caller, long enough to own")
+    assert(holder.other.equals("lent by the caller, long enough to own"), "a parameter into a field")
+    writeFromField(holder)
+    assert(holder.other.equals(made(1)), "a field into a field")
+    writeFromGlobal(holder)
+    assert(holder.text.equals(title), "a global into a field")
+    writeItem(holder, 5)
+    writeVec(holder, 8)
+    writeNumbers(holder, 6)
+    assert(holder.item.id == 5 and holder.items.length == 3 and holder.items[0] == 8, "owned fields")
+    assert(holder.count == 6 and holder.wide == 6, "number fields")
+    writeGlobalField(11)
+    assert(holder.text.equals(made(11)) and holder.count == 11, "a global's field")
+    writeLocal(holder, 30)
+    assert(holder.text.equals(made(30)) and title.equals(made(31)), "locals stored")
+    writeLocalInArm(holder, 2)
+    writeLocalInArm(holder, 40)
+    assert(holder.text.equals(made(40)), "a local stored in an arm")
+    writeTwice(holder)
+    assert(holder.text.equals(made(19)) and title.equals(made(20)), "replaced in a loop")
+    println(readAll(holder).toString())
+}

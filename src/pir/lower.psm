@@ -13,6 +13,8 @@ import pir.plan
 import pir.lower_state
 import pir.lower_calls
 import pir.lower_memory
+import pir.lower_globals
+import pir.lower_stores
 import pir.lower_owned
 import pir.lower_structs
 import pir.lower_regions
@@ -868,10 +870,14 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
             why = pirLowerFunction(program, decl, program.funcs[i], false, l)
         }
         // The walk hoists and versions a loop's accesses, by the names they read.
-        // So are the names a `let` or an assignment gives a value a second time.
+        // So are the names a `let` or an assignment gives a value a second time, and a local
+        // bound to a field or an element is declared only there.
         // And a temporary a frame struct holds is released from a scope.
         if (ir_debug_enabled() == 0 and (why.equals("a collection accessed in a loop")
                 or why.equals("a temporary field of a frame struct")
+                or why.equals("a borrowed argument that is no parameter or field")
+                or why.equals("a field of something that is no borrowed struct")
+                or why.equals("a collection that is no borrowed one")
                 or (why.equals("") == false and pirNamesTwice(decl)))) {
             why = pirLowerFunction(program, decl, program.funcs[i], true, l)
         }

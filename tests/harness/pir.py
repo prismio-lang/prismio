@@ -455,6 +455,33 @@ _PIR_MEMORY_FIXTURES = {
          "scaled__List_Float_Int", "sliceAt__Slice_Int_Int", "sliceSet__Slice_Int_Int", "literal__Int",
          "large__Int", "zeros__Int"],
         [[], *[["a" * n] for n in range(1, 11)]]),
+    "test_740_pir_lent_globals.psm": (
+        ["readNumbers__Void", "readText__Void", "readStruct__Void", "readMap__Void", "readNested__Void",
+         "beforeAndAfter__Void", "acrossReplace__Void", "growInLoop__Void", "sumWords__Void",
+         "shadowed__List_Int", "argumentsInOrder__Void", "argumentsInOrderKept__Void"],
+        [[]]),
+    "test_741_pir_stores.psm": (
+        ["setLiteral__Void", "setMade__Int", "setFromParameter__String", "setFromField__Void",
+         "setVec__Int", "setItem__Int", "setStruct__Int", "setMap__Void", "setNumbers__Int",
+         "writeLiteral__Struct_Holder", "writeMade__Struct_Holder_Int",
+         "writeFromParameter__Struct_Holder_String", "writeFromField__Struct_Holder",
+         "writeFromGlobal__Struct_Holder", "writeItem__Struct_Holder_Int", "writeVec__Struct_Holder_Int",
+         "writeNumbers__Struct_Holder_Int", "writeGlobalField__Int", "writeLocal__Struct_Holder_Int",
+         "writeLocalInArm__Struct_Holder_Int", "writeTwice__Struct_Holder"],
+        [[]]),
+    "test_742_pir_nested.psm": (
+        ["row__Int", "build__Int", "total__List_List_Int", "corner__List_List_Int",
+         "lengths__List_List_Int", "addRow__List_List_Int_Int", "setRow__List_List_Int_Int_Int",
+         "pushInto__List_List_Int_Int_Int", "global__Int", "grow__Int_Int", "fieldRows__Struct_Grid",
+         "putMaybe__Struct_Grid_Int_Int", "shorten__List_Int_Int", "shortenRows__List_List_Int_Int",
+         "shortenNames__List_String_Int", "roomFor__List_Int_Int"],
+        [[]]),
+    "test_743_pir_lent_stores.psm": (
+        ["pushField__List_String_Struct_Store", "pushElement__List_String_Struct_Store_Int",
+         "pushGlobal__List_String", "setElement__List_String_Struct_Store_Int",
+         "pushAll__List_String_Struct_Store", "wordLength__Struct_Store"],
+        [[]]),
+    "test_744_pir_element_reread.psm": (["next__Void", "fieldRead__Void"], [[]]),
 }
 
 

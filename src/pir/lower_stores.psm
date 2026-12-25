@@ -1,0 +1,90 @@
+// Writes to a global or a field, for pir.lower. Each is the walk's own statement over the
+// value handed to it: it converts, stores and releases what the store displaces, so no step
+// here releases anything.
+
+import std.string
+import std.sys
+import std.map
+import ast.nodes
+import aifcore.dispositions
+import pir.types
+import pir.graph
+import pir.builder
+import pir.plan
+import pir.lower_state
+import pir.lower_memory
+import pir.lower_owned
+
+// Hands `value`, what `statement` stores, to it, or refuses the function. What the walk makes
+// itself is not handed over: a literal, and a call or a literal whose arguments were
+// (`l.deferred`). An owned value is otherwise one this store may take, a temporary, or one
+// lent from where it lies, which the walk copies or keeps as it would.
+private fn pirStoredOperand(program: PirProgram, f: PirFunc, l: PirLowering, statement: ASTNode, value: Int) -> Int {
+    let source = statement.child2
+    if (pirPlanDelayedHolders(node_to_ptr(statement)).equals("") == false) {
+        pirRefuse(l, "a replaced value released when its block ends")
+        return -1
+    }
+    if (pirHolds(program, f, value, PirHeldAs.COMPUTED)) { return pirOperandOf(program, f, l, value) }
+    if (pirHolds(program, f, value, PirHeldAs.LENT) == false) {
+        pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
+        return -1
+    }
+    let written = ptr_to_node(source)
+    if (written.kind == NodeKind.NONE_LITERAL_EXPR or pirIsStringLiteralNode(source)) { return -1 }
+    if (l.deferred.contains(addressOf(source) as U64)) { return -1 }
+    // A local is read by its name, and whether the store moves it out is the walk's to say:
+    // an exit releases what the walk's drop list still holds.
+    if (l.named and written.kind == NodeKind.IDENTIFIER_EXPR and pirIsBound(l, value)) { return -1 }
+    let temporary = pirIsTemporary(l, value)
+    if (temporary == false and pirReadsBorrow(f, value, source) == false
+            and pirReadsVersion(f, l, value, source) == false) {
+        pirRefuse(l, "a stored value that is neither a temporary nor lent")
+        return -1
+    }
+    let operand = pirOperandOf(program, f, l, value)
+    if (temporary) { pirDispose(l, value) }
+    return operand
+}
+
+public fn pirLowerGlobalSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let statement = pirAssignmentTo(l.body, f.nodeAst[node])
+    if (nodeIsNull(statement) or f.opCount[node] != 1 or f.resCount[node] > 1) {
+        pirRefuse(l, "a global write of another form")
+        return
+    }
+    let written = ptr_to_node(statement)
+    let operand = pirStoredOperand(program, f, l, written, pirOperandAt(f, node, 0))
+    if (l.ok == false) { return }
+    if (operand >= 0) { pirEmitStep(l, PirLowOp.ARG, written.child2, operand, 0) }
+    pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
+}
+
+public fn pirLowerFieldSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let statement = pirAssignmentTo(l.body, f.nodeAst[node])
+    let target = ptr_to_node(f.nodeAst[node])
+    if (nodeIsNull(statement) or target.kind != NodeKind.MEMBER_ACCESS_EXPR
+            or f.opCount[node] != 2 or f.resCount[node] > 1) {
+        pirRefuse(l, "a field write of another form")
+        return
+    }
+    let written = ptr_to_node(statement)
+    let value = pirOperandAt(f, node, 1)
+    // The walk gives a value it makes for a frame struct's field a binding of its own, which
+    // the scope releases and no step here does.
+    let object = ptr_to_node(target.child1)
+    let kind = ptr_to_node(written.child2).kind
+    if ((kind == NodeKind.CALL_EXPR or kind == NodeKind.STRUCT_LITERAL_EXPR)
+            and object.kind == NodeKind.IDENTIFIER_EXPR and pirIsBound(l, pirOperandAt(f, node, 0))
+            and pirIsNumber(program.types, f.valType[value]) == false
+            and aif_type_is_reclaimed(program.types.name[f.valType[pirOperandAt(f, node, 0)]]) != 1) {
+        pirRefuse(l, "an owned store into a frame struct's field")
+        return
+    }
+    let handed = pirHandObject(program, f, l, node, target.child1)
+    let operand = pirStoredOperand(program, f, l, written, value)
+    if (l.ok == false) { return }
+    if (handed >= 0) { pirEmitStep(l, PirLowOp.ARG, target.child1, handed, 0) }
+    if (operand >= 0) { pirEmitStep(l, PirLowOp.ARG, written.child2, operand, 0) }
+    pirEmitStep(l, PirLowOp.STATEMENT, statement, 0, 0)
+}

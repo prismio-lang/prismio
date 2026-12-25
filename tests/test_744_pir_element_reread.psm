@@ -1,0 +1,99 @@
+// An element the walk evaluates again where it is taken, to hold a counted one or to pass its
+// Vec and index beside it: its index runs once all the same. Each line prints what was read and
+// how often the index ran (tests/harness/pir.py compares both builds).
+
+import std.io
+import std.string
+
+struct Node { id: Int, name: String }
+struct Box { item: Node, pad: String }
+
+fn text(n: Int) -> String { return "a node name past twelve bytes ".concat(n.toString()) }
+fn node(n: Int) -> Node { return Node { id: n, name: text(n) } }
+
+let mut held: Vec<Node>
+let mut kept: Node
+let mut calls: Int
+
+fn setup() {
+    let mut other: Vec<Node> = []
+    let mut v: Vec<Node> = []
+    v.push(node(5))
+    v.push(node(6))
+    other.push(v[0])
+    held = v
+}
+
+fn next() -> Int {
+    calls = calls + 1
+    return 0
+}
+
+fn ret() -> Node { return held[next()] }
+fn retParam(v: Vec<Node>) -> Node { return v[next()] }
+fn fieldStore(inout b: Box) { b.item = held[next()] }
+fn push(inout out: Vec<Node>) { out.push(held[next()]) }
+fn set(inout out: Vec<Node>) { out[0] = held[next()] }
+fn global() { kept = held[next()] }
+
+fn idOf(n: Node) -> Int { return n.id }
+fn argument() -> Int { return idOf(held[next()]) }
+fn argParam(v: Vec<Node>) -> Int { return idOf(v[next()]) }
+fn literal() -> Box { return Box { item: held[next()], pad: "p".clone() } }
+fn fieldRead() -> Int { return held[next()].id }
+
+fn follow(inout v: Vec<Node>, n: Node) -> Int {
+    v[0] = node(9)
+    return n.id
+}
+
+fn lent(n: Node) -> Int { return n.id }
+
+fn passView(inout v: Vec<Node>) -> Int { return follow(v, v[next()]) }
+
+fn passOther(inout v: Vec<Node>, w: Vec<Node>) -> Int { return follow(v, w[next()]) }
+
+fn borrow(v: Vec<Node>) -> Int { return lent(v[next()]) }
+
+fn main() {
+    setup()
+    calls = 0
+    let a = ret()
+    println(a.id.toString().concat(" ret ", calls.toString()))
+    calls = 0
+    let b = retParam(held)
+    println(b.id.toString().concat(" retParam ", calls.toString()))
+    calls = 0
+    let mut box = Box { item: node(1), pad: "p".clone() }
+    fieldStore(box)
+    println(box.item.id.toString().concat(" field ", calls.toString()))
+    calls = 0
+    let mut out: Vec<Node> = []
+    out.push(node(2))
+    push(out)
+    println(out.length.toString().concat(" push ", calls.toString()))
+    calls = 0
+    set(out)
+    println(out[0].id.toString().concat(" set ", calls.toString()))
+    calls = 0
+    println(argument().toString().concat(" argument ", calls.toString()))
+    calls = 0
+    println(argParam(held).toString().concat(" argParam ", calls.toString()))
+    calls = 0
+    println(literal().item.id.toString().concat(" literal ", calls.toString()))
+    calls = 0
+    println(fieldRead().toString().concat(" fieldRead ", calls.toString()))
+    calls = 0
+    global()
+    println(kept.id.toString().concat(" global ", calls.toString()))
+    let mut c: Vec<Node> = []
+    c.push(node(5))
+    let mut d: Vec<Node> = []
+    d.push(node(6))
+    calls = 0
+    println(passView(c).toString().concat(" passView ", calls.toString()))
+    calls = 0
+    println(passOther(c, d).toString().concat(" passOther ", calls.toString()))
+    calls = 0
+    println(borrow(c).toString().concat(" borrow ", calls.toString()))
+}

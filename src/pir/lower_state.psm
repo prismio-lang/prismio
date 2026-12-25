@@ -13,7 +13,7 @@ import pir.dump
 
 // Where a value is held. Each place asks `pirHolds`, so a kind of value is let in one place
 // at a time.
-public enum PirHeldAs { PARAMETER, RETURNED, COMPUTED, MERGED, CARRIED, SELECTOR, ARGUMENT, CALL_RESULT }
+public enum PirHeldAs { PARAMETER, RETURNED, COMPUTED, MERGED, CARRIED, SELECTOR, ARGUMENT, CALL_RESULT, LENT }
 
 // An extern's declared return contract: `alias`, `produce:<f>` or "".
 public fn pirReturnContract(call: Ptr) -> String {
@@ -58,22 +58,25 @@ public fn pirIsNumberCollection(types: PirTypes, valueType: Int) -> Bool {
         and types.child[valueType] >= 0 and pirIsNumber(types, types.child[valueType])
 }
 
-// A Vec, array or slice whose elements are read where they are: numbers, Strings and structs.
+// A Vec, array or slice, lent whatever it holds: what reads or writes its elements asks
+// about them.
 public fn pirIsBorrowedCollection(types: PirTypes, valueType: Int) -> Bool {
     let kind = types.kind[valueType]
-    if ((kind == PirTypeKind.VEC or kind == PirTypeKind.ARRAY or kind == PirTypeKind.SLICE) == false
-            or types.child[valueType] < 0) {
-        return false
-    }
-    let element = types.kind[types.child[valueType]]
-    return pirIsNumber(types, types.child[valueType]) or element == PirTypeKind.STRING or element == PirTypeKind.STRUCT
+    return (kind == PirTypeKind.VEC or kind == PirTypeKind.ARRAY or kind == PirTypeKind.SLICE)
+        and types.child[valueType] >= 0
 }
 
-// A Vec a call can hand this function to own: of numbers, Strings or structs.
+// An element the walk reads where it lies, or keeps a pointer to: a String, a struct or
+// a Vec.
+public fn pirIsLentElement(types: PirTypes, valueType: Int) -> Bool {
+    let kind = types.kind[valueType]
+    return kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT or kind == PirTypeKind.VEC
+}
+
+// A Vec a call can hand this function to own: of numbers, Strings, structs or Vecs.
 public fn pirIsMadeCollection(types: PirTypes, valueType: Int) -> Bool {
     return types.kind[valueType] == PirTypeKind.VEC and types.child[valueType] >= 0
-        and (pirIsNumber(types, types.child[valueType]) or types.kind[types.child[valueType]] == PirTypeKind.STRING
-            or types.kind[types.child[valueType]] == PirTypeKind.STRUCT)
+        and (pirIsNumber(types, types.child[valueType]) or pirIsLentElement(types, types.child[valueType]))
 }
 
 // A value a release is owed for: what a call or a literal makes of one is bound to its
@@ -85,6 +88,13 @@ public fn pirIsOwnedType(types: PirTypes, valueType: Int) -> Bool {
         PirTypeKind.STRUCT => true
         _ => false
     }
+}
+
+// What a read of a global or a field answers: the value where it lies, lent to what uses
+// it. Nothing releases it, and no store may take it, which is why `COMPUTED` does not.
+private fn pirIsLendable(types: PirTypes, valueType: Int) -> Bool {
+    let kind = types.kind[valueType]
+    return pirIsOwnedType(types, valueType) or kind == PirTypeKind.DYN or pirIsBorrowedCollection(types, valueType)
 }
 
 public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
@@ -99,6 +109,7 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
         PirHeldAs.RETURNED => owned or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.ARGUMENT => borrowed or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.COMPUTED => pirIsNumberOptional(program.types, valueType)
+        PirHeldAs.LENT => pirIsLendable(program.types, valueType) or pirIsNumberOptional(program.types, valueType)
         _ => false
     }
 }
@@ -117,6 +128,7 @@ private fn pirHeldName(heldAs: PirHeldAs) -> String {
         PirHeldAs.SELECTOR => "a `match` subject"
         PirHeldAs.ARGUMENT => "an argument"
         PirHeldAs.CALL_RESULT => "a call's result"
+        PirHeldAs.LENT => "a value read where it lies"
     }
 }
 
@@ -171,6 +183,8 @@ public struct PirLowering {
     // value the one it is another name of, or -1.
     public owned: Bool,
     public lets: Vec<Ptr>,
+    // The targets of the assignments that write a global, not a local.
+    public globalStores: HashMap<U64, Int>,
     public letOf: HashMap<U64, Int>,
     public boundLets: Vec<Int>,
     // Which of the builder's writes a step has replayed, and for each open loop how many
@@ -263,6 +277,7 @@ public fn pirLoweringNew() -> PirLowering {
         named: false,
         owned: false,
         lets: [],
+        globalStores: HashMap<U64, Int>(),
         letOf: HashMap<U64, Int>(),
         boundLets: [],
         written: [],
@@ -328,6 +343,7 @@ public fn pirLoweringStart(l: PirLowering, values: Int, writes: Int, body: Ptr, 
     l.breakSlots.clear()
     l.breakMarks.clear()
     l.lets.clear()
+    l.globalStores.clear()
     l.letOf.clear()
     l.boundLets.clear()
     l.written.clear()
