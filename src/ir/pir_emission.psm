@@ -63,7 +63,12 @@ public struct PirEmission {
     public walkedFrom: Vec<Int>,
     public walkedTo: Vec<Int>,
     public returnValue: String,
-    public returnType: String
+    public returnType: String,
+    // `-g` (ir.pir_debug): the statement each node is written in, and the source block of
+    // each open scope, or null.
+    public debug: Bool,
+    public statements: HashMap<U64, Ptr>,
+    public blocks: Vec<Ptr>
 }
 
 public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
@@ -104,7 +109,10 @@ public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
         walkedFrom: [],
         walkedTo: [],
         returnValue: "".clone(),
-        returnType: "".clone()
+        returnType: "".clone(),
+        debug: false,
+        statements: HashMap<U64, Ptr>(),
+        blocks: []
     }
 }
 

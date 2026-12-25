@@ -20,6 +20,7 @@ import pir.lower_optionals
 import pir.lower_dyn
 import pir.lower_tasks
 import ir.stmt
+import ir.bridge
 
 // The nodes of `region` that may trap and were built before `before`: they float, and
 // still run where they are written whether or not their value is read.
@@ -413,9 +414,11 @@ private fn pirLowerArm(program: PirProgram, f: PirFunc, l: PirLowering, arm: Int
     let outer = l.open.length
     pirOwnedPorts(program, f, l, branch, arm)
     pirRegionsAt(l, block, outer)
-    pirOwnedOpen(l, f.nodeAst[branch])
+    // The arm's block where it has one, which is the scope a debugger is shown.
+    let scope = if (nodeExists(block)) { block } else { f.nodeAst[branch] }
+    pirOwnedOpen(l, scope)
     pirLowerRegion(program, f, l, arm, firstSlot, branch)
-    pirOwnedClose(l, f.nodeAst[branch])
+    pirOwnedClose(l, scope)
     pirRegionsClose(l, outer)
     pirForget(l, mark)
 }
@@ -916,14 +919,18 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
         // own LLVM keeps a second compare and branch where the walk gets a select.
         // A `while` left by a `break` too: LLVM finds its trip count, and so a closed form,
         // only where each turn reads and writes the locals as the walk does.
-        if (pirChainsMerges(program.funcs[i]) or pirBreaksWhile(decl)) {
+        // A debugger reads locals by name and steps by statement: names are kept or the
+        // function is the walk's.
+        if (ir_debug_enabled() != 0) {
+            why = pirLowerFunction(program, decl, program.funcs[i], true, steps)
+        } else if (pirChainsMerges(program.funcs[i]) or pirBreaksWhile(decl)) {
             why = pirLowerFunction(program, decl, program.funcs[i], true, steps)
             if (why.equals("") == false) { why = pirLowerFunction(program, decl, program.funcs[i], false, steps) }
         } else {
             why = pirLowerFunction(program, decl, program.funcs[i], false, steps)
         }
         // The walk hoists and versions a loop's accesses, by the names they read.
-        if (why.equals("a collection accessed in a loop")) {
+        if (why.equals("a collection accessed in a loop") and ir_debug_enabled() == 0) {
             why = pirLowerFunction(program, decl, program.funcs[i], true, steps)
         }
         if (why.equals("")) {

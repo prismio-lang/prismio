@@ -730,3 +730,87 @@ def run_walk_leak_fixtures_test():
         return False
     print(f"{GREEN}[PASS] the fixtures end with nothing live{RESET}")
     return True
+
+
+def _debug_metadata(ir: str, names):
+    """Per function in `names`: the variables (name, argument number, line, scope lines) and
+    the lines its instructions carry."""
+    nodes = dict(re.findall(r"^(![0-9]+) = (?:distinct )?(.*)$", ir, re.M))
+
+    def field(node, name):
+        found = re.search(r"\b" + name + r": ([^,)]+)", nodes.get(node, ""))
+        return found.group(1) if found else None
+
+    def scopes(node):
+        chain = []
+        while node and nodes[node].startswith("!DILexicalBlock"):
+            chain.append(field(node, "line"))
+            node = field(node, "scope")
+        return tuple(chain)
+
+    found = {}
+    for match in re.finditer(r"^define [^\n]*?@([\w.$]+)\(.*?^}", ir, re.M | re.S):
+        name = match.group(1).split("__")[0]
+        if name not in names:
+            continue
+        body = match.group(0)
+        variables = sorted(
+            (field(v, "name"), field(v, "arg") or "", field(v, "line"), scopes(field(v, "scope")))
+            for v in re.findall(r"#dbg_declare\([^,]+, (![0-9]+)", body))
+        lines = {field(n, "line") for n in re.findall(r"^  [^\n]*!dbg (![0-9]+)", body, re.M)
+                 if nodes.get(n, "").startswith("!DILocation")}
+        found[name] = (variables, lines)
+    return found
+
+
+@harness_test(suite="pir", reads=["tests/test_800_pir_debug.psm"])
+def run_pir_debug_test():
+    """A debug build under `--pir-emit`: the same answers as the walk's, and for every
+    function of the fixture the walk's variables, scopes and lines."""
+    print(f"\n{BLUE}--- Running pir_debug ---{RESET}")
+    names = {"pick", "classify", "shadow", "owned", "early", "sum", "main", "check", "regionShadow"}
+    source = str(TEST_DIR / "test_800_pir_debug.psm")
+    problems = []
+    exe_suffix = ".exe" if platform.system() == "Windows" else ""
+    with tempfile.TemporaryDirectory(prefix="prismio-pir-debug-") as tmp:
+        exe = Path(tmp) / ("debug" + exe_suffix)
+        for flags in (["--pir-emit"], ["-g", "--pir-emit"], ["--debug", "--pir-emit"],
+                      ["--debug", "-g", "--pir-emit"]):
+            built = run_command([str(PRISMIO_EXE), "build", source, *flags, "-o", str(exe)])
+            if built.returncode != 0:
+                problems.append(f"{flags} did not build: "
+                                f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                continue
+            ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if ran.returncode != 0 or "PASS: debug under pir-emit" not in (ran.stdout or ""):
+                problems.append(f"{flags} exited {ran.returncode}: {elide_middle(ran.stdout or '')}")
+        metadata = {}
+        for tag, flags in (("walk", ["-g"]), ("pir", ["-g", "--pir-emit", "--pir-coverage"])):
+            out = Path(tmp) / f"{tag}.ll"
+            built = run_command([str(PRISMIO_EXE), "build", source, *flags, "-o", str(out)])
+            if built.returncode != 0:
+                problems.append(f"{tag} did not build: {elide_middle(built.stderr or '')}")
+                continue
+            metadata[tag] = _debug_metadata(out.read_text(encoding="utf-8"), names)
+            if tag == "pir":
+                lowered = set(re.findall(r"^pir lowered: (\w+?)__", built.stdout or "", re.M))
+                lowered |= set(re.findall(r"^pir lowered: (main)$", built.stdout or "", re.M))
+                missing = names - lowered - {"regionShadow"}
+                if missing:
+                    problems.append(f"-g no longer lowers {sorted(missing)}, so nothing was compared")
+        if len(metadata) == 2:
+            for name in sorted(names):
+                walk, pir = metadata["walk"].get(name), metadata["pir"].get(name)
+                if walk is None or pir is None:
+                    problems.append(f"{name} has no debug metadata")
+                elif walk[0] != pir[0]:
+                    problems.append(f"{name}: variables differ: {walk[0]} against {pir[0]}")
+                elif walk[1] != pir[1]:
+                    problems.append(f"{name}: lines differ: {sorted(walk[1] ^ pir[1])}")
+    if problems:
+        print(f"{RED}[FAIL] pir debug{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] pir debug: variables, scopes and lines as the walk's{RESET}")
+    return True

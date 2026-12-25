@@ -17,6 +17,7 @@ import ir.handed
 import ir.pir_emission
 import ir.pir_owned
 import ir.pir_regions
+import ir.pir_debug
 
 private fn pirSlotName(slot: Int) -> String {
     return "pir.".concat(slot.toString())
@@ -41,6 +42,7 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
     e.first = start
     e.retStore = retStore.clone()
     for _ in start..<end { e.values.push("".clone()) }
+    irPirDebugPrepare(e, func.child2)
     irPirActive = []
     irPirActive.push(e)
     irPirRun(irPirActive[0], start, end)
@@ -71,6 +73,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
         let left = pirPlanStepLeft(step)
         let right = pirPlanStepRight(step)
         let mut value = ""
+        irPirDebugStep(e, step)
         match (pirPlanStepOp(step)) {
             PirLowOp.COMPUTE => {
                 if (node.kind == NodeKind.BINARY_EXPR) {
@@ -348,9 +351,11 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             PirLowOp.WALK_LOOP_END => {}
             PirLowOp.BODY_BEGIN => {
                 irPirScopeBegin(e)
+                irPirDebugScopeOpen(e, loopBodyOf(node))
                 e.floors.push(ir_scope_drop_floor())
             }
             PirLowOp.BODY_END => {
+                irPirDebugScopeClose(e)
                 irPirScopeEnd(e)
                 let _ = e.floors.pop()
             }
@@ -466,8 +471,14 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 ir_br_numbered(header)
                 irLoopHintsEnd(node, header)
             }
-            PirLowOp.SCOPE_BEGIN => { irPirScopeBegin(e) }
-            PirLowOp.SCOPE_END => { irPirScopeEnd(e) }
+            PirLowOp.SCOPE_BEGIN => {
+                irPirScopeBegin(e)
+                irPirDebugScopeOpen(e, pirPlanStepAst(step))
+            }
+            PirLowOp.SCOPE_END => {
+                irPirDebugScopeClose(e)
+                irPirScopeEnd(e)
+            }
             PirLowOp.BIND => { value = irPirBind(pirPlanStepAst(step), pirStepValue(e, left)) }
             PirLowOp.RELEASE => { irPirRelease(e, e.values[left]) }
             PirLowOp.RETURN_VALUE => { irPirReturnValue(e, node, pirStepValue(e, left)) }
