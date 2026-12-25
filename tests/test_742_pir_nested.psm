@@ -1,0 +1,112 @@
+// Vecs of Vecs and of optionals, and the builtins that change a Vec's length or make a String
+// of a pointer. Under `--pir-emit` the functions below are lowered (tests/harness/pir.py);
+// either way the same values are read back.
+
+import std.io
+import std.string
+
+struct Grid {
+    rows: Vec<Vec<Int>>,
+    names: Vec<String>,
+    maybe: Vec<Int?>
+}
+
+let mut table: Vec<Vec<Int>>
+
+fn row(n: Int) -> Vec<Int> { return [n, n + 1] }
+
+fn build(n: Int) -> Vec<Vec<Int>> {
+    let mut built: Vec<Vec<Int>> = []
+    for i in 0..<n { built.push(row(i)) }
+    return built
+}
+
+fn total(rows: Vec<Vec<Int>>) -> Int {
+    let mut sum = 0
+    for i in 0..<rows.length {
+        let line = rows[i]
+        for j in 0..<line.length { sum = sum + line[j] }
+    }
+    return sum
+}
+
+fn corner(rows: Vec<Vec<Int>>) -> Int { return rows[0][0] + rows[rows.length - 1][1] }
+
+fn rowLength(v: Vec<Int>) -> Int { return v.length }
+
+fn lengths(rows: Vec<Vec<Int>>) -> Int { return rowLength(rows[1]) + rows.length }
+
+fn addRow(inout rows: Vec<Vec<Int>>, n: Int) { rows.push(row(n)) }
+
+fn setRow(inout rows: Vec<Vec<Int>>, i: Int, n: Int) { rows[i] = row(n) }
+
+fn pushInto(inout rows: Vec<Vec<Int>>, i: Int, n: Int) { rows[i].push(n) }
+
+fn global(i: Int) -> Int { return table[i].length + table[i][0] + table.length }
+
+fn grow(i: Int, n: Int) {
+    table[i].push(n)
+    table.push(row(n))
+}
+
+fn fieldRows(g: Grid) -> Int { return g.rows.length + g.rows[0].length + total(g.rows) }
+
+fn maybeAt(g: Grid, i: Int) -> Int { return g.maybe[i] ?? -1 }
+
+fn putMaybe(inout g: Grid, i: Int, n: Int) {
+    let value: Int? = n
+    g.maybe.push(value)
+    g.maybe[i] = value
+}
+
+fn shorten(inout v: Vec<Int>, n: Int) -> Int {
+    v.truncate(n)
+    return v.length
+}
+
+fn shortenRows(inout rows: Vec<Vec<Int>>, n: Int) -> Int {
+    rows.truncate(n)
+    return total(rows)
+}
+
+fn shortenNames(inout v: Vec<String>, n: Int) -> Int {
+    v.truncate(n)
+    return v.length + v[n - 1].length
+}
+
+fn roomFor(inout v: Vec<Int>, n: Int) -> Bool {
+    v.reserve(n)
+    return v.capacity >= n
+}
+
+fn main() {
+    let mut rows = build(5)
+    assert(total(rows) == 25, "sum of rows")
+    assert(corner(rows) == 5, "nested reads")
+    assert(lengths(rows) == 7, "a row as an argument")
+    addRow(rows, 10)
+    setRow(rows, 0, 7)
+    pushInto(rows, 1, 100)
+    assert(total(rows) == 25 + 21 - 1 + 15 + 100, "rows pushed, replaced and grown")
+
+    table = build(3)
+    assert(global(2) == 2 + 2 + 3, "a global of rows")
+    grow(1, 4)
+    assert(table.length == 4 and table[1].length == 3 and table[3][1] == 5, "a global grown")
+
+    let mut g = Grid { rows: build(3), names: [], maybe: [] }
+    assert(fieldRows(g) == 3 + 2 + 9, "rows in a field")
+    putMaybe(g, 0, 8)
+    putMaybe(g, 0, 9)
+    assert(maybeAt(g, 0) == 9 and maybeAt(g, 1) == 9, "optional elements")
+
+    let mut numbers: Vec<Int> = [1, 2, 3, 4, 5]
+    assert(shorten(numbers, 2) == 2, "truncate")
+    assert(roomFor(numbers, 100), "reserve")
+    assert(shortenRows(rows, 2) == 7 + 8 + 1 + 2 + 100, "truncate drops the rows")
+    g.names.push("first name, long enough to own its memory")
+    g.names.push("second name, long enough to own its memory")
+    g.names.push("third name, long enough to own its memory")
+    assert(shortenNames(g.names, 1) == 1 + g.names[0].length, "truncate drops the names")
+    println(total(rows).toString())
+}

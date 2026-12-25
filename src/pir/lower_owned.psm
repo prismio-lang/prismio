@@ -445,12 +445,13 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     return true
 }
 
-// A `let` of a String or struct element read where it lies: borrowed, so nothing releases it.
+// A `let` of a String, struct or Vec element read where it lies: borrowed, so nothing releases it.
 public fn pirBindsElement(stmt: ASTNode) -> Bool {
     if (nodeIsNull(stmt.child2)) { return false }
     let init = ptr_to_node(stmt.child2)
     return pirIsElementRead(init) and nodeHasType(init)
-        and (nodeGetType(init).kind == TypeKind.STRING or nodeGetType(init).kind == TypeKind.STRUCT)
+        and (nodeGetType(init).kind == TypeKind.STRING or nodeGetType(init).kind == TypeKind.STRUCT
+            or nodeGetType(init).kind == TypeKind.LIST)
 }
 
 // A `let` or assignment of a number in a function that keeps names, at the builder's `write`:

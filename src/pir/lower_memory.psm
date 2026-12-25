@@ -131,6 +131,8 @@ private fn pirCollection(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         return 0
     }
     let base = pirOperandAt(f, node, 0)
+    // A local bound to an element is read by the walk, by its name: -1, nothing to hand over.
+    if (pirReadsElementLet(f, l, base, basePtr)) { return -1 }
     if (pirIsBorrowedCollection(program.types, f.valType[base]) == false
             or (pirReadsBorrow(f, base, basePtr) == false and pirReadsVersion(f, l, base, basePtr) == false
                 and (pirIsBound(l, base) == false or ptr_to_node(basePtr).kind != NodeKind.IDENTIFIER_EXPR))) {
@@ -161,36 +163,35 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
         return
     }
     let value = pirResultAt(f, node, 0)
-    // A String or a struct read is the element where it lies, borrowed.
-    let kind = program.types.kind[f.valType[value]]
-    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false
-            and kind != PirTypeKind.STRING and kind != PirTypeKind.STRUCT) {
+    // A String, struct or Vec read is the element where it lies, borrowed.
+    let lent = pirIsLentElement(program.types, f.valType[value])
+    if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false and lent == false) {
         pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
         return
     }
     // The walk's `let` of such an element reads it itself, and takes no value handed to it.
-    if (l.named and f.valBinding[value].equals("") == false
-            and (kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT)) {
+    if (l.named and lent and f.valBinding[value].equals("") == false) {
         return
     }
     let base = pirCollection(program, f, l, node, basePtr)
     if (l.ok == false) { return }
     let index = pirOperandOf(program, f, l, pirOperandAt(f, node, 1))
     if (l.ok == false) { return }
-    pirEmitStep(l, PirLowOp.ARG, basePtr, base, 0)
+    if (base >= 0) { pirEmitStep(l, PirLowOp.ARG, basePtr, base, 0) }
     pirEmitStep(l, PirLowOp.ARG, indexPtr, index, 0)
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
 }
 
 // An owned value a call made and nothing else holds, which a push or a store into `listPtr`
-// takes over: a String, or a struct the Vec keeps a pointer to. An inline element the walk
+// takes over: a String, or a struct or Vec the Vec keeps a pointer to. An inline element the walk
 // builds in place, so one made first is never freed.
 private fn pirIsTakenOver(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, listPtr: Ptr) -> Bool {
     if (pirIsTemporary(l, value) == false) { return false }
     if (program.types.kind[f.valType[value]] == PirTypeKind.STRING) { return true }
     let list = ptr_to_node(listPtr)
-    return program.types.kind[f.valType[value]] == PirTypeKind.STRUCT and nodeHasType(list)
+    let kind = program.types.kind[f.valType[value]]
+    return (kind == PirTypeKind.STRUCT or kind == PirTypeKind.VEC) and nodeHasType(list)
         and nodeGetType(list).kind == TypeKind.LIST and inlineElemSizeOfList(list) == 0
 }
 
@@ -228,7 +229,7 @@ public fn pirLowerElementSet(program: PirProgram, f: PirFunc, l: PirLowering, no
     let index = pirOperandOf(program, f, l, pirOperandAt(f, node, 1))
     let value = pirOperandOf(program, f, l, stored)
     if (l.ok == false) { return }
-    pirEmitStep(l, PirLowOp.ARG, basePtr, base, 0)
+    if (base >= 0) { pirEmitStep(l, PirLowOp.ARG, basePtr, base, 0) }
     pirEmitStep(l, PirLowOp.ARG, indexPtr, index, 0)
     pirEmitStep(l, PirLowOp.ARG, valuePtr, value, 0)
     if (nodeExists(statement)) {
@@ -256,7 +257,7 @@ public fn pirLowerPush(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     if (l.ok == false) { return }
     let value = pirOperandOf(program, f, l, stored)
     if (l.ok == false) { return }
-    pirEmitStep(l, PirLowOp.ARG, written.child2, base, 0)
+    if (base >= 0) { pirEmitStep(l, PirLowOp.ARG, written.child2, base, 0) }
     pirEmitStep(l, PirLowOp.ARG, ptr_to_node(written.child2).next, value, 0)
     pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0)
     pirDispose(l, stored)
@@ -273,7 +274,7 @@ public fn pirLowerLength(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     let value = pirResultAt(f, node, 0)
     let base = pirCollection(program, f, l, node, written.child2)
     if (l.ok == false) { return }
-    pirEmitStep(l, PirLowOp.ARG, written.child2, base, 0)
+    if (base >= 0) { pirEmitStep(l, PirLowOp.ARG, written.child2, base, 0) }
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
 }

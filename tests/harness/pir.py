@@ -469,6 +469,13 @@ _PIR_MEMORY_FIXTURES = {
          "writeNumbers__Struct_Holder_Int", "writeGlobalField__Int", "writeLocal__Struct_Holder_Int",
          "writeLocalInArm__Struct_Holder_Int", "writeTwice__Struct_Holder"],
         [[]]),
+    "test_742_pir_nested.psm": (
+        ["row__Int", "build__Int", "total__List_List_Int", "corner__List_List_Int",
+         "lengths__List_List_Int", "addRow__List_List_Int_Int", "setRow__List_List_Int_Int_Int",
+         "pushInto__List_List_Int_Int_Int", "global__Int", "grow__Int_Int", "fieldRows__Struct_Grid",
+         "putMaybe__Struct_Grid_Int_Int", "shorten__List_Int_Int", "shortenRows__List_List_Int_Int",
+         "shortenNames__List_String_Int", "roomFor__List_Int_Int"],
+        [[]]),
 }
 
 
