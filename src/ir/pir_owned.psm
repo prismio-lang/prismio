@@ -14,6 +14,7 @@ import ir.context
 import ir.stmt
 import symbols.type_registry
 import ir.expr
+import aifcore.param_views
 import ir.handed
 import ir.pir_emission
 
@@ -29,6 +30,18 @@ public fn irPirSpillsField(at: Ptr, field: String, nested: Bool) -> Bool {
 internal fn irPirScopeBegin(e: PirEmission) {
     e.scoped = true
     ir_scope_push()
+}
+
+// Whether what takes `read`, an element read, evaluates it again from its source, to hold a
+// counted element, and so takes no value made for it: its index would run twice.
+public fn irPirRereadsElement(read: Ptr) -> Bool {
+    return irArgumentViewsCounted(ptr_to_node(read))
+}
+
+// The same for argument `arg`, the `ordinal`th of a call of `symbol`, where the callee asks
+// for the Vec and the index beside the element.
+public fn irPirPassesElementView(symbol: String, ordinal: Int, arg: Ptr) -> Bool {
+    return aifParamViewFollows(symbol, ordinal) and irIsBoxedElementView(ptr_to_node(arg))
 }
 
 // An argument the call emitter is handed. Where the function's `let`s are declared, a name

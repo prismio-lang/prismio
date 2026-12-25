@@ -481,6 +481,7 @@ _PIR_MEMORY_FIXTURES = {
          "pushGlobal__List_String", "setElement__List_String_Struct_Store_Int",
          "pushAll__List_String_Struct_Store", "wordLength__Struct_Store"],
         [[]]),
+    "test_744_pir_element_reread.psm": (["next__Void", "fieldRead__Void"], [[]]),
 }
 
 

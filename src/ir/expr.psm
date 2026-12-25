@@ -6798,7 +6798,7 @@ private fn irIsHeldElementRead(expr: ASTNode) -> Bool {
     return from.kind != NodeKind.CALL_EXPR and irIsStructElement(list)
 }
 
-private fn irArgumentViewsCounted(argument: ASTNode) -> Bool {
+internal fn irArgumentViewsCounted(argument: ASTNode) -> Bool {
     let root = irCountedViewRoot(argument)
     // A binding that holds a struct inside an element: the element's type is not its own,
     // so the Vec is asked at run time.

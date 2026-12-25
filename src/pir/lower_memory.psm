@@ -13,6 +13,7 @@ import pir.plan
 import pir.lower_state
 import pir.lower_owned
 import ir.expr
+import ir.pir_owned
 
 // Whether `value` is the parameter `argPtr` names. The walk's emitters look a borrowed
 // value's binding up by that name (a String's resolved bytes), and PIR makes no locals.
@@ -77,6 +78,22 @@ public fn pirAssignmentTo(node: Ptr, target: Ptr) -> Ptr {
 // Whether `value` is held by a `let` in scope, which the walk's read of the name finds.
 private fn pirReadsLocal(l: PirLowering, value: Int, objectPtr: Ptr) -> Bool {
     return ptr_to_node(objectPtr).kind == NodeKind.IDENTIFIER_EXPR and pirIsBound(l, value)
+}
+
+// Whether every use of `value`, an element, reads or writes a part of it: none takes the
+// element itself, or a struct inside it, which is the same memory.
+private fn pirIsOnlyReadThrough(program: PirProgram, f: PirFunc, value: Int) -> Bool {
+    for node in 0..<f.op.length {
+        for i in 0..<f.opCount[node] {
+            if (pirOperandAt(f, node, i) != value) { continue }
+            if (i != 0 or (f.op[node] != PirOp.FIELD and f.op[node] != PirOp.FIELD_SET)) { return false }
+            if (f.op[node] == PirOp.FIELD and f.resCount[node] == 1
+                    and program.types.kind[f.valType[pirResultAt(f, node, 0)]] == PirTypeKind.STRUCT) {
+                return false
+            }
+        }
+    }
+    return true
 }
 
 // The object `node` reads or writes through: a borrowed struct, handed over for `objectPtr`.
@@ -171,6 +188,10 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
     }
     // The walk's `let` of such an element reads it itself, and takes no value handed to it.
     if (l.named and lent and f.valBinding[value].equals("") == false) {
+        return
+    }
+    if (irPirRereadsElement(f.nodeAst[node]) and pirIsOnlyReadThrough(program, f, value) == false) {
+        pirRefuse(l, "a counted element the walk reads again")
         return
     }
     let base = pirCollection(program, f, l, node, basePtr)

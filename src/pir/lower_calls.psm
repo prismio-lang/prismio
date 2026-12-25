@@ -13,6 +13,7 @@ import pir.plan
 import pir.lower_state
 import pir.lower_memory
 import pir.lower_owned
+import ir.pir_owned
 import common.float_builtins
 import common.int_builtins
 import common.mem_builtins
@@ -196,6 +197,10 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
                 argPtr = ptr_to_node(argPtr).next
                 continue
             }
+        }
+        if (declared and irPirPassesElementView(written.s2, position, argPtr)) {
+            pirRefuse(l, "an element view the walk reads again")
+            return
         }
         pirLowerArgument(program, f, l, node, position, argPtr, args, operands)
         if (l.ok == false) { return }
