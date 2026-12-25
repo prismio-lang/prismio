@@ -31,13 +31,14 @@ private fn pirBracketNew(l: PirLowering, at: Ptr, arena: Bool, parent: Int) -> I
 }
 
 // -1 is recorded too: a node the source writes outside every bracket, unlike one it does not
-// write at all.
-private fn pirMapBracket(l: PirLowering, at: Ptr, bracket: Int) {
-    l.bracketOf.insert(addressOf(at) as U64, bracket)
+// write at all. Nothing is recorded on the first pass, which only finds whether there are
+// brackets to ask about (pirRegionsPrepare).
+private fn pirMapBracket(l: PirLowering, at: Ptr, bracket: Int, record: Bool) {
+    if (record) { l.bracketOf.insert(addressOf(at) as U64, bracket) }
 }
 
 // A block the way generateBlock brackets it: whole, or from one statement to another.
-private fn pirMapBlock(l: PirLowering, block: Ptr, around: Int) {
+private fn pirMapBlock(l: PirLowering, block: Ptr, around: Int, record: Bool) {
     let written = ptr_to_node(block)
     let mut whole = around
     let mut first = 0 - 1
@@ -47,7 +48,7 @@ private fn pirMapBlock(l: PirLowering, block: Ptr, around: Int) {
         last = aif_arena_range_last(block)
         if (first < 0) { whole = pirBracketNew(l, block, true, around) }
     }
-    pirMapBracket(l, block, whole)
+    pirMapBracket(l, block, whole, record)
     let mut range = 0 - 1
     let mut index = 0
     // How much of a run of `if`s remains to be mapped to it. A block with a narrowed arena
@@ -69,7 +70,7 @@ private fn pirMapBlock(l: PirLowering, block: Ptr, around: Int) {
                 }
             }
         }
-        pirMapStatement(l, p, if (index >= first and index <= last and range >= 0) { range } else { whole })
+        pirMapStatement(l, p, if (index >= first and index <= last and range >= 0) { range } else { whole }, record)
         if (inRun > 0) {
             inRun = inRun - 1
             if (inRun == 0) { l.run = 0 - 1 }
@@ -101,10 +102,10 @@ private fn pirRegionNeedsScope(l: PirLowering, block: Ptr) -> Bool {
 }
 
 // One node and what is under it, but not what follows it.
-private fn pirMapStatement(l: PirLowering, at: Ptr, around: Int) {
+private fn pirMapStatement(l: PirLowering, at: Ptr, around: Int, record: Bool) {
     let n = ptr_to_node(at)
     if (n.kind == NodeKind.BLOCK) {
-        pirMapBlock(l, at, around)
+        pirMapBlock(l, at, around, record)
         return
     }
     let mut inside = around
@@ -118,24 +119,33 @@ private fn pirMapStatement(l: PirLowering, at: Ptr, around: Int) {
         if (l.named and pirRegionNeedsScope(l, n.child1)) { pirRefuse(l, "a `region` or `scope` whose `let` needs its scope") }
         inside = pirBracketNew(l, at, true, around)
     }
-    pirMapBracket(l, at, inside)
-    if (l.run >= 0) { l.runOf.insert(addressOf(at) as U64, l.run) }
-    pirMapList(l, n.child1, inside)
-    pirMapList(l, n.child2, inside)
-    pirMapList(l, n.child3, inside)
+    pirMapBracket(l, at, inside, record)
+    if (l.run >= 0 and record) { l.runOf.insert(addressOf(at) as U64, l.run) }
+    pirMapList(l, n.child1, inside, record)
+    pirMapList(l, n.child2, inside, record)
+    pirMapList(l, n.child3, inside, record)
 }
 
-private fn pirMapList(l: PirLowering, first: Ptr, around: Int) {
+private fn pirMapList(l: PirLowering, first: Ptr, around: Int, record: Bool) {
     let mut p = first
     while (nodeExists(p)) {
-        pirMapStatement(l, p, around)
+        pirMapStatement(l, p, around, record)
         // A block's own statements are mapped by it, so its siblings are all that is left.
         p = ptr_to_node(p).next
     }
 }
 
+// Most functions have no bracket and no run, and then nothing ever asks about a node.
 public fn pirRegionsPrepare(l: PirLowering, body: Ptr) {
-    if (nodeExists(body)) { pirMapStatement(l, body, 0 - 1) }
+    if (nodeIsNull(body)) { return }
+    pirMapStatement(l, body, 0 - 1, false)
+    if (l.bracketAt.length == 0 and l.runFirst.length == 0) { return }
+    l.bracketAt.clear()
+    l.bracketArena.clear()
+    l.bracketParent.clear()
+    l.runFirst.clear()
+    l.runCount.clear()
+    pirMapStatement(l, body, 0 - 1, true)
 }
 
 // Closes what is open past the first `count` brackets.
