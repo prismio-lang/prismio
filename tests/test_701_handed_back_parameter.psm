@@ -1,0 +1,89 @@
+// A `sink` parameter that a call takes and hands back is still released by the caller of the
+// function it belongs to, and by nobody else. `releasedOnce` is asked after each function has
+// returned: a block released twice is handed out twice.
+import std.string
+
+struct Node { id: Int, name: String }
+
+fn text(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+fn node(n: Int) -> Node { return Node { id: n, name: text(n) } }
+fn back(sink s: String) -> String { return s }
+fn take(sink s: String) -> Int { return s.length }
+fn see(s: String) -> Int { return s.length }
+fn backNode(sink n: Node) -> Node { return n }
+fn takeNode(sink n: Node) -> Int { return n.id }
+
+fn givenOn(sink s: String) -> Int { return take(back(s)) }
+fn lent(sink s: String) -> Int { return see(back(s)) }
+fn fieldRead(sink s: String) -> Int { return back(s).length }
+fn twice(sink s: String) -> Int { return take(back(back(s))) }
+fn ignored(sink s: String) { back(s) }
+fn structGivenOn(sink n: Node) -> Int { return takeNode(backNode(n)) }
+
+fn bound(sink s: String) -> Int {
+    let t = back(s)
+    return take(t)
+}
+
+fn renamed(sink s: String) -> Int {
+    let a = s
+    return take(back(a))
+}
+
+fn ended(sink s: String) -> Int {
+    let t = back(s)
+    let n = t.length
+    drop(t)
+    return n
+}
+
+fn both(sink a: String, sink b: String) -> Int { return take(back(a)) + take(back(b)) }
+
+// Not the parameter: this one is the function's own to release.
+fn another(sink s: String) -> Int { return take(back(text(2))) + s.length }
+
+fn releasedOnce() -> Bool {
+    let a = text(700)
+    let b = text(800)
+    let c = text(900)
+    return a.equals(text(700)) and b.equals(text(800)) and c.equals(text(900))
+}
+
+fn nodesReleasedOnce() -> Bool {
+    let mut v: Vec<Node> = []
+    v.push(node(7))
+    v.push(node(8))
+    return v[0].id == 7 and v[1].id == 8
+}
+
+@test
+fn takenAndGivenOn() {
+    assert(givenOn(text(1)) == 35 and releasedOnce())
+    assert(twice(text(1)) == 35 and releasedOnce(), "through two calls")
+    assert(both(text(1), text(2)) == 70 and releasedOnce(), "two parameters")
+}
+
+@test
+fn takenAndRead() {
+    assert(lent(text(1)) == 35 and releasedOnce())
+    assert(fieldRead(text(1)) == 35 and releasedOnce(), "a field")
+}
+
+@test
+fn takenAndBound() {
+    assert(bound(text(1)) == 35 and releasedOnce())
+    assert(renamed(text(1)) == 35 and releasedOnce(), "under another name")
+    assert(ended(text(1)) == 35 and releasedOnce(), "and dropped")
+}
+
+@test
+fn takenAndIgnored() {
+    ignored(text(1))
+    assert(releasedOnce())
+}
+
+@test
+fn aStruct() { assert(structGivenOn(node(3)) == 3 and nodesReleasedOnce()) }
+
+@test
+fn aValueOfItsOwn() { assert(another(text(1)) == 70 and releasedOnce()) }

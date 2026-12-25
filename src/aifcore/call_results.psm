@@ -30,6 +30,11 @@ import symbols.names
 private let mut callNodes: HashMap<Usize, Int>
 private let mut callVs: Vec<Int>
 private let mut callFn: Vec<Int>
+// The function each call is in, and the value sets it was given: `callGiven[callGivenFrom[c] ..< callGivenTo[c]]`.
+private let mut callIn: Vec<Int>
+private let mut callGivenFrom: Vec<Int>
+private let mut callGivenTo: Vec<Int>
+private let mut callGiven: Vec<Int>
 
 // Whether a call keeps the argument it is handed at `index`, by call node. Codegen needs it for a binding whose *view* is passed on:
 // `keep.push(optionOr(o, d))` stores the String inside `o`, so the scope drop of `o` and the container's teardown both free it. The
@@ -102,6 +107,10 @@ internal fn callResultsOpen() {
     fieldKeyHead = heads
     callVs = []
     callFn = []
+    callIn = []
+    callGivenFrom = []
+    callGivenTo = []
+    callGiven = []
     argFn = []
     argRetained = []
     argAliased = []
@@ -150,6 +159,20 @@ public fn aif_note_call_result(node: Ptr, vs: Int, fnId: Int) {
     callNodes.set(addressOf(node), callVs.length)
     callVs.push(vs)
     callFn.push(fnId)
+    callIn.push(-1)
+    callGivenFrom.push(0)
+    callGivenTo.push(0)
+}
+
+// What the call at `node`, in `inFn`, was given: called once its result is noted, with one value set for each argument.
+public fn aif_note_call_given(node: Ptr, inFn: Int, given: Vec<Int>) {
+    callResultsOpen()
+    let c = callNodes.getOr(addressOf(node), -1)
+    if (c < 0 or callIn[c] >= 0) { return }
+    callIn[c] = inFn
+    callGivenFrom[c] = callGiven.length
+    for vs in given { callGiven.push(vs) }
+    callGivenTo[c] = callGiven.length
 }
 
 private fn argNodeOf(node: Ptr) -> Int {
@@ -495,31 +518,74 @@ private fn paramMayReturn(k: Int) -> Bool {
     return k >= 0 and k < flowKeys and paramReturns[k] != 0
 }
 
-// A parameter whose value the callee drops or sends on a channel, as itself or through a local it
-// moved it into, holds that value as a container would: the caller must not release the argument
-// too. Followed back through locals only, so doing it to a local that was never a parameter marks
-// nothing.
-private fn dropHolders() {
+// The keys of `f` a value in one of `from` may have come from: back through `f`'s locals, and through a call that
+// takes a value and hands it back. Its parameters are where the walk ends, and are what is answered.
+private fn paramsBehind(f: Int, from: Vec<Int>) -> Vec<Int> {
+    let mut found: Vec<Int> = []
     flowGeneration = flowGeneration + 1
     let mut work: Vec<Int> = []
-    for ci in 0..<conCount {
-        if (conKind[ci] != AIF_CON_DROPPED and conKind[ci] != AIF_CON_SENT) { continue }
-        let vs = conA[ci]
-        if (vs < 0 or vs >= flowVsets) { continue }
-        for i in 0..<vsItems[vs].length {
-            let item = vsItems[vs][i]
-            if (item % 2 == 1) { work.push(item / 2) }
-        }
-    }
+    for k in from { work.push(k) }
     while (work.length > 0) {
         let k = work.pop() ?? 0
         if (k < 0 or k >= flowKeys or keyMark[k] == flowGeneration) { continue }
         keyMark[k] = flowGeneration
-        if (keyKind[k] == AIF_KEY_PARAM) {
-            flowHolder[k] = 1
-        } else if (keyKind[k] == AIF_KEY_VAR) {
-            for i in 0..<flowPred[k].length { work.push(flowPred[k][i]) }
+        if (keyKind[k] == AIF_KEY_PARAM and keyA[k] == f) {
+            found.push(k)
+        } else if (keyKind[k] == AIF_KEY_VAR and keyA[k] == f) {
+            for p in flowPred[k] { work.push(p) }
+        } else if (keyIsRet(k)) {
+            // Out of a callee only what went into it here: what other functions gave it is no key of `f`.
+            for pi in paramKeyStart(keyA[k])..<paramKeyEnd(keyA[k]) {
+                let param = paramKeyList[pi]
+                if (param >= flowKeys or paramReturns[param] == 0 or bitsTest(paramConsuming, param) == false) { continue }
+                for p in flowPred[param] { work.push(p) }
+            }
         }
+    }
+    return found
+}
+
+// The keys a value set names.
+private fn vsKeysInto(vs: Int, inout keys: Vec<Int>) {
+    if (vs < 0 or vs >= flowVsets) { return }
+    for i in 0..<vsItems[vs].length {
+        let item = vsItems[vs][i]
+        if (item % 2 == 1) { keys.push(item / 2) }
+    }
+}
+
+// Whether call `c` may hand back a value the function it is in was itself given to own. That function's caller
+// still releases its argument, as every caller does for a `sink` parameter the callee does not end, so the result is
+// not this call's to release: `fn g(sink s: String) -> Int { return take(back(s)) }`.
+private fn callHandsBackOwnParam(c: Int) -> Bool {
+    if (callIn[c] < 0) { return false }
+    let start = paramKeyStart(callFn[c])
+    let count = paramKeyEnd(callFn[c]) - start
+    let mut keys: Vec<Int> = []
+    for i in 0..<count {
+        let param = paramKeyList[start + i]
+        // `keyB` is the parameter's index.
+        let at = callGivenFrom[c] + keyB[param]
+        if (param >= flowKeys or at >= callGivenTo[c]) { continue }
+        if (paramReturns[param] == 0 or bitsTest(paramConsuming, param) == false) { continue }
+        vsKeysInto(callGiven[at], keys)
+    }
+    if (keys.length == 0) { return false }
+    for param in paramsBehind(callIn[c], keys) {
+        if (bitsTest(paramConsuming, param)) { return true }
+    }
+    return false
+}
+
+// A parameter whose value the callee drops or sends on a channel, as itself, through a local it
+// moved it into or handed back by a call, holds that value as a container would: the caller must
+// not release the argument too. Doing it to a local that was never a parameter marks nothing.
+private fn dropHolders() {
+    for ci in 0..<conCount {
+        if (conKind[ci] != AIF_CON_DROPPED and conKind[ci] != AIF_CON_SENT) { continue }
+        let mut keys: Vec<Int> = []
+        vsKeysInto(conA[ci], keys)
+        for param in paramsBehind(conFn[ci], keys) { flowHolder[param] = 1 }
     }
 }
 
@@ -581,6 +647,7 @@ private fn flowBuild() {
         }
     }
 
+    paramReturns = passThroughParams()
     dropHolders()
 
     // Backward from every holder. Edges out of a RET key are followed like any other: a value a callee hands back through a parameter is
@@ -605,8 +672,6 @@ private fn flowBuild() {
             work.push(p)
         }
     }
-
-    paramReturns = passThroughParams()
 }
 
 // Whether `k` is a field the values in `cone` leave only by being moved out of it (pir.plan): the object they were
@@ -943,6 +1008,7 @@ public fn aif_owns_call_result_at_node(node: Ptr) -> Int {
     // A field the type releases, or a container, is already this value's release point, so the caller must not become a second one.
     flowBuild()
     if (callResultHeld(callVs[c], callFn[c])) { return AIF_ELEM_NONE }
+    if (callHandsBackOwnParam(c)) { return AIF_ELEM_NONE }
 
     vsResolve(callVs[c], querySet)
     let mut agreed = AIF_ELEM_NONE
