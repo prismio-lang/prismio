@@ -979,3 +979,46 @@ def run_pir_modes_test():
         return False
     print(f"{GREEN}[PASS] pir modes: levels, checks and test builds as the walk's{RESET}")
     return True
+
+
+@harness_test(suite="pir", reads=["tests/test_820_pir_return_paths.psm",
+                                  "tests/test_821_pir_remainder_forms.psm"])
+def run_pir_remainder_forms_test():
+    """Under `--pir-emit` a `%` takes a form at least as cheap as the walk gives it, and the
+    return paths of an owned value leave the walk's ledger."""
+    print(f"\n{BLUE}--- Running pir_remainder_forms ---{RESET}")
+    problems = []
+    counts = []
+    ledgers = []
+    exe = scratch() / ("returns" + (".exe" if platform.system() == "Windows" else ""))
+    for emit in ([], ["--pir-emit"]):
+        ir = scratch() / "forms.ll"
+        built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / "test_821_pir_remainder_forms.psm"),
+                             *emit, "-o", str(ir)])
+        returns = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / "test_820_pir_return_paths.psm"),
+                               "--verify", *emit, "-o", str(exe)])
+        if built.returncode != 0 or returns.returncode != 0:
+            problems.append(f"{emit} did not build: "
+                            f"{elide_middle((built.stderr or '') + (returns.stderr or ''))}")
+            break
+        text = ir.read_text(encoding="utf-8")
+        forms = []
+        for name in ("summed", "evaluated"):
+            body = re.search(rf"^define [^\n]*@{name}__Int\(.*?^}}", text, re.M | re.S).group(0)
+            forms.append((body.count(" srem "), body.count(" sub "), body.count("-1000000007")))
+        counts.append(forms)
+        ran = run_command([str(exe)])
+        found = re.search(r"(\d+) allocated, (\d+) released, (\d+) leaked, (\d+) violation",
+                          (ran.stdout or "") + (ran.stderr or ""))
+        ledgers.append(found.groups() if found else None)
+    if len(counts) == 2 and counts[0] != counts[1]:
+        problems.append(f"remainders reduced differently: {counts[0]} against {counts[1]}")
+    if len(ledgers) == 2 and (ledgers[0] is None or ledgers[0] != ledgers[1] or ledgers[0][3] != "0"):
+        problems.append(f"the ledgers differ: {ledgers[0]} against {ledgers[1]}")
+    if problems:
+        print(f"{RED}[FAIL] pir remainder forms{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] pir remainder forms: as cheap as the walk's{RESET}")
+    return True

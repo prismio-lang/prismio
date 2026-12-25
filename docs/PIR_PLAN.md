@@ -1591,8 +1591,8 @@ the statements' walk, one function at a time. `--pir-coverage` says why each oth
 
 | | Lowered | Refused |
 |---|---:|---:|
-| `src/main.psm` | 4,314 | 2,162 |
-| `tests/`, the hosted benchmarks and the probes (597 programs) | 13,175 | see `tools/pir_emit_compare.py --why` |
+| `src/main.psm` | 6,393 | 195 |
+| `tests/`, the hosted benchmarks and the probes (619 programs) | 15,203 | see `tools/pir_emit_compare.py --why` |
 
 **How it works.**
 
@@ -1611,11 +1611,24 @@ the statements' walk, one function at a time. `--pir-coverage` says why each oth
 - `region`, `scope`, placed arenas and unchecked blocks have no node in the graph. `src/pir/lower_regions.psm`
   rebuilds them from the source; a region node in PIR-H would remove that.
 
+- One `PirLowering` and one `PirEmission` serve every function, emptied between them. A new field needs a line in
+  `pirLoweringStart` or `pirEmissionReset`; one left out keeps the last function's state.
+- A global or a field is *lent* (`PirHeldAs.LENT`): read where it lies, released by nobody, and taken by no store.
+- A second name (`let b = a`) is the walk's own declaration. Lowering releases every binding in scope but the one a
+  `return` hands out, and refuses a returned value that two names hold.
+- Every build mode takes the flag but a project build. Under `-g` a function is lowered with its names or not at all,
+  and `src/ir/pir_debug.psm` gives each step the line of the statement it is written in.
+
 **P8.** Interval facts are computed over the steps, not the graph (`src/pir/facts_ranges.psm`): steps are what is
 emitted, in order. The transfer rules are in `src/pir/facts_rules.psm`, shared with `nowrap`, and
-`tests/probes/facts_rules_check.psm` checks each one exhaustively over small intervals. A function with a loop the walk
-emits, or a local read back by name, still uses the AST walk's marks. `nowrap`'s walk cannot be deleted until PIR has
-facts for such a loop's condition and bounds, and a range that covers every write to a named local.
+`tests/probes/facts_rules_check.psm` checks each one exhaustively over small intervals. A named local has a cell of
+the state (`src/pir/facts_locals.psm`), and the condition and bounds of a loop the walk emits are read from syntax.
+
+PIR's facts do not know what a `Vec`'s elements hold, nor how two locals compare. So a function that reads locals by
+name is also given the walk's marks, and a `%` takes the cheaper form of the two (`nowrapRemainderForm`). With PIR's
+facts alone six hosted benchmarks ran 1.7x to 3.4x slower. The walk's marks are safe to use because `--pir-emit` keeps
+one node for each place the source writes an operator (`pirKeepSites`): what a guard proves of one `a + b` never
+reaches another. `nowrap`'s walk cannot be deleted until PIR has both kinds of fact.
 
 **What a new form has to respect.** Each of these was a bug first:
 
@@ -1628,28 +1641,36 @@ facts for such a loop's condition and bounds, and a range that covers every writ
 - The first result of a call may be an `inout` argument given back rather than its answer, and a struct from an
   `alias` extern is lent, not owned.
 - A `while` left by a `break` keeps names, or LLVM loses its closed form.
+- A name given as an argument is read from its slot, except a global's: a later argument's call may replace it.
+- The walk reads a counted element, or an element passed to a callee that follows views, again from the source. Handing
+  it a value would run the index twice (`irPirRereadsElement`, `irPirPassesElementView`).
+- No step opens a scope for a `region` or `scope` block, so a `let` there whose name is written outside it is refused.
+- A handed member chain must restore `irMemberRootValue`, which the release after it reads.
 
 **How it is checked.** `tools/pir_emit_compare.py` compares the IR after `-O3` per function, `--against <old>` compares
 flag-off IR with an older compiler, `pir_impact/audit.py --build-flag=--pir-emit` compares the ledgers, and
 `tools/sanitizer_smoke.py --build-flag=--pir-emit` runs AddressSanitizer. On the branch at this date: 0 violations and
-equal leaks with and without the flag, 0 sanitizer failures, and a compiler built through `--pir-emit` emits the same
-IR for `src/main.psm`, with the flag and without it. 67 programs hold a function that differs beyond order.
-`fibonacci` runs 3.9x faster, because the facts reach the remainders in its loop; every other hosted benchmark that
-needs no input file is within noise. Building `src/main.psm` with the flag takes 2.0% more instructions and 11% more
-peak memory. **Not run on it: the full suite, `verify`, the gate and the benchmark harness.**
+equal leaks with and without the flag, program by program (1,094 programs), 0 sanitizer failures, and a compiler built
+through `--pir-emit` emits the same IR for `src/main.psm`, with the flag and without it. 93 programs hold a function
+that differs beyond order.
+
+The hosted benchmarks, best of four runs of one `-O3` build each way: 2.7% faster in geometric mean over 73, most of it
+`fibonacci` (3.9x) and `gcd_lcm` (1.2x). The largest losses, `graph_bfs` (8%) and `lz4_compress` (7%), last 0.35 ms and
+move as much between runs. Building `src/main.psm` with the flag takes **11% more instructions and 30% more peak
+memory** (82.1 against 73.9 G, 3.16 against 2.44 GB), up from 2% and 11% when a third of it kept the walk. **Not run:
+the full suite, `verify`, the gate and the benchmark harness.**
 
 **Left, in order.**
 
-1. The largest refusals: `Vec`, `String` and map values read out of a field or computed (about 700 first refusals in the
-   compiler), an owned result nothing binds (251), owned stores into a field or a global (222), an `inout` argument that
-   is a local (93 there, 267 in the corpus), a `let` of another name (`let b = a`), optionals that are not a number's,
-   and `list_truncate`, `list_reserve` and `__builtin_cstring_at`.
-2. `join`, kept task handles, channels and closure creation.
-3. Facts for loops the walk emits, then loops and their versions as steps of their own.
-4. Debug builds.
-5. `--pir-emit` as the default, with the full suite, `verify`, benchmarks and the gate; then delete the statements' walk
-   and the AST range passes.
-6. P10, PIR in `.plib`: waits on question 4 of §22.
+1. Compile cost, before the default can move: steps are not freed after emission, some functions are lowered twice, and
+   both range analyses run.
+2. Facts for what a `Vec`'s elements hold and for two locals compared, so that the walk's range pass can go.
+3. The 195 refusals in the compiler: computed `String`s (31), an owned value no `let` binds (24), an operand computed on
+   another path (23), a field computed after a struct that is copied (19), other forms of `??` (12) and a counted
+   element (11). Then a scope step for `region` and `scope` blocks, and loops and their versions as steps of their own.
+4. `--pir-emit` as the default, project builds included, with the full suite, `verify`, benchmarks and the gate; then
+   delete the statements' walk and the AST range passes.
+5. P10, PIR in `.plib`: waits on question 4 of §22.
 
 ## 21 · Alternatives considered and rejected
 

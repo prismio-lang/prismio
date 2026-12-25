@@ -220,8 +220,9 @@ private fn nowrapWalkNew(func: ASTNode, inout sites: NowrapCallSites) -> NowrapW
 
 // Whether `expr`, a `+` or `-`, is one the active pass proved cannot wrap.
 internal fn nowrapImplied(expr: ASTNode) -> Bool {
-    // A function emitted from PIR is asked of the facts read off its instructions.
-    if (pirFactsActive()) { return pirFactsNoWrap(node_to_ptr(expr)) }
+    // A function emitted from PIR is asked of the facts read off its instructions, and then
+    // of the walk's marks where there are any (paramRangesKeepsNames).
+    if (pirFactsActive() and pirFactsNoWrap(node_to_ptr(expr))) { return true }
     if (irNowrapPass == 0) { return false }
     return ir_nowrap_of(node_to_ptr(expr)) == irNowrapPass
 }
@@ -1663,17 +1664,30 @@ private fn nowrapDivisionForm(e: ASTNode, dividend: PirInterval, divisor: PirInt
     return pirDivisionForm(dividend, divisor, remainderDivisor(e))
 }
 
-// The form the active pass gave a `%`, or REM_KEEP.
+// The form the active pass gave a `%`, or REM_KEEP. In a function emitted from PIR it is
+// the one that says more, of what the instructions' facts give and what the walk marked.
 internal fn nowrapRemainderForm(expr: ASTNode) -> Int {
-    if (pirFactsActive()) {
-        let dividend = pirUnknown()
-        let divisor = pirUnknown()
-        if (nowrapIsSignedDivision(expr) == false
-                or pirFactsDivision(node_to_ptr(expr), dividend, divisor) == false) { return REM_KEEP }
-        return nowrapDivisionForm(expr, dividend, divisor)
-    }
-    if (irNowrapPass == 0) { return REM_KEEP }
-    return ir_rem_form_of(node_to_ptr(expr), irNowrapPass)
+    let mut marked = REM_KEEP
+    if (irNowrapPass != 0) { marked = ir_rem_form_of(node_to_ptr(expr), irNowrapPass) }
+    if (pirFactsActive() == false or nowrapIsSignedDivision(expr) == false) { return marked }
+    let dividend = pirUnknown()
+    let divisor = pirUnknown()
+    if (pirFactsDivision(node_to_ptr(expr), dividend, divisor) == false) { return marked }
+    let form = nowrapDivisionForm(expr, dividend, divisor)
+    if (nowrapFormRank(marked) > nowrapFormRank(form)) { return marked }
+    return form
+}
+
+// The forms by what they cost, dearest first.
+private fn nowrapFormRank(form: Int) -> Int {
+    if (form == REM_KEEP) { return 0 }
+    if (form == REM_SAFE_DIVISOR) { return 1 }
+    if (form == REM_UNSIGNED) { return 2 }
+    if (form == REM_MERSENNE_SIGNED) { return 3 }
+    if (form == REM_MERSENNE) { return 4 }
+    if (form == REM_BOTH) { return 5 }
+    if (form == REM_IDENTITY) { return 7 }
+    return 6
 }
 
 // The form of a value stored into `slot`'s array (ir/contents.psm): an interval the

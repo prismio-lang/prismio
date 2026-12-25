@@ -1,0 +1,99 @@
+// What a `return` hands out and what it releases, where a value has two names, is wrapped into
+// `T?`, is unwrapped from one, or was stored on the way.
+// expect-output: test_820_pir_return_paths.out
+import std.io
+import std.string
+
+struct Named { public name: String, public note: String? }
+
+fn word(n: Int) -> String { return "w".concat(n.toString()) }
+fn maybe(n: Int) -> String? {
+    if (n % 2 == 0) { return word(n) }
+    return none
+}
+fn unwrapped(n: Int) -> String {
+    let q = maybe(n * 2)
+    let s = expect(q)
+    return s
+}
+fn twoNames(n: Int) -> String {
+    let a = word(n)
+    let b = a
+    return b
+}
+fn wrappedName(n: Int) -> String? {
+    let a = word(n)
+    return a
+}
+fn wrappedSecond(n: Int) -> String? {
+    let a = word(n)
+    let b = a
+    return b
+}
+fn wrappedCall(n: Int) -> String? { return word(n).concat("!") }
+fn unwrappedSecond(n: Int) -> String {
+    let q = maybe(n * 2)
+    let r = q
+    let s = expect(r)
+    return s
+}
+fn fieldOut(n: Int) -> String {
+    let v = Named { name: word(n), note: maybe(n) }
+    return v.name
+}
+fn storeOptional(inout v: Named, n: Int) {
+    v.note = maybe(n)
+    v.name = word(n + 1)
+}
+fn coalesced(n: Int) -> String {
+    let got = maybe(n) ?? word(n + 100)
+    return got
+}
+let mut last: String = ""
+let mut held: String = ""
+fn toGlobal(n: Int) {
+    let a = word(n)
+    last = a
+    held = maybe(n) ?? "none"
+}
+fn inLoop(n: Int) -> String {
+    let mut out = ""
+    for i in 0..<n {
+        let mut v = Named { name: word(i), note: none }
+        storeOptional(v, i)
+        if (v.note != none and (v.note ?? "").length > 0) { out = out.concat(v.name) }
+        if (i == 7) { return out }
+    }
+    return out
+}
+fn nested(n: Int) -> Int {
+    let mut rows: Vec<Vec<String>> = []
+    for i in 0..<n {
+        let mut row: Vec<String> = []
+        row.push(word(i))
+        row.push(coalesced(i))
+        rows.push(row)
+    }
+    let first = rows[0]
+    let mut total = first.length
+    for r in rows { for w in r { total = total + w.length } }
+    return total
+}
+fn main() -> Int {
+    for i in 0..<4 {
+        println(unwrapped(i))
+        println(twoNames(i))
+        println(wrappedName(i) ?? "-")
+        println(wrappedSecond(i) ?? "-")
+        println(wrappedCall(i) ?? "-")
+        println(unwrappedSecond(i))
+        println(fieldOut(i))
+        println(coalesced(i))
+        toGlobal(i)
+        println(last)
+        println(held)
+        println(inLoop(i * 3))
+        println(nested(i + 1).toString())
+    }
+    return 0
+}

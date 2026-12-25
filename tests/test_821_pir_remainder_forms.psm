@@ -1,0 +1,64 @@
+// The form a `%` takes in a function emitted from PIR: what a guard proves of one `a + b` says
+// nothing of the same sum written outside it, and what is known of a Vec's elements is kept.
+// expect-output: test_821_pir_remainder_forms.out
+import std.io
+import std.string
+
+fn shared(a: Int, b: Int, n: Int) -> Int {
+    let mut words: Vec<String> = []
+    let mut total = 0
+    for i in 0..<n {
+        words.push(i.toString())
+        if (a >= 0 and a < 500 and b >= 0 and b < 500) {
+            total = total + (a + b) % 1000
+        }
+        total = total + (a + b) % 1000
+    }
+    return total + words.length
+}
+fn sharedLocals(from: Vec<Int>, n: Int) -> Int {
+    let mut words: Vec<String> = []
+    let mut total = 0
+    for i in 0..<n {
+        words.push(i.toString())
+        let a = from[i]
+        let b = from[i + 1]
+        if (a >= 0 and a < 500 and b >= 0 and b < 500) { total = total + (a + b) % 1000 }
+        total = total + (a + b) % 1000
+        if (a >= 0 and b >= 1 and b < 10) { total = total + a % b }
+        if (b != 0) { total = total + a % b }
+    }
+    return total + words.length
+}
+// The elements are known, so each step is a compare and a subtraction.
+fn summed(rounds: Int) -> Int {
+    let mut values: Vec<Int> = Vec<Int>.withCapacity(200)
+    for i in 0..<200 { values.push(i % 101) }
+    let mut checksum = 0
+    for _ in 0..<rounds {
+        for value in values { checksum = (checksum + value) % 1000000007 }
+    }
+    return checksum
+}
+// Never negative, so the other side of the step is not asked about.
+fn evaluated(times: Int) -> Int {
+    let coefficients = [5, 7, 11, 13, 17]
+    let mut checksum = 0
+    for i in 0..<times {
+        let x = i % 97
+        let mut value = 3
+        for coefficient in coefficients { value = (value * x + coefficient) % 1000003 }
+        checksum = (checksum + value) % 1000000007
+    }
+    return checksum
+}
+fn main() -> Int {
+    println(summed(9).toString())
+    println(evaluated(500).toString())
+    println(shared(3000, 4567, 3).toString())
+    println(shared(-3000, 1, 3).toString())
+    println(shared(300, 400, 3).toString())
+    let mut v: Vec<Int> = [12345, 6789, -4321, 77, 5, 400, 300, -9]
+    println(sharedLocals(v, 7).toString())
+    return 0
+}
