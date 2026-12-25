@@ -20,6 +20,7 @@
 import ast.nodes
 import ast.types
 import lexer.token
+import common.lang_items
 import pir.plan
 import pir.facts_rules
 import pir.facts_intervals
@@ -1103,27 +1104,52 @@ private fn pirBounds(w: PirRangeWalk, env: PirEnv, at: Int) {
     }
 }
 
+// Whether the element access written at `n` is into a list, an array or a slice, whose
+// subscript the access itself bounds.
+private fn pirBoundsSubscript(n: ASTNode) -> Bool {
+    let mut base: Ptr = n.child1
+    if (n.kind == NodeKind.CALL_EXPR) { base = n.child2 }
+    if (nodeIsNull(base) or nodeHasType(ptr_to_node(base)) == false) { return false }
+    let kind = nodeGetType(ptr_to_node(base)).kind
+    return kind == TypeKind.LIST or kind == TypeKind.ARRAY or kind == TypeKind.SLICE
+}
+
 // The condition of a walked loop ran: an element it reads in every case, by a local, had that
-// local inside what it reads. What an `and` or `or` may skip says nothing.
-private fn pirRan(w: PirRangeWalk, env: PirEnv, head: Ptr) {
-    let mut p = head
-    while (nodeExists(p)) {
-        let n = ptr_to_node(p)
-        if (n.kind == NodeKind.BINARY_EXPR and (n.s1.equals("and") or n.s1.equals("or"))) {
-            pirRan(w, env, n.child1)
-        } else if (n.kind != NodeKind.CLOSURE_EXPR) {
-            pirRan(w, env, n.child1)
-            pirRan(w, env, n.child2)
-            pirRan(w, env, n.child3)
-            let subscript = pirSubscriptOf(n, false)
-            if (nodeExists(subscript) and ptr_to_node(subscript).kind == NodeKind.IDENTIFIER_EXPR) {
-                let place = pirLocalOf(w.locals, ptr_to_node(subscript).s1)
-                if (place >= 0 and w.locals.unseen[place] == false) {
-                    pirNarrow(w, env, pirLocalCell(w, place), 0 as I64, 2147483646 as I64)
-                }
-            }
+// local inside what it reads. What an `and`, `or` or `??` may skip says nothing, and only
+// the expressions known to evaluate all of their parts are read through.
+private fn pirRan(w: PirRangeWalk, env: PirEnv, at: Ptr) {
+    if (nodeIsNull(at)) { return }
+    let n = ptr_to_node(at)
+    if (n.kind == NodeKind.BINARY_EXPR) {
+        pirRan(w, env, n.child1)
+        if (n.s1.equals("and") == false and n.s1.equals("or") == false) { pirRan(w, env, n.child2) }
+        return
+    }
+    if (n.kind == NodeKind.CALL_EXPR) {
+        let coalesce = nodeExists(n.child1)
+                and langNameIsInstance(ptr_to_node(n.child1).s1, LangItem.OPTION_COALESCE)
+        let mut argument = n.child2
+        while (nodeExists(argument)) {
+            pirRan(w, env, argument)
+            if (coalesce) { break }
+            argument = ptr_to_node(argument).next
         }
-        p = n.next
+    } else if (n.kind == NodeKind.UNARY_EXPR or n.kind == NodeKind.CAST_EXPR
+            or n.kind == NodeKind.MEMBER_ACCESS_EXPR) {
+        pirRan(w, env, n.child1)
+    } else if (n.kind == NodeKind.INDEX_EXPR) {
+        pirRan(w, env, n.child1)
+        pirRan(w, env, n.child2)
+    } else {
+        return
+    }
+    let subscript = pirSubscriptOf(n, false)
+    if (nodeExists(subscript) and ptr_to_node(subscript).kind == NodeKind.IDENTIFIER_EXPR
+            and pirBoundsSubscript(n)) {
+        let place = pirLocalOf(w.locals, ptr_to_node(subscript).s1)
+        if (place >= 0 and w.locals.unseen[place] == false) {
+            pirNarrow(w, env, pirLocalCell(w, place), 0 as I64, 2147483646 as I64)
+        }
     }
 }
 

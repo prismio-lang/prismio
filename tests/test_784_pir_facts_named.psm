@@ -20,16 +20,24 @@ fn hidden(x: Int) -> Int { return x + shared - shared }
 
 fn shadowed(n: Int) -> Int {
     let mut name = "shadowed".clone()
-    let v = n
+    let mut v = n
+    let mut out = 0
     let mut i = 0
     while (i < 2) {
+        v = v + 0
         if (i == 1) {
-            let v = 1
+            let mut v = 1
+            v = v + 1
+            name = name.concat(v.toString())
+        } else {
+            let mut v = 2
+            v = v + 1
             name = name.concat(v.toString())
         }
+        out = v + 1000001
         i = i + 1
     }
-    return v + 1000001 + label(name)
+    return out + label(name)
 }
 
 // Two locals of one name and different widths.
@@ -152,7 +160,8 @@ fn skipped(xs: Vec<Int>, from: Int) -> Int {
     let mut out = 0
     let mut turns = 0
     while (turns < 2 or xs[i] != 0) {
-        out = i + 1000010
+        out = i - 1000010
+        i = i + 1
         turns = turns + 1
         if (turns > 3) { break }
         name = name.concat("-")
@@ -163,13 +172,62 @@ fn skipped(xs: Vec<Int>, from: Int) -> Int {
 // The global is read where the local of its name is out of scope.
 fn global(n: Int) -> Int {
     let mut name = "global".clone()
-    let mut i = 0
-    while (i < n) {
+    if (n > 0) {
         let shared = 1
         name = name.concat(shared.toString())
+    } else {
+        let shared = 2
+        name = name.concat(shared.toString())
+    }
+    let mut i = 0
+    while (i < n and shared + 1000011 > 0) {
+        name = name.concat("-")
         i = i + 1
     }
-    return shared + 1000011 + label(name)
+    return i + label(name)
+}
+
+fn absent(turn: Int) -> Int? {
+    if (turn < 2) { return 1 }
+    return none
+}
+
+// The right of a `??` runs only where the left is absent.
+fn coalesced(xs: Vec<Int>, from: Int) -> Int {
+    let mut name = "coalesced".clone()
+    let mut i = from
+    let mut out = 0
+    let mut turns = 0
+    while ((absent(turns) ?? xs[i]) != 0) {
+        out = i - 1000015
+        i = i + 1
+        turns = turns + 1
+        if (turns > 1) { break }
+        name = name.concat("-")
+    }
+    return out + label(name)
+}
+
+fn descending() -> Int {
+    let mut name = "descending".clone()
+    let mut out = 0
+    for i in 10..0 {
+        out = out + i
+        out = i - 1000016
+        name = name.concat("-")
+    }
+    return out + label(name)
+}
+
+// A counter up to a bound nothing states reaches at most one short of `Int`'s end.
+fn unbounded(n: Int) -> Int {
+    let mut name = "unbounded".clone()
+    let mut out = 0
+    for i in 0..<n {
+        out = i + 1000017
+        name = name.concat("-")
+    }
+    return out + label(name)
 }
 
 fn nested(n: Int) -> Int {
@@ -224,6 +282,9 @@ fn main() -> Int {
     println(scanned(xs))
     println(skipped(xs, hidden(0)))
     println(global(hidden(2)))
+    println(coalesced(xs, hidden(0)))
+    println(descending())
+    println(unbounded(hidden(3)))
     println(nested(hidden(11)))
     println(left(hidden(9)))
     return 0

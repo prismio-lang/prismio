@@ -611,8 +611,8 @@ def run_pir_emit_facts_named_test():
         return False
     problems = [line for line in text.splitlines() if line.startswith("pir refused:")]
     emitted = ir.read_text(encoding="utf-8", errors="replace")
-    bounded = {1000007, 1000008, 1000009}
-    for constant in range(1000001, 1000015):
+    bounded = {1000007, 1000008, 1000009, 1000016}
+    for constant in range(1000001, 1000018):
         found = re.findall(rf"= (?:add|sub)( nsw)? i(?:32|64) [^,]*, {constant}$", emitted, re.M)
         if not found:
             problems.append(f"no addition of {constant} in the IR")
