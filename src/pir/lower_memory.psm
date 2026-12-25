@@ -225,15 +225,28 @@ private fn pirIsTakenOver(program: PirProgram, f: PirFunc, l: PirLowering, value
         and nodeGetType(list).kind == TypeKind.LIST and inlineElemSizeOfList(list) == 0
 }
 
-// The operand to hand a push or a store: -1 for a local the walk reads by its name.
+// A literal String or `none`, which the walk's emitter writes where it is stored.
+private fn pirIsWrittenConstant(valuePtr: Ptr) -> Bool {
+    return pirIsStringLiteralNode(valuePtr) or ptr_to_node(valuePtr).kind == NodeKind.NONE_LITERAL_EXPR
+}
+
+// A local read by its name, whose move into the collection is the walk's to make.
+private fn pirIsMovedByName(l: PirLowering, value: Int, valuePtr: Ptr) -> Bool {
+    return l.named and ptr_to_node(valuePtr).kind == NodeKind.IDENTIFIER_EXPR and pirIsBound(l, value)
+}
+
+// The operand to hand a push or a store: -1 for a constant, and for a local the walk reads
+// by its name.
 private fn pirStoredValue(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, valuePtr: Ptr) -> Int {
-    if (pirReadsElementLet(f, l, value, valuePtr)) { return -1 }
+    if (pirIsWrittenConstant(valuePtr) or pirReadsElementLet(f, l, value, valuePtr)
+            or pirIsMovedByName(l, value, valuePtr)) { return -1 }
     return pirOperandOf(program, f, l, value)
 }
 
 // What a push or an element's store takes without a release here: a number, a temporary the
 // collection takes over, or a value lent from where it lies, which the walk copies or keeps.
 private fn pirIsStorable(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, valuePtr: Ptr, listPtr: Ptr) -> Bool {
+    if (pirIsWrittenConstant(valuePtr) or pirIsMovedByName(l, value, valuePtr)) { return true }
     if (pirHolds(program, f, value, PirHeldAs.COMPUTED) or pirIsTakenOver(program, f, l, value, listPtr)) { return true }
     return pirHolds(program, f, value, PirHeldAs.LENT) and pirIsTemporary(l, value) == false
         and (pirReadsBorrow(f, value, valuePtr) or pirReadsVersion(f, l, value, valuePtr)

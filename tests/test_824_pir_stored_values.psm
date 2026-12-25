@@ -1,0 +1,40 @@
+// What a push or an element's store takes that no release here is due for: a literal, and a
+// local whose move is the emitter's to make. Also run with `--pir-emit --verify`
+// (pir_stored_values).
+import std.io
+import std.string
+
+struct Name {
+    text: String,
+}
+
+fn literals(n: Int) -> Int {
+    let mut parts: Vec<String> = []
+    parts.push("first")
+    for i in 0..<n { parts.push("") }
+    parts[0] = "a literal longer than twelve bytes"
+    return parts.length + parts[0].length
+}
+
+fn moved(n: Int) -> Int {
+    let mut parts: Vec<String> = []
+    let mut names: Vec<Name> = []
+    for i in 0..<n {
+        let part = "a part longer than twelve bytes ".concat(i.toString())
+        parts.push(part)
+        let name = Name { text: "a name longer than twelve bytes ".concat(i.toString()) }
+        names.push(name)
+    }
+    let last = "replaced by a text longer than twelve bytes"
+    parts[0] = last
+    let mut total = 0
+    for part in parts { total = total + part.length }
+    for name in names { total = total + name.text.length }
+    return total
+}
+
+fn main() -> Int {
+    println(literals(3).toString())
+    println(moved(4).toString())
+    return 0
+}
