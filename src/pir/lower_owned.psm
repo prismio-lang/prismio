@@ -24,7 +24,7 @@ private fn pirIsOwnedValue(program: PirProgram, f: PirFunc, value: Int) -> Bool 
 }
 
 // The value `value` is another name of: a branch hands an owned local to each arm and back.
-private fn pirSameAs(l: PirLowering, value: Int) -> Int {
+public fn pirSameAs(l: PirLowering, value: Int) -> Int {
     if (l.same[value] >= 0) { return l.same[value] }
     return value
 }
@@ -107,6 +107,11 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
             and ptr_to_node(n.child1).kind == NodeKind.INDEX_EXPR) {
         l.lentAt.insert(addressOf(n.child2) as U64, 1)
     }
+    // A call read through a field: what the walk releases of it, its emitters decide.
+    if (n.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(n.child1)
+            and ptr_to_node(n.child1).kind == NodeKind.CALL_EXPR) {
+        l.lentAt.insert(addressOf(n.child1) as U64, 1)
+    }
     if (n.kind == NodeKind.MATCH_ARM and n.s2.equals("") == false and nodeExists(n.child1)
             and ptr_to_node(n.child1).kind == NodeKind.CALL_EXPR) {
         let mut binder = ptr_to_node(n.child1).child2
@@ -156,6 +161,28 @@ private fn pirBindsNumber(program: PirProgram, node: ASTNode) -> Bool {
     return pirTypeIsValid(program.types, id) and pirIsNumber(program.types, id)
 }
 
+// Whether `node` is a second name for a value: a local, a field, or an array where it was
+// built. The walk's declarations and assignments decide what is moved, borrowed or copied.
+private fn pirIsSecondName(node: Ptr) -> Bool {
+    let kind = ptr_to_node(node).kind
+    return kind == NodeKind.IDENTIFIER_EXPR or kind == NodeKind.MEMBER_ACCESS_EXPR
+        or kind == NodeKind.ARRAY_LITERAL_EXPR
+}
+
+// A `let` or an assignment whose value is a second name. A number's is none.
+public fn pirIsSecondNaming(n: ASTNode) -> Bool {
+    if ((n.kind != NodeKind.VARIABLE_DECL and n.kind != NodeKind.ASSIGNMENT_STATEMENT)
+            or nodeIsNull(n.child2) or pirIsSecondName(n.child2) == false) {
+        return false
+    }
+    let mut named = n
+    if (n.kind == NodeKind.ASSIGNMENT_STATEMENT) {
+        named = ptr_to_node(n.child1)
+        if (named.kind != NodeKind.IDENTIFIER_EXPR) { return false }
+    }
+    return nodeHasType(named) and nodeGetType(named).kind != TypeKind.INT
+}
+
 // Whether `node` makes a value of its own, which a `let` takes.
 private fn pirIsMade(node: Ptr) -> Bool {
     let kind = ptr_to_node(node).kind
@@ -184,13 +211,15 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     let stmt = ptr_to_node(at)
     if (stmt.kind == NodeKind.VARIABLE_DECL) {
         // A binding the walk declares where the call or literal that initialises it is emitted.
-        if (pirBindsNumber(program, stmt) or pirBindsElement(stmt)) {
+        if (pirBindsNumber(program, stmt) or pirBindsElement(stmt) or nodeIsNull(stmt.child2)) {
             // Emitted from the builder's record of the write (pirLowerWrite).
         } else if (nodeExists(stmt.child2) and pirIsMade(stmt.child2)) {
             l.letOf.insert(addressOf(stmt.child2) as U64, l.lets.length)
             l.lets.push(at)
             // A lent struct is one too: what the walk emits of a statement reads its slot by name.
             if (pirBindsOwned(program, ptr_to_node(stmt.child2))) { l.owned = true }
+        } else if (nodeExists(stmt.child2) and pirIsSecondName(stmt.child2)) {
+            l.seconds.push(at)
         } else if (l.blocker.equals("")) {
             l.blocker = "a `let` no call or literal initialises that is no number".clone()
         }
@@ -201,6 +230,9 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     } else if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(stmt.child2)
             and pirBindsOwned(program, ptr_to_node(stmt.child1)) and pirIsMade(stmt.child2)) {
         l.assigned.insert(addressOf(stmt.child2) as U64, 1)
+    } else if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(stmt.child2)
+            and pirIsSecondName(stmt.child2)) {
+        l.seconds.push(at)
     } else if (stmt.kind == NodeKind.IF_STATEMENT) {
         pirScanBlock(program, l, stmt.child2)
         if (nodeExists(stmt.child3)) {
@@ -244,7 +276,19 @@ public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl:
     pirScanUses(l, decl.child2)
     pirScanBlock(program, l, decl.child2)
     if (l.owned) { l.named = true }
-    if (l.named) { pirIndexWrites(f, l) }
+    // Where no names are kept, a second name is only the value again.
+    if (l.named) {
+        for at in l.seconds {
+            let stmt = ptr_to_node(at)
+            if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT) {
+                l.assigned.insert(addressOf(stmt.child2) as U64, 1)
+            } else {
+                l.letOf.insert(addressOf(stmt.child2) as U64, l.lets.length)
+                l.lets.push(node_to_ptr(stmt))
+            }
+        }
+        pirIndexWrites(f, l)
+    }
     if (l.named and l.blocker.equals("") == false) { pirRefuse(l, "kept names with ".concat(l.blocker)) }
 }
 
@@ -328,12 +372,35 @@ public fn pirOwnedMerged(l: PirLowering, result: Int) {
     pirName(l, result, l.made[same])
 }
 
-public fn pirReleaseFrom(l: PirLowering, at: Ptr, mark: Int, carried: Int) {
+public fn pirReleaseFrom(l: PirLowering, at: Ptr, mark: Int) {
+    pirReleaseAllBut(l, at, mark, -1, -1)
+}
+
+// Releases the bindings from `mark`, newest first, but the one at `kept` and any that holds
+// `carried`.
+private fn pirReleaseAllBut(l: PirLowering, at: Ptr, mark: Int, kept: Int, carried: Int) {
     let mut i = l.boundValue.length
     while (i > mark) {
         i = i - 1
-        if (l.boundValue[i] != carried) { pirEmitStep(l, PirLowOp.RELEASE, at, l.boundStep[i], 0) }
+        if (i != kept and l.boundValue[i] != carried) { pirEmitStep(l, PirLowOp.RELEASE, at, l.boundStep[i], 0) }
     }
+}
+
+// Whether a binding other than `at` holds `value`.
+private fn pirHeldElsewhere(l: PirLowering, value: Int, at: Int) -> Bool {
+    let same = pirSameAs(l, value)
+    for i in 0..<l.boundValue.length {
+        if (i != at and (l.boundValue[i] == same or l.boundValue[i] == l.boundValue[at])) { return true }
+    }
+    return false
+}
+
+// The innermost binding below `mark` of the local `name`, or -1.
+private fn pirNamedBinding(l: PirLowering, name: String, mark: Int) -> Int {
+    if (name.equals("")) { return -1 }
+    let mut i = mark - 1
+    while (i >= 0 and l.boundName[i].equals(name) == false) { i = i - 1 }
+    return i
 }
 
 // The end of an arm that goes on: its owned results are locals of an outer scope, and what
@@ -350,14 +417,17 @@ public fn pirOwnedMergeExit(program: PirProgram, f: PirFunc, l: PirLowering, nod
             l.same[result] = same
             continue
         }
-        let binding = pirBindingOf(l, same)
-        if (binding < 0 or binding >= mark or (l.same[result] >= 0 and l.same[result] != same)) {
+        // The local of the result's name, whichever value it was last given.
+        let mut binding = pirNamedBinding(l, f.valName[result], mark)
+        if (binding < 0) { binding = pirBindingOf(l, same) }
+        if (binding < 0 or binding >= mark
+                or (l.same[result] >= 0 and l.same[result] != l.boundValue[binding])) {
             pirRefuse(l, "a merged value that is not one outer local")
             return
         }
-        l.same[result] = same
+        l.same[result] = l.boundValue[binding]
     }
-    if (l.named) { pirReleaseFrom(l, f.nodeAst[node], mark, -1) }
+    if (l.named) { pirReleaseFrom(l, f.nodeAst[node], mark) }
 }
 
 // Whether `value` is the parameter the name at `at` says it is, not a `let` of that name.
@@ -416,7 +486,8 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         if (ptr_to_node(written.child1).kind == NodeKind.IDENTIFIER_EXPR) {
             unbound = pirIsParam(l, value, written.child1) == false
         } else {
-            unbound = l.owned
+            // A field's value is the holder's, and the walk's return copies what must outlive it.
+            unbound = l.owned and ptr_to_node(written.child1).kind != NodeKind.MEMBER_ACCESS_EXPR
         }
     }
     if (unbound) {
@@ -428,12 +499,25 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     else { operand = pirOperandOf(program, f, l, value) }
     if (l.ok == false) { return true }
     let prepared = pirEmitStep(l, PirLowOp.RETURN_VALUE, at, operand, 0)
+    // What goes out is not released: a returned name is that binding, or a parameter's and
+    // no binding's; anything else is whichever holds the value. The exit's check holds
+    // this against what the walk keeps.
+    let mut kept = -1
     let mut carried = -1
     if (owned) {
-        carried = pirSameAs(l, value)
+        if (ptr_to_node(written.child1).kind == NodeKind.IDENTIFIER_EXPR) {
+            kept = pirNamedBinding(l, ptr_to_node(written.child1).s1, l.boundName.length)
+            // Which of two names the walk keeps is its declarations' to say.
+            if (kept >= 0 and pirHeldElsewhere(l, value, kept)) {
+                pirRefuse(l, "a returned value with two names")
+                return true
+            }
+        } else {
+            carried = pirSameAs(l, value)
+        }
         pirDispose(l, value)
     }
-    pirReleaseFrom(l, at, 0, carried)
+    pirReleaseAllBut(l, at, 0, kept, carried)
     pirEmitStep(l, PirLowOp.OWNED_RETURN, at, prepared, 0)
     return true
 }
@@ -460,6 +544,20 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
         pirOwnedAssign(f, l, write)
         return
     }
+    // With no value there is only the storage the walk's declaration makes. An array's is
+    // declared by its own node (pirLowerArrayZero).
+    if (stmt.kind == NodeKind.VARIABLE_DECL and nodeIsNull(stmt.child2)) {
+        if (nodeHasType(stmt) and nodeGetType(stmt).kind == TypeKind.ARRAY) { return }
+        let declared = f.writes.value[write]
+        let made = pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
+        if (declared >= 0) { pirName(l, declared, made) }
+        return
+    }
+    if (stmt.kind == NodeKind.VARIABLE_DECL and nodeExists(stmt.child2) and pirBindsElement(stmt) == false
+            and pirBindsNumber(program, stmt) == false and pirIsSecondName(stmt.child2)) {
+        pirOwnedSecondLet(f, l, write)
+        return
+    }
     if (pirBindsNumber(program, ptr_to_node(named)) == false
             and (stmt.kind != NodeKind.VARIABLE_DECL or pirBindsElement(stmt) == false)) {
         return
@@ -476,7 +574,12 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
             pirEmitStep(l, PirLowOp.ARG, stmt.child2, operand, 0)
         }
     }
-    pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
+    let declared = pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
+    // The walk read the element itself, so the value is what the name now holds.
+    if (stmt.kind == NodeKind.VARIABLE_DECL and value >= 0 and pirBindsElement(stmt) and l.known[value] == false) {
+        l.typed[value] = at
+        pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
+    }
 }
 
 // An assignment to an owned local: the walk's statement makes the value, over the arguments
@@ -489,11 +592,13 @@ private fn pirOwnedAssign(f: PirFunc, l: PirLowering, write: Int) {
     let value = f.writes.value[write]
     let mut i = l.boundName.length - 1
     while (i >= 0 and l.boundName[i].equals(name) == false) { i = i - 1 }
-    if (i < 0 or value < 0 or l.known[value]) {
+    let second = pirIsSecondName(stmt.child2)
+    if (i < 0 or value < 0 or (second == false and l.known[value])) {
         pirRefuse(l, "an assignment to something but an owned local")
         return
     }
-    if (pirIsTextLiteral(stmt.child2) == false and l.deferred.contains(addressOf(stmt.child2) as U64) == false) {
+    if (second == false and pirIsTextLiteral(stmt.child2) == false
+            and l.deferred.contains(addressOf(stmt.child2) as U64) == false) {
         pirRefuse(l, "an assigned value of another form")
         return
     }
@@ -503,10 +608,48 @@ private fn pirOwnedAssign(f: PirFunc, l: PirLowering, write: Int) {
         pirRefuse(l, "a replaced value released when its block ends")
         return
     }
+    // The walk reads a name itself; a field or an array was made by a step.
+    if (second) {
+        if (pirHandSecond(l, stmt.child2, value)) { pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0) }
+        return
+    }
     pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
     l.same[value] = l.boundValue[i]
     l.typed[value] = stmt.child1
     pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
+}
+
+private fn pirHandSecond(l: PirLowering, source: Ptr, value: Int) -> Bool {
+    if (ptr_to_node(source).kind == NodeKind.IDENTIFIER_EXPR) { return true }
+    if (l.known[value] == false) {
+        pirRefuse(l, "a second name for a value no step holds")
+        return false
+    }
+    pirEmitStep(l, PirLowOp.ARG, source, l.made[value], 0)
+    return true
+}
+
+// `let b = a`, `let x = p.field`: the walk's declaration, over the value PIR computed. A
+// release is emitted for the binding wherever one is for any other, and does nothing where
+// the declaration left it nothing to release.
+private fn pirOwnedSecondLet(f: PirFunc, l: PirLowering, write: Int) {
+    let stmt = ptr_to_node(f.writes.ast[write])
+    let value = f.writes.value[write]
+    let decl = l.letOf.getOr(addressOf(stmt.child2) as U64, -1)
+    if (decl < 0 or value < 0) {
+        pirRefuse(l, "a second name with no value")
+        return
+    }
+    let mut made = 0
+    if (ptr_to_node(stmt.child2).kind == NodeKind.IDENTIFIER_EXPR) {
+        made = pirEmitStep(l, PirLowOp.NOTHING, f.writes.ast[write], 0, 0)
+    } else if (l.known[value]) {
+        made = l.made[value]
+    } else {
+        pirRefuse(l, "a second name for a value no step holds")
+        return
+    }
+    pirBind(l, decl, value, made)
 }
 
 // Where `writeFirst` keeps the writes that follow `after` on region `reg`'s spine.
@@ -555,7 +698,7 @@ public fn pirOwnedExitVoid(f: PirFunc, l: PirLowering, node: Int, branch: Int) {
         pirRefuse(l, "an arm that falls out of the function")
         return
     }
-    pirReleaseFrom(l, at, 0, -1)
+    pirReleaseFrom(l, at, 0)
 }
 
 // The builtins that make, build or read a String, whose emitters only evaluate their
@@ -652,7 +795,7 @@ public fn pirOwnedBodyClose(l: PirLowering, at: Ptr) {
 
 // What `break` or `continue` to the loop `depth` levels in releases on its way.
 public fn pirOwnedJump(l: PirLowering, at: Ptr, depth: Int) {
-    if (l.named) { pirReleaseFrom(l, at, l.loopBound[depth], -1) }
+    if (l.named) { pirReleaseFrom(l, at, l.loopBound[depth]) }
 }
 
 // Binds the call just lowered where a `let` names it. An owned result nothing binds waits
@@ -665,8 +808,8 @@ public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     // The assignment it is the right-hand side of makes it (pirOwnedAssign).
     if (l.assigned.contains(addressOf(f.nodeAst[node]) as U64)) { return }
     let value = pirResultAt(f, node, 0)
-    // An `inout` argument given back is the parameter it was, and nobody's result.
-    if (l.version[value] < 0) { return }
+    // An `inout` argument given back is what it was, and nobody's result.
+    if (l.version[value] < 0 or f.valFrom[value] >= 0) { return }
     // Nothing releases a struct an extern lends.
     let owned = pirIsOwnedValue(program, f, value) and pirIsLentStruct(program, f, value) == false
     let decl = l.letOf.getOr(addressOf(f.nodeAst[node]) as U64, -1)
@@ -686,7 +829,8 @@ public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     pirBind(l, decl, value, l.made[value])
 }
 
-// A drop pir.drops placed at a last use. The walk's scope releases the binding, by what
+// A drop pir.drops placed at a last use. The end of an `and` or `or` arm releases what was
+// made in it, as the walk does (irArmBegin). The walk's scope releases the binding, by what
 // the plan recorded of it, so there is nothing to emit; an arm's temporary is another case.
 public fn pirOwnedDrop(f: PirFunc, l: PirLowering, node: Int) -> Bool {
     // What an assignment replaces is released by the walk's statement.
@@ -697,7 +841,9 @@ public fn pirOwnedDrop(f: PirFunc, l: PirLowering, node: Int) -> Bool {
             return true
         }
     }
-    if (f.op[node] != PirOp.DROP or f.nodeName[node].equals("path") == false) { return false }
+    if (f.op[node] != PirOp.DROP) { return false }
+    if (f.nodeName[node].equals("arm")) { return true }
+    if (f.nodeName[node].equals("path") == false) { return false }
     return l.owned or pirHas(l.disposed, pirSameAs(l, pirOperandAt(f, node, 0)))
 }
 

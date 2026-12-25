@@ -74,16 +74,28 @@ private fn generateShortCircuit(expr: ASTNode) -> String {
     }
 
     ir_label_numbered(rhsLabel)
-    let ends = irArmCount
-    if (pirPlanArmDrops() > 0) { irCollectArmTemporaries(ptr_to_node(expr.child2)) }
+    let ends = irArmBegin(expr)
     let rightVal = generateExpression(ptr_to_node(expr.child2))
-    if (irArmCount > ends) { irReleaseArmTemporaries(ends) }
+    irArmEnd(ends)
     ir_store("i1", rightVal, slot)
     ir_br_numbered(doneLabel)
 
     ir_label_numbered(doneLabel)
     let resultId = ir_load("i1", slot)
     return ir_get_temp_name(resultId)
+}
+
+// The temporaries the right side of `expr`, an `and` or `or`, ends in its own arm: noted as
+// their calls are emitted, and released at irArmEnd. Also asked by PIR's emitter, which
+// emits the arm's instructions itself.
+internal fn irArmBegin(expr: ASTNode) -> Int {
+    let ends = irArmCount
+    if (pirPlanArmDrops() > 0) { irCollectArmTemporaries(ptr_to_node(expr.child2)) }
+    return ends
+}
+
+internal fn irArmEnd(ends: Int) {
+    if (irArmCount > ends) { irReleaseArmTemporaries(ends) }
 }
 
 // The PIR plan, A3: an owned temporary on the right of `and`/`or` that codegen would
@@ -7969,7 +7981,13 @@ private fn generateCall(expr: ASTNode) -> String {
 internal fn generateExpression(expr: ASTNode) -> String {
     if (irHandedAny()) {
         let handed = irHandedValue(node_to_ptr(expr))
-        if (handed.equals("") == false) { return handed }
+        if (handed.equals("") == false) {
+            if (expr.kind == NodeKind.MEMBER_ACCESS_EXPR) {
+                let root = irHandedRoot(node_to_ptr(expr))
+                if (root.equals("") == false) { irMemberRootValue = root.clone() }
+            }
+            return handed
+        }
     }
     match (expr.kind) {
         NodeKind.LITERAL_EXPR => { return generateLiteral(expr) }

@@ -542,7 +542,25 @@ def run_pir_emit_owned_test():
                                                      "returned__Int", "main")),
                 ("test_649_pir_payload_match.psm", ("pick__Int", "measure__Struct_Shape",
                                                     "partly__Struct_Shape", "textOf__Struct_Shape",
-                                                    "held__Int", "matched__Int", "main")))
+                                                    "held__Int", "matched__Int", "main")),
+                ("test_760_pir_temporary_fields.psm", ("scalar__Int", "measured__Int", "compared__Int",
+                                                       "lent__Int", "joined__Int", "tested__Int",
+                                                       "last__Struct_Holder", "returned__Int", "main")),
+                ("test_761_pir_inout_locals.psm", ("local__Int", "localVec__Int", "words__Int",
+                                                   "branched__Int", "looped__Int", "fields__Int",
+                                                   "inField__Struct_Shelf_Int", "main")),
+                ("test_762_pir_second_names.psm", ("moved__Int", "borrowed__Struct_Box",
+                                                   "fromLocal__Int", "reassigned__Int_Struct_Item",
+                                                   "fieldAssigned__Int_String", "picked__Struct_Box_Int",
+                                                   "arrays__Int", "main")),
+                ("test_763_pir_arm_drops.psm", ("both__Int", "either__Int", "nested__Int", "lentToCall__Int",
+                                                "compared__Int", "split__Int", "main")),
+                ("test_764_pir_struct_fields.psm", ("inner__Int", "empty__Int", "filled__Int",
+                                                    "built__Int", "framed__Int", "early__Int",
+                                                    "inLoop__Int", "main")),
+                ("test_765_pir_declared_and_elements.psm", ("zeroed__Int", "counted__String", "nested__Int",
+                                                            "main")),
+                ("test_766_pir_copied_and_returned.psm", ("ofParameter__Struct_Named_Int", "main")))
     problems = []
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)

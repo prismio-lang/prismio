@@ -1,0 +1,57 @@
+// An owned temporary on the right of `and` or `or` ends in that arm, which no binding does:
+// the walk releases it there, and PIR's emitter asks for the same releases. The harness
+// asserts the names pir.lower took.
+
+import std.io
+import std.string
+
+struct Item {
+    public label: String,
+    public size: Int,
+}
+
+fn word(n: Int) -> String { return "a rather long word to own, number ".concat(n.toString()) }
+
+fn item(n: Int) -> Item { return Item { label: word(n), size: n } }
+
+fn both(n: Int) -> Int {
+    if (n > 1 and word(n).length > 10) { return 1 }
+    return 0
+}
+
+fn either(n: Int) -> Int {
+    if (n > 3 or item(n).label.length < 2) { return 1 }
+    return 0
+}
+
+fn nested(n: Int) -> Int {
+    if (n > 0 and (item(n).size > 2 or word(n).length > 100)) { return 1 }
+    return 0
+}
+
+fn measure(s: String) -> Int { return s.length }
+
+fn lentToCall(n: Int) -> Int {
+    let kept = word(n)
+    if (kept.length > 0 and measure(word(n + 1)) > 3) { return kept.length }
+    return 0
+}
+
+fn compared(n: Int) -> Int {
+    if (n > 2 and word(n) == "a rather long word to own, number 3") { return 1 }
+    return 0
+}
+
+fn split(n: Int) -> Int {
+    if (n > 1 and word(n).split(' ').length > 3) { return 1 }
+    return 0
+}
+
+fn main() -> Int {
+    let mut total = 0
+    for i in 0..<6 {
+        total = total + both(i) + either(i) * 10 + nested(i) * 100 + lentToCall(i) + compared(i) * 1000 + split(i)
+    }
+    println(total.toString())
+    return 0
+}

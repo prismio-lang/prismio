@@ -13,16 +13,24 @@ import pir.lower_owned
 import ir.pir_owned
 
 // What a field may hold: the walk copies a number or a struct into place, and takes a String
-// over as its own analysis says.
+// or a Vec over as its own analysis says.
 private fn pirIsStoredField(program: PirProgram, f: PirFunc, value: Int) -> Bool {
     let kind = program.types.kind[f.valType[value]]
     return pirIsNumber(program.types, f.valType[value])
         or kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT
+        or pirIsMadeCollection(program.types, f.valType[value])
 }
 
 private fn pirIsHeldElsewhere(source: Ptr) -> Bool {
     let kind = ptr_to_node(source).kind
     return kind == NodeKind.LITERAL_EXPR or kind == NodeKind.IDENTIFIER_EXPR or kind == NodeKind.MEMBER_ACCESS_EXPR
+}
+
+// An empty list, which writes to nothing that was there before it.
+private fn pirIsNewList(source: Ptr) -> Bool {
+    let n = ptr_to_node(source)
+    return n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1) and ptr_to_node(n.child1).s1.startsWith("list_new")
+        and nodeIsNull(n.child2)
 }
 
 // Gives the arguments the literal at `given` holds to `taker`, or emits them where `taker`
@@ -69,13 +77,13 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
             return
         }
-        if (copies and pirIsHeldElsewhere(source) == false) {
+        if (copies and pirIsHeldElsewhere(source) == false and pirIsNewList(source) == false) {
             pirRefuse(l, "a field computed after a struct that is copied")
             return
         }
-        // What the walk moves into a binding of its own the scope releases, and no step here
-        // does.
-        if (constant == false and pirIsNumber(program.types, f.valType[value]) == false and pirIsHeldElsewhere(source) == false
+        // What the walk moves into a binding of its own the scope releases, so there has to
+        // be one, which is where names are kept.
+        if (l.named == false and constant == false and pirIsNumber(program.types, f.valType[value]) == false and pirIsHeldElsewhere(source) == false
                 and kind != NodeKind.STRUCT_LITERAL_EXPR and irPirSpillsField(at, ptr_to_node(field).s1, inside)) {
             pirRefuse(l, "a temporary field of a frame struct")
             return
@@ -84,7 +92,9 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             operands.push(pirOperandOf(program, f, l, value))
             values.push(source)
             if (l.ok == false) { return }
-            if (program.types.kind[f.valType[value]] == PirTypeKind.STRUCT) {
+            // A struct a call just made is nobody else's to write to; one it hands back,
+            // or an element it lends, is still where a later field's call can reach it.
+            if (program.types.kind[f.valType[value]] == PirTypeKind.STRUCT and irPirCallIsFresh(source) == false) {
                 if (inside) {
                     pirRefuse(l, "a struct copied into a nested literal")
                     return

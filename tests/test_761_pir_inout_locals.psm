@@ -1,0 +1,98 @@
+// A local or a field given to an `inout` parameter. The callee writes through the struct or
+// collection, so what is read and released afterwards is the same object under the same name.
+// The harness asserts the names pir.lower took.
+
+import std.io
+import std.string
+
+struct Tally {
+    public total: Int,
+    public log: Vec<Int>,
+}
+
+struct Shelf {
+    public tally: Tally,
+    public marks: Vec<Int>,
+}
+
+fn add(inout t: Tally, by: Int) {
+    t.total = t.total + by
+    t.log.push(by)
+}
+
+fn fill(inout v: Vec<Int>, n: Int) -> Int {
+    for i in 0..<n { v.push(i) }
+    return v.length
+}
+
+fn grow(inout words: Vec<String>, n: Int) {
+    words.push("a rather long word number ".concat(n.toString()))
+}
+
+fn fresh(n: Int) -> Tally { return Tally { total: n, log: [] } }
+
+fn shelf(n: Int) -> Shelf { return Shelf { tally: fresh(n), marks: [] } }
+
+fn local(n: Int) -> Int {
+    let mut t = fresh(0)
+    add(t, n)
+    add(t, n + 1)
+    return t.total + t.log.length
+}
+
+fn localVec(n: Int) -> Int {
+    let mut v: Vec<Int> = []
+    let first = fill(v, n)
+    let second = fill(v, 2)
+    return first + second + v.length + v[0]
+}
+
+fn words(n: Int) -> Int {
+    let mut w: Vec<String> = []
+    grow(w, n)
+    grow(w, n + 1)
+    return w.length + w[1].length
+}
+
+fn branched(n: Int) -> Int {
+    let mut t = fresh(0)
+    if (n > 2) { add(t, n) }
+    if (n > 3) {
+        add(t, 100)
+    } else {
+        add(t, 200)
+    }
+    return t.total
+}
+
+fn looped(n: Int) -> Int {
+    let mut t = fresh(0)
+    let mut v: Vec<Int> = []
+    for i in 0..<n {
+        add(t, i)
+        let size = fill(v, 1)
+        if (size > 3) { add(t, size) }
+    }
+    return t.total + v.length
+}
+
+fn inField(inout s: Shelf, n: Int) -> Int {
+    add(s.tally, n)
+    return fill(s.marks, n) + s.tally.total
+}
+
+fn fields(n: Int) -> Int {
+    let mut s = shelf(n)
+    let got = inField(s, n)
+    add(s.tally, 1)
+    return got + s.tally.total + s.marks.length
+}
+
+fn main() -> Int {
+    let mut total = 0
+    for i in 0..<6 {
+        total = total + local(i) + localVec(i) + words(i) + branched(i) + looped(i) + fields(i)
+    }
+    println(total.toString())
+    return 0
+}

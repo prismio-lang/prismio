@@ -49,9 +49,10 @@ public fn pirReadsBorrow(f: PirFunc, value: Int, argPtr: Ptr) -> Bool {
 // `let` declared it (pir.lower_owned).
 public fn pirReadsElementLet(f: PirFunc, l: PirLowering, value: Int, argPtr: Ptr) -> Bool {
     let n = ptr_to_node(argPtr)
-    let node = f.valDef[value]
+    let same = pirSameAs(l, value)
+    let node = f.valDef[same]
     return l.named and node >= 0 and f.op[node] == PirOp.ELEM and n.kind == NodeKind.IDENTIFIER_EXPR
-        and n.s1.equals(f.valBinding[value])
+        and n.s1.equals(f.valBinding[same])
 }
 
 private fn pirIsFieldResult(program: PirProgram, f: PirFunc, value: Int) -> Bool {
@@ -83,6 +84,12 @@ private fn pirReadsLocal(l: PirLowering, value: Int, objectPtr: Ptr) -> Bool {
     return ptr_to_node(objectPtr).kind == NodeKind.IDENTIFIER_EXPR and pirIsBound(l, value)
 }
 
+// Whether `objectPtr` is the call that made `value`, which nothing binds: the value is
+// handed over for it.
+private fn pirReadsTemporary(f: PirFunc, l: PirLowering, value: Int, objectPtr: Ptr) -> Bool {
+    return pirIsTemporary(l, value) and f.nodeAst[f.valDef[value]] == objectPtr
+}
+
 // The object `node` reads or writes through: a borrowed struct, handed over for `objectPtr`.
 private fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, objectPtr: Ptr) -> Int {
     let object = pirOperandAt(f, node, 0)
@@ -90,7 +97,8 @@ private fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     if (pirReadsElementLet(f, l, object, objectPtr)) { return -1 }
     if (program.types.kind[f.valType[object]] != PirTypeKind.STRUCT
             or (pirReadsBorrow(f, object, objectPtr) == false and pirReadsVersion(f, l, object, objectPtr) == false
-                and pirReadsLocal(l, object, objectPtr) == false)) {
+                and pirReadsLocal(l, object, objectPtr) == false
+                and pirReadsTemporary(f, l, object, objectPtr) == false)) {
         pirRefuse(l, "a field of something that is no borrowed struct")
         return 0
     }
@@ -124,6 +132,7 @@ public fn pirLowerField(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     if (object >= 0) { pirEmitStep(l, PirLowOp.ARG, written.child1, object, 0) }
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+    pirDispose(l, pirOperandAt(f, node, 0))
 }
 
 public fn pirLowerFieldSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
@@ -330,11 +339,16 @@ public fn pirLowerLength(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         return
     }
     let value = pirResultAt(f, node, 0)
-    let base = pirCollection(program, f, l, node, written.child2)
+    // A list a call made and nothing binds is measured and released by the walk's emitter.
+    let measured = pirOperandAt(f, node, 0)
+    let mut base = 0
+    if (pirReadsTemporary(f, l, measured, written.child2)) { base = pirOperandOf(program, f, l, measured) }
+    else { base = pirCollection(program, f, l, node, written.child2) }
     if (l.ok == false) { return }
     pirEmitStep(l, PirLowOp.ARG, written.child2, base, 0)
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+    pirDispose(l, measured)
 }
 
 // `[a, b, c]` of numbers, in the frame: the walk's emitter over the elements. One of nothing
@@ -401,5 +415,8 @@ public fn pirLowerArrayZero(program: PirProgram, f: PirFunc, l: PirLowering, nod
     }
     let value = pirResultAt(f, node, 0)
     l.typed[value] = f.nodeAst[node]
-    pirName(l, value, pirEmitStep(l, PirLowOp.ARRAY_ZERO, f.nodeAst[node], 0, 0))
+    // Where names are kept the walk's declaration makes the storage.
+    let mut made = PirLowOp.ARRAY_ZERO
+    if (l.named) { made = PirLowOp.STATEMENT }
+    pirName(l, value, pirEmitStep(l, made, f.nodeAst[node], 0, 0))
 }

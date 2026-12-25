@@ -1,0 +1,89 @@
+// Two things the ledger cannot see, so the values are printed. A struct copied into a literal
+// from an element or through a call that hands it back is read before a later field's call
+// writes to it. And a returned field of a local, of a parameter, or of a frame struct whose
+// temporary the walk holds, still reads after that exit's releases. The harness asserts the
+// names pir.lower took.
+
+import std.io
+import std.string
+
+struct Point {
+    public x: Int,
+    public y: Int,
+}
+
+struct Holder {
+    public at: Point,
+    public moved: Int,
+}
+
+struct Named {
+    public name: String,
+    public size: Int,
+}
+
+struct Pair {
+    public left: String,
+    public right: Int,
+}
+
+fn word(n: Int) -> String { return "a rather long word to own, number ".concat(n.toString()) }
+
+fn named(n: Int) -> Named { return Named { name: word(n), size: n } }
+
+fn bump(inout v: Vec<Point>) -> Int {
+    v[0].x = v[0].x + 100
+    return v[0].x
+}
+
+fn same(p: Point) -> Point { return p }
+
+fn nudge(inout p: Point) -> Int {
+    p.x = p.x + 100
+    return p.x
+}
+
+fn fromElement(n: Int) -> Int {
+    let mut v: Vec<Point> = []
+    v.push(Point { x: n, y: 1 })
+    let h = Holder { at: v[0], moved: bump(v) }
+    return h.at.x * 1000 + h.moved
+}
+
+fn passedBack(n: Int) -> Int {
+    let mut p = Point { x: n, y: 2 }
+    let h = Holder { at: same(p), moved: nudge(p) }
+    return h.at.x * 1000 + h.moved
+}
+
+fn ofLocal(n: Int) -> String {
+    let h = named(n)
+    let other = word(n + 1)
+    if (other.length > n) { return h.name }
+    return other
+}
+
+fn ofParameter(h: Named, n: Int) -> String {
+    let other = word(n + 1)
+    if (other.length > n) { return h.name }
+    return other
+}
+
+fn ofFrame(n: Int) -> String {
+    let p = Pair { left: word(n), right: n }
+    let other = word(p.right)
+    if (other.length > n) { return p.left }
+    return other
+}
+
+fn main() -> Int {
+    for i in 0..<5 {
+        println(fromElement(i).toString())
+        println(passedBack(i).toString())
+        println(ofLocal(i))
+        let shared = named(i)
+        println(ofParameter(shared, i))
+        println(ofFrame(i))
+    }
+    return 0
+}
