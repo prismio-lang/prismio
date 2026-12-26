@@ -906,7 +906,10 @@ wanted is a form of the check LLVM widens whole.
 CI run 51938665678 (2026-12-26, x64 and arm64): the seed's compiler refuses every `std` import with
 `P1164 standard-library module … resolves outside the selected toolchain`. The check is
 `compiler_path_within` (`runtime/build_driver.c`), added after the last run that passed on Windows
-(2026-12-09). The cause is not known; Linux and macOS pass it.
+(2026-12-09). Linux and macOS pass it.
+
+A change to how Windows resolves a path is in (it no longer trusts the size asked with no buffer, and says
+which call failed). It has not run on Windows.
 
 ### A literal pushed into a Vec reads the length after the push took its slot
 

@@ -1592,8 +1592,8 @@ the walk for everything (a project build has no switch), and `--pir-coverage` sa
 
 | | Lowered | Refused |
 |---|---:|---:|
-| `src/main.psm` | 6,664 | 18 |
-| `tests/`, the hosted benchmarks and the probes (625 programs) | 15,630 | see `tools/pir_emit_compare.py --why` |
+| `src/main.psm` | 6,663 | 18 |
+| `tests/`, the hosted benchmarks and the probes (630 programs) | 15,768 | 515, of 120 kinds |
 
 **How it works.**
 
@@ -1676,7 +1676,8 @@ are collected by its record walk, which has to see every call, and the guarded l
 - A name given as an argument is read from its slot, except a global's: a later argument's call may replace it.
 - The walk reads a counted element, or an element passed to a callee that follows views, again from the source. Handing
   it a value would run the index twice (`irPirRereadsElement`, `irPirPassesElementView`).
-- No step opens a scope for a `region` or `scope` block, so a `let` there whose name is written outside it is refused.
+- A `region` or `scope` block that declares something has its own name scope (`pirBracketScoped`). A number's write has
+  no node, so it opens and closes that bracket itself.
 - A handed member chain must restore `irMemberRootValue`, which the release after it reads.
 
 **How it is checked.** `tools/pir_emit_compare.py` compares the walk's IR with PIR's after `-O3` per function,
@@ -1699,7 +1700,7 @@ before the facts were PIR's own.)
 **Left, in order.**
 
 1. Done (2026-12-26): a function emitted from PIR takes no mark from the walk's range pass.
-2. The refusals in the compiler: 201 on 2026-12-26, then 43, then 18, with 6,664 functions built from PIR.
+2. The refusals in the compiler: 201 on 2026-12-26, then 43, then 18, with 6,663 functions built from PIR.
    `--pir-coverage` prints where each one was refused. What lifted the last 25:
    - A counted element that is only returned or passed, with nothing between that writes, takes no step: the walk's
      emitter reads it there, once (`pirReaderTakesElement`, `pirElementsNeedNames` where that needs names).
@@ -1719,10 +1720,9 @@ before the facts were PIR's own.)
    A literal that reads the pushed Vec's length stays refused too: the walk reads it after the push took its slot
    (`KNOWN_ISSUES.md`).
 
-   Then a scope step for `region` and `scope` blocks, and loops and their versions as steps of their own. That is
-   the larger part of what is left: in a function that keeps names the walk still emits every loop (`WALK_LOOP`),
-   with its guards, hoists, reductions, tiling and kept lists, and each of those has to be split into what is decided
-   and what is emitted.
+   Then loops and their versions as steps of their own (§20.7); the scope step for `region` and `scope` blocks is
+   built. In a function that keeps names the walk still emits every loop (`WALK_LOOP`), with its guards, hoists,
+   reductions, tiling and kept lists, and each of those has to be split into what is decided and what is emitted.
 
    One miscompile came out of it, there since the flag could emit owned memory: where a function keeps names, a
    number a `??` made was read from a step that yields nothing, so it read 0. No test had the shape; the compiler
@@ -1768,13 +1768,14 @@ L1 to L3 move who emits without changing what is decided. L4 changes decisions a
 passes behind it are about 7,000 lines (`ranges`, `relations`, `nowrap`, `contents`, `residues`, `strides`,
 `tiling`).
 
-**Two things this plan does not solve, which block deleting the walk (§20.5, "what a claim here has to respect"):**
+**Two things this plan does not solve, which block deleting the walk (§20.6, "what a claim here has to respect"):**
 
 1. *Every refused function is emitted by the walk.* The compiler has 18. Across `tests/`, the hosted benchmarks and
-   the probes there are 456 refusals of 60 kinds (2026-12-26, `tools/pir_emit_compare.py --why`, 15,752 lowered), the
-   largest being builtins and value types PIR holds nowhere yet (`list_insert`, `__builtin_syscall`, arrays,
-   optionals of numbers, `DataView`). The walk can go only when that is zero. Refusing to compile instead is not an
-   option.
+   the probes there are 515 refusals of 120 kinds (2026-12-26, `tools/pir_emit_compare.py --why` without its cut at
+   60, 15,768 lowered). The largest: a counted element the walk reads again (48), a borrowed argument that is no
+   parameter or field (47), a `let` no call or literal initialises in a function that keeps names (31), the builtin
+   `drop` (30), a collection that is no borrowed one (23), an address taken with `&` (18). The walk can go only when
+   the total is zero. Refusing to compile instead is not an option.
 2. *PIR hands values to the walk's expression emitters* (`ir/handed.psm`). What goes is the statement walk's order
    and its loop logic, not those emitters.
 
