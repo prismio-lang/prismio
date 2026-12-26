@@ -48,6 +48,35 @@ history at `c9f71ef`: `git show c9f71ef:aif/evidence/RESULTS-<name>.md`
 **These are unsoundness.** None of the programs writes `import std.raw`, so each breaks the rule in
 [`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md). 
 
+### An outer local keeps what it read from a `Vec` that is gone
+
+**Unsound, in safe code.** Measured 2026-12-26 under AddressSanitizer at `c97cf53d`, with and without
+`--no-pir-emit`. An element or a field assigned to a local of an outer scope is read after the inner
+`Vec` is released. Plain structs, no `extern`; `--verify` does not report it.
+
+```
+import std.io
+struct Node { id: Int }
+fn one(id: Int) -> Vec<Node> {
+    let mut v: Vec<Node> = []
+    v.push(Node { id: id })
+    return v
+}
+fn main() -> Int {
+    let outer = one(1)
+    let mut last = outer[0]
+    if (true) {
+        let inner = one(2)
+        last = inner[0]
+    }
+    println(last.id)
+    return 0
+}
+```
+
+The field form prints `0` instead of `2`: give `Node` only a `leaf: Leaf?` field, declare
+`let mut last: Leaf? = none` outside, and assign `last = inner[0].leaf` inside.
+
 ### `--verify` does not see a `String` or `Vec` read of a freed block
 
 The ledger records allocations and releases, and checks loads and stores through a typed pointer only. A release that
@@ -350,8 +379,8 @@ another function), or where the call starts a task: one struct per such call is 
 
 ### A node read out of a cycle-managed field is collected while still held
 
-**Unsound.** Measured 2026-12-26 under AddressSanitizer, with and without `--no-pir-emit`. A read of a cyclic field
-takes no count, so the collector frees the cycle while a local still holds one of its nodes:
+**Unsound.** Measured 2026-12-26 under AddressSanitizer, with and without `--no-pir-emit`. The cycle-managed form of
+[an outer local keeping what it read](#an-outer-local-keeps-what-it-read-from-a-vec-that-is-gone): a read takes no count, so the collector frees the cycle while a local still holds one of its nodes:
 
 ```
 import std.io
