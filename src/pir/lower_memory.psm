@@ -142,6 +142,17 @@ private fn pirReaderTakesElement(f: PirFunc, node: Int, value: Int) -> Bool {
     return false
 }
 
+// Whether what takes `value` comes straight after `node`, so no step between them
+// forgets what has been handed over.
+private fn pirReaderFollows(f: PirFunc, node: Int, value: Int) -> Bool {
+    let next = f.nodeNext[node]
+    if (next < 0) { return false }
+    for i in 0..<f.opCount[next] {
+        if (pirOperandAt(f, next, i) == value) { return true }
+    }
+    return false
+}
+
 private fn pirIsLeftElement(f: PirFunc, node: Int) -> Bool {
     return f.op[node] == PirOp.ELEM and f.resCount[node] == 1 and irPirRereadsElement(f.nodeAst[node])
         and pirReaderTakesElement(f, node, pirResultAt(f, node, 0))
@@ -381,7 +392,8 @@ public fn pirElementsNeedNames(program: PirProgram, f: PirFunc, l: PirLowering) 
         let indexPtr = pirElementIndex(written)
         if (nodeIsNull(indexPtr)) { continue }
         if (f.valBinding[value].equals("") == false or pirIsQuietRead(l, basePtr) == false
-                or pirIsQuietRead(l, indexPtr) == false or pirReaderTakesElement(f, node, value) == false) {
+                or (pirIsQuietRead(l, indexPtr) == false and pirReaderFollows(f, node, value) == false)
+                or pirReaderTakesElement(f, node, value) == false) {
             return true
         }
     }
@@ -408,8 +420,15 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
         return
     }
     if (irPirRereadsElement(f.nodeAst[node]) and pirIsOnlyReadThrough(program, f, value) == false) {
-        if (pirIsQuietRead(l, basePtr) and pirIsQuietRead(l, indexPtr)
-                and pirReaderTakesElement(f, node, value)) {
+        if (pirIsQuietRead(l, basePtr) and pirReaderTakesElement(f, node, value)
+                and (pirIsQuietRead(l, indexPtr) or pirReaderFollows(f, node, value))) {
+            // A subscript a call made is computed already: the reader's emitter finds it
+            // handed over, so the call runs once.
+            if (pirIsQuietRead(l, indexPtr) == false) {
+                let index = pirOperandOf(program, f, l, pirOperandAt(f, node, 1))
+                if (l.ok == false) { return }
+                pirEmitStep(l, PirLowOp.ARG, indexPtr, index, 0)
+            }
             pirName(l, value, pirEmitStep(l, PirLowOp.NOTHING, f.nodeAst[node], 0, 0))
         } else {
             pirRefuse(l, "a counted element the walk reads again")
