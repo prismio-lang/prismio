@@ -633,24 +633,25 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
     // Where to look for trapping nodes from: nothing of this region was built before it.
     let mut from = 0
     if (branch >= 0) { from = branch }
-    pirLowerWrites(program, f, l, reg, -1)
+    // The `region` blocks open around this region of the graph, which nothing in it closes.
+    let floor = l.open.length
+    pirLowerWrites(program, f, l, reg, -1, floor)
     let mut node = f.regHead[reg]
     if (l.skipTo >= 0 and f.regKind[reg] == PirRegionKind.LOOP) {
         from = l.skipTo
         node = f.nodeNext[l.skipTo]
         // What the body writes before anything on its spine follows the guard.
-        pirLowerWrites(program, f, l, reg, l.skipTo)
+        pirLowerWrites(program, f, l, reg, l.skipTo, floor)
         l.skipTo = -1
     }
     // The call a `spawn` is about to take.
     let mut spawned = 0 - 1
-    let outer = l.open.length
     while (node >= 0 and l.ok) {
         l.here = f.nodeAst[node]
         // A field's lifetime handed to its holder is a fact the walk's releases follow. Its node
         // is numbered after what follows it, so it is passed over before the traps.
         if (f.op[node] == PirOp.DELEGATE) {
-            pirLowerWrites(program, f, l, reg, node)
+            pirLowerWrites(program, f, l, reg, node, floor)
             node = f.nodeNext[node]
             continue
         }
@@ -660,8 +661,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirLowerTraps(program, f, l, reg, from, node)
             from = node
         }
-        if (pirLowerDispatch(program, f, l, node, outer)) {
-            pirLowerWrites(program, f, l, reg, node)
+        if (pirLowerDispatch(program, f, l, node, floor)) {
+            pirLowerWrites(program, f, l, reg, node, floor)
             node = f.nodeNext[node]
             continue
         }
@@ -671,9 +672,9 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             continue
         }
         if (f.op[node] == PirOp.EXIT) {
-            pirRegionsExit(l, f.nodeAst[node], outer)
+            pirRegionsExit(l, f.nodeAst[node], floor)
         } else {
-            pirRegionsAt(l, f.nodeAst[node], outer)
+            pirRegionsAt(l, f.nodeAst[node], floor)
         }
         if (f.op[node] == PirOp.SPAWN) {
             pirLowerSpawn(program, f, l, node, spawned)
@@ -790,10 +791,10 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         } else {
             pirLowerCompute(program, f, l, node)
         }
-        pirLowerWrites(program, f, l, reg, node)
+        pirLowerWrites(program, f, l, reg, node, floor)
         node = f.nodeNext[node]
     }
-    pirRegionsClose(l, outer)
+    pirRegionsClose(l, floor)
 }
 
 // The instructions of `f`, or why it is more than these slices cover.

@@ -811,13 +811,13 @@ private fn pirIndexWrites(f: PirFunc, l: PirLowering) {
 }
 
 // The writes of region `reg` that follow `after` on its spine.
-public fn pirLowerWrites(program: PirProgram, f: PirFunc, l: PirLowering, reg: Int, after: Int) {
+public fn pirLowerWrites(program: PirProgram, f: PirFunc, l: PirLowering, reg: Int, after: Int, floor: Int) {
     if (l.named == false) { return }
     let mut i = l.writeFirst[pirWritePlace(f, reg, after)]
     while (i >= 0 and l.ok) {
         if (f.writes.reg[i] == reg) {
             // A number's `let` has no node, so it opens and closes a `region`'s scope itself.
-            pirRegionsAt(l, f.writes.ast[i], 0)
+            pirRegionsAt(l, f.writes.ast[i], floor)
             pirLowerWrite(program, f, l, i)
         }
         i = l.writeNext[i]
