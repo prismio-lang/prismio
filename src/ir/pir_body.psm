@@ -492,7 +492,8 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 irPirScopeEnd(e)
             }
             PirLowOp.BIND => { value = irPirBind(pirPlanStepAst(step), pirStepValue(e, left)) }
-            PirLowOp.RELEASE => { irPirRelease(e, e.values[left]) }
+            // After a `return`, a `region`'s end has nothing left to release.
+            PirLowOp.RELEASE => { if (ir_has_returned() == 0) { irPirRelease(e, e.values[left]) } }
             PirLowOp.RETURN_VALUE => { irPirReturnValue(e, node, pirStepValue(e, left)) }
             PirLowOp.OWNED_RETURN => { irPirOwnedReturn(e, node) }
             PirLowOp.NOTHING => { }

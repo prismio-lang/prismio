@@ -265,7 +265,9 @@ private fn pirLowerWalkLoop(program: PirProgram, f: PirFunc, l: PirLowering, nod
     pirRegionsAt(l, loopBodyOf(written), outer)
     pirOwnedBodyOpen(l, at)
     l.skipTo = guard
+    let inner = l.open.length
     pirLowerRegion(program, f, l, loopRegion, 0, -1)
+    pirRegionsClose(l, inner)
     pirOwnedBodyClose(l, at)
     pirRegionsClose(l, outer)
     pirForget(l, mark)
@@ -420,7 +422,10 @@ private fn pirLowerArm(program: PirProgram, f: PirFunc, l: PirLowering, arm: Int
     // The arm's block where it has one, which is the scope a debugger is shown.
     let scope = if (nodeExists(block)) { block } else { f.nodeAst[branch] }
     pirOwnedOpen(l, scope)
+    let inner = l.open.length
     pirLowerRegion(program, f, l, arm, firstSlot, branch)
+    // A `region` opened in the arm ends before the arm's own scope does.
+    pirRegionsClose(l, inner)
     pirOwnedClose(l, scope)
     pirRegionsClose(l, outer)
     pirForget(l, mark)
@@ -844,7 +849,9 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
     pirRegionsPrepare(l, decl.child2)
     pirRegionsAt(l, decl.child2, 0)
     pirOwnedOpen(l, decl.child2)
+    let inner = l.open.length
     pirLowerRegion(program, f, l, 0, 0, -1)
+    pirRegionsClose(l, inner)
     pirOwnedClose(l, decl.child2)
     pirRegionsClose(l, 0)
     pirOwnedFinish(l)

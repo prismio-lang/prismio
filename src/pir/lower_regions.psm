@@ -82,40 +82,28 @@ private fn pirMapBlock(l: PirLowering, block: Ptr, around: Int, record: Bool) {
     }
 }
 
-// Whether `name` is written anywhere from `first` on, or under it, outside `block`.
-private fn pirNamesOutside(first: Ptr, block: Ptr, name: String) -> Bool {
-    let mut p = first
+// Whether the bracket is a `region` or `scope` block that declares something, in a function
+// that keeps names: it then has the block's scope, as generateBlock gives it, so the local
+// answers for its name and is released no longer than the block.
+private fn pirBracketScoped(l: PirLowering, bracket: Int) -> Bool {
+    let written = ptr_to_node(l.bracketAt[bracket])
+    if (l.named == false or written.kind != NodeKind.REGION_STATEMENT) { return false }
+    let mut p = ptr_to_node(written.child1).child1
     while (nodeExists(p)) {
-        let n = ptr_to_node(p)
-        if (p != block) {
-            // Any kind of node: a read, a declaration, a target, a binder. A field or a
-            // string that spells the name too only refuses more.
-            if (n.s1.equals(name)) { return true }
-            if (pirNamesOutside(n.child1, block, name) or pirNamesOutside(n.child2, block, name)
-                    or pirNamesOutside(n.child3, block, name)) {
-                return true
-            }
-        }
-        p = n.next
+        if (ptr_to_node(p).kind == NodeKind.VARIABLE_DECL) { return true }
+        p = ptr_to_node(p).next
     }
     return false
 }
 
-// Whether a `let` of `block` needs the block's own scope. No step opens one for a `region`
-// or `scope` block, so in a function that keeps names the local would answer for its name
-// after the block: over an outer local, a parameter or a global of that name, or in a
-// debugger's eyes at all.
-private fn pirRegionNeedsScope(l: PirLowering, block: Ptr) -> Bool {
+// Whether the last statement of `block` leaves it by a jump, whose emitter releases.
+private fn pirEndsInJump(block: Ptr) -> Bool {
     let mut p = ptr_to_node(block).child1
-    while (nodeExists(p)) {
-        let stmt = ptr_to_node(p)
-        if (stmt.kind == NodeKind.VARIABLE_DECL
-                and (ir_debug_enabled() != 0 or pirNamesOutside(l.body, block, stmt.s1))) {
-            return true
-        }
-        p = stmt.next
-    }
-    return false
+    if (nodeIsNull(p)) { return false }
+    while (nodeExists(ptr_to_node(p).next)) { p = ptr_to_node(p).next }
+    let kind = ptr_to_node(p).kind
+    return kind == NodeKind.RETURN_STATEMENT or kind == NodeKind.BREAK_STATEMENT
+        or kind == NodeKind.CONTINUE_STATEMENT
 }
 
 // One node and what is under it, but not what follows it.
@@ -133,7 +121,6 @@ private fn pirMapStatement(l: PirLowering, at: Ptr, around: Int, record: Bool) {
     } else if (n.kind == NodeKind.IF_STATEMENT and nodeExists(n.child2) and tagsBlockUnchecked(ptr_to_node(n.child2))) {
         inside = pirBracketNew(l, at, false, around)
     } else if (n.kind == NodeKind.REGION_STATEMENT) {
-        if (l.named and pirRegionNeedsScope(l, n.child1)) { pirRefuse(l, "a `let` in a `region` or `scope` that needs its scope") }
         inside = pirBracketNew(l, at, true, around)
     }
     pirMapBracket(l, at, inside, record)
@@ -169,6 +156,13 @@ public fn pirRegionsPrepare(l: PirLowering, body: Ptr) {
 public fn pirRegionsClose(l: PirLowering, count: Int) {
     while (l.open.length > count) {
         let bracket = expect(l.open.pop())
+        if (pirBracketScoped(l, bracket)) {
+            let block = ptr_to_node(l.bracketAt[bracket]).child1
+            if (pirEndsInJump(block) == false) {
+                pirReleaseFrom(l, l.bracketAt[bracket], l.scopeMarks[l.scopeMarks.length - 1])
+            }
+            pirOwnedClose(l, block)
+        }
         let op = if (l.bracketArena[bracket]) { PirLowOp.REGION_END } else { PirLowOp.UNCHECKED_END }
         pirEmitStep(l, op, l.bracketAt[bracket], 0, 0)
     }
@@ -200,6 +194,7 @@ public fn pirRegionsAt(l: PirLowering, at: Ptr, floor: Int) {
         let op = if (l.bracketArena[bracket]) { PirLowOp.REGION_BEGIN } else { PirLowOp.UNCHECKED_BEGIN }
         pirEmitStep(l, op, l.bracketAt[bracket], 0, 0)
         l.open.push(bracket)
+        if (pirBracketScoped(l, bracket)) { pirOwnedOpen(l, ptr_to_node(l.bracketAt[bracket]).child1) }
     }
 }
 

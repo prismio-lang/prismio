@@ -16,6 +16,7 @@ import pir.graph
 import pir.builder
 import pir.plan
 import pir.lower_state
+import pir.lower_regions
 import pir.lower_memory
 import pir.lower_optionals
 import ir.loop_reuse
@@ -814,7 +815,11 @@ public fn pirLowerWrites(program: PirProgram, f: PirFunc, l: PirLowering, reg: I
     if (l.named == false) { return }
     let mut i = l.writeFirst[pirWritePlace(f, reg, after)]
     while (i >= 0 and l.ok) {
-        if (f.writes.reg[i] == reg) { pirLowerWrite(program, f, l, i) }
+        if (f.writes.reg[i] == reg) {
+            // A number's `let` has no node, so it opens and closes a `region`'s scope itself.
+            pirRegionsAt(l, f.writes.ast[i], 0)
+            pirLowerWrite(program, f, l, i)
+        }
         i = l.writeNext[i]
     }
 }
