@@ -45,6 +45,8 @@ private fn pirTakesValues(name: String) -> Bool {
         // The address arithmetic of a typed pointer, and the loads through one.
         or ptrOpKind(name) > 0 or ptrLoadBuiltin(name) or name.equals("__builtin_ptr_addr")
         or name.equals("__builtin_addr_ptr")
+        // A raw load, store or fence generates its operands left to right.
+        or name.startsWith(memBuiltinPrefix()) or name.equals("list_remove_at")
 }
 
 // A literal is a constant the call's own emitter makes, and nobody's to release, so it is
@@ -144,7 +146,8 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         let declIndex = program.declBySymbol.getOr(written.s2.clone(), -1)
         if (declIndex < 0 or (pirIsBuiltinName(name) and pirOwnedBuiltin(name) == false
                 and name.equals("list_swap") == false and name.equals("list_truncate") == false
-                and name.equals("list_reserve") == false and name.equals("list_capacity") == false)) {
+                and name.equals("list_reserve") == false and name.equals("list_capacity") == false
+                and name.equals("list_remove_at") == false)) {
             pirRefuse(l, "a callee codegen or the C runtime supplies")
             return
         }
@@ -161,7 +164,8 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     if (answers == 1 and pirResultIsHeld(program, f, l, node) == false) { return }
     let mut given = answers
     // The walk versions a loop's accesses, a swap or a change of length among them.
-    if ((name.equals("list_swap") or name.equals("list_truncate") or name.equals("list_reserve"))
+    if ((name.equals("list_swap") or name.equals("list_truncate") or name.equals("list_reserve")
+            or name.equals("list_remove_at"))
             and l.loopRegions.length > 0 and l.named == false) {
         pirRefuse(l, "a collection accessed in a loop")
         return

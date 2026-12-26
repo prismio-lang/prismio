@@ -12,6 +12,7 @@
 // expect-trap: cast => index 4294 is out of range for an array of length 8
 // expect-trap: global => index 48 is out of range for an array of length 4
 // expect-trap: made => index 40 is out of range for an array of length 4
+// expect-trap: removed => index 3 is out of range for a Vec of length 3
 // An index past the end stops the program, also where `--pir-emit` drops the checks it can
 // prove: each case is one access that the facts must not take for one of those.
 import std.io
@@ -148,6 +149,17 @@ fn madeIndex(n: Int) -> Int {
     let i = wanted(n) ?? 0
     return a[i] + held.length
 }
+// A removal shortens the list.
+fn removed(n: Int) -> Int {
+    let mut values = Vec<Int>.filled(4, 1)
+    let mut i = 0
+    let mut total = 0
+    while (i < n) {
+        total = total + values.removeAt(0) + values[3]
+        i = i + 1
+    }
+    return total
+}
 fn main() -> Int {
     let name = process.args[1]
     let n = process.args.count + 2
@@ -164,6 +176,7 @@ fn main() -> Int {
     if (name.equals("cast")) { println(castTruncated(n).toString()) }
     if (name.equals("global")) { println(globalShadowed(n).toString()) }
     if (name.equals("made")) { println(madeIndex(n).toString()) }
+    if (name.equals("removed")) { println(removed(n).toString()) }
     if (name.equals("negative")) { println(negative(n).toString()) }
     return 0
 }
