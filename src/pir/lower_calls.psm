@@ -41,7 +41,7 @@ private fn pirTakesValues(name: String) -> Bool {
         or name.equals("__builtin_string_eq") or name.equals("__builtin_string_compare")
         or name.equals("__builtin_console_write") or name.equals("__builtin_array_len") or name.equals("slice_len")
         or name.equals("list_swap") or name.equals("list_truncate") or name.equals("list_reserve")
-        or name.equals("list_capacity") or name.equals("__builtin_cstring_at")
+        or name.equals("list_capacity") or name.equals("__builtin_cstring_at") or name.equals("__builtin_cstring")
         // The address arithmetic of a typed pointer, and the loads through one.
         or ptrOpKind(name) > 0 or ptrLoadBuiltin(name) or name.equals("__builtin_ptr_addr")
         or name.equals("__builtin_addr_ptr")

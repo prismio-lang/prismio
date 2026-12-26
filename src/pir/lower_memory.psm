@@ -475,6 +475,17 @@ public fn pirLowerLength(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     pirDispose(l, measured)
 }
 
+private fn pirAllNamed(l: PirLowering, first: Ptr) -> Bool {
+    let mut element = first
+    while (nodeExists(element)) {
+        if (ptr_to_node(element).kind != NodeKind.IDENTIFIER_EXPR or pirIsQuietRead(l, element) == false) {
+            return false
+        }
+        element = ptr_to_node(element).next
+    }
+    return true
+}
+
 // `[a, b, c]` of numbers, in the frame: the walk's emitter over the elements. One of nothing
 // but String literals, as a map literal's keys are, the walk evaluates itself.
 public fn pirLowerArray(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
@@ -485,7 +496,9 @@ public fn pirLowerArray(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     }
     let result = pirResultAt(f, node, 0)
     if (pirIsNumberCollection(program.types, f.valType[result]) == false) {
-        if (pirIsBorrowedCollection(program.types, f.valType[result]) == false or pirIsLiteralArray(f.nodeAst[node]) == false) {
+        // Of literals, or of names the walk can read there.
+        if (pirIsBorrowedCollection(program.types, f.valType[result]) == false
+                or (pirIsLiteralArray(f.nodeAst[node]) == false and pirAllNamed(l, written.child1) == false)) {
             pirRefuse(l, "an array of another form")
             return
         }

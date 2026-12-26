@@ -1,0 +1,17 @@
+// An array literal of named Strings is built by the walk from the names.
+
+import std.string
+
+fn joinAll(a: String, b: String, c: String) -> String {
+    let mut out = a.clone()
+    for part in [b, c] {
+        out = out.concat("/").concat(part)
+    }
+    return out
+}
+
+@test
+fn inOrder() {
+    assert(joinAll("a", "bb", "ccc").equals("a/bb/ccc"))
+    assert(joinAll("a long first part of the path", "", "x").equals("a long first part of the path//x"))
+}
