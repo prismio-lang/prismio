@@ -357,9 +357,9 @@ Measured 2026-12-26 with `--verify`, 0 violations in both.
   points at keeps the dead node's count and is never freed. A release on death needs every traversed
   edge to be a counted one, and `aif_field_is_counted` can answer no for a field the collector
   traverses.
-- No release function reaches `cyc_set_type` for such a type, so an owned field leaks: give `Node` a
-  `Vec<Int>` or a heap `String` field. If one ever does reach it, the generated release frees the
-  payload pointer, and the block starts `CYC_HDR` before it.
+- No release function reached `cyc_set_type` in any shape tried (a `String`, `Vec<Int>`, `Vec<Node>`,
+  struct, optional struct or enum field), and the `String` and `Vec` buffers leaked. If one ever does
+  reach it, the generated release frees the payload pointer, and the block starts `CYC_HDR` before it.
 
 ### Which of these PIR takes
 
