@@ -147,24 +147,42 @@ private fn pirIsLeftElement(f: PirFunc, node: Int) -> Bool {
         and pirReaderTakesElement(f, node, pirResultAt(f, node, 0))
 }
 
-// Whether the literal `node` makes is only pushed into a Vec that holds it inline, where
-// the walk builds it in place: every field a number the walk can read there, and nothing
-// between that writes. No step makes it (pirLowerFunction).
+// Whether `at` reads a length, which after a push has taken its slot counts the element
+// being pushed (KNOWN_ISSUES.md).
+private fn pirReadsALength(at: Ptr) -> Bool {
+    if (nodeIsNull(at)) { return false }
+    let n = ptr_to_node(at)
+    if (n.kind == NodeKind.MEMBER_ACCESS_EXPR and n.s1.equals("length")) { return true }
+    if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)
+            and ptr_to_node(n.child1).s1.equals("list_length")) {
+        return true
+    }
+    return pirReadsALength(n.child1) or pirReadsALength(n.child2) or pirReadsALength(n.child3)
+}
+
+// Whether the literal `node` makes is only pushed or stored into a Vec that holds it inline,
+// where the walk builds it in place: every field a number, and nothing between. No step makes
+// the struct (pirLowerFunction).
 public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
     if (f.op[node] != PirOp.STRUCT or f.resCount[node] != 1) { return false }
     let written = ptr_to_node(f.nodeAst[node])
     let push = f.nodeNext[node]
     let value = pirResultAt(f, node, 0)
-    if (written.kind != NodeKind.STRUCT_LITERAL_EXPR or push < 0 or f.op[push] != PirOp.PUSH
-            or f.opCount[push] != 2 or pirOperandAt(f, push, 1) != value
-            or pirReaderCount(f, value) != 1) {
+    if (written.kind != NodeKind.STRUCT_LITERAL_EXPR or push < 0 or pirReaderCount(f, value) != 1) {
         return false
     }
-    let call = ptr_to_node(f.nodeAst[push])
-    if (pirIsElementCall(call, "list_push", 2) == false) { return false }
-    let list = ptr_to_node(call.child2)
-    if (nodeHasType(list) == false or nodeGetType(list).kind != TypeKind.LIST
-            or inlineElemSizeOfList(list) == 0) {
+    let mut list = ptr_null()
+    if (f.op[push] == PirOp.PUSH and f.opCount[push] == 2 and pirOperandAt(f, push, 1) == value) {
+        let call = ptr_to_node(f.nodeAst[push])
+        if (pirIsElementCall(call, "list_push", 2)) { list = call.child2 }
+    } else if (f.op[push] == PirOp.ELEM_SET and f.opCount[push] == 3 and pirOperandAt(f, push, 2) == value) {
+        let call = ptr_to_node(f.nodeAst[push])
+        if (pirIsElementCall(call, "list_set", 3)) { list = call.child2 }
+    }
+    if (nodeIsNull(list)) { return false }
+    let listType = ptr_to_node(list)
+    if (nodeHasType(listType) == false or nodeGetType(listType).kind != TypeKind.LIST
+            or inlineElemSizeOfList(listType) == 0) {
         return false
     }
     let mut field = written.child1
@@ -172,13 +190,45 @@ public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     while (nodeExists(field)) {
         if (position >= f.opCount[node]
                 or pirIsPlain(program.types, f.valType[pirOperandAt(f, node, position)]) == false
-                or pirIsQuietRead(l, ptr_to_node(field).child1) == false) {
+                or pirReadsALength(ptr_to_node(field).child1)) {
             return false
         }
         position = position + 1
         field = ptr_to_node(field).next
     }
     return position == f.opCount[node]
+}
+
+// The literal at `node`, left to its push: a field the walk cannot read there, one a call or
+// an element gave, is computed already and handed over with the others.
+public fn pirLowerPushedFields(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let written = ptr_to_node(f.nodeAst[node])
+    let mut quiet = true
+    let mut field = written.child1
+    while (nodeExists(field)) {
+        if (pirIsQuietRead(l, ptr_to_node(field).child1) == false) { quiet = false }
+        field = ptr_to_node(field).next
+    }
+    if (quiet == false) {
+        let mut values: Vec<Ptr> = []
+        let mut operands: Vec<Int> = []
+        field = written.child1
+        let mut position = 0
+        while (nodeExists(field)) {
+            let source = ptr_to_node(field).child1
+            // The walk writes a literal's own constants.
+            if (ptr_to_node(source).kind != NodeKind.LITERAL_EXPR
+                    and ptr_to_node(source).kind != NodeKind.NONE_LITERAL_EXPR) {
+                operands.push(pirOperandOf(program, f, l, pirOperandAt(f, node, position)))
+                values.push(source)
+                if (l.ok == false) { return }
+            }
+            position = position + 1
+            field = ptr_to_node(field).next
+        }
+        for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, values[i], operands[i], 0) }
+    }
+    pirName(l, pirResultAt(f, node, 0), pirEmitStep(l, PirLowOp.NOTHING, f.nodeAst[node], 0, 0))
 }
 
 private fn pirReaderCount(f: PirFunc, value: Int) -> Int {
@@ -262,8 +312,11 @@ private fn pirCollection(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     // So is what a `for` walks, which the loop's emitter holds under a name of its own.
     let written = ptr_to_node(basePtr)
     if (l.named and written.kind == NodeKind.IDENTIFIER_EXPR and written.s1.startsWith("$for_")) { return -1 }
+    // What an `inout` argument gives back is the array it was, under the same name.
+    let same = pirSameAs(l, base)
     if (pirIsBorrowedCollection(program.types, f.valType[base]) == false
-            or (pirReadsBorrow(f, base, basePtr) == false and pirReadsVersion(f, l, base, basePtr) == false
+            or (pirReadsBorrow(f, base, basePtr) == false and pirReadsBorrow(f, same, basePtr) == false
+                and pirReadsVersion(f, l, base, basePtr) == false
                 and (pirIsBound(l, base) == false or ptr_to_node(basePtr).kind != NodeKind.IDENTIFIER_EXPR))) {
         pirRefuse(l, "a collection that is no borrowed one")
         return 0
@@ -373,14 +426,18 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
 
 // An owned value a call made and nothing else holds, which a push or a store into `listPtr`
 // takes over: a String, or a struct or Vec the Vec keeps a pointer to. An inline element the walk
-// builds in place, so one made first is never freed.
+// builds in place, so a literal made first is never freed; what a call answers for one it
+// copies and releases itself.
 private fn pirIsTakenOver(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, listPtr: Ptr) -> Bool {
     if (pirIsTemporary(l, value) == false) { return false }
     if (program.types.kind[f.valType[value]] == PirTypeKind.STRING) { return true }
     let list = ptr_to_node(listPtr)
     let kind = program.types.kind[f.valType[value]]
-    return (kind == PirTypeKind.STRUCT or kind == PirTypeKind.VEC) and nodeHasType(list)
-        and nodeGetType(list).kind == TypeKind.LIST and inlineElemSizeOfList(list) == 0
+    if ((kind != PirTypeKind.STRUCT and kind != PirTypeKind.VEC) or nodeHasType(list) == false
+            or nodeGetType(list).kind != TypeKind.LIST) {
+        return false
+    }
+    return inlineElemSizeOfList(list) == 0 or f.op[f.valDef[value]] == PirOp.CALL
 }
 
 // A literal String or `none`, which the walk's emitter writes where it is stored.
