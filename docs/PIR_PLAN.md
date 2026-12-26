@@ -1817,6 +1817,11 @@ L1 to L3 move who emits without changing what is decided. L4 changes decisions a
 passes behind it are about 7,000 lines (`ranges`, `relations`, `nowrap`, `contents`, `residues`, `strides`,
 `tiling`).
 
+**L1 is built (2026-12-27).** A `while` or `loop` with no element access, list call, `for` or array literal inside
+(`irLoopIsPlain`) is emitted from PIR's steps (`irPlainLoopOpen`/`irPlainLoopClose`). 1,297 of 6,835 loop emissions
+over `tests/`, the hosted benchmarks and `src/` qualify. The IR of 1,116 programs is the same but for the numbers in
+local names and registers. A range `for` is not in L1: its direction split and versions come with L3.
+
 **Two things this plan does not solve, which block deleting the walk (§20.6, "what a claim here has to respect"):**
 
 1. *Every refused function is emitted by the walk.* The compiler has 18. Across `tests/`, the hosted benchmarks and

@@ -350,6 +350,18 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             }
             // The walk emits the loop, and asks for the body through irPirLoopBody.
             PirLowOp.WALK_LOOP => {
+                if (irLoopIsPlain(node)) {
+                    let open = irPlainLoopOpen(node)
+                    irHandedClear()
+                    e.loopEnds.push(ir_loop_break_label())
+                    e.conts.push(ir_loop_continue_label())
+                    e.loopDepths.push(ir_region_depth())
+                    irPirRun(e, step + 1, step + 1 + left)
+                    let _ = e.loopDepths.pop()
+                    let _ = e.loopEnds.pop()
+                    let _ = e.conts.pop()
+                    irPlainLoopClose(node, open)
+                } else {
                 e.walked.push(pirPlanStepAst(step))
                 e.walkedFrom.push(step + 1)
                 e.walkedTo.push(step + 1 + left)
@@ -358,6 +370,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 let _ = e.walked.pop()
                 let _ = e.walkedFrom.pop()
                 let _ = e.walkedTo.pop()
+                }
                 step = step + left
             }
             PirLowOp.WALK_LOOP_END => {}

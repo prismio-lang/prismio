@@ -1329,6 +1329,97 @@ internal fn irLoopHintsEnd(stmt: ASTNode, header: Int) {
     ir_loop_hints_end(header, tagsLoopUnroll(body), tagsLoopVectorWidth(body), tagsLoopInterleave(body))
 }
 
+// Whether no transformation of generateWhile or generateLoop can apply to the loop: each
+// needs an element access, or a list the loop keeps between iterations. PIR emits such a
+// loop from its own steps (ir.pir_body).
+internal fn irLoopIsPlain(stmt: ASTNode) -> Bool {
+    if (stmt.kind != NodeKind.WHILE_STATEMENT and stmt.kind != NodeKind.LOOP_STATEMENT) { return false }
+    if (tagsBlockUnchecked(ptr_to_node(loopBodyOf(stmt)))) { return false }
+    return irHasNoAccess(stmt.child1) and irHasNoAccess(stmt.child2)
+}
+
+private fn irHasNoAccess(at: Ptr) -> Bool {
+    let mut p = at
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.INDEX_EXPR or n.kind == NodeKind.ARRAY_LITERAL_EXPR
+                or n.kind == NodeKind.FOR_STATEMENT) { return false }
+        if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)) {
+            let name = ptr_to_node(n.child1).s1
+            if (name.startsWith("list_") or name.startsWith("slice_") or name.startsWith("data_")) { return false }
+        }
+        if (irHasNoAccess(n.child1) == false or irHasNoAccess(n.child2) == false
+                or irHasNoAccess(n.child3) == false) { return false }
+        p = n.next
+    }
+    return true
+}
+
+// The blocks around the body of a plain `while` or `loop`, for the steps PIR emits it
+// from: what generateWhile and generateLoop build when nothing applies.
+internal struct PlainLoop {
+    internal header: Int,
+    internal end: Int,
+    internal headerList: String,
+    internal headerIndex: String,
+    internal headerActive: Bool,
+    internal proof: Int,
+    internal push: String
+}
+
+internal fn irPlainLoopOpen(stmt: ASTNode) -> PlainLoop {
+    debugAt(stmt)
+    let repeats = stmt.kind == NodeKind.LOOP_STATEMENT
+    // The order the labels are taken in is generateWhile's and generateLoop's.
+    let mut body = 0
+    let mut end = 0
+    let mut header = 0
+    if (repeats) {
+        body = ir_get_label()
+        end = ir_get_label()
+        header = body
+    } else {
+        end = ir_get_label()
+        header = ir_get_label()
+    }
+    let open = PlainLoop { header: header, end: end, headerList: irLoopHeaderBoundList.clone(),
+                           headerIndex: irLoopHeaderBoundIndex.clone(), headerActive: irLoopHeaderBoundActive,
+                           proof: irLoopRangeProof, push: irLoopPushGuard.clone() }
+    ir_br_numbered(header)
+    ir_label_numbered(header)
+    irLoopHintsBegin(stmt, header)
+    if (repeats) {
+        irLoopEnter(stmt, header, end)
+        return open
+    }
+    irLoopRangeProof = 0
+    irLoopHeaderBoundList = ""
+    irLoopHeaderBoundIndex = ""
+    irLoopHeaderBoundActive = false
+    irLoopPushGuard = ""
+    let condition = generateExpression(ptr_to_node(stmt.child1))
+    body = ir_get_label()
+    ir_cond_br_numbered(condition, body, end)
+    ir_label_numbered(body)
+    irLoopEnter(stmt, header, end)
+    irLoopDepth = irLoopDepth + 1
+    return open
+}
+
+internal fn irPlainLoopClose(stmt: ASTNode, open: PlainLoop) {
+    if (stmt.kind == NodeKind.WHILE_STATEMENT) { irLoopDepth = irLoopDepth - 1 }
+    irLoopExit()
+    if (ir_has_returned() == 0) { ir_br_numbered(open.header) }
+    ir_clear_returned()
+    irLoopHintsEnd(stmt, open.header)
+    irLoopHeaderBoundList = open.headerList.clone()
+    irLoopHeaderBoundIndex = open.headerIndex.clone()
+    irLoopHeaderBoundActive = open.headerActive
+    irLoopRangeProof = open.proof
+    irLoopPushGuard = open.push.clone()
+    ir_label_numbered(open.end)
+}
+
 private fn generateLoop(stmt: ASTNode) {
     let bodyLabel = ir_get_label()
     let endLabel = ir_get_label()
