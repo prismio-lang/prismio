@@ -13,6 +13,17 @@
 // expect-trap: global => index 48 is out of range for an array of length 4
 // expect-trap: made => index 40 is out of range for an array of length 4
 // expect-trap: removed => index 3 is out of range for a Vec of length 3
+// expect-trap: column => index 9 is out of range for a Vec of length 2
+// expect-trap: thirds => index 9 is out of range for a Vec of length 2
+// expect-trap: stored => index 7 is out of range for a Vec of length 2
+// expect-trap: moved => index 9 is out of range for a Vec of length 2
+// expect-trap: skipped => index 8 is out of range for an array of length 8
+// expect-trap: summed => index 4 is out of range for a Vec of length 4
+// expect-trap: followed => index 6 is out of range for a Vec of length 4
+// expect-trap: restless => index 4 is out of range for a Vec of length 4
+// expect-trap: pointed => index 9 is out of range for a Vec of length 4
+// expect-trap: element => index 9 is out of range for a Vec of length 4
+// expect-trap: unchecked => index 9 is out of range for a Vec of length 4
 // An index past the end stops the program, also where `--pir-emit` drops the checks it can
 // prove: each case is one access that the facts must not take for one of those.
 import std.io
@@ -160,6 +171,130 @@ fn removed(n: Int) -> Int {
     }
     return total
 }
+// A literal table read at a stride is bounded by that column of it, and no more.
+fn otherColumn(n: Int) -> Int {
+    let table = [0, 9, 1, 9, 0, 9, 1, 9]
+    let reg = Vec<Int>.filled(2, 1)
+    let mut total = 0
+    for k in 0..<n {
+        let base = (k as U32) * 2
+        total = total + reg[table[base as Int]] + reg[table[(base + 1) as Int]]
+    }
+    return total
+}
+// A stride of 3 is not a power of two, so nothing is said of it.
+fn thirds(n: Int) -> Int {
+    let table = [0, 9, 9, 0, 9, 9, 0, 9, 9, 0, 9, 9]
+    let reg = Vec<Int>.filled(2, 1)
+    let mut total = 0
+    for k in 0..<n {
+        let base = k * 3
+        total = total + reg[table[base + 1]]
+    }
+    return total
+}
+// A table that is stored into has no columns.
+fn storedColumn(n: Int) -> Int {
+    let mut table = [0, 9, 1, 9]
+    let reg = Vec<Int>.filled(2, 1)
+    let mut total = 0
+    for k in 0..<n {
+        table[(k * 2) % 4] = 7
+        let base = k % 2 * 2
+        total = total + reg[table[base]]
+    }
+    return total
+}
+// A name assigned again keeps no residue.
+fn movedBase(n: Int) -> Int {
+    let table = [0, 9, 1, 9]
+    let reg = Vec<Int>.filled(2, 1)
+    let mut base = (n % 2) * 2
+    base = base + 1
+    return reg[table[base]]
+}
+// Widened to the literal it is compared with, a counter that steps over it goes on.
+fn skipped(n: Int) -> Int {
+    let mut program: Array<Int, 8>
+    let mut pc = 0
+    let mut total = 0
+    for _ in 0..<n + 4 {
+        total = total + program[pc]
+        if (pc == 7) { pc = 0 } else { pc = pc + 2 }
+    }
+    return total
+}
+// What a container holds grows past every literal in the loop.
+fn summed(n: Int) -> Int {
+    let mut held = [0, 0]
+    let small = Vec<Int>.filled(4, 1)
+    let mut total = 0
+    for i in 0..<n {
+        total = total + small[held[0]]
+        held[0] = held[0] + 1
+        total = total + small[held[1]] + i
+    }
+    return total + small[held[0]]
+}
+// It follows a counter that is compared, and stops where the counter does.
+fn followed(n: Int) -> Int {
+    let mut held = [0, 0]
+    let small = Vec<Int>.filled(4, 1)
+    let mut i = 0
+    while (i < 7) {
+        held[0] = i
+        i = i + 1
+    }
+    return small[held[0]] + n
+}
+// A loop whose head never settles keeps the length of what nothing pushes to, and no more.
+fn restless(n: Int) -> Int {
+    let small = Vec<Int>.filled(4, 1)
+    let mut a = 0
+    let mut b = 1
+    let mut total = 0
+    for i in 0..<n + 4 {
+        total = total + small[i]
+        let t = a + b
+        a = b
+        b = t % 1000
+        if (b == 3) { a = a * 2 }
+    }
+    return total + b
+}
+// A counter a pointer writes has no bound, nor has the array it is stored into.
+fn pointedCounter(n: Int) -> Int {
+    let small = Vec<Int>.filled(4, 1)
+    let mut held: Array<Int, 4>
+    let mut i = 0
+    let p = &mut i
+    *p = n + 5
+    let mut k = 0
+    while (k < n) {
+        held[k % 4] = i
+        k = k + 1
+    }
+    return small[held[0]] + i
+}
+// An element a pointer writes is not what the stores say.
+fn pointedElement(n: Int) -> Int {
+    let small = Vec<Int>.filled(4, 1)
+    let mut held: Array<Int, 4>
+    let p = &mut held[0]
+    *p = n + 5
+    let mut total = 0
+    for k in 0..<n { total = total + small[held[0]] + k }
+    return total
+}
+// A list's unchecked read says nothing of the index the checked one after it takes.
+fn uncheckedFirst(n: Int) -> Int {
+    let small = Vec<Int>.filled(4, 1)
+    let other = Vec<Int>.filled(16, 1)
+    let i = n + 5
+    let mut total = 0
+    unsafe { total = other[i] }
+    return total + small[i]
+}
 fn main() -> Int {
     let name = process.args[1]
     let n = process.args.count + 2
@@ -177,6 +312,17 @@ fn main() -> Int {
     if (name.equals("global")) { println(globalShadowed(n).toString()) }
     if (name.equals("made")) { println(madeIndex(n).toString()) }
     if (name.equals("removed")) { println(removed(n).toString()) }
+    if (name.equals("column")) { println(otherColumn(n).toString()) }
+    if (name.equals("thirds")) { println(thirds(n).toString()) }
+    if (name.equals("stored")) { println(storedColumn(n).toString()) }
+    if (name.equals("moved")) { println(movedBase(n).toString()) }
+    if (name.equals("skipped")) { println(skipped(n).toString()) }
+    if (name.equals("summed")) { println(summed(n).toString()) }
+    if (name.equals("followed")) { println(followed(n).toString()) }
+    if (name.equals("restless")) { println(restless(n).toString()) }
+    if (name.equals("pointed")) { println(pointedCounter(n).toString()) }
+    if (name.equals("element")) { println(pointedElement(n).toString()) }
+    if (name.equals("unchecked")) { println(uncheckedFirst(n).toString()) }
     if (name.equals("negative")) { println(negative(n).toString()) }
     return 0
 }

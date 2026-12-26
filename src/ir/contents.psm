@@ -747,6 +747,18 @@ impl ArrayContents {
     internal fn bounded(self, slot: Int) -> Bool {
         return slot >= 0 and self.lo[slot] <= self.hi[slot]
     }
+
+    internal fn empty(self) -> Bool { return self.names.length == 0 }
+
+    // Each array that has a bound, and the bound. Asked after `settle`.
+    internal fn boundsInto(self, inout names: Vec<String>, inout los: Vec<I64>, inout his: Vec<I64>) {
+        for slot in 0..<self.names.length {
+            if (self.bounded(slot) == false) { continue }
+            names.push(self.names[slot].clone())
+            los.push(self.lo[slot] as I64)
+            his.push(self.hi[slot] as I64)
+        }
+    }
 }
 
 

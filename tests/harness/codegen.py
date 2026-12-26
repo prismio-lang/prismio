@@ -584,8 +584,7 @@ def run_index_strides_test():
     none in `run`, whose `a` and `b` fields are below 4; `runMutable`'s through a
     `let mut` base, which keeps no congruence; and `wideField`'s, whose field is 9.
 
-    The congruence is the walk's, so the IR read is the walk's (`--no-pir-emit`): PIR has
-    none yet and keeps `run`'s check (docs/KNOWN_ISSUES.md).
+    Read from both: the walk's IR (`--no-pir-emit`) and the default's, from PIR.
     """
     print(f"\n{BLUE}--- Running index_strides ---{RESET}")
     source = TEST_DIR / "test_315_index_strides.psm"
@@ -605,17 +604,16 @@ def run_index_strides_test():
             return 0
         return match.group(1).count("array_index_fail")
 
-    if checks("run") != 0:
-        problems.append("run: a field below 4 still has a bounds check")
-
     def unproved(arm):
+        if checks("run") != 0:
+            problems.append(f"{arm}run: a field below 4 still has a bounds check")
         if checks("runMutable") == 0:
             problems.append(f"{arm}runMutable: a `let mut` base proved an index it cannot")
         if checks("wideField") == 0:
             problems.append(f"{arm}wideField: a field of 9 lost its check")
 
     unproved("")
-    # The default, from PIR: it may keep more checks, and must not lose these.
+    # The default, from PIR.
     with tempfile.TemporaryDirectory(prefix="prismio-index-strides-") as tmp:
         ir_path = Path(tmp) / "strides.ll"
         built = run_command([str(PRISMIO_EXE), "build", str(source), "-o", str(ir_path)])
@@ -710,8 +708,8 @@ def run_array_contents_test():
     the eight where the bound is gone or never held, the one `nsw` left is the step
     of their counted loop, and in the two whose loop does not count, none.
 
-    The IR read is the walk's (`--no-pir-emit`), whose slots name each add's operand. From
-    PIR the element adds of `editRows` are not marked (docs/KNOWN_ISSUES.md).
+    The marks are sorted by operand in the walk's IR (`--no-pir-emit`), whose slots name
+    each one. PIR's values have no names, so its IR is read only for what must stay plain.
     """
     print(f"\n{BLUE}--- Running array_contents ---{RESET}")
     source = TEST_DIR / "test_271_array_contents.psm"

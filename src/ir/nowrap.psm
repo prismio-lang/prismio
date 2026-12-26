@@ -170,6 +170,22 @@ internal fn nowrapAnalyse(func: ASTNode, entry: NowrapFacts) -> Int {
     return w.pass
 }
 
+// What the walk can bound the elements of each local integer array of `func` to
+// (ir/contents.psm), for the functions PIR emits. A bound it takes from how often loops run
+// is one PIR's intervals cannot find.
+internal fn nowrapArrayBounds(func: ASTNode, entry: NowrapFacts, inout names: Vec<String>,
+                              inout los: Vec<I64>, inout his: Vec<I64>) {
+    if (nodeIsNull(func.child2)) { return }
+    // No walk can bound what a pointer may write.
+    if (semaRefsAnyTaken() and semaRefsTakesAddress(func.child2)) { return }
+    let mut sites = nowrapCallSitesNew()
+    let w = nowrapWalkNew(func, sites)
+    if (w.contents.empty()) { return }
+    nowrapBlock(w, entry.copy(), func.child2)
+    w.contents.settle()
+    w.contents.boundsInto(names, los, his)
+}
+
 // The record walk alone, adding to `sites` the calls it sees to their watched
 // functions. The walk records into sites of its own, which it owns and releases;
 // holding the caller's borrowed `sites` in the walk would have released them too.

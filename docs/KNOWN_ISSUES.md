@@ -125,20 +125,13 @@ stored in a struct field or a `Vec` is not. A `--verify` build stops the later a
 
 ---
 
-## What PIR emission proves less of
+## What PIR emission does less well than the walk
 
-A function emitted from PIR, the default, takes its facts from PIR alone, and in these shapes keeps a check or
-loses an `nsw` the walk had. Answers and traps are the walk's; `--no-pir-emit` gives its code.
-
-- An index into a flattened record array stays checked: PIR's facts have no congruence
-  (`tests/test_315_index_strides.psm`, `run`).
-- An element add the walk marks `nsw` is left plain: `editRows`, whose contents come through a `min` of its
-  own elements, and `independent`, whose array reads only itself (`tests/test_271_array_contents.psm`).
-- `lz4_compress` keeps 7 bounds checks against 3, its hash table's contents widening past the input's length
-  (PIR_PLAN §20.6).
-- Four freestanding benchmarks execute more instructions than from the walk (2026-12-26, deterministic counts):
-  `pointer_chase` 1.80x (3 bounds checks against 0), `bytecode_interpreter` 1.29x (38 against 6), `quicksort`
-  1.19x (no check differs; not traced) and `edit_distance` 1.09x (19 `nsw` against 25). The other 16 are equal.
+- The `bytecode_interpreter` freestanding benchmark runs 1.04x the walk's instructions (2026-12-26), with the same
+  checks and `nsw` marks: LLVM makes a jump table of PIR's `if` chain over `op`, and tests the common case first in
+  the walk's.
+- A literal table read at a stride that is not a power of two keeps its bounds check: PIR's facts follow only a
+  power-of-two residue, the walk's any (`src/ir/strides.psm`).
 
 ## Element views
 

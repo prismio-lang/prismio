@@ -1625,8 +1625,10 @@ emitted, in order. The transfer rules are in `src/pir/facts_rules.psm`, shared w
 `tests/probes/facts_rules_check.psm` checks each one exhaustively over small intervals. A named local has a cell of
 the state (`src/pir/facts_locals.psm`), and the condition and bounds of a loop the walk emits are read from syntax.
 
-**The facts are PIR's own (2026-12-26).** A function emitted from PIR is not walked: `nowrap`'s range pass runs only
-for the refused functions, and for what every caller passes and every call answers, which seed PIR's facts.
+**The facts are PIR's own (2026-12-26).** A function emitted from PIR takes no mark from the walk: `nowrap`'s marking
+pass runs only for the refused functions. It still asks the walk for three things, which seed its facts: what every
+caller passes, what every call answers, and, where the function declares integer arrays, what `src/ir/contents.psm`
+bounds each one's elements to (`nowrapArrayBounds`).
 What made that possible:
 
 - `src/pir/facts_contents.psm`: what a local list or array holds and how long it is, two cells of the state. A
@@ -1637,14 +1639,9 @@ What made that possible:
   element a `let` reads narrows its subscript; a range `for` leaves its end out whichever way it counts; a
   length is a widening threshold, since a container can only be widened.
 
-Measured before the walk's marks went, over `tests/`, the hosted benchmarks, the probes and `src/main.psm`, the
-walk answered 461 questions better than PIR, then 72: 59 `nsw`, 9 indexes and 4 `%` forms. They are in `std`'s
-`Vec` code, test fixtures, the compiler's own counters, and four benchmark files: `lz4_compress` and the lines
-next to it in `algorithms.psm`, `data_structures.psm:77` and `memory.psm:34`. So "at least as cheap as the
-walk" is not met everywhere: `lz4_compress` keeps 7 checks against 3 with the walk's marks, and 43 `nsw`
-against 51. Its hash table's contents widen past the input's length before the loop's bound is known, and a
-cell that only grows cannot come back. 12 widening rounds in place of 6 gets the `nsw` back and not the
-checks, and was not taken. Its time is about the walk's.
+Measured before the walk's marks went (2026-12-26), the walk answered 461 questions better than PIR, then 72. Six
+more rules since (under "Left" below) closed the ones that showed in a benchmark; the corpus has not been counted
+again.
 
 **What a claim here has to respect.** The first four were wrong and dropped a needed check; the fifth was closed
 by inspection, with no program that shows it:
@@ -1661,7 +1658,8 @@ Building `src/main.psm` with the flag takes 2.3% more instructions and 7% more p
 against 100.9 G, 2.67 against 2.49 GB). Seeding a list's contents from a literal of thousands was quadratic
 and cost 6% by itself.
 
-The walk and the AST range passes cannot go yet: the refused functions use the walk, parameter and result ranges
+The walk and the AST range passes cannot go yet: PIR's ceiling on an array comes from `nowrap`'s record walk and
+`contents.psm`, which would have to be ported first; the refused functions use the walk, parameter and result ranges
 are collected by its record walk, which has to see every call, and the guarded loop versions are the AST passes'.
 
 **What a new form has to respect.** Each of these was a bug first:
@@ -1727,7 +1725,12 @@ before the facts were PIR's own.)
    from before this round printed it wrong too.
 3. Done (2026-12-26): PIR emission is the default. It needed one thing of the interpreter: a struct stored by
    value, filled from a read or a call, is copied where that runs (`PirStep.SNAPSHOT`), as the compiled program does.
-   What the default proves less of than the walk is in KNOWN_ISSUES, four freestanding benchmarks among it. Still to do: delete the statements' walk and the
+   Four freestanding benchmarks then ran more instructions than from the walk, up to 1.8x. Six rules closed it:
+   what a container holds is widened after what it follows, and dropped later; a name is widened first to the
+   literals it is compared with; a give-up keeps the length of what nothing pushes to; a literal table read at a
+   power-of-two stride is that column; an array's or a view's access that ran was in range, `@unchecked` or not;
+   and the walk's own array analysis (`src/ir/contents.psm`) is a ceiling on an array's hull. 19 of the 20 now
+   execute what the walk does, and `bytecode_interpreter` 1.04x with the same checks and marks. Still to do: delete the statements' walk and the
    AST range passes, which needs the refusals and the loop steps above first.
 4. P10, PIR in `.plib`: waits on question 4 of §22.
 

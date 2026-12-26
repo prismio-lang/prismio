@@ -353,6 +353,11 @@ internal fn paramRangesAnalysePir(func: ASTNode, lowered: Int) {
         let key = returnRangeKey(call.s2)
         if (ir_range_known(key)) { pirFactsSeedCall(step - start, ir_range_lo(key), ir_range_hi(key)) }
     }
+    let mut names: Vec<String> = []
+    let mut los: Vec<I64> = []
+    let mut his: Vec<I64> = []
+    nowrapArrayBounds(func, paramRangesEntry(func), names, los, his)
+    for i in 0..<names.length { pirFactsSeedContents(names[i], los[i], his[i]) }
     pirFactsAnalyse(lowered, params, func.child2)
 }
 
