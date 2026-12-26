@@ -1682,7 +1682,7 @@ are collected by its record walk, which has to see every call, and the guarded l
 - A handed member chain must restore `irMemberRootValue`, which the release after it reads.
 
 **How it is checked.** `tools/pir_emit_compare.py` compares the walk's IR with PIR's after `-O3` per function,
-`--against <old>` compares both with an older compiler, `pir_impact/audit.py --build-flag=--pir-emit` compares the ledgers, and
+`--against <old>` compares both with an older compiler, `pir_impact/audit.py`, run with `--build-flag=--no-pir-emit` and without, compares the ledgers, and
 `tools/sanitizer_smoke.py --build-flag=--pir-emit` runs AddressSanitizer. On the branch at this date: 0 violations and
 equal leaks with and without the flag, program by program (1,094 programs), 0 sanitizer failures, and a compiler built
 through `--pir-emit` emits the same IR for `src/main.psm`, with the flag and without it. 93 programs hold a function
