@@ -264,7 +264,9 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     if (stmt.kind == NodeKind.VARIABLE_DECL) {
         // A binding the walk declares where the call or literal that initialises it is emitted.
         if (pirBindsNumber(program, stmt) or pirBindsElement(stmt) or nodeIsNull(stmt.child2)) {
-            // Emitted from the builder's record of the write (pirLowerWrite).
+            // Emitted from the builder's record of the write (pirLowerWrite). One with no
+            // value yet is released by the scope all the same.
+            if (nodeIsNull(stmt.child2) and pirBindsOwned(program, stmt)) { l.owned = true }
         } else if (nodeExists(stmt.child2) and pirIsMade(stmt.child2)) {
             l.letOf.insert(addressOf(stmt.child2) as U64, l.lets.length)
             l.lets.push(at)
@@ -479,6 +481,14 @@ public fn pirOwnedMergeExit(program: PirProgram, f: PirFunc, l: PirLowering, nod
         // The local of the result's name, whichever value it was last given.
         let mut binding = pirNamedBinding(l, f.valName[result], mark)
         if (binding < 0) { binding = pirBindingOf(l, same) }
+        // A binding declared with no value takes the branch's result, which no step holds:
+        // the walk reads the name.
+        if (binding >= 0 and binding < mark and l.boundValue[binding] < 0) {
+            l.boundValue[binding] = result
+            l.made[result] = pirEmitStep(l, PirLowOp.NOTHING, f.nodeAst[node], 0, 0)
+            l.known[result] = true
+            continue
+        }
         if (binding < 0 or binding >= mark
                 or (l.same[result] >= 0 and l.same[result] != l.boundValue[binding])) {
             pirRefuse(l, "a merged value that is not one outer local")
@@ -657,6 +667,11 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
     if (stmt.kind == NodeKind.VARIABLE_DECL and nodeIsNull(stmt.child2)) {
         if (nodeHasType(stmt) and nodeGetType(stmt).kind == TypeKind.ARRAY) { return }
         let declared = f.writes.value[write]
+        // The scope releases what an arm or a later statement assigns an owned one.
+        if (pirBindsOwned(program, stmt)) {
+            pirBindDeclared(l, stmt, declared, at)
+            return
+        }
         let made = pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
         if (declared >= 0) { pirName(l, declared, made) }
         return
@@ -728,7 +743,8 @@ private fn pirOwnedAssign(f: PirFunc, l: PirLowering, write: Int) {
         return
     }
     pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
-    l.same[value] = l.boundValue[i]
+    // A binding declared with no value is no value's yet.
+    if (l.boundValue[i] >= 0) { l.same[value] = l.boundValue[i] }
     l.typed[value] = stmt.child1
     pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
 }
@@ -858,6 +874,15 @@ public fn pirOwnedKept(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     pirName(l, value, made)
     pirBind(l, decl, value, made)
     return true
+}
+
+// The walk's declaration at `at`, which has no value: its slot is what a release reads.
+private fn pirBindDeclared(l: PirLowering, stmt: ASTNode, value: Int, at: Ptr) {
+    let step = pirEmitStep(l, PirLowOp.BIND, at, pirEmitStep(l, PirLowOp.NOTHING, at, 0, 0), 0)
+    if (value >= 0) { pirName(l, value, step) }
+    l.boundValue.push(value)
+    l.boundStep.push(step)
+    l.boundName.push(stmt.s1.clone())
 }
 
 private fn pirBind(l: PirLowering, decl: Int, value: Int, made: Int) {

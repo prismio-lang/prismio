@@ -1,0 +1,49 @@
+// An owned local declared with no value and assigned by an arm, or made by a value `if`:
+// the scope releases what it was given, on each path out.
+
+import std.string
+
+fn word(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+
+fn assigned(n: Int) -> String {
+    let v: String
+    if (n > 0) { v = word(n) } else { v = "no".clone() }
+    return v
+}
+
+fn chosen(n: Int) -> Int {
+    let text = if (n > 0) { word(n) } else { word(0 - n) }
+    if (n > 5) { return 0 }
+    return text.length
+}
+
+fn looped(n: Int) -> Int {
+    let mut total = 0
+    for i in 0..<n {
+        let text = if (i % 2 == 0) { word(i) } else { "odd".clone() }
+        if (i == 6) { break }
+        if (i == 3) { continue }
+        total = total + text.length
+    }
+    return total
+}
+
+fn replaced(n: Int) -> String {
+    let v: String
+    if (n > 0) { v = word(n) } else { v = word(0) }
+    let mut out = v.concat("!")
+    if (n > 1) { out = out.concat("?") }
+    return out
+}
+
+@test
+fn eachArm() {
+    assert(assigned(1).equals(word(1)))
+    assert(assigned(0).equals("no"))
+    assert(chosen(1) == 35)
+    assert(chosen(9) == 0)
+    assert(chosen(0 - 2) == 35)
+    assert(looped(10) == 35 * 3 + 3 * 2)
+    assert(replaced(2).equals("a string longer than twelve bytes 2!?"))
+    assert(replaced(0).equals("a string longer than twelve bytes 0!"))
+}
