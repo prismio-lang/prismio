@@ -699,6 +699,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         } else if (f.op[node] == PirOp.CALL) {
             pirLowerCall(program, f, l, node)
             pirOwnedCall(program, f, l, node)
+        } else if (pirLeftToPush(program, f, l, node)) {
+            pirName(l, pirResultAt(f, node, 0), pirEmitStep(l, PirLowOp.NOTHING, f.nodeAst[node], 0, 0))
         } else if (f.op[node] == PirOp.STRUCT) {
             pirLowerStruct(program, f, l, node)
             pirOwnedCall(program, f, l, node)

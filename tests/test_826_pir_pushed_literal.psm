@@ -1,0 +1,30 @@
+// A struct literal pushed into a Vec that holds it inline is built in place from its fields.
+
+struct Way {
+    root: Int,
+    part: Bool,
+    depth: Int,
+}
+
+fn add(inout ways: Vec<Way>, way: Way) {
+    ways.push(Way { root: way.root, part: way.part, depth: way.depth + 1 })
+}
+
+fn counted(n: Int) -> Vec<Way> {
+    let mut out: Vec<Way> = []
+    for i in 0..<n {
+        out.push(Way { root: i, part: i % 2 == 0, depth: n - i })
+    }
+    out.push(Way { root: 0 - 1, part: false, depth: n })
+    return out
+}
+
+@test
+fn builtInPlace() {
+    let mut ways = counted(3)
+    assert(ways.length == 4)
+    assert(ways[2].root == 2 and ways[2].part and ways[2].depth == 1)
+    assert(ways[3].depth == 3)
+    add(ways, Way { root: 7, part: true, depth: 4 })
+    assert(ways[4].root == 7 and ways[4].depth == 5)
+}

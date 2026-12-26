@@ -874,6 +874,27 @@ the bound compare (`icmp ult` on the narrow index) and keeps both counters for i
 target is not the fix (knapsack 3.14 -> 3.85 M, prime_sieve 5.38 -> 5.88 M, edit_distance 4.19 -> 4.37 M). What is
 wanted is a form of the check LLVM widens whole.
 
+### A literal pushed into a Vec reads the length after the push took its slot
+
+An element a Vec holds inline is built in place, so `length` in one of its fields counts the element
+being built. This prints 2, not 1:
+
+```prismio
+import std.io
+
+struct Way { depth: Int }
+
+fn main() -> Int {
+    let mut out: Vec<Way> = []
+    out.push(Way { depth: 1 })
+    out.push(Way { depth: out.length })
+    println(out[1].depth.toString())
+    return 0
+}
+```
+
+PIR keeps the function it is in on the walk (`a computed value of type Way`).
+
 ### A `Vec` literal heap-allocates and costs 4.3x the same literal left as an array
 
 Measured 2026-10-07: a function called 20,000,000 times that builds
