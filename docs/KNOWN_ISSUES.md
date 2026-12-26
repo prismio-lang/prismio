@@ -874,6 +874,13 @@ the bound compare (`icmp ult` on the narrow index) and keeps both counters for i
 target is not the fix (knapsack 3.14 -> 3.85 M, prime_sieve 5.38 -> 5.88 M, edit_distance 4.19 -> 4.37 M). What is
 wanted is a form of the check LLVM widens whole.
 
+### The pinned seed cannot build the tree on Windows
+
+CI run 51938665678 (2026-12-26, x64 and arm64): the seed's compiler refuses every `std` import with
+`P1164 standard-library module … resolves outside the selected toolchain`. The check is
+`compiler_path_within` (`runtime/build_driver.c`), added after the last run that passed on Windows
+(2026-12-09). The cause is not known; Linux and macOS pass it.
+
 ### A literal pushed into a Vec reads the length after the push took its slot
 
 An element a Vec holds inline is built in place, so `length` in one of its fields counts the element
