@@ -348,6 +348,47 @@ view into it back, where the analysis says it may keep it (a field, a global, a 
 another function), or where the call starts a task: one struct per such call is never released
 (`tests/test_539_counted_element_arguments.psm`, `tests/test_540_counted_element_indirect_calls.psm`).
 
+### A node read out of a cycle-managed field is collected while still held
+
+**Unsound.** Measured 2026-12-26 under AddressSanitizer, with and without `--no-pir-emit`. A read of a cyclic field
+takes no count, so the collector frees the cycle while a local still holds one of its nodes:
+
+```
+import std.io
+extern fn node_to_ptr(n: Node borrow) -> String alias
+extern fn ptr_to_node(p: String borrow) -> Node alias
+extern fn cyc_collect_now()
+struct Node { id: Int, peer: Node? }
+fn build() -> Vec<Node> {
+    let mut owner: Vec<Node> = []
+    owner.push(Node { id: 1, peer: none })
+    owner.push(Node { id: 2, peer: none })
+    let a = owner[0]
+    let b = owner[1]
+    a.peer = ptr_to_node(node_to_ptr(b))
+    b.peer = ptr_to_node(node_to_ptr(a))
+    return owner
+}
+fn mirror(src: Vec<Node>, inout dst: Vec<Node>) {
+    for i in 0..<src.length { dst.push(src[i]) }
+}
+fn main() -> Int {
+    let mut last: Node? = none
+    if (true) {
+        let v = build()
+        let mut w: Vec<Node> = []
+        mirror(v, w)
+        last = v[0].peer
+    }
+    cyc_collect_now()
+    println(expect(last).id)
+    return 0
+}
+```
+
+Delete `b.peer = ...` and it reads correctly, only because of the leak below: releasing a dead node's edges has to
+come after such a read is counted or pinned.
+
 ### A cycle-managed struct releases neither an edge that closes no cycle nor its own buffers
 
 Measured 2026-12-26 with `--verify`, 0 violations in both.
@@ -356,7 +397,7 @@ Measured 2026-12-26 with `--verify`, 0 violations in both.
   `tests/test_52_aif_cycle_collector.psm`, delete `b.peer = ...` from `build_cycle`: the node `a.peer`
   points at keeps the dead node's count and is never freed. A release on death needs every traversed
   edge to be a counted one, and `aif_field_is_counted` can answer no for a field the collector
-  traverses.
+  traverses. It also needs the entry above fixed first.
 - No release function reached `cyc_set_type` in any shape tried (a `String`, `Vec<Int>`, `Vec<Node>`,
   struct, optional struct or enum field), and the `String` and `Vec` buffers leaked. If one ever does
   reach it, the generated release frees the payload pointer, and the block starts `CYC_HDR` before it.
