@@ -712,6 +712,10 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirOwnedCall(program, f, l, node)
         } else if (f.op[node] == PirOp.FIELD) {
             pirLowerField(program, f, l, node)
+        } else if (f.op[node] == PirOp.TAKE) {
+            // The walk's read of the field moves it out, so the value is this function's.
+            pirLowerField(program, f, l, node)
+            pirOwnedCall(program, f, l, node)
         } else if (f.op[node] == PirOp.FIELD_SET) {
             pirLowerFieldSet(program, f, l, node)
         } else if (f.op[node] == PirOp.GLOBAL) {
@@ -737,6 +741,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirOwnedCall(program, f, l, node)
         } else if (pirOwnedUnmade(f, l, node) or pirOwnedWraps(f, l, node)) {
             // The walk's `return` makes it.
+        } else if (pirOwnedIsSame(program, f, l, node)) {
+            // Nothing is made.
         } else if (pirOwnedDrop(f, l, node)) {
             // The walk's scope releases it.
         } else if (f.op[node] == PirOp.IS_SOME) {

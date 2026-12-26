@@ -309,6 +309,8 @@ private fn pirCollection(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     let base = pirOperandAt(f, node, 0)
     // A local bound to an element is read by the walk, by its name: -1, nothing to hand over.
     if (pirReadsElementLet(f, l, base, basePtr)) { return -1 }
+    // One a call made and nothing binds, the walk's emitter indexes and releases.
+    if (pirReadsTemporary(f, l, base, basePtr)) { return pirOperandOf(program, f, l, base) }
     // So is what a `for` walks, which the loop's emitter holds under a name of its own.
     let written = ptr_to_node(basePtr)
     if (l.named and written.kind == NodeKind.IDENTIFIER_EXPR and written.s1.startsWith("$for_")) { return -1 }

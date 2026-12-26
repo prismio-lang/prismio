@@ -543,6 +543,22 @@ private fn pirWrappedReturn(f: PirFunc, l: PirLowering, node: Int) -> Ptr {
     return at
 }
 
+// A reference's `T?` is the pointer or null, so a wrapping nothing writes is the value
+// itself, under the same hold. False where `node` is no such wrapping.
+public fn pirOwnedIsSame(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
+    if (f.op[node] != PirOp.WRAP or f.opCount[node] != 1 or f.resCount[node] != 1
+            or ptr_to_node(f.nodeAst[node]).kind == NodeKind.CAST_EXPR) {
+        return false
+    }
+    let result = pirResultAt(f, node, 0)
+    let inner = pirOperandAt(f, node, 0)
+    if (pirIsOwnedType(program.types, f.valType[result]) == false or l.known[inner] == false) { return false }
+    l.same[result] = pirSameAs(l, inner)
+    l.typed[result] = l.typed[inner]
+    pirName(l, result, l.made[inner])
+    return true
+}
+
 // Whether `node` wraps a returned value: the walk's `return` wraps it, over the value inside.
 public fn pirOwnedWraps(f: PirFunc, l: PirLowering, node: Int) -> Bool {
     return nodeExists(pirWrappedReturn(f, l, node))
