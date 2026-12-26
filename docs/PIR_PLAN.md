@@ -1935,7 +1935,8 @@ pointer to a pointer, each with a range check that must still fire.
 
 #### What is left (2026-12-26)
 
-123 refusals. 114 before `8df69239`, which added `test_837` and with it 12 refused functions: its kept views are now
+118 refusals (a temporary stored into a frame struct's field where names are kept, a `??` answering an optional
+number, and a `dyn` call with an `inout` argument now lower). Before those, 123. 114 before `8df69239`, which added `test_837` and with it 12 refused functions: its kept views are now
 past the `list_hold` refusal for two, and the rest need PIR to model a variable that holds a Vec (an assignment to
 something but an owned local; a loop's owned value that is not one outer local). A part of a counted element passed to a
 call is now the walk's to read where no later argument can write (no `HOLD` step). Nothing here is blocked; it is not

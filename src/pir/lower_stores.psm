@@ -76,7 +76,7 @@ public fn pirLowerFieldSet(program: PirProgram, f: PirFunc, l: PirLowering, node
     // the scope releases and no step here does.
     let object = ptr_to_node(target.child1)
     let kind = ptr_to_node(written.child2).kind
-    if ((kind == NodeKind.CALL_EXPR or kind == NodeKind.STRUCT_LITERAL_EXPR)
+    if (l.named == false and (kind == NodeKind.CALL_EXPR or kind == NodeKind.STRUCT_LITERAL_EXPR)
             and object.kind == NodeKind.IDENTIFIER_EXPR and pirIsBound(l, pirOperandAt(f, node, 0))
             and pirIsNumber(program.types, f.valType[value]) == false
             and aif_type_is_reclaimed(program.types.name[f.valType[pirOperandAt(f, node, 0)]]) != 1) {

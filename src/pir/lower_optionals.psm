@@ -148,7 +148,7 @@ public fn pirLowerCoalesce(program: PirProgram, f: PirFunc, l: PirLowering, bran
         return
     }
     let value = pirResultAt(f, branch, answer)
-    if (pirIsNumber(program.types, f.valType[value]) == false and pirIsOwnedType(program.types, f.valType[value]) == false) {
+    if (pirIsPlain(program.types, f.valType[value]) == false and pirIsOwnedType(program.types, f.valType[value]) == false) {
         pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
         return
     }

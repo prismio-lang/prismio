@@ -238,7 +238,7 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
 
 // `after` is the local written at `argPtr`, which `before` was: the same object. Versions of
 // an `inout` parameter are already marked so.
-private fn pirRebound(f: PirFunc, l: PirLowering, after: Int, before: Int, argPtr: Ptr) {
+public fn pirRebound(f: PirFunc, l: PirLowering, after: Int, before: Int, argPtr: Ptr) {
     if (l.version[after] < 0 or l.ok == false) { return }
     let same = pirSameAs(l, before)
     if (l.known[same] == false) {

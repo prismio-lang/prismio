@@ -4,6 +4,7 @@
 
 import std.string
 import ast.nodes
+import ast.types
 import pir.types
 import pir.graph
 import pir.builder
@@ -15,8 +16,10 @@ import pir.lower_owned
 
 public fn pirLowerDynCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
-    if (f.resCount[node] > 1 or f.opCount[node] < 1) {
-        pirRefuse(l, "a `dyn` call with an `inout` argument")
+    // After what the call answers come the values its `inout` arguments are given back as.
+    let answers = if (nodeGetType(written).kind == TypeKind.VOID) { 0 } else { 1 }
+    if (f.opCount[node] < 1 or f.resCount[node] < answers) {
+        pirRefuse(l, "a `dyn` call of another form")
         return
     }
     if (pirResultIsHeld(program, f, l, node) == false) { return }
@@ -42,6 +45,14 @@ public fn pirLowerDynCall(program: PirProgram, f: PirFunc, l: PirLowering, node:
         return
     }
     pirLowerHanded(f, l, node, args, operands)
+    for k in answers..<f.resCount[node] {
+        let result = pirResultAt(f, node, k)
+        let from = f.valFrom[result]
+        let mut at = written.child1
+        if (from > 0) { at = written.child2 }
+        for i in 1..<from { at = ptr_to_node(at).next }
+        pirRebound(f, l, result, pirOperandAt(f, node, from), at)
+    }
 }
 
 // A value made a trait object: a box on the frame around it, which owns nothing.
