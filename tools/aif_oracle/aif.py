@@ -292,6 +292,7 @@ FFI_ALLOCATES_THROUGH_ARENA_HINT = {
     'str_concat', 'str_substring', 'str_slice', 'str_with_capacity', 'str_clone',
     'str_clone_n', 'str_own', 'str_from_double', 'str_from_double_fixed',
     'int_to_str', 'list_new', 'list_new_with_capacity', 'list_new_filled', 'soa', 'aos',
+    'list_hold',
     # Codegen allocates the received value by its placement; see contracts.psm.
     'chan_recv_copy',
 }
@@ -391,6 +392,7 @@ def elem_key(container_type):
 # conservatively -- it may already be shared and may already outlive us.
 FFI_RETURNS_PRODUCE = {
     'list_new', 'list_new_with_capacity', 'list_new_filled',
+    'list_hold',
     'soa', 'aos',
     'str_concat', 'str_substring', 'str_slice',
     '__builtin_string_inline',

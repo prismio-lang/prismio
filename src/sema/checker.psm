@@ -22,6 +22,7 @@ import sema.decl_index
 import sema.borrow_fields
 import sema.stored_borrows
 import sema.handed_back
+import sema.keep_views
 import sema.handed_moves
 import sema.task_blocking
 import sema.tags
@@ -7648,6 +7649,7 @@ public fn analyzeModule(module: ASTNode) {
         semaCheckHandedBack(module, handed)
         if (diag_error_count() == 0) { semaCheckHandedMoves(module, handed) }
     }
+    if (diag_error_count() == 0) { semaKeepViews(module) }
 }
 
 // LAYOUT 3. A workload is checked exactly as a `fn() { … }` body is, and it has

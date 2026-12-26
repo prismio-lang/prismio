@@ -2745,6 +2745,9 @@ typedef struct {
     // nothing but the owner of that moment may free or resize `data` while it is set.
     // Appended after `grave_cap`, past the prefix codegen reads.
     int fused;
+    // Owners beyond the first: a variable that keeps a view of an element past this
+    // Vec's scope. Each list_release gives one back before it frees anything.
+    int held;
 } RtList;
 
 #ifndef PRISMIO_FREESTANDING
@@ -2836,6 +2839,7 @@ static void* list_new_cap(int cap, int elem_size) {
         f->grave_len = 0;
         f->grave_cap = 0;
         f->fused = 1;
+        f->held = 0;
         f->data = (void**)((unsigned char*)f + RT_LIST_FUSED_HDR);
         return f;
     }
@@ -2850,6 +2854,7 @@ static void* list_new_cap(int cap, int elem_size) {
     l->grave_len = 0;
     l->grave_cap = 0;
     l->fused = 0;
+    l->held = 0;
     size_t stride = elem_size > 0 ? (size_t)elem_size : sizeof(void*);
     size_t bytes = cap > 0 ? (size_t)cap * stride : 0;
     l->data = bytes > 0 ? (void**)rt_alloc(bytes) : NULL;
@@ -3924,9 +3929,22 @@ void list_push(void* lp, void* value) {
 //
 // Reverse order, as everywhere else a scope unwinds: an element may hold a
 // reference to one pushed before it, never after.
+// Never inlined: the caller's `Vec` header stores are otherwise moved across a release of
+// the same block, and the count with them.
+PRISMIO_NOINLINE void* list_hold(void* lp) {
+    if (lp) __atomic_fetch_add(&((RtList*)lp)->held, 1, __ATOMIC_RELAXED);
+    return lp;
+}
+
 void list_release(void* lp) {
     if (!lp) return;
     RtList* l = (RtList*)lp;
+    // Atomic: a held Vec may be moved into a task and released there. Zero means this is the
+    // only owner left, so the common path is one load.
+    if (__atomic_load_n(&l->held, __ATOMIC_ACQUIRE)
+            && __atomic_fetch_sub(&l->held, 1, __ATOMIC_ACQ_REL) > 0) {
+        return;
+    }
 #ifndef PRISMIO_FREESTANDING
     if (l->fused == RT_LIST_REF_LEASE) {
         RtRefBits* state = ref_state(l);

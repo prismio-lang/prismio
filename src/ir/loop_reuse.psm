@@ -83,6 +83,9 @@ internal fn loopReuseNames(stmt: ASTNode) -> Vec<String> {
         let decl = ptr_to_node(p)
         p = decl.next
         if (loopReuseCandidate(decl) == false) { continue }
+        // A held Vec outlives its iteration (src/sema/keep_views.psm), so its block is not
+        // the next one's to empty.
+        if (loopReuseIsHeld(body, decl.s1)) { continue }
         loopReuseCounter = loopReuseCounter + 1
         let name = "$reuse.".concat(decl.s1, ".", loopReuseCounter.toString())
         // Replaced, not kept: a loop emitted again (a version of the loop around it, another
@@ -92,6 +95,17 @@ internal fn loopReuseNames(stmt: ASTNode) -> Vec<String> {
         names.push(name)
     }
     return names
+}
+
+private fn loopReuseIsHeld(body: ASTNode, name: String) -> Bool {
+    return astAnyChain(body.child1, |n: ASTNode| loopReuseHolds(n, name))
+}
+
+private fn loopReuseHolds(n: ASTNode, name: String) -> Bool {
+    if (n.kind != NodeKind.CALL_EXPR or nodeIsNull(n.child1) or nodeIsNull(n.child2)) { return false }
+    let argument = ptr_to_node(n.child2)
+    return ptr_to_node(n.child1).s1.equals("list_hold") and argument.kind == NodeKind.IDENTIFIER_EXPR
+        and argument.s1.equals(name)
 }
 
 internal fn loopReuseTypeOf(name: String) -> String {

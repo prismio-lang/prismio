@@ -2585,6 +2585,11 @@ public fn generateModulePir(module: ASTNode, planned: Vec<PirProgram>, explain: 
     ir_declare_function_param("i32")
     ir_declare_function_end()
 
+    // One more owner of a Vec (src/sema/keep_views.psm).
+    ir_declare_function_begin("list_hold", "ptr")
+    ir_declare_function_param("ptr")
+    ir_declare_function_end()
+
     ir_declare_function_begin("list_elem_hold", "i32")
     ir_declare_function_param("ptr")
     ir_declare_function_param("ptr")

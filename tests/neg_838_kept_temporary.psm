@@ -1,0 +1,18 @@
+// A view of a temporary Vec cannot outlive the block that made it: there is no name to hold.
+struct Node { id: Int }
+
+fn one(id: Int) -> Vec<Node> {
+    let mut v: Vec<Node> = []
+    v.push(Node { id: id })
+    return v
+}
+
+@test
+fn temporaryCannotBeKept() {
+    let outer = one(1)
+    let mut best = outer[0]
+    if (true) {
+        @expect("P4001", message: "`best` would keep a value of a Vec that ends with this block")
+        best = one(2)[0]
+    }
+}

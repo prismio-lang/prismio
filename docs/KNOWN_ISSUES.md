@@ -48,35 +48,6 @@ history at `c9f71ef`: `git show c9f71ef:aif/evidence/RESULTS-<name>.md`
 **These are unsoundness.** None of the programs writes `import std.raw`, so each breaks the rule in
 [`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md). 
 
-### An outer local keeps what it read from a `Vec` that is gone
-
-**Unsound, in safe code.** Measured 2026-12-26 under AddressSanitizer at `c97cf53d`, with and without
-`--no-pir-emit`. An element or a field assigned to a local of an outer scope is read after the inner
-`Vec` is released. Plain structs, no `extern`; `--verify` does not report it.
-
-```
-import std.io
-struct Node { id: Int }
-fn one(id: Int) -> Vec<Node> {
-    let mut v: Vec<Node> = []
-    v.push(Node { id: id })
-    return v
-}
-fn main() -> Int {
-    let outer = one(1)
-    let mut last = outer[0]
-    if (true) {
-        let inner = one(2)
-        last = inner[0]
-    }
-    println(last.id)
-    return 0
-}
-```
-
-The field form prints `0` instead of `2`: give `Node` only a `leaf: Leaf?` field, declare
-`let mut last: Leaf? = none` outside, and assign `last = inner[0].leaf` inside.
-
 ### `--verify` does not see a `String` or `Vec` read of a freed block
 
 The ledger records allocations and releases, and checks loads and stores through a typed pointer only. A release that
@@ -131,6 +102,17 @@ of it is returned, stored, assigned to another name or passed to a call that kee
 the whole value leaks. The check allows only the uses it knows keep a part inside, so any other use leaks too (`chainLetsPartLeave`, `src/ir/expr.psm`): `return same(c.item)`, `return v[0]` for a `Vec` of
 structs. A field PIR can move out of the value (`return c.item`) is released once. Releasing the rest needs the part to
 be moved out (more `take`s) or counted.
+
+### A `Vec` built in an inner block and read into an outer local is not released
+
+2026-12-26. `let mut row: Vec<Node> = []`, `row.push(..)`, then `best = row[0]` for a `best` declared
+outside the block: the values are right, and the `Vec` and its storage leak, once per iteration in a loop.
+A `Vec` that a call returned is released.
+
+### A reassigned `Vec` local releases only the old value
+
+2026-12-26, 0 violations. `let mut row = one(3)` then `row = one(4)`, where `one` returns a new
+`Vec<Node>`: `--verify` reports `4 allocated, 2 released, 2 leaked`.
 
 ### An element argument is not followed into a value the callee builds
 
@@ -379,8 +361,10 @@ another function), or where the call starts a task: one struct per such call is 
 
 ### A node read out of a cycle-managed field is collected while still held
 
-**Unsound.** Measured 2026-12-26 under AddressSanitizer, with and without `--no-pir-emit`. The cycle-managed form of
-[an outer local keeping what it read](#an-outer-local-keeps-what-it-read-from-a-vec-that-is-gone): a read takes no count, so the collector frees the cycle while a local still holds one of its nodes:
+**Unsound.** Measured 2026-12-26 under AddressSanitizer, with and without `--no-pir-emit`. A read takes no
+count, so the collector frees the cycle while a local still holds one of its nodes. Read out of a `Vec`
+element, the local holds the `Vec` and this does not happen (`src/sema/keep_views.psm`); a struct local
+has no such hold:
 
 ```
 import std.io
@@ -388,26 +372,18 @@ extern fn node_to_ptr(n: Node borrow) -> String alias
 extern fn ptr_to_node(p: String borrow) -> Node alias
 extern fn cyc_collect_now()
 struct Node { id: Int, peer: Node? }
-fn build() -> Vec<Node> {
-    let mut owner: Vec<Node> = []
-    owner.push(Node { id: 1, peer: none })
-    owner.push(Node { id: 2, peer: none })
-    let a = owner[0]
-    let b = owner[1]
+fn build() -> Node {
+    let a = Node { id: 1, peer: none }
+    let b = Node { id: 2, peer: none }
     a.peer = ptr_to_node(node_to_ptr(b))
     b.peer = ptr_to_node(node_to_ptr(a))
-    return owner
-}
-fn mirror(src: Vec<Node>, inout dst: Vec<Node>) {
-    for i in 0..<src.length { dst.push(src[i]) }
+    return a
 }
 fn main() -> Int {
     let mut last: Node? = none
     if (true) {
         let v = build()
-        let mut w: Vec<Node> = []
-        mirror(v, w)
-        last = v[0].peer
+        last = v.peer
     }
     cyc_collect_now()
     println(expect(last).id)

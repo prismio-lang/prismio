@@ -46,6 +46,8 @@ from harness.aif import OWNERSHIP_PROBES  # noqa: E402
 FIXTURES = [
     # A collected cycle was freed node by node while the walk was still on it.
     ("test_52_aif_cycle_collector.psm", False),
+    # A variable that outlives the Vec it read from holds it (sema/keep_views).
+    ("test_837_kept_views.psm", False),
     ("test_73_recursive_release.psm", True),
     ("test_92_field_view_provenance.psm", False),
     ("test_96_channels.psm", True),

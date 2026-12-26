@@ -422,6 +422,8 @@ private fn aifFfiAllocatesThroughArenaHint(name: String) -> Bool {
     if (name.equals("list_new")) { return true }
     if (name.equals("list_new_with_capacity")) { return true }
     if (name.equals("list_new_filled")) { return true }
+    // A second ownership of a Vec that exists (src/sema/keep_views.psm).
+    if (name.equals("list_hold")) { return true }
     if (name.equals("soa")) { return true }
     if (name.equals("aos")) { return true }
     return false
@@ -438,6 +440,7 @@ public fn aifFfiProduces(name: String) -> Bool {
     if (name.equals("list_new")) { return true }
     if (name.equals("list_new_with_capacity")) { return true }
     if (name.equals("list_new_filled")) { return true }
+    if (name.equals("list_hold")) { return true }
     if (name.equals("soa")) { return true }
     if (name.equals("aos")) { return true }
     if (name.equals("str_concat")) { return true }

@@ -24,6 +24,7 @@ import aifcore.keys
 import aifcore.sites
 import aifcore.structure
 import aifcore.tiers
+import ast.nodes
 import std.io
 import std.core.option
 import std.process
@@ -522,6 +523,11 @@ private fn siteArenaScopeFull(id: Int) -> Int {
     lastBlockers = 0
     if (id < 0 or id >= siteCount) {
         lastBlockers = AIF_ARENA_B_NOT_T1
+        return -1
+    }
+    // A held Vec, and everything in it, outlives the scope an arena would free it with.
+    if (nodeHeldVecSeen()) {
+        lastBlockers = AIF_ARENA_B_NO_STACK
         return -1
     }
     let mut mask = 0

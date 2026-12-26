@@ -856,8 +856,11 @@ private fn generateAssignment(stmt: ASTNode) {
                 generateDelayedRelease(old, val, bindingDropKind(ptr_to_node(stmt.child2)),
                                        dropReleaseType(ir_get_var_slot(varName), varType), varType.clone())
             }
-            // A Vec some binding views an element of is kept when it is replaced.
-            if (releasesOld and keepsOld == false and consumedOld == false and viewsKeepsList(varName) == false) {
+            // A holder owns one count of its Vec, also when it is given the same Vec again, so
+            // what it replaces is released whatever the new value is (src/sema/keep_views.psm).
+            if (releasesOld and irIsHolder(varName)) {
+                generateDisplacedRelease(old, "null", IR_DROP_LIST, "")
+            } else if (releasesOld and keepsOld == false and consumedOld == false and viewsKeepsList(varName) == false) {
                 generateDisplacedRelease(old, val, bindingDropKind(ptr_to_node(stmt.child2)),
                                          dropReleaseType(ir_get_var_slot(varName), varType))
             }
@@ -2195,11 +2198,12 @@ internal fn generateDrop(floor: Int, i: Int) {
     // than a blanket "moved bindings never drop" rule -- struct-field moves
     // rely on the existing field/caller agreement, and suppressing their
     // caller release regresses test_49.
+    // Except a holder, which is a second count and not a second name for one.
     let mut duplicate = "0"
-    if (storeType.equals("ptr")) {
+    if (storeType.equals("ptr") and irIsHolder(ir_drop_name(floor, i)) == false) {
         for j in 0..<i {
             let earlierType = storageType(ir_drop_type(floor, j))
-            if (earlierType.equals("ptr")) {
+            if (earlierType.equals("ptr") and irIsHolder(ir_drop_name(floor, j)) == false) {
                 let earlier = ir_get_temp_name(ir_load("ptr", ir_drop_slot(floor, j)))
                 let same = ir_get_temp_name(ir_icmp_eq("ptr", value, earlier))
                 duplicate = ir_get_temp_name(ir_or("i1", duplicate, same))
@@ -2244,6 +2248,8 @@ internal fn generateDrop(floor: Int, i: Int) {
     ir_br_numbered(doneLabel)
     ir_label_numbered(doneLabel)
 }
+
+private fn irIsHolder(name: String) -> Bool { return name.startsWith("$keep") }
 
 // `keep` is the slot of a binding the caller is returning, or "".
 private fn generateScopeDrops(floor: Int, keep: String) {

@@ -460,6 +460,16 @@ public fn nodeIsCallableBound(ref: ASTNode) -> Bool {
 // the walk. Set by the parser, read once by semaFoldConstants.
 let mut constExprSeen = false
 
+// Whether some variable holds a Vec past its scope (src/sema/keep_views.psm). An arena frees in
+// bulk and ignores a hold, so such a program is given none (src/aifcore/arenas.psm).
+let mut heldVecSeen = false
+
+public fn nodeResetHeldVec() { heldVecSeen = false }
+
+public fn nodeNoteHeldVec() { heldVecSeen = true }
+
+public fn nodeHeldVecSeen() -> Bool { return heldVecSeen }
+
 public fn nodeNoteConstExpr() { constExprSeen = true }
 
 public fn nodeConstExprSeen() -> Bool { return constExprSeen }

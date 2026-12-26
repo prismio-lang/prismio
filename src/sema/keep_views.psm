@@ -1,0 +1,444 @@
+// A variable that keeps an element or a field of a Vec past that Vec's scope keeps the Vec.
+//
+//     let mut best = outer[0]
+//     if (found) {
+//         let row = one(i)
+//         best = row[0]          // `best` is read after `row` ends
+//     }
+//
+// Each such variable is given a hidden `let mut` beside it, and each value it takes from a
+// shorter-lived Vec is followed by `hidden = list_hold(row)`. The hidden variable owns that
+// hold as any local owns a Vec, so it is given back on reassignment and on every way out, by
+// whichever emitter writes the function.
+//
+// It is a pass over the checked tree because `prev = best` needs `best`'s holder, and `best`
+// may be given its value from the inner Vec further down the loop.
+
+import std.string
+import ast.nodes
+import ast.types
+import common.diagnostics
+import common.diag_codes
+import common.lang_items
+import sema.ownership
+
+// A Vec some value was read out of: the expression naming it and the depth of the block that
+// declares its first name.
+private struct KeepVec {
+    list: Ptr,
+    depth: Int
+}
+
+// One value a variable is given: by the statement `at`, read from the Vec `vec`, or copied
+// from the variable `from`. The other one is -1.
+private struct KeepGiven {
+    into: Int,
+    at: Ptr,
+    vec: Int,
+    from: Int
+}
+
+private struct KeepScan {
+    // The declarations in scope, innermost last.
+    visible: Vec<Int>,
+    names: Vec<String>,
+    depths: Vec<Int>,
+    decls: Vec<Ptr>,
+    vecs: Vec<KeepVec>,
+    given: Vec<KeepGiven>
+}
+
+internal fn semaKeepViews(module: ASTNode) {
+    nodeResetHeldVec()
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let f = ptr_to_node(p)
+        if (f.kind == NodeKind.FUNCTION and nodeIsNull(f.genericInfo) and nodeExists(f.child2)) {
+            keepFunction(f)
+        }
+        p = f.next
+    }
+}
+
+private fn keepFunction(fnNode: ASTNode) {
+    let mut scan = KeepScan { visible: [], names: [], depths: [], decls: [], vecs: [], given: [] }
+    let mut p = fnNode.child1
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        keepDeclare(scan, param.s1, 0, ptr_null())
+        p = param.next
+    }
+    keepChain(scan, fnNode.child2, 0)
+    keepRewrite(scan)
+}
+
+private fn keepDeclare(inout scan: KeepScan, name: String, depth: Int, decl: Ptr) -> Int {
+    let at = scan.names.length
+    scan.names.push(name.clone())
+    scan.depths.push(depth)
+    scan.decls.push(decl)
+    scan.visible.push(at)
+    return at
+}
+
+private fn keepFind(scan: KeepScan, name: String) -> Int {
+    let mut i = scan.visible.length - 1
+    while (i >= 0) {
+        if (scan.names[scan.visible[i]].equals(name)) { return scan.visible[i] }
+        i = i - 1
+    }
+    return -1
+}
+
+private fn keepChain(inout scan: KeepScan, head: Ptr, depth: Int) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.BLOCK) {
+            let mark = scan.visible.length
+            keepChain(scan, n.child1, depth + 1)
+            while (scan.visible.length > mark) { scan.visible.pop() }
+        } else if (n.kind == NodeKind.VARIABLE_DECL) {
+            keepChain(scan, n.child2, depth)
+            let at = keepDeclare(scan, n.s1, depth, p)
+            if (nodeExists(n.child2)) { keepValue(scan, at, p, ptr_to_node(n.child2), depth) }
+        } else if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)
+                and nodeExists(n.child2)) {
+            keepChain(scan, n.child2, depth)
+            let target = ptr_to_node(n.child1)
+            if (target.kind == NodeKind.IDENTIFIER_EXPR) {
+                let at = keepFind(scan, target.s1)
+                if (at >= 0) { keepValue(scan, at, p, ptr_to_node(n.child2), depth) }
+            }
+        } else {
+            keepChain(scan, n.child1, depth)
+            keepChain(scan, n.child2, depth)
+            keepChain(scan, n.child3, depth)
+        }
+        p = n.next
+    }
+}
+
+// What `value` may still point into after the statement `at` gives it to `into`.
+private fn keepValue(inout scan: KeepScan, into: Int, at: Ptr, value: ASTNode, depth: Int) {
+    if (nodeHasType(value) == false) { return }
+    let kind = nodeGetType(value).kind
+    if (kind != TypeKind.STRUCT and kind != TypeKind.ENUM and kind != TypeKind.OPTIONAL
+            and kind != TypeKind.LIST) {
+        return
+    }
+    keepSource(scan, into, at, value, depth)
+}
+
+private fn keepSource(inout scan: KeepScan, into: Int, at: Ptr, value: ASTNode, depth: Int) {
+    if (value.kind == NodeKind.IDENTIFIER_EXPR) {
+        let from = keepFind(scan, value.s1)
+        if (from >= 0 and from != into) {
+            scan.given.push(KeepGiven { into: into, at: at, vec: -1, from: from })
+        }
+    } else if (value.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(value.child1)) {
+        keepSource(scan, into, at, ptr_to_node(value.child1), depth)
+    } else if (semaIsElementRead(value)) {
+        keepElement(scan, into, at, ptr_to_node(value.child2), depth)
+    } else if (value.kind == NodeKind.INDEX_EXPR and nodeExists(value.child1)) {
+        let list = ptr_to_node(value.child1)
+        if (nodeHasType(list) and nodeGetType(list).kind == TypeKind.LIST) {
+            keepElement(scan, into, at, list, depth)
+        }
+    } else if (value.kind == NodeKind.CALL_EXPR and nodeExists(value.child1)) {
+        // `expect` and `??` answer what they are given.
+        let callee = ptr_to_node(value.child1)
+        if (callee.s1.equals("expect") or langNameIsInstance(callee.s1, LangItem.OPTION_COALESCE)) {
+            let mut p = value.child2
+            while (nodeExists(p)) {
+                let argument = ptr_to_node(p)
+                keepSource(scan, into, at, argument, depth)
+                p = argument.next
+            }
+        }
+    }
+}
+
+private fn keepElement(inout scan: KeepScan, into: Int, at: Ptr, list: ASTNode, at_depth: Int) {
+    // The declaration the Vec is reached from, whose scope ends it.
+    let mut root = list
+    loop {
+        if (root.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(root.child1)) {
+            root = ptr_to_node(root.child1)
+        } else if (root.kind == NodeKind.INDEX_EXPR and nodeExists(root.child1)) {
+            root = ptr_to_node(root.child1)
+        } else if (semaIsElementRead(root)) {
+            root = ptr_to_node(root.child2)
+        } else {
+            break
+        }
+    }
+    // A temporary lives to the end of the block the statement is in.
+    let mut depth = at_depth
+    if (root.kind == NodeKind.IDENTIFIER_EXPR) {
+        let name = keepFind(scan, root.s1)
+        // A module-level Vec is not a local, and ends with the program.
+        if (name < 0) { return }
+        depth = scan.depths[name]
+    }
+    let index = scan.vecs.length
+    scan.vecs.push(KeepVec { list: node_to_ptr(list), depth: depth })
+    scan.given.push(KeepGiven { into: into, at: at, vec: index, from: -1 })
+}
+
+// Whether the Vec `list` can be named a second time, with no call run again.
+private fn keepRepeatable(list: ASTNode) -> Bool {
+    if (list.kind == NodeKind.IDENTIFIER_EXPR or list.kind == NodeKind.LITERAL_EXPR) { return true }
+    if (list.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(list.child1)) {
+        return keepRepeatable(ptr_to_node(list.child1))
+    }
+    if (list.kind == NodeKind.INDEX_EXPR and nodeExists(list.child1) and nodeExists(list.child2)) {
+        return keepRepeatable(ptr_to_node(list.child1)) and keepRepeatable(ptr_to_node(list.child2))
+    }
+    if (semaIsElementRead(list)) {
+        let first = ptr_to_node(list.child2)
+        return keepRepeatable(first) and nodeExists(first.next)
+            and keepRepeatable(ptr_to_node(first.next))
+    }
+    return false
+}
+
+private fn keepRewrite(inout scan: KeepScan) {
+    // How deep the Vecs are that each variable may have been given a value of, through any
+    // number of copies.
+    let mut reach = Vec<Int>.filled(scan.names.length, 0)
+    let mut changed = true
+    while (changed) {
+        changed = false
+        for g in scan.given {
+            let mut depth = 0
+            if (g.vec < 0) {
+                depth = reach[g.from]
+            } else {
+                depth = scan.vecs[g.vec].depth
+            }
+            if (depth > reach[g.into]) {
+                reach[g.into] = depth
+                changed = true
+            }
+        }
+    }
+
+    // A variable holds when that is deeper than itself, and then whatever copies from one
+    // that holds, and whatever one that holds copies from.
+    let mut holds = Vec<Bool>.filled(scan.names.length, false)
+    let mut any = false
+    for v in 0..<scan.names.length {
+        if (reach[v] > scan.depths[v]) {
+            holds[v] = true
+            any = true
+        }
+    }
+    if (any == false) { return }
+    changed = true
+    while (changed) {
+        changed = false
+        for g in scan.given {
+            if (g.from < 0 or holds[g.into] == holds[g.from]) { continue }
+            // Every copy of a held value holds, however long it lives: the source may be
+            // given another Vec while the copy is still read.
+            holds[g.into] = true
+            holds[g.from] = true
+            changed = true
+        }
+    }
+
+    // The Vec types each holding variable may hold: one hidden variable for each.
+    let mut types: Vec<Vec<String>> = []
+    let mut typeOf: Vec<Vec<Ptr>> = []
+    for i in 0..<scan.names.length {
+        types.push([])
+        typeOf.push([])
+    }
+    changed = true
+    while (changed) {
+        changed = false
+        for g in scan.given {
+            if (holds[g.into] == false) { continue }
+            if (g.vec >= 0) {
+                if (keepAddType(types[g.into], typeOf[g.into], ptr_to_node(scan.vecs[g.vec].list))) {
+                    changed = true
+                }
+            } else {
+                for k in 0..<types[g.from].length {
+                    if (keepAddType(types[g.into], typeOf[g.into], ptr_to_node(typeOf[g.from][k]))) {
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+
+    // Backwards, so that what one statement needs is written in the order it was found.
+    let mut i = scan.given.length - 1
+    while (i >= 0) {
+        let g = scan.given[i]
+        i = i - 1
+        if (holds[g.into] == false) { continue }
+        let at = ptr_to_node(g.at)
+        if (g.vec >= 0) {
+            let list = ptr_to_node(scan.vecs[g.vec].list)
+            if (keepRepeatable(list) == false) {
+                // One that lives as long as the variable needs no hold.
+                if (scan.vecs[g.vec].depth > scan.depths[g.into]) {
+                    diag_error_at_code(DIAG_SEMA_ERROR, at.file, at.line, at.col, at.len,
+                        "`".concat(scan.names[g.into], "` would keep a value of a Vec that ends with this block; give the Vec a name outside it with `let`"))
+                }
+                continue
+            }
+            let k = keepTypeIndex(types[g.into], list)
+            keepAfter(at, keepHold(at, keepHidden(scan.names[g.into], k), keepCopy(list)))
+        } else {
+            for k in 0..<types[g.from].length {
+                let source = ptr_to_node(typeOf[g.from][k])
+                let held = keepTypeIndex(types[g.into], source)
+                let name = keepName(at, keepHidden(scan.names[g.from], k), nodeGetType(source))
+                keepAfter(at, keepHold(at, keepHidden(scan.names[g.into], held), name))
+            }
+        }
+    }
+
+    for v in 0..<scan.names.length {
+        if (holds[v] == false) { continue }
+        if (nodeIsNull(scan.decls[v])) {
+            // A parameter: what it is given must outlive the caller's variable.
+            diag_error_code(DIAG_SEMA_ERROR, "`".concat(scan.names[v], "` is a parameter and cannot keep a value of a local Vec; copy it into a local first"))
+            continue
+        }
+        nodeNoteHeldVec()
+        let decl = ptr_to_node(scan.decls[v])
+        for k in 0..<types[v].length {
+            let t = nodeGetType(ptr_to_node(typeOf[v][k]))
+            keepBefore(decl, keepDecl(decl, keepHidden(scan.names[v], k), t))
+        }
+    }
+}
+
+private fn keepHidden(name: String, k: Int) -> String {
+    return "$keep".concat(k.toString(), "$", name)
+}
+
+private fn keepTypeIndex(types: Vec<String>, list: ASTNode) -> Int {
+    let key = typeSemKey(nodeGetType(list))
+    for k in 0..<types.length {
+        if (types[k].equals(key)) { return k }
+    }
+    return -1
+}
+
+private fn keepAddType(inout types: Vec<String>, inout nodes: Vec<Ptr>, list: ASTNode) -> Bool {
+    if (keepTypeIndex(types, list) >= 0) { return false }
+    types.push(typeSemKey(nodeGetType(list)))
+    nodes.push(node_to_ptr(list))
+    return true
+}
+
+private fn keepCopy(source: ASTNode) -> ASTNode {
+    let copy = createNode(source.kind)
+    copy.s1 = source.s1.clone()
+    copy.s2 = source.s2.clone()
+    copy.i1 = source.i1
+    copy.i2 = source.i2
+    copy.i3 = source.i3
+    nodeSpanFrom(copy, source)
+    copy.typeInfo = source.typeInfo
+    copy.genericInfo = source.genericInfo
+    copy.child1 = keepCopyChain(source.child1)
+    copy.child2 = keepCopyChain(source.child2)
+    copy.child3 = keepCopyChain(source.child3)
+    return copy
+}
+
+private fn keepCopyChain(head: Ptr) -> Ptr {
+    let copies = nodeList()
+    let mut p = head
+    while (nodeExists(p)) {
+        nodeListPush(copies, keepCopy(ptr_to_node(p)))
+        p = ptr_to_node(p).next
+    }
+    return copies.head
+}
+
+private fn keepName(at: ASTNode, name: String, t: TypeInfo) -> ASTNode {
+    let ident = createNode(NodeKind.IDENTIFIER_EXPR)
+    nodeSpanFrom(ident, at)
+    ident.s1 = name.clone()
+    nodeSetType(ident, t)
+    return ident
+}
+
+private fn keepCall(at: ASTNode, symbol: String, argument: Ptr, t: TypeInfo) -> ASTNode {
+    let callee = createNode(NodeKind.IDENTIFIER_EXPR)
+    nodeSpanFrom(callee, at)
+    callee.s1 = symbol.clone()
+    let call = createNode(NodeKind.CALL_EXPR)
+    nodeSpanFrom(call, at)
+    call.child1 = node_to_ptr(callee)
+    call.child2 = argument
+    nodeSetType(call, t)
+    return call
+}
+
+// `hidden = list_hold(list)`
+private fn keepHold(at: ASTNode, hidden: String, list: ASTNode) -> ASTNode {
+    let t = nodeGetType(list)
+    let call = keepCall(at, "list_hold", node_to_ptr(list), t)
+    call.s2 = "list_hold"
+    let assign = createNode(NodeKind.ASSIGNMENT_STATEMENT)
+    nodeSpanFrom(assign, at)
+    assign.child1 = node_to_ptr(keepName(at, hidden, t))
+    assign.child2 = node_to_ptr(call)
+    return assign
+}
+
+// `let mut hidden: Vec<T> = []`
+private fn keepDecl(at: ASTNode, hidden: String, t: TypeInfo) -> ASTNode {
+    let decl = createNode(NodeKind.VARIABLE_DECL)
+    nodeSpanFrom(decl, at)
+    decl.s1 = hidden.clone()
+    decl.i1 = 1
+    decl.child2 = node_to_ptr(keepCall(at, "list_new", ptr_null(), t))
+    nodeSetType(decl, t)
+    return decl
+}
+
+private fn keepAfter(at: ASTNode, added: ASTNode) {
+    added.next = at.next
+    at.next = node_to_ptr(added)
+}
+
+// Puts `added` in `at`'s place in its chain and moves `at` after it, so that no predecessor
+// has to be found.
+private fn keepBefore(at: ASTNode, added: ASTNode) {
+    let moved = createNode(at.kind)
+    moved.s1 = at.s1.clone()
+    moved.s2 = at.s2.clone()
+    moved.i1 = at.i1
+    moved.i2 = at.i2
+    moved.i3 = at.i3
+    nodeSpanFrom(moved, at)
+    moved.typeInfo = at.typeInfo
+    moved.genericInfo = at.genericInfo
+    moved.child1 = at.child1
+    moved.child2 = at.child2
+    moved.child3 = at.child3
+    moved.next = at.next
+
+    at.kind = added.kind
+    at.s1 = added.s1.clone()
+    at.s2 = added.s2.clone()
+    at.i1 = added.i1
+    at.i2 = added.i2
+    at.i3 = added.i3
+    at.typeInfo = added.typeInfo
+    at.genericInfo = added.genericInfo
+    at.child1 = added.child1
+    at.child2 = added.child2
+    at.child3 = added.child3
+    at.next = node_to_ptr(moved)
+}

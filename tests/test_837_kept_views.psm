@@ -1,0 +1,211 @@
+// test: suite=aif
+// A variable that keeps a view of a Vec element past the Vec's scope holds the Vec
+// (src/sema/keep_views.psm). Every value is asserted, after `churn` has taken whatever was
+// freed: `--verify` does not see a read of a released block, so tools/sanitizer_smoke.py runs
+// this under AddressSanitizer too.
+import std.io
+import std.string
+
+struct Node { id: Int }
+struct Leaf { id: Int }
+struct Twig { leaf: Leaf? }
+struct Box { n: Node }
+struct Rows { items: Vec<Node> }
+
+fn one(id: Int) -> Vec<Node> {
+    let mut v: Vec<Node> = []
+    v.push(Node { id: id })
+    return v
+}
+fn twig(id: Int) -> Vec<Twig> {
+    let mut v: Vec<Twig> = []
+    v.push(Twig { leaf: Leaf { id: id } })
+    return v
+}
+// Something to take the freed block, so a stale read would see it.
+fn churn() -> Int {
+    let mut n = 0
+    for i in 0..<8 { n = n + one(900 + i)[0].id }
+    return n
+}
+
+fn block() -> Int {
+    let outer = one(1)
+    let mut last = outer[0]
+    if (true) {
+        let inner = one(2)
+        last = inner[0]
+    }
+    churn()
+    return last.id
+}
+fn loops() -> Int {
+    let outer = one(100)
+    let mut best = outer[0]
+    let mut prev = outer[0]
+    for i in 1..<8 {
+        let row = one(i)
+        if (i % 2 == 1) {
+            prev = best
+            best = row[0]
+        }
+        churn()
+        if (i == 6) { break }
+    }
+    churn()
+    return best.id * 1000 + prev.id
+}
+fn twice() -> Int {
+    let outer = one(100)
+    let mut best = outer[0]
+    let mut i = 0
+    while (i < 4) {
+        let row = one(i)
+        let other = one(i + 50)
+        best = other[0]
+        best = row[0]
+        i = i + 1
+    }
+    churn()
+    return best.id
+}
+fn fields() -> Int {
+    let mut last: Leaf? = none
+    if (true) {
+        let inner = twig(2)
+        last = inner[0].leaf
+    }
+    churn()
+    return expect(last).id
+}
+fn early(stop: Int) -> Int {
+    let outer = one(100)
+    let mut best = outer[0]
+    for i in 1..<6 {
+        let row = one(i)
+        best = row[0]
+        if (i == stop) { return best.id }
+    }
+    churn()
+    return best.id
+}
+fn pick() -> Node {
+    let outer = one(1)
+    let mut best = outer[0]
+    for i in 2..<5 {
+        let row = one(i)
+        best = row[0]
+    }
+    return best
+}
+fn stored() -> Int {
+    let outer = one(1)
+    let mut best = outer[0]
+    if (true) {
+        let row = one(7)
+        best = row[0]
+    }
+    let b = Box { n: best }
+    let mut out: Vec<Node> = []
+    out.push(Node { id: best.id })
+    churn()
+    return b.n.id * 100 + out[0].id
+}
+fn kept() -> Box {
+    let outer = one(1)
+    let mut best = outer[0]
+    if (true) {
+        let row = one(8)
+        best = row[0]
+    }
+    return Box { n: best }
+}
+fn through() -> Int {
+    let outer = one(1)
+    let mut a = outer[0]
+    let mut b = outer[0]
+    if (true) {
+        let row = one(5)
+        let x = row[0]
+        a = x
+    }
+    if (true) {
+        let rows = one(6)
+        for t in rows { b = t }
+    }
+    churn()
+    return a.id * 10 + b.id
+}
+fn nested() -> Int {
+    let outer = one(1)
+    let mut a = outer[0]
+    let mut b = outer[0]
+    if (true) {
+        let mut g: Vec<Vec<Node>> = []
+        g.push(one(3))
+        a = g[0][0]
+        let r = Rows { items: one(4) }
+        b = r.items[0]
+    }
+    churn()
+    return a.id * 10 + b.id
+}
+fn matched(pick: Int) -> Int {
+    let mut last: Leaf? = none
+    if (true) {
+        let inner = twig(pick)
+        match (inner[0].leaf) {
+            l => { last = l }
+            none => { }
+        }
+    }
+    churn()
+    return expect(last).id
+}
+fn count(v: Vec<Node>) -> Int { return v[0].id }
+fn tasked() -> Int {
+    let outer = one(1)
+    let mut best = outer[0]
+    let mut n = 0
+    if (true) {
+        let row = one(2)
+        best = row[0]
+        let t = spawn count(row)
+        n = join t
+    }
+    churn()
+    return best.id * 10 + n
+}
+fn replaced() -> Int {
+    let mut row = one(3)
+    let mut best = row[0]
+    row = one(4)
+    churn()
+    return best.id * 10 + row[0].id
+}
+fn check(label: String, got: Int, want: Int) -> Int {
+    if (got == want) { return 0 }
+    println(label.concat(": got ", got.toString(), " want ", want.toString()))
+    return 1
+}
+fn main() -> Int {
+    let mut bad = 0
+    bad = bad + check("block", block(), 2)
+    bad = bad + check("loops", loops(), 5003)
+    bad = bad + check("twice", twice(), 3)
+    bad = bad + check("fields", fields(), 2)
+    bad = bad + check("early", early(3), 3)
+    bad = bad + check("through_end", early(9), 5)
+    let p = pick()
+    churn()
+    bad = bad + check("returned", p.id, 4)
+    bad = bad + check("stored", stored(), 707)
+    let k = kept()
+    churn()
+    bad = bad + check("kept", k.n.id, 8)
+    bad = bad + check("through", through(), 56)
+    bad = bad + check("nested", nested(), 34)
+    bad = bad + check("tasked", tasked(), 22)
+    bad = bad + check("replaced", replaced(), 34)
+    return bad
+}
