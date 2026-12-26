@@ -1831,6 +1831,87 @@ passes behind it are about 7,000 lines (`ranges`, `relations`, `nowrap`, `conten
 And when the walk is gone, `--no-pir-emit` goes with it. Its replacements are `pir_emit_compare.py --against` a
 compiler from before the change, the interpreter differential and `audit.py`.
 
+### 20.8 · The three large refused shapes (design, 2026-12-26; not built)
+
+At `558c0fdd`: `&` (18), an element the walk reads again (18 counted elements, 7 views), a field computed after a
+struct that is copied (9, and 4 nested). Together 56 of 137.
+
+Two of the three have one cause. A walk emitter evaluates an operand and consumes it in one go, and PIR needs the two
+apart: **prepare** where the source writes the operand, **consume** where the step for the operation runs. `ir/handed.psm`
+already does this for a plain value. The same table is needed for what is more than a value.
+
+#### A. A struct field that is copied
+
+`generateStructLiteralFields` evaluates a field and stores it before it looks at the next. PIR runs every field's steps
+first, so a later field's call can write to what an earlier field copies.
+
+- Split that function's loop body into `prepare(field) -> value` and `store(field, value)`. The walk calls them back to
+  back, so its IR is unchanged, byte for byte: that is the first commit's bar.
+- `prepare` is everything that reads the source: the copy of an inline struct into a scratch slot (`ir_copy_struct`),
+  or `irGenerateStoredValue` (which takes the count of a counted element) for the rest.
+- A new step `STAGE` (the literal, the field) runs `prepare` at the field's source position and records the result under
+  the field's node. The literal's emitter takes a staged value instead of evaluating.
+- Lowering emits `STAGE` only for a field that is copied and followed by one that may write (`pirWritesNothing`).
+- A nested literal's fields stage the same way; the record is keyed by the field, not the literal.
+- A staged counted value holds a count until the store. Nothing between may leave the function: a `??` or a trapping
+  call between ends the process, so only that needs checking, not an unwind.
+
+Traps to test: the source is replaced by the later field (test_648 `copiedThenWritten`, test_766), the copied struct
+owns a String, the source is a call that is not fresh, the literal is on the frame (`spillOwnedFieldTemporary` runs in
+`store`), and a literal pushed inline.
+
+#### B. An element the walk reads again
+
+The walk reads a counted element where it is consumed: `irGenerateViewRoot` takes the Vec's handle and index,
+`list_elem_hold` counts it, and the call releases it after. It refuses today where the read cannot be left to the
+consumer: something between writes, the index is not quiet, or a field of the element is taken (`held[0].pos`).
+
+- A new step `HOLD` (the argument node) runs `irGenerateViewRoot` and `irHoldArgument` at the argument's source position,
+  and records the `ViewOrigin`, the value and the hold mode under that node.
+- The three argument loops (direct call, `dyn` call, `spawn`) and `irGenerateStoredValue` ask for a recorded hold before
+  generating one. A recorded hold joins `holds`, so the release stays where it is.
+- The index and base are handed to `HOLD` as values, so each runs once.
+- `let p = held[0].pos`: the walk's declaration reads the whole chain from the source. Extend `pirBindsElement` to an
+  inline member chain over an element read (`irCountedViewRoot`'s shape); its `ELEM` and `FIELD` nodes emit nothing.
+  This needs no new step and is the larger part of the 18, so it goes first.
+- Views passed on (`irPassesView`, `aifParamViewFollows`) record the handle and index with the same `HOLD`.
+
+Traps to test: the callee replaces the element, two arguments read the same index, the index is a call, a trap between
+hold and call, and each of test_539 to test_541 under `tools/sanitizer_smoke.py`.
+
+#### C. A local whose address is taken
+
+This one is in the graph. `let a = x` after `*p = 6` is built as the value `x` had at its `let`, so the graph is wrong,
+not only unlowered. The walk already treats such a function specially: its locals are pinned
+(`irFunctionPinsLocals`) and `nowrap` marks nothing in it.
+
+- **Builder:** a name that any `&` or `&mut` in the function roots at is a *cell*. A read is a `CELL` node on the world
+  token, a write a `CELL_SET` node, `&x` an `ADDR` node naming the cell. Nothing about it is versioned by name. This is
+  how a global is already built (`GLOBAL`, `GLOBAL_SET`), for a local.
+- **Facts:** the range pass skips the function, as `nowrap` does. No fact source needs to learn about pointers, and no
+  check can be dropped on a stale value. It gives up nothing the walk has.
+- **Lowering:** such a function keeps names. `CELL` is a `NAME_LOAD`, `CELL_SET` the walk's statement over the handed
+  value, `ADDR` the walk's `generateAddressOf`.
+- **Interpreter:** stays `pir ineligible`.
+- **Plan (drops, takes, rebinds):** first check what it does with such a function today. It is built from the same
+  wrong graph. The walk keeps what an assignment replaces (`chainTakesAddress`), so until a test shows otherwise the
+  plan should not cover a function with a cell.
+- A field or element address (`&o.id`, `&v[i]`) makes its root a cell too. Reads through fields and elements are not
+  reused by lowering, which follows source order, so with no facts they need nothing more.
+
+Traps to test: `tests/test_404_references.psm`, a write through a pointer inside a loop, through a callee, and through a
+pointer to a pointer, each with a range check that must still fire.
+
+#### Order and size
+
+1. `let` of an inline part of a counted element (B, no new step): small.
+2. A, the split and `STAGE`: a walk refactor plus one step.
+3. `HOLD` (B): the same pattern over the four argument paths.
+4. C: the largest, a builder change with a new node kind in the verifier, dump and interpreter.
+
+Each is one or two commits, checked as this round was: the walk's IR byte-identical after a split, `audit.py` equal in
+both modes, AddressSanitizer on the fixtures, the gate at the end.
+
 ## 21 · Alternatives considered and rejected
 
 | Alternative | Why not |
