@@ -130,6 +130,15 @@ private fn pirExecute(program: PirProgram, shapes: PirShapes, heap: PirHeap, tab
                 pirRunNode(program, shapes, heap, tables, m, program.funcs[func], m.codes[at], step, base, m.siteBase[func] + node)
                 step = step + 1
             }
+            PirStep.SNAPSHOT => {
+                let at_ = base + x
+                if (m.regs[at_] != (0 as I64)) {
+                    pirPinCheck(heap, m.pins[at_], m.siteBase[func] + node)
+                    m.regs[at_] = pirElementSnapshot(program, shapes, heap, m.regs[at_], m.siteBase[func] + node)
+                    m.pins[at_] = 0
+                }
+                step = step + 1
+            }
             PirStep.MOVES => {
                 let count = m.codes[at].y[step]
                 m.scratch.truncate(0)

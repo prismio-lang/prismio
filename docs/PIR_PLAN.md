@@ -1018,8 +1018,8 @@ replaces its AST implementation and must reproduce its decisions byte for byte:
 
 Stage A's decisions are the **plan**, on by default since 0.3 and, since 2026-12-22, with no switch to leave
 it out. A later stage's decisions join the plan only when the
-whole suite is byte-identical except for measured fixes, each with a fixture. Stage B's emission
-(`--pir=emit`) is off by default and turned on per function until it passes the same gate (§22).
+whole suite is byte-identical except for measured fixes, each with a fixture. Stage B's emission is
+the default since 2026-12-26 for every function lowering covers (§20.6).
 
 | Stage | Scope | Exit criterion | What it retires |
 |---|---|---|---|
@@ -1524,9 +1524,9 @@ In order:
    **`.plib` and bracketing.** Without `expect`'s opacity, the opt-in emitter once bracketed precompiled
    `Rng.seeded`. Probed on 2026-12-22: precompiled code allocates through `rt_alloc`, which honours the caller's
    arena hint, and the ledger shows no violation; the two paths behave alike. No guard was added.
-4. **P8, the fact engine**, and **P9, emission from PIR**: in progress together since 2026-12-24, on a branch and
-   behind `--pir-emit` (§20.6). The byte-for-byte bar below was replaced for both: with the flag off nothing moves,
-   and with it on the change is measured (§20.6, how it is checked).
+4. **P8, the fact engine**, and **P9, emission from PIR**: in progress together since 2026-12-24, first on a
+   branch behind `--pir-emit` and the default since 2026-12-26 (§20.6). The byte-for-byte bar below was replaced for
+   both: the change is measured against the walk, `--no-pir-emit` (§20.6, how it is checked).
 5. **Compile cost, last:** bring the default under +5% compile instructions over `--pir=off` (+7.9% on
    2026-12-08). It shipped at +8.7% (§20.4). A measured change, gated like any codegen change. In 0.3's profile the PIR build alone (138 ms) was
    over budget, so tuning the passes cannot do it; build PIR for fewer functions:
@@ -1681,8 +1681,8 @@ are collected by its record walk, which has to see every call, and the guarded l
 - No step opens a scope for a `region` or `scope` block, so a `let` there whose name is written outside it is refused.
 - A handed member chain must restore `irMemberRootValue`, which the release after it reads.
 
-**How it is checked.** `tools/pir_emit_compare.py` compares the IR after `-O3` per function, `--against <old>` compares
-flag-off IR with an older compiler, `pir_impact/audit.py --build-flag=--pir-emit` compares the ledgers, and
+**How it is checked.** `tools/pir_emit_compare.py` compares the walk's IR with PIR's after `-O3` per function,
+`--against <old>` compares both with an older compiler, `pir_impact/audit.py --build-flag=--pir-emit` compares the ledgers, and
 `tools/sanitizer_smoke.py --build-flag=--pir-emit` runs AddressSanitizer. On the branch at this date: 0 violations and
 equal leaks with and without the flag, program by program (1,094 programs), 0 sanitizer failures, and a compiler built
 through `--pir-emit` emits the same IR for `src/main.psm`, with the flag and without it. 93 programs hold a function
@@ -1695,7 +1695,8 @@ instructions and 7% more peak memory** (76.4 against 74.1 G, 2.62 against 2.45 G
 function lowered, most of it the range analysis: a state is now a number in storage every function's walk uses again,
 with a place only for an instruction that makes a tracked integer, and a function with no `+ - / %` has no walk.
 Clearing the graphs before code generation gives back nothing, since a cleared `Vec` keeps what its elements own.
-**Not run: the full suite, `verify`, the gate and the benchmark harness.**
+(These figures are from
+before the facts were PIR's own.)
 
 **Left, in order.**
 
@@ -1724,10 +1725,9 @@ Clearing the graphs before code generation gives back nothing, since a cleared `
    One miscompile came out of it, there since the flag could emit owned memory: where a function keeps names, a
    number a `??` made was read from a step that yields nothing, so it read 0. No test had the shape; the compiler
    from before this round printed it wrong too.
-3. Done (2026-12-26): PIR emission is the default. With it, the gate and `verify` each pass every test but
-   `pir_differential`, which fails on two older interpreter bugs (KNOWN_ISSUES, "The PIR interpreter shares a struct
-   a literal copies"). A struct copy node in the graph would fix those and the four refusals after a copied struct.
-   What the default proves less of than the walk is in KNOWN_ISSUES. Still to do: delete the statements' walk and the
+3. Done (2026-12-26): PIR emission is the default. It needed one thing of the interpreter: a struct stored by
+   value, filled from a read or a call, is copied where that runs (`PirStep.SNAPSHOT`), as the compiled program does.
+   What the default proves less of than the walk is in KNOWN_ISSUES, four freestanding benchmarks among it. Still to do: delete the statements' walk and the
    AST range passes, which needs the refusals and the loop steps above first.
 4. P10, PIR in `.plib`: waits on question 4 of §22.
 
@@ -1749,7 +1749,7 @@ Clearing the graphs before code generation gives back nothing, since a cleared `
 1. **The gate for stage B. Decided 2026-12-24: the measured change proposed here.** Work starts with emission
    (P9) of straight-line leaf functions; the range facts (P8) follow once emission can read them.
 
-   **P9, first slice (2026-12-24).** `--pir-emit` (a developer flag, off by default; not the `--pir=emit` of
+   **P9, first slice (2026-12-24).** `--pir-emit` (then a developer flag, off by default; not the `--pir=emit` of
    §20) lowers straight-line leaf functions over numbers to a list of steps (`src/pir/lower.psm`) that codegen
    emits with the operator emitters the statements' walk uses (`src/ir/pir_body.psm`). Over every program of
    `tests/` and the hosted benchmarks it lowered 668 functions, and the `-O3` IR of all 496 programs that build

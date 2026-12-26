@@ -18,7 +18,7 @@ import pir.interp_heap
 
 // Whether `type` is a struct a Vec holds inline: plain data all the way down, and not one
 // the analysis counts (ir/expr.psm `inlineElemSize`).
-private fn pirInlineStruct(program: PirProgram, shapes: PirShapes, type: Int, depth: Int) -> Bool {
+internal fn pirInlineStruct(program: PirProgram, shapes: PirShapes, type: Int, depth: Int) -> Bool {
     if (type < 0 or depth > 16 or program.types.kind[type] != PirTypeKind.STRUCT) { return false }
     if (aif_type_is_counted(program.types.name[type]) == 1) { return false }
     let fields = pirStructFields(program, shapes, type)

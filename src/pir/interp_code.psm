@@ -10,6 +10,7 @@ import std.string
 import ast.nodes
 import ast.types
 import common.lang_items
+import pir.interp_views
 import pir.types
 import pir.graph
 import pir.builder
@@ -29,6 +30,8 @@ public enum PirStep {
     // `y` parallel copies, as destination and source pairs from `pool[x]`.
     MOVES,
     JUMP,
+    // Register `x`, a view of a struct, becomes a copy of it.
+    SNAPSHOT,
     // Go to `x` unless register `node` holds literal `y`.
     CASE,
     // Go to `x` unless registers `node` and `y` hold the same.
@@ -56,6 +59,8 @@ private struct PirLayout {
     trapCount: Vec<Int>,
     trapPlaced: Vec<Int>,
     traps: Vec<Int>,
+    // Per node: the value a struct literal copies where the node makes it, or -1.
+    copied: Vec<Int>,
     // Per loop region, where its body starts.
     head: Vec<Int>,
     // Jumps waiting for the end of the branch or loop node they leave.
@@ -109,7 +114,7 @@ public fn pirCompileFunction(program: PirProgram, shapes: PirShapes, heap: PirHe
     for value in 0..<f.valDef.length { code.frame.push(0 as I64) }
     pirShapesClassify(shapes, program.types)
 
-    let layout = PirLayout { trapStart: [], trapCount: [], trapPlaced: [], traps: [], head: [], waiting: [], waitingFor: [] }
+    let layout = PirLayout { trapStart: [], trapCount: [], trapPlaced: [], traps: [], copied: [], head: [], waiting: [], waitingFor: [] }
     for r in 0..<f.regKind.length {
         layout.trapStart.push(0)
         layout.trapCount.push(0)
@@ -139,8 +144,33 @@ public fn pirCompileFunction(program: PirProgram, shapes: PirShapes, heap: PirHe
         layout.trapCount[reg] = layout.trapCount[reg] + 1
     }
 
+    repeat(f.op.length) { layout.copied.push(-1) }
+    for node in 0..<f.op.length {
+        if (f.op[node] == PirOp.STRUCT) { pirFindCopies(program, shapes, f, layout, node) }
+    }
+
     pirLayRegion(program, shapes, tables, f, code, layout, 0)
     return code
+}
+
+// A field of a struct stored by value, written as the read or the call that makes it,
+// takes a copy of what that views, taken there: a later field's call may write the source.
+// A name keeps what it names, and a struct that owns something is copied by the literal.
+private fn pirFindCopies(program: PirProgram, shapes: PirShapes, f: PirFunc, layout: PirLayout, node: Int) {
+    let literal = ptr_to_node(f.nodeAst[node])
+    let mut p = literal.child1
+    let mut i = 0
+    while (nodeExists(p) and i < f.opCount[node]) {
+        let field = ptr_to_node(p)
+        let value = pirOperandAt(f, node, i)
+        let made = f.valDef[value]
+        if (made >= 0 and f.nodeRegion[made] >= 0 and f.nodeAst[made] == field.child1
+                and pirInlineStruct(program, shapes, f.valType[value], 0) and f.valMode[value] != PirMode.OWN) {
+            layout.copied[made] = value
+        }
+        p = field.next
+        i = i + 1
+    }
 }
 
 private fn pirPlaceConstant(program: PirProgram, shapes: PirShapes, heap: PirHeap, tables: PirTables, f: PirFunc, code: PirCode, node: Int) {
@@ -194,6 +224,7 @@ private fn pirLayRegion(program: PirProgram, shapes: PirShapes, tables: PirTable
     while (node >= 0) {
         pirLayTraps(f, code, layout, reg, node)
         pirLayNode(program, shapes, tables, f, code, layout, node)
+        if (layout.copied[node] >= 0) { pirEmit(code, PirStep.SNAPSHOT, node, layout.copied[node], 0) }
         node = f.nodeNext[node]
     }
 }

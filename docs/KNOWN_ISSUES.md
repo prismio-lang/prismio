@@ -136,15 +136,9 @@ loses an `nsw` the walk had. Answers and traps are the walk's; `--no-pir-emit` g
   own elements, and `independent`, whose array reads only itself (`tests/test_271_array_contents.psm`).
 - `lz4_compress` keeps 7 bounds checks against 3, its hash table's contents widening past the input's length
   (PIR_PLAN §20.6).
-
-## The PIR interpreter shares a struct a literal copies
-
-`tests/test_648_pir_nested_structs.psm` and `tests/test_766_pir_copied_and_returned.psm` fail
-`tools/pir_differential.py`, so `prismio verify` fails. A struct field filled from a view (`v[0]`, `same(p)`,
-`d.inner`) is a copy in the compiled program, and the interpreter stores the object itself, so a later field's
-call that writes the source changes it. The compiled programs are right. The interpreter has no struct copy
-(`pirStored` copies only arrays), and PIR has no copy node at the read. It predates PIR emission being the
-default (the compiler at 134d7356 does the same).
+- Four freestanding benchmarks execute more instructions than from the walk (2026-12-26, deterministic counts):
+  `pointer_chase` 1.80x (3 bounds checks against 0), `bytecode_interpreter` 1.29x (38 against 6), `quicksort`
+  1.19x (no check differs; not traced) and `edit_distance` 1.09x (19 `nsw` against 25). The other 16 are equal.
 
 ## Element views
 
