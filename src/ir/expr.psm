@@ -257,6 +257,24 @@ internal fn nodeIsStringLiteralExpr(exprPtr: Ptr) -> Bool {
     return n.i1 == TokenType.STRING_LITERAL as Int
 }
 
+// Whether `name` is a local that is assigned and never given a value of its own, by a `let`
+// or by any assignment: nothing releases what it holds, on any path, so it only needs a slot.
+// Every release a declaration marks but an accumulator's asks that the name is never assigned,
+// and an accumulator is given owned values only. Asked of the tree and AIF's facts alone, so
+// lowering asks it before anything is emitted.
+public fn irNeverOwns(body: Ptr, name: String) -> Bool {
+    return chainAssignsName(body, name) and astAnyChain(body, |n: ASTNode| nodeGivesOwned(n, name)) == false
+}
+
+private fn nodeGivesOwned(n: ASTNode, name: String) -> Bool {
+    if (n.kind == NodeKind.VARIABLE_DECL) {
+        return n.s1.equals(name) and nodeExists(n.child2) and nodeProducesOwnedValue(n.child2)
+    }
+    if (n.kind != NodeKind.ASSIGNMENT_STATEMENT or nodeIsNull(n.child1)) { return false }
+    let target = ptr_to_node(n.child1)
+    return target.kind == NodeKind.IDENTIFIER_EXPR and target.s1.equals(name) and nodeProducesOwnedValue(n.child2)
+}
+
 // Whether any assignment to `name` stores something this scope does not own.
 //
 // The complement of nodeAssignsName rather than a refinement of it: that one
@@ -3575,7 +3593,7 @@ internal fn irGenerateElementView(expr: ASTNode) -> ViewOrigin {
 }
 
 // Whether `expr` reads a struct field held inline in its struct, whose value is its address.
-internal fn irMemberIsInlineStruct(expr: ASTNode) -> Bool {
+public fn irMemberIsInlineStruct(expr: ASTNode) -> Bool {
     if (nodeIsNull(expr.child1)) { return false }
     let object = ptr_to_node(expr.child1)
     if (nodeHasType(object) == false or nodeGetType(object).kind != TypeKind.STRUCT) { return false }

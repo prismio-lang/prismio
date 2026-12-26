@@ -1976,6 +1976,18 @@ displaces), so it needs no owner: only a slot.
   (`viewsKeepsList`, `irMayHeldStrings`). A variable that sometimes owns (a fresh value assigned after a view) is not
   a cell and stays refused.
 
+**Built, and not as above (2026-12-27): 118 refusals to 102.** Not cells. A borrower built as `GLOBAL` / `GLOBAL_SET`
+would hide from the plan that `last` views `slots`, and the plan is read by the walk too. Lowering decides it instead:
+
+- `irNeverOwns(body, name)` (ir.expr): assigned, and no `let` or assignment gives it an owned value. It asks only the
+  tree and AIF's facts. `irOwningAccumulator` itself cannot be asked early: it reads walk state and the plan.
+- Only where every `let` and assignment gives what the walk reads from the source: another name, an element, a part
+  held inside one, or `none`. The name is its slot: loop ports, arm ports and merges load it.
+- Only for a function refused without it (a second attempt in `pirLowerFunctions`), so one that lowered before is
+  emitted as before.
+- Still refused: an assigned frame literal (test_411), an element of an element (`g[0][0]`), a kept holder that starts
+  empty, a slice rebound.
+
 #### 2 · Temporaries (10: nothing releases 6, no `let` binds 3, `??` keeps one 1)
 
 `words(i)[0].length`, `h.items()[0].id == 1`. The walk releases at one of four points: after the call that was lent

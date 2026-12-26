@@ -266,6 +266,80 @@ private fn pirBindsOwned(program: PirProgram, node: ASTNode) -> Bool {
     return pirTypeIsValid(program.types, id) and pirIsOwnedType(program.types, id)
 }
 
+// An assignment to a name that never owns (irNeverOwns). The walk reads the source itself:
+// a name, or an element or a part of one that is quiet to name, whose nodes then emit nothing.
+private fn pirScanBorrowed(l: PirLowering, at: Ptr) {
+    let stmt = ptr_to_node(at)
+    l.borrowers.insert(ptr_to_node(stmt.child1).s1.clone(), 1)
+    l.seconds.push(at)
+    // An element, or a part held inside one.
+    let root = pirPartRoot(stmt.child2)
+    // The function keeps names, so naming a local runs nothing.
+    let named = l.named
+    l.named = true
+    let quiet = pirIsElementRead(ptr_to_node(root)) and pirIsQuietElement(l, ptr_to_node(root))
+    l.named = named
+    if (quiet == false) {
+        pirMarkElementPart(l, stmt.child2)
+        return
+    }
+    let mut part = stmt.child2
+    while (part != root) {
+        l.filled.insert(addressOf(part) as U64, PIR_ELEMENT_PART)
+        part = ptr_to_node(part).child1
+    }
+    l.filled.insert(addressOf(root) as U64, PIR_ELEMENT_PART)
+}
+
+private fn pirIsBorrowed(program: PirProgram, l: PirLowering, stmt: ASTNode) -> Bool {
+    if (l.borrowers.contains("$borrow") == false) { return false }
+    let target = ptr_to_node(stmt.child1)
+    if (target.kind != NodeKind.IDENTIFIER_EXPR or nodeIsNull(stmt.child2)
+            or pirBindsOwned(program, target) == false) {
+        return false
+    }
+    for param in l.paramNames {
+        if (param.equals(target.s1)) { return false }
+    }
+    return irNeverOwns(l.body, target.s1) and pirAssignsOnlyRead(l.body, target.s1)
+}
+
+// Whether every `let` and assignment of `name` gives it what the walk reads from the source:
+// another name, an element, or a part held inside one. One that a call or a literal
+// initialises is a binding, which is lowered as any other.
+private fn pirAssignsOnlyRead(head: Ptr, name: String) -> Bool {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        let mut given = ptr_null()
+        if (n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(name)) { given = n.child2 }
+        if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)) {
+            let target = ptr_to_node(n.child1)
+            if (target.kind == NodeKind.IDENTIFIER_EXPR and target.s1.equals(name)) { given = n.child2 }
+        }
+        if (nodeExists(given) and ptr_to_node(given).kind != NodeKind.IDENTIFIER_EXPR
+                and ptr_to_node(given).kind != NodeKind.NONE_LITERAL_EXPR
+                and pirIsElementRead(ptr_to_node(pirPartRoot(given))) == false) {
+            return false
+        }
+        if (pirAssignsOnlyRead(n.child1, name) == false or pirAssignsOnlyRead(n.child2, name) == false
+                or pirAssignsOnlyRead(n.child3, name) == false) {
+            return false
+        }
+        p = n.next
+    }
+    return true
+}
+
+// What `at` is a part of, through the fields held inline.
+private fn pirPartRoot(at: Ptr) -> Ptr {
+    let mut root = at
+    while (ptr_to_node(root).kind == NodeKind.MEMBER_ACCESS_EXPR and irMemberIsInlineStruct(ptr_to_node(root))) {
+        root = ptr_to_node(root).child1
+    }
+    return root
+}
+
 // A `let` of a part of a counted element is the walk's to read, the whole chain from the
 // source: no step reads it, so each node of the chain is marked. Only where naming the
 // element runs nothing.
@@ -339,6 +413,8 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
             and (ptr_to_node(stmt.child1).kind != NodeKind.IDENTIFIER_EXPR
                 or pirBindsNumber(program, ptr_to_node(stmt.child1)))) {
         // A number's: the same. An element's or a field's is stored by its own node.
+    } else if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT and pirIsBorrowed(program, l, stmt)) {
+        pirScanBorrowed(l, at)
     } else if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(stmt.child2)
             and pirBindsOwned(program, ptr_to_node(stmt.child1)) and pirIsMade(stmt.child2)) {
         l.assigned.insert(addressOf(stmt.child2) as U64, 1)
@@ -385,7 +461,6 @@ public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl:
     let mut param = decl.child1
     while (nodeExists(param)) {
         l.paramNames.push(ptr_to_node(param).s1.clone())
-        if (ptr_to_node(param).s2.equals("sink")) { l.sinkNames.push(ptr_to_node(param).s1.clone()) }
         param = ptr_to_node(param).next
     }
     for node in 0..<f.op.length {
@@ -393,6 +468,7 @@ public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl:
     }
     pirScanUses(l, decl.child2)
     pirScanBlock(program, l, decl.child2)
+    if (l.borrowers.keys().length > 1) { l.named = true }
     if (l.owned or semaRefsTakesAddress(decl.child2) or (l.named == false and pirElementsNeedNames(program, f, l))) {
         l.named = true
     }
@@ -434,6 +510,10 @@ public fn pirOwnedPorts(program: PirProgram, f: PirFunc, l: PirLowering, branch:
         let port = pirPortAt(f, arm, j)
         // What a `for` walks is the loop emitter's, which holds and releases it.
         if (l.version[port] < 0 or f.valName[port].startsWith("$for_")) { continue }
+        if (l.borrowers.contains(f.valName[port])) {
+            pirLoadName(f, l, port)
+            continue
+        }
         if (pirIsOwnedValue(program, f, port) == false or j + 1 >= f.opCount[branch]) {
             pirRefuse(l, "a port of another owned type")
             return
@@ -452,7 +532,10 @@ public fn pirOwnedPorts(program: PirProgram, f: PirFunc, l: PirLowering, branch:
 // An owned local a loop reads is a port of it, and another name for the binding outside:
 // whether `port` is one, entered with `value`.
 public fn pirOwnedPort(program: PirProgram, f: PirFunc, l: PirLowering, port: Int, value: Int) -> Bool {
-    if (l.named == false or pirIsOwnedValue(program, f, port) == false) { return false }
+    if (l.named == false or pirIsOwnedValue(program, f, port) == false
+            or l.borrowers.contains(f.valName[port])) {
+        return false
+    }
     let same = pirSameAs(l, value)
     if (l.known[same] == false or (pirBindingOf(l, same) < 0 and pirIsParameter(l, same) == false)) {
         pirRefuse(l, "a loop's owned value that is not one outer local")
@@ -466,14 +549,16 @@ public fn pirOwnedPort(program: PirProgram, f: PirFunc, l: PirLowering, port: In
 
 // Whether the `k`th result of the branch or loop is an owned local coming back out of its arms, which
 // takes no slot: the binding holds it.
-public fn pirOwnedResult(program: PirProgram, f: PirFunc, branch: Int, k: Int) -> Bool {
-    return pirIsOwnedValue(program, f, pirResultAt(f, branch, k))
+public fn pirOwnedResult(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, k: Int) -> Bool {
+    let value = pirResultAt(f, branch, k)
+    return pirIsOwnedValue(program, f, value) and l.borrowers.contains(f.valName[value]) == false
 }
 
 // Whether the branch's arms store its `k`th result: not an owned local, nor a version of an
 // `inout` parameter.
 public fn pirStoresResult(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, k: Int) -> Bool {
-    return pirOwnedResult(program, f, branch, k) == false and l.version[pirResultAt(f, branch, k)] == 0
+    return pirOwnedResult(program, f, l, branch, k) == false and l.version[pirResultAt(f, branch, k)] == 0
+        and l.borrowers.contains(f.valName[pirResultAt(f, branch, k)]) == false
 }
 
 // How many of the branch's results its arms store.
@@ -521,7 +606,10 @@ public fn pirOwnedMergeExit(program: PirProgram, f: PirFunc, l: PirLowering, nod
     if (l.named) { mark = l.scopeMarks[l.scopeMarks.length - 1] }
     for k in 0..<f.opCount[node] {
         let result = pirResultAt(f, branch, k)
-        if (pirIsOwnedValue(program, f, result) == false or l.version[result] < 0) { continue }
+        if (pirIsOwnedValue(program, f, result) == false or l.version[result] < 0
+                or l.borrowers.contains(f.valName[result])) {
+            continue
+        }
         let same = pirSameAs(l, pirOperandAt(f, node, k))
         // A parameter outlives every arm.
         if (pirIsParameter(l, same) and (l.same[result] < 0 or l.same[result] == same)) {
@@ -783,6 +871,22 @@ private fn pirOwnedAssign(program: PirProgram, f: PirFunc, l: PirLowering, write
     let stmt = ptr_to_node(at)
     let name = ptr_to_node(stmt.child1).s1
     let value = f.writes.value[write]
+    if (l.borrowers.contains(name)) {
+        if (value < 0 or (ptr_to_node(stmt.child2).kind != NodeKind.IDENTIFIER_EXPR
+                and pirIsElementPart(l, stmt.child2) == false)) {
+            pirRefuse(l, "a borrowed value of another form")
+            return
+        }
+        pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
+        // Another local's value, read by name, stays that local's: a later read of either
+        // name is the walk's.
+        if (l.known[value] == false) {
+            l.typed[value] = stmt.child1
+            pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
+        }
+        l.binderValues.push(pirSameAs(l, value))
+        return
+    }
     let mut i = l.boundName.length - 1
     while (i >= 0 and l.boundName[i].equals(name) == false) { i = i - 1 }
     let second = pirIsSecondName(stmt.child2)
@@ -980,7 +1084,8 @@ private fn pirNameNode(f: PirFunc, l: PirLowering, name: String) -> Ptr {
 // Whether `value` is a local that owns nothing, under its own name, so its slot is where it is kept.
 public fn pirIsNamedLocal(program: PirProgram, f: PirFunc, l: PirLowering, value: Int) -> Bool {
     if (l.named == false or (pirIsPlain(program.types, f.valType[value]) == false
-            and pirIsNumberArray(program.types, f.valType[value]) == false)) {
+            and pirIsNumberArray(program.types, f.valType[value]) == false
+            and l.borrowers.contains(f.valName[value]) == false)) {
         return false
     }
     let name = f.valName[value]
@@ -998,6 +1103,8 @@ public fn pirLoadName(f: PirFunc, l: PirLowering, value: Int) {
     l.typed[value] = at
     if (ptr_to_node(at).kind == NodeKind.ASSIGNMENT_STATEMENT) { l.typed[value] = ptr_to_node(at).child1 }
     pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
+    // A borrowing name's value is its slot's, so a read of the name is the walk's.
+    if (l.borrowers.contains(f.valName[value])) { l.binderValues.push(pirSameAs(l, value)) }
 }
 
 // The scope of one copy of a loop's body.

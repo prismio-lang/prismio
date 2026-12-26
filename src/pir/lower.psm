@@ -279,7 +279,7 @@ private fn pirLowerWalkLoop(program: PirProgram, f: PirFunc, l: PirLowering, nod
     for k in 0..<f.resCount[node] {
         let result = pirResultAt(f, node, k)
         if (pirIsHidden(f, result) or l.version[result] < 0) { continue }
-        if (pirOwnedResult(program, f, node, k)) {
+        if (pirOwnedResult(program, f, l, node, k)) {
             pirAliasByName(f, l, node, result)
             continue
         }
@@ -297,7 +297,7 @@ private fn pirPassGuard(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     for k in 0..<f.resCount[guard] {
         let result = pirResultAt(f, guard, k)
         if (l.version[result] < 0) { continue }
-        if (pirOwnedResult(program, f, guard, k)) {
+        if (pirOwnedResult(program, f, l, guard, k)) {
             pirAliasByName(f, l, node, result)
         } else if (pirIsNamedLocal(program, f, l, result)) {
             pirLoadName(f, l, result)
@@ -435,7 +435,7 @@ private fn pirLowerArm(program: PirProgram, f: PirFunc, l: PirLowering, arm: Int
 private fn pirLoadMerged(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int, firstSlot: Int) {
     for k in 0..<f.resCount[branch] {
         let value = pirResultAt(f, branch, k)
-        if (pirOwnedResult(program, f, branch, k)) {
+        if (pirOwnedResult(program, f, l, branch, k)) {
             pirOwnedMerged(l, value)
             continue
         }
@@ -831,7 +831,7 @@ private fn pirChainsMerges(f: PirFunc) -> Bool {
     return false
 }
 
-private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, named: Bool, l: PirLowering) -> String {
+private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, named: Bool, borrowing: Bool, l: PirLowering) -> String {
     if (f.refusal.equals("") == false) { return "no PIR: ".concat(f.refusal) }
     let mut results = 0
     if (f.hasResult) { results = 1 }
@@ -853,6 +853,8 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
         return pirHeldReason(program, f.returnTypes[0], PirHeldAs.RETURNED)
     }
     pirLoweringStart(l, f.valDef.length, f.writes.ast.length, decl.child2, named)
+    // The mark that this attempt takes borrowing names; no local is called this.
+    if (borrowing) { l.borrowers.insert("$borrow".clone(), 1) }
     let mut param = decl.child1
     for i in 0..<f.regPortCount[0] {
         let value = f.ports[f.regPortStart[0] + i]
@@ -906,12 +908,12 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
         // A debugger reads locals by name and steps by statement: names are kept or the
         // function is the walk's.
         if (ir_debug_enabled() != 0) {
-            why = pirLowerFunction(program, decl, program.funcs[i], true, l)
+            why = pirLowerFunction(program, decl, program.funcs[i], true, false, l)
         } else if (pirChainsMerges(program.funcs[i]) or pirBreaksWhile(decl)) {
-            why = pirLowerFunction(program, decl, program.funcs[i], true, l)
-            if (why.equals("") == false) { why = pirLowerFunction(program, decl, program.funcs[i], false, l) }
+            why = pirLowerFunction(program, decl, program.funcs[i], true, false, l)
+            if (why.equals("") == false) { why = pirLowerFunction(program, decl, program.funcs[i], false, false, l) }
         } else {
-            why = pirLowerFunction(program, decl, program.funcs[i], false, l)
+            why = pirLowerFunction(program, decl, program.funcs[i], false, false, l)
         }
         // The walk hoists and versions a loop's accesses, by the names they read, and builds
         // the arms of a String dispatch from them.
@@ -929,7 +931,12 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
                 or why.startsWith("a String dispatch whose arms read")
                 or why.equals("a String dispatch on a local no slot holds")
                 or (why.equals("") == false and pirNamesTwice(decl)))) {
-            why = pirLowerFunction(program, decl, program.funcs[i], true, l)
+            why = pirLowerFunction(program, decl, program.funcs[i], true, false, l)
+        }
+        // A name that never owns what it holds is its slot (pir.lower_owned). Only for a
+        // function refused without that, so one already lowered is emitted as it was.
+        if (why.equals("") == false) {
+            why = pirLowerFunction(program, decl, program.funcs[i], true, true, l)
         }
         if (why.equals("")) {
             pirPlanSteps(program.sources[i], l.steps)

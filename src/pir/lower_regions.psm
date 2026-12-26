@@ -242,7 +242,7 @@ private fn pirPassDispatched(program: PirProgram, f: PirFunc, l: PirLowering, br
             let handed = pirOperandAt(f, branch, k + 1)
             if (f.valType[handed] == f.valType[result]) { l.same[result] = pirSameAs(l, handed) }
         }
-        if (l.same[result] < 0 or pirOwnedResult(program, f, branch, k) == false) {
+        if (l.same[result] < 0 or pirOwnedResult(program, f, l, branch, k) == false) {
             pirRefuse(l, "a String dispatch whose arms merge a value")
             return
         }
