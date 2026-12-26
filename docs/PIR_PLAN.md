@@ -1921,7 +1921,7 @@ pointer to a pointer, each with a range check that must still fire.
 
 #### What is left (2026-12-26)
 
-117 refusals. Nothing here is blocked; it is not built. The largest groups need: `HOLD` (counted elements and views
+114 refusals (a literal stored through a slice is now built by the store). Nothing here is blocked; it is not built. The largest groups need: `HOLD` (counted elements and views
 passed to calls), the position marker for `STAGE`, and cells for `&` of a field or element. Loop steps L1 to L4
 (§20.7) are not started. Step 3 (deleting the walk) waits on zero refusals.
 

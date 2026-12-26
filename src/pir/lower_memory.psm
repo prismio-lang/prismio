@@ -197,12 +197,13 @@ public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: I
         if (pirIsElementCall(call, "list_push", 2)) { list = call.child2 }
     } else if (f.op[push] == PirOp.ELEM_SET and f.opCount[push] == 3 and pirOperandAt(f, push, 2) == value) {
         let call = ptr_to_node(f.nodeAst[push])
-        if (pirIsElementCall(call, "list_set", 3)) { list = call.child2 }
+        if (pirIsElementCall(call, "list_set", 3) or pirIsElementCall(call, "slice_set", 3)) { list = call.child2 }
     }
     if (nodeIsNull(list)) { return false }
     let listType = ptr_to_node(list)
-    if (nodeHasType(listType) == false or nodeGetType(listType).kind != TypeKind.LIST
-            or inlineElemSizeOfList(listType) == 0) {
+    // A slice's store is the walk's call over the Vec it views, which builds the literal.
+    if (nodeHasType(listType) == false or (nodeGetType(listType).kind != TypeKind.SLICE
+            and (nodeGetType(listType).kind != TypeKind.LIST or inlineElemSizeOfList(listType) == 0))) {
         return false
     }
     let mut field = written.child1
