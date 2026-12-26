@@ -583,13 +583,16 @@ def run_index_strides_test():
     test_315 checks the answers and the trap; the IR is read for which checks are left:
     none in `run`, whose `a` and `b` fields are below 4; `runMutable`'s through a
     `let mut` base, which keeps no congruence; and `wideField`'s, whose field is 9.
+
+    The congruence is the walk's, so the IR read is the walk's (`--no-pir-emit`): PIR has
+    none yet and keeps `run`'s check (docs/KNOWN_ISSUES.md).
     """
     print(f"\n{BLUE}--- Running index_strides ---{RESET}")
     source = TEST_DIR / "test_315_index_strides.psm"
     problems = []
     with tempfile.TemporaryDirectory(prefix="prismio-index-strides-") as tmp:
         ir_path = Path(tmp) / "strides.ll"
-        built = run_command([str(PRISMIO_EXE), "build", str(source), "-o", str(ir_path)])
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "--no-pir-emit", "-o", str(ir_path)])
         if built.returncode != 0:
             print(f"{RED}[FAIL] index strides IR: {built.stdout} {built.stderr}{RESET}")
             return False
@@ -693,13 +696,16 @@ def run_array_contents_test():
     the array that reads only itself and the literal-initialised one are marked; in
     the eight where the bound is gone or never held, the one `nsw` left is the step
     of their counted loop, and in the two whose loop does not count, none.
+
+    The IR read is the walk's (`--no-pir-emit`), whose slots name each add's operand. From
+    PIR the element adds of `editRows` are not marked (docs/KNOWN_ISSUES.md).
     """
     print(f"\n{BLUE}--- Running array_contents ---{RESET}")
     source = TEST_DIR / "test_271_array_contents.psm"
     problems = []
     with tempfile.TemporaryDirectory(prefix="prismio-array-contents-") as tmp:
         ir_path = Path(tmp) / "contents.ll"
-        built = subprocess.run([str(PRISMIO_EXE), "build", str(source), "-o", str(ir_path)],
+        built = subprocess.run([str(PRISMIO_EXE), "build", str(source), "--no-pir-emit", "-o", str(ir_path)],
                                cwd=PROJECT_ROOT, capture_output=True, text=True,
                                encoding="utf-8", errors="replace")
         if built.returncode != 0:

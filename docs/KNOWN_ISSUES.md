@@ -125,6 +125,18 @@ stored in a struct field or a `Vec` is not. A `--verify` build stops the later a
 
 ---
 
+## What PIR emission proves less of
+
+A function emitted from PIR, the default, takes its facts from PIR alone, and in these shapes keeps a check or
+loses an `nsw` the walk had. Answers and traps are the walk's; `--no-pir-emit` gives its code.
+
+- An index into a flattened record array stays checked: PIR's facts have no congruence
+  (`tests/test_315_index_strides.psm`, `run`).
+- An element add is not `nsw` where the array's contents come through a `min` of its own elements
+  (`editRows` in `tests/test_271_array_contents.psm`).
+- `lz4_compress` keeps 7 bounds checks against 3, its hash table's contents widening past the input's length
+  (PIR_PLAN §20.6).
+
 ## Element views
 
 The rule is [SPEC 8.4](aif/spec/SPEC.md): a view of an element is the Vec and an index, and reads what is
