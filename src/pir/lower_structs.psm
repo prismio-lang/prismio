@@ -33,7 +33,7 @@ private fn pirIsHeldElsewhere(source: Ptr) -> Bool {
 // Whether running the expression at `source` writes to nothing that was there before it, so a
 // struct read before it reads the same after. A call does where it is one of the standard
 // library's that only allocates and reads, or a function that only returns such an expression.
-private fn pirWritesNothing(program: PirProgram, source: Ptr, depth: Int) -> Bool {
+internal fn pirWritesNothing(program: PirProgram, source: Ptr, depth: Int) -> Bool {
     if (nodeIsNull(source)) { return true }
     let n = ptr_to_node(source)
     return match (n.kind) {

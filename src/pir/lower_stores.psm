@@ -30,6 +30,8 @@ private fn pirStoredOperand(program: PirProgram, f: PirFunc, l: PirLowering, sta
         pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
         return -1
     }
+    // An element the walk's store reads, and takes a count of, itself.
+    if (pirIsElementPart(l, source)) { return -1 }
     let written = ptr_to_node(source)
     if (written.kind == NodeKind.NONE_LITERAL_EXPR or pirIsStringLiteralNode(source)) { return -1 }
     if (l.deferred.contains(addressOf(source) as U64)) { return -1 }

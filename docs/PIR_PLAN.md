@@ -2016,6 +2016,13 @@ of `irHoistBorrowedTemporaries`, which already runs before lowering and so alrea
 
 `STAGE` waits on the builder marking where each field is written, and on `$reuse.` bindings.
 
+**3, most of it, without `HOLD` (2026-12-27): 93 to 83.** A hold recorded early matters only where something writes
+between the argument and its reader. Elsewhere the reader's own emitter reads the element from the source, with its
+hold, handle and index: an element or a part of one, passed to a call or a task or stored into a field, where every
+base, bound and index is quiet and no later argument writes (`pirMarkReaderElements`, retry only). Still refused: a
+later field or payload that writes (`Box { item: held[0], pad: pad() }`, `Slot.Full(held[0])`, test_744), an index
+that is a call (`v[next()]`), and `let p = held[0..<2][1].pos`.
+
 #### Order
 
 1 (a predicate and a builder flag; most refusals per line), then 2, then `HOLD`, then `STAGE`. Each: walk IR

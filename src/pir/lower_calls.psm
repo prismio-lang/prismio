@@ -219,7 +219,7 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
                 given = given + 1
             }
         }
-        if (declared and irPirPassesElementView(written.s2, position, argPtr)) {
+        if (declared and irPirPassesElementView(written.s2, position, argPtr) and pirIsElementPart(l, argPtr) == false) {
             pirRefuse(l, "an element view the walk reads again")
             return
         }

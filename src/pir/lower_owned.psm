@@ -198,6 +198,74 @@ private fn pirMarkTemporaryReads(l: PirLowering, head: Ptr, inChain: Bool) -> Bo
     return marked
 }
 
+// An element, or a part of one, passed to a call, a task or a field: the walk's emitter reads
+// it from the source where it takes it, with its hold, its view's handle and its index. So the
+// chain takes no step, where naming it runs nothing and no later argument writes anything:
+// nothing runs between where the source names it and where the walk reads it.
+private fn pirMarkReaderElements(program: PirProgram, l: PirLowering, head: Ptr) -> Bool {
+    let mut marked = false
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        // An element read and the collection builtins are steps of their own.
+        if (n.kind == NodeKind.CALL_EXPR and pirIsElementRead(n) == false and pirIsListBuiltin(n) == false) {
+            let mut arg = n.child2
+            while (nodeExists(arg)) {
+                let mut later = ptr_to_node(arg).next
+                while (nodeExists(later) and pirWritesNothing(program, later, 0)) { later = ptr_to_node(later).next }
+                if (nodeIsNull(later) and pirMarkReaderElement(l, arg)) { marked = true }
+                arg = ptr_to_node(arg).next
+            }
+        } else if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)
+                and ptr_to_node(n.child1).kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(n.child2)) {
+            if (pirMarkReaderElement(l, n.child2)) { marked = true }
+        }
+        if (pirMarkReaderElements(program, l, n.child1)) { marked = true }
+        if (pirMarkReaderElements(program, l, n.child2)) { marked = true }
+        if (pirMarkReaderElements(program, l, n.child3)) { marked = true }
+        p = n.next
+    }
+    return marked
+}
+
+private fn pirIsListBuiltin(call: ASTNode) -> Bool {
+    return nodeExists(call.child1) and ptr_to_node(call.child1).s1.startsWith("list_")
+}
+
+private fn pirMarkReaderElement(l: PirLowering, at: Ptr) -> Bool {
+    let root = pirPartRoot(at)
+    if (pirIsElementRead(ptr_to_node(root)) == false or pirNamesElementQuietly(l, root) == false) { return false }
+    let mut part = at
+    while (true) {
+        l.filled.set(addressOf(part) as U64, PIR_ELEMENT_PART)
+        let n = ptr_to_node(part)
+        if (n.kind == NodeKind.MEMBER_ACCESS_EXPR) { part = n.child1 }
+        else if (n.kind == NodeKind.SLICE_EXPR) { part = n.child1 }
+        else if (pirIsElementRead(n)) { part = pirElementBase(n) }
+        else { break }
+    }
+    return true
+}
+
+// Whether `at` is a local, or a field, element or slice of one, named with nothing run.
+private fn pirNamesElementQuietly(l: PirLowering, at: Ptr) -> Bool {
+    let n = ptr_to_node(at)
+    if (n.kind == NodeKind.IDENTIFIER_EXPR) { return true }
+    if (n.kind == NodeKind.MEMBER_ACCESS_EXPR) { return pirNamesElementQuietly(l, n.child1) }
+    let named = l.named
+    l.named = true
+    let mut quiet = false
+    if (n.kind == NodeKind.SLICE_EXPR) {
+        quiet = pirIsQuietRead(l, n.child2) and pirIsQuietRead(l, n.child3)
+    } else if (pirIsElementRead(n)) {
+        quiet = pirIsQuietRead(l, pirElementIndex(n))
+    }
+    l.named = named
+    if (quiet == false) { return false }
+    if (n.kind == NodeKind.SLICE_EXPR) { return pirNamesElementQuietly(l, n.child1) }
+    return pirNamesElementQuietly(l, pirElementBase(n))
+}
+
 private fn pirScanUses(l: PirLowering, node: Ptr) {
     if (nodeIsNull(node)) { return }
     let n = ptr_to_node(node)
@@ -569,6 +637,7 @@ public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl:
     }
     pirScanUses(l, decl.child2)
     if (l.borrowers.contains("$borrow") and pirMarkTemporaryReads(l, decl.child2, false)) { l.named = true }
+    if (l.borrowers.contains("$borrow") and pirMarkReaderElements(program, l, decl.child2)) { l.named = true }
     pirScanBlock(program, l, decl.child2)
     if (l.borrowers.keys().length > 1) { l.named = true }
     if (l.owned or semaRefsTakesAddress(decl.child2) or (l.named == false and pirElementsNeedNames(program, f, l))) {
