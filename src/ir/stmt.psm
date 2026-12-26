@@ -1180,16 +1180,14 @@ private fn generateWhile(stmt: ASTNode) {
     // A successful bulk zero append bypasses the loop entirely. Emit it
     // before preparing the ordinary push guard so the fast arm does not
     // pay the fallback loop's duplicate capacity and representation tests.
-    generateWholeBufferZeroFill(ptr_to_node(stmt.child1), ptr_to_node(stmt.child2),
-                                endLabel)
+    irEmitZeroFill(irPlanZeroFill(ptr_to_node(stmt.child1), ptr_to_node(stmt.child2)), endLabel)
     irLoopPushGuard = irEmitLoopPushGuard(irPlanLoopPushGuard(ptr_to_node(stmt.child1),
                                                               ptr_to_node(stmt.child2)))
 
     // MEM-006, and it has to come first: the block transfer replaces the
     // whole loop, so it is emitted in the preheader before the loop's own
     // guard exists. It leaves the builder in the arm the loop belongs to.
-    generateWholeBufferCopy(ptr_to_node(stmt.child1), ptr_to_node(stmt.child2),
-                            endLabel)
+    irEmitBufferCopy(irPlanBufferCopy(ptr_to_node(stmt.child1), ptr_to_node(stmt.child2)), endLabel)
 
     let flatSlot = irEmitFlatGuard(irPlanFlatGuard(stmt.child1, ptr_to_node(stmt.child2)))
     let mut rangeSlot = ""

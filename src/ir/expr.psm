@@ -2825,27 +2825,33 @@ private fn irStableReceiver(p: Ptr, bodyPtr: Ptr) -> Bool {
 //
 // True when it emitted the guard and the copy, leaving the builder in the block
 // the ordinary loop should start.
-internal fn generateWholeBufferCopy(cond: ASTNode, body: ASTNode, endLabel: Int) -> Bool {
-    if (irFunctionPinsLocals) { return false }
-    if (cond.kind != NodeKind.BINARY_EXPR or cond.s1.equals("<") == false) { return false }
-    if (nodeIsNull(cond.child1) or nodeIsNull(cond.child2)) { return false }
+internal fn irPlanBufferCopy(cond: ASTNode, body: ASTNode) -> BulkPlan {
+    if (irFunctionPinsLocals) { return bulkPlanNone() }
+    if (cond.kind != NodeKind.BINARY_EXPR or cond.s1.equals("<") == false) { return bulkPlanNone() }
+    if (nodeIsNull(cond.child1) or nodeIsNull(cond.child2)) { return bulkPlanNone() }
     let ivNode = ptr_to_node(cond.child1)
-    if (ivNode.kind != NodeKind.IDENTIFIER_EXPR) { return false }
+    if (ivNode.kind != NodeKind.IDENTIFIER_EXPR) { return bulkPlanNone() }
     let iv = ivNode.s1
     let bodyPtr = node_to_ptr(body)
 
     let boundNode = ptr_to_node(cond.child2)
-    if (irIsInvariantTerm(boundNode, iv, bodyPtr) == false) { return false }
-    if (irCountAssigns(bodyPtr, iv) != 1) { return false }
+    if (irIsInvariantTerm(boundNode, iv, bodyPtr) == false) { return bulkPlanNone() }
+    if (irCountAssigns(bodyPtr, iv) != 1) { return bulkPlanNone() }
 
     let callPtr = irLoneCall(body, iv)
-    if (nodeIsNull(callPtr)) { return false }
+    if (nodeIsNull(callPtr)) { return bulkPlanNone() }
     let stride = irBlockCopyStride(ptr_to_node(callPtr), iv, bodyPtr)
-    if (stride <= 0) { return false }
-    if (storageType(getExprType(ivNode)).equals("i32") == false) { return false }
+    if (stride <= 0) { return bulkPlanNone() }
+    if (storageType(getExprType(ivNode)).equals("i32") == false) { return bulkPlanNone() }
 
-    emitWholeBufferCopy(ptr_to_node(callPtr), stride, generateExpression(ivNode),
-                        generateExpression(boundNode), ir_get_var_slot(iv), endLabel)
+    return BulkPlan { applies: true, induction: cond.child1, bound: cond.child2, call: callPtr, stride: stride }
+}
+
+internal fn irEmitBufferCopy(plan: BulkPlan, endLabel: Int) -> Bool {
+    if (plan.applies == false) { return false }
+    let ivNode = ptr_to_node(plan.induction)
+    emitWholeBufferCopy(ptr_to_node(plan.call), plan.stride, generateExpression(ivNode),
+                        generateExpression(ptr_to_node(plan.bound)), ir_get_var_slot(ivNode.s1), endLabel)
     return true
 }
 
@@ -2942,33 +2948,56 @@ private fn irIsZeroScalar(nodePtr: Ptr) -> Bool {
 // A counted append of scalar zeroes is a byte fill. The fast arm is guarded by
 // the same representation and capacity facts as E1, so a boxed or
 // undersized list still executes the original loop unchanged.
-internal fn generateWholeBufferZeroFill(cond: ASTNode, body: ASTNode,
-                                        endLabel: Int) -> Bool {
-    if (irFunctionPinsLocals) { return false }
+// What a counted `while` that only fills or copies is, decided from syntax: the induction
+// variable, the bound, the lone call and its element stride; `applies` false for any other.
+internal struct BulkPlan {
+    internal applies: Bool,
+    internal induction: Ptr,
+    internal bound: Ptr,
+    internal call: Ptr,
+    internal stride: Int
+}
+
+private fn bulkPlanNone() -> BulkPlan {
+    return BulkPlan { applies: false, induction: ptr_null(), bound: ptr_null(), call: ptr_null(), stride: 0 }
+}
+
+internal fn irPlanZeroFill(cond: ASTNode, body: ASTNode) -> BulkPlan {
+    if (irFunctionPinsLocals) { return bulkPlanNone() }
     if (cond.kind != NodeKind.BINARY_EXPR or cond.s1.equals("<") == false) {
-        return false
+        return bulkPlanNone()
     }
-    if (nodeIsNull(cond.child1) or nodeIsNull(cond.child2)) { return false }
+    if (nodeIsNull(cond.child1) or nodeIsNull(cond.child2)) { return bulkPlanNone() }
     let ivNode = ptr_to_node(cond.child1)
-    if (ivNode.kind != NodeKind.IDENTIFIER_EXPR) { return false }
+    if (ivNode.kind != NodeKind.IDENTIFIER_EXPR) { return bulkPlanNone() }
     let iv = ivNode.s1
     let bodyPtr = node_to_ptr(body)
     let boundNode = ptr_to_node(cond.child2)
-    if (irIsInvariantTerm(boundNode, iv, bodyPtr) == false) { return false }
-    if (irCountAssigns(bodyPtr, iv) != 1) { return false }
-    if (irIVStepText(bodyPtr, iv, "+").equals("1") == false) { return false }
-    if (irIVUpdateIsLast(bodyPtr, iv) == false) { return false }
+    if (irIsInvariantTerm(boundNode, iv, bodyPtr) == false) { return bulkPlanNone() }
+    if (irCountAssigns(bodyPtr, iv) != 1) { return bulkPlanNone() }
+    if (irIVStepText(bodyPtr, iv, "+").equals("1") == false) { return bulkPlanNone() }
+    if (irIVUpdateIsLast(bodyPtr, iv) == false) { return bulkPlanNone() }
 
     let callPtr = irLoneCall(body, iv)
-    if (nodeIsNull(callPtr)) { return false }
+    if (nodeIsNull(callPtr)) { return bulkPlanNone() }
     let push = ptr_to_node(callPtr)
-    if (nodeIsNull(push.child1)) { return false }
+    if (nodeIsNull(push.child1)) { return bulkPlanNone() }
     let stride = flatPushStride(push, ptr_to_node(push.child1).s1)
-    if (stride <= 0) { return false }
+    if (stride <= 0) { return bulkPlanNone() }
     let recvPtr = irCallArg(push, 0)
-    if (irStableReceiver(recvPtr, bodyPtr) == false) { return false }
-    if (irIsZeroScalar(irCallArg(push, 1)) == false) { return false }
+    if (irStableReceiver(recvPtr, bodyPtr) == false) { return bulkPlanNone() }
+    if (irIsZeroScalar(irCallArg(push, 1)) == false) { return bulkPlanNone() }
 
+    return BulkPlan { applies: true, induction: cond.child1, bound: cond.child2, call: callPtr, stride: stride }
+}
+
+internal fn irEmitZeroFill(plan: BulkPlan, endLabel: Int) -> Bool {
+    if (plan.applies == false) { return false }
+    let ivNode = ptr_to_node(plan.induction)
+    let iv = ivNode.s1
+    let boundNode = ptr_to_node(plan.bound)
+    let stride = plan.stride
+    let recvPtr = irCallArg(ptr_to_node(plan.call), 0)
     let start = ir_get_temp_name(ir_sext("i32", generateExpression(ivNode), "i64"))
     let finish = ir_get_temp_name(ir_sext("i32", generateExpression(boundNode), "i64"))
     let count = ir_get_temp_name(ir_sub("i64", finish, start))
