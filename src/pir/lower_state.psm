@@ -11,6 +11,7 @@ import pir.builder
 import pir.plan
 import pir.dump
 import pir.lower_optionals
+import sema.references
 
 // Where a value is held. Each place asks `pirHolds`, so a kind of value is let in one place
 // at a time.
@@ -496,6 +497,15 @@ public fn pirLowerCompute(program: PirProgram, f: PirFunc, l: PirLowering, node:
         }
         l.typed[picked] = f.nodeAst[node]
         pirName(l, picked, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+        return
+    }
+    // An address is the walk's to take, of the place itself.
+    if (f.op[node] == PirOp.UNARY and written.kind == NodeKind.UNARY_EXPR and semaRefIsAddressOf(written)
+            and f.resCount[node] == 1) {
+        let address = pirResultAt(f, node, 0)
+        if (l.known[address]) { return }
+        l.typed[address] = f.nodeAst[node]
+        pirName(l, address, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
         return
     }
     if (pirWrittenAs(f.op[node], written) == false or f.resCount[node] != 1 or f.opCount[node] > 2) {

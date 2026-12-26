@@ -48,7 +48,9 @@ private fn pirStoredOperand(program: PirProgram, f: PirFunc, l: PirLowering, sta
 }
 
 public fn pirLowerGlobalSet(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
-    let statement = pirAssignmentTo(l.body, f.nodeAst[node])
+    // A cell's `let` is its own statement (pir.memory).
+    let mut statement = f.nodeAst[node]
+    if (ptr_to_node(statement).kind != NodeKind.VARIABLE_DECL) { statement = pirAssignmentTo(l.body, statement) }
     if (nodeIsNull(statement) or f.opCount[node] != 1 or f.resCount[node] > 1) {
         pirRefuse(l, "a global write of another form")
         return

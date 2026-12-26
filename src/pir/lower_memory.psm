@@ -109,7 +109,7 @@ private fn pirIsOnlyReadThrough(program: PirProgram, f: PirFunc, value: Int) -> 
 // Whether the walk can evaluate `at` later and get the same value, having done nothing
 // before: names it can read (without kept names, a parameter or a global), fields, literals
 // and arithmetic over them. No call, and nothing that writes.
-private fn pirIsQuietRead(l: PirLowering, at: Ptr) -> Bool {
+public fn pirIsQuietRead(l: PirLowering, at: Ptr) -> Bool {
     if (nodeIsNull(at)) { return true }
     let n = ptr_to_node(at)
     if (n.kind == NodeKind.LITERAL_EXPR) { return true }
@@ -119,6 +119,11 @@ private fn pirIsQuietRead(l: PirLowering, at: Ptr) -> Bool {
     if (n.kind == NodeKind.MEMBER_ACCESS_EXPR) { return pirIsQuietRead(l, n.child1) }
     return (n.kind == NodeKind.BINARY_EXPR or n.kind == NodeKind.UNARY_EXPR)
         and pirIsQuietRead(l, n.child1) and pirIsQuietRead(l, n.child2)
+}
+
+// Whether the walk can name the element `read` reads with nothing run before.
+public fn pirIsQuietElement(l: PirLowering, read: ASTNode) -> Bool {
+    return pirIsQuietRead(l, pirElementBase(read)) and pirIsQuietRead(l, pirElementIndex(read))
 }
 
 // Whether the one thing that takes `value`, the element `node` reads, is a `return`, a

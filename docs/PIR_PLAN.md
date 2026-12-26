@@ -1902,6 +1902,18 @@ not only unlowered. The walk already treats such a function specially: its local
 Traps to test: `tests/test_404_references.psm`, a write through a pointer inside a loop, through a callee, and through a
 pointer to a pointer, each with a range check that must still fire.
 
+#### Built so far (2026-12-26): 137 refusals to 120
+
+- **B, the `let` of an inline part** (`let p = held[0].pos`): the whole chain is the walk's to read. No `HOLD` step;
+  counted elements and element views passed to calls are still refused.
+- **C, for a local of a plain type** (number, `Bool`, `Char`, enum, pointer): a cell is built as a global is
+  (`GLOBAL`, `GLOBAL_SET`), so no new node kind. An address of an owned `String` local is still refused, and so are
+  `&` of a field or an element. The range pass needs nothing: a function that pins its locals already takes no facts
+  (`test_836` traps).
+- **A is not built.** Relaxing "this call returns a new struct" to functions whose every return is a literal looked
+  safe for A, but it let `mapAdd` in test_74 lower and lose the walk's in-place reuse: 45 blocks leaked. `STAGE` has to
+  deal with `$reuse.` bindings first.
+
 #### Order and size
 
 1. `let` of an inline part of a counted element (B, no new step): small.

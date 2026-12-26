@@ -20,7 +20,9 @@ import pir.lower_regions
 import pir.lower_memory
 import pir.lower_optionals
 import ir.loop_reuse
+import sema.references
 import ir.expr
+import ir.pir_owned
 
 private fn pirIsOwnedValue(program: PirProgram, f: PirFunc, value: Int) -> Bool {
     return pirIsOwnedType(program.types, f.valType[value])
@@ -112,6 +114,8 @@ public fn pirIsStringLiteralNode(node: Ptr) -> Bool {
 // How `lentAt` marks a call written as a side of `== none` or `!= none`, whose comparison
 // releases it; 1 marks the others.
 private const PIR_COMPARED = 2
+// How `filled` marks such a chain; 1 marks the `none`s the walk writes.
+private const PIR_ELEMENT_PART = 2
 
 private fn pirScanCompared(l: PirLowering, side: Ptr, against: Ptr) {
     if (nodeExists(side) and nodeExists(against) and ptr_to_node(side).kind == NodeKind.CALL_EXPR
@@ -128,9 +132,13 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
     if (nodeIsNull(node)) { return }
     let n = ptr_to_node(node)
     if (n.kind == NodeKind.VARIABLE_DECL and n.s1.startsWith("bt.")) { l.hidden = true }
-    // A local is kept as a value or loaded by name, so there is no address to hand out.
+    // A plain local whose address is taken is memory (pir.builder); one that owns something
+    // would be released through a name a pointer may have changed.
     if (n.kind == NodeKind.UNARY_EXPR and (n.s1.equals("&") or n.s1.equals("&mut"))) {
-        pirRefuse(l, "an address taken with `&`")
+        let of = ptr_to_node(n.child1)
+        if (of.kind == NodeKind.IDENTIFIER_EXPR and nodeHasType(of) and nodeGetType(of).kind == TypeKind.STRING) {
+            pirRefuse(l, "an address taken with `&` of an owned local")
+        }
     }
     if (n.kind == NodeKind.EXPRESSION_STATEMENT and nodeExists(n.child1)
             and ptr_to_node(n.child1).kind == NodeKind.CALL_EXPR) {
@@ -257,6 +265,28 @@ private fn pirBindsOwned(program: PirProgram, node: ASTNode) -> Bool {
     return pirTypeIsValid(program.types, id) and pirIsOwnedType(program.types, id)
 }
 
+// A `let` of a part of a counted element is the walk's to read, the whole chain from the
+// source: no step reads it, so each node of the chain is marked. Only where naming the
+// element runs nothing.
+private fn pirMarkElementPart(l: PirLowering, init: Ptr) {
+    let root = irPirElementPartRoot(init)
+    if (nodeIsNull(root) or pirIsElementRead(ptr_to_node(root)) == false
+            or pirIsQuietElement(l, ptr_to_node(root)) == false) {
+        return
+    }
+    let mut at = init
+    while (at != root) {
+        l.filled.insert(addressOf(at) as U64, PIR_ELEMENT_PART)
+        at = ptr_to_node(at).child1
+    }
+    l.filled.insert(addressOf(root) as U64, PIR_ELEMENT_PART)
+}
+
+// Whether `at` is a node of a chain a `let` reads for itself (pirMarkElementPart).
+public fn pirIsElementPart(l: PirLowering, at: Ptr) -> Bool {
+    return l.filled.getOr(addressOf(at) as U64, 0) == PIR_ELEMENT_PART
+}
+
 // The lists this loop's direct `let`s keep for the next iteration.
 private fn pirScanKept(l: PirLowering, stmt: ASTNode) {
     let body = loopBodyOf(stmt)
@@ -288,6 +318,7 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
             if (pirBindsOwned(program, ptr_to_node(stmt.child2))) { l.owned = true }
         } else if (nodeExists(stmt.child2) and pirIsSecondName(stmt.child2)) {
             l.seconds.push(at)
+            pirMarkElementPart(l, stmt.child2)
         } else if (l.blocker.equals("")) {
             l.blocker = "a `let` no call or literal initialises that is no number".clone()
         }
@@ -349,7 +380,9 @@ public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl:
     }
     pirScanUses(l, decl.child2)
     pirScanBlock(program, l, decl.child2)
-    if (l.owned or (l.named == false and pirElementsNeedNames(program, f, l))) { l.named = true }
+    if (l.owned or semaRefsTakesAddress(decl.child2) or (l.named == false and pirElementsNeedNames(program, f, l))) {
+        l.named = true
+    }
     // Where no names are kept, a second name is only the value again.
     if (l.named) {
         for at in l.seconds {
@@ -791,7 +824,8 @@ private fn pirOwnedSecondLet(f: PirFunc, l: PirLowering, write: Int) {
         return
     }
     let mut made = 0
-    if (ptr_to_node(stmt.child2).kind == NodeKind.IDENTIFIER_EXPR) {
+    let part = pirIsElementPart(l, stmt.child2)
+    if (ptr_to_node(stmt.child2).kind == NodeKind.IDENTIFIER_EXPR or part) {
         made = pirEmitStep(l, PirLowOp.NOTHING, f.writes.ast[write], 0, 0)
     } else if (l.known[value]) {
         made = l.made[value]
@@ -800,6 +834,10 @@ private fn pirOwnedSecondLet(f: PirFunc, l: PirLowering, write: Int) {
         return
     }
     pirBind(l, decl, value, made)
+    if (part) {
+        l.typed[value] = f.writes.ast[write]
+        pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, f.writes.ast[write], 0, 0))
+    }
 }
 
 // Where `writeFirst` keeps the writes that follow `after` on region `reg`'s spine.

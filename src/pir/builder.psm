@@ -18,6 +18,7 @@ import ast.nodes
 import ast.types
 import ast.float_width
 import ast.fn_attrs
+import sema.references
 import common.source_files
 import pir.types
 import pir.graph
@@ -78,6 +79,9 @@ internal struct PirScope {
     // Why the function is not covered; "" while it is.
     internal refusal: String,
     internal state: PirState,
+    // The locals of a plain type whose address the function takes: memory, read and written
+    // where they stand as a global is, never a value by name.
+    internal cells: HashMap<String, Int>,
     // The states kept at the ends of arms and at loop exits, until their join is built.
     internal snapshots: Vec<PirState>,
 
@@ -225,11 +229,62 @@ public fn pirBuildFunction(program: PirProgram, index: Int) -> PirFunc {
 private fn pirBuildBody(program: PirProgram, f: PirFunc, s: PirScope, hints: HashMap<String, Int>, func: ASTNode) {
     // The hints outlive the attempt, so the scope only borrows them through a copy.
     for key in hints.keys() { s.hints.insert(key.clone(), 1) }
+    pirFindCells(program, s, func.child2)
+    if (s.cells.isEmpty == false and pirBindsOtherwise(s, func.child2)) {
+        pirRefuse(s, "an address-taken name a loop or a pattern also binds")
+    }
     pirBlock(program, f, s, ptr_to_node(func.child2))
     // Control reaching the closing brace of a function with a result is a path sema has
     // already refused, so only a `Void` function returns here; the verifier says so if not.
     if (pirOk(s) and s.done == false) { pirExitReturn(program, f, s, -1, func) }
     for key in s.hints.keys() { hints.insert(key.clone(), 1) }
+}
+
+private fn pirFindCells(program: PirProgram, s: PirScope, at: Ptr) {
+    let mut p = at
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.UNARY_EXPR and semaRefIsAddressOf(n)) {
+            let of = ptr_to_node(n.child1)
+            if (of.kind == NodeKind.IDENTIFIER_EXPR and nodeHasType(of)
+                    and program.topNames.getOr(of.s1.clone(), 0) != 1) {
+                let id = pirTypeIntern(program.types, nodeGetType(of))
+                if (pirTypeIsValid(program.types, id)) {
+                    let kind = program.types.kind[id]
+                    if (kind == PirTypeKind.INT or kind == PirTypeKind.FLOAT or kind == PirTypeKind.BOOL
+                            or kind == PirTypeKind.CHAR or kind == PirTypeKind.ENUM or kind == PirTypeKind.PTR) {
+                        s.cells.set(of.s1.clone(), 1)
+                    }
+                }
+            }
+        }
+        pirFindCells(program, s, n.child1)
+        pirFindCells(program, s, n.child2)
+        pirFindCells(program, s, n.child3)
+        p = n.next
+    }
+}
+
+// Whether a cell's name is bound by anything but a `let` or a parameter.
+private fn pirBindsOtherwise(s: PirScope, at: Ptr) -> Bool {
+    let mut p = at
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.FOR_STATEMENT and s.cells.contains(n.s1.clone())) { return true }
+        if (n.kind == NodeKind.MATCH_ARM and n.s2.equals("") == false and nodeExists(n.child1)
+                and ptr_to_node(n.child1).kind == NodeKind.CALL_EXPR) {
+            let mut binder = ptr_to_node(n.child1).child2
+            while (nodeExists(binder)) {
+                if (s.cells.contains(ptr_to_node(binder).s1.clone())) { return true }
+                binder = ptr_to_node(binder).next
+            }
+        }
+        if (pirBindsOtherwise(s, n.child1) or pirBindsOtherwise(s, n.child2) or pirBindsOtherwise(s, n.child3)) {
+            return true
+        }
+        p = n.next
+    }
+    return false
 }
 
 private fn pirScopeNew() -> PirScope {
@@ -244,6 +299,7 @@ private fn pirScopeNew() -> PirScope {
         done: false,
         refusal: "".clone(),
         state: pirStateEntry(),
+        cells: HashMap<String, Int>(),
         snapshots: [],
         loopLabels: [],
         loopRegions: [],
@@ -463,6 +519,10 @@ private fn pirLet(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode) {
         return
     }
     value = pirBind(program, f, s, value, declared, source)
+    if (s.cells.contains(stmt.s1.clone())) {
+        pirCellStore(program, f, s, stmt, value, declared)
+        return
+    }
     if (f.valBinding[value].equals("")) { f.valBinding[value] = stmt.s1.clone() }
     pirWrite(f, s, stmt, value)
     pirDeclare(f, s, stmt.s1, value, declared, true)
@@ -504,7 +564,7 @@ private fn pirAssign(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode
         return
     }
     let local = pirLookup(s, target.s1)
-    if (local < 0) {
+    if (local < 0 or s.cells.contains(target.s1.clone())) {
         pirGlobalStore(program, f, s, target, source)
         return
     }

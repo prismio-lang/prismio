@@ -78,6 +78,7 @@ private fn pirLiteral(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNod
 }
 
 private fn pirIdentifier(program: PirProgram, f: PirFunc, s: PirScope, node: ASTNode) -> Int {
+    if (s.cells.contains(node.s1.clone())) { return pirGlobalRead(program, f, s, node) }
     let local = pirLookup(s, node.s1)
     if (local < 0) {
         let top = program.topNames.getOr(node.s1.clone(), 0)

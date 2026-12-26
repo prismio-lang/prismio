@@ -51,6 +51,21 @@ public fn irPirRereadsElement(read: Ptr) -> Bool {
     return irArgumentViewsCounted(ptr_to_node(read))
 }
 
+// The element read a `let` of `init` views a part of, held inline in it: `held[0].pos`. Null
+// for any other expression. Asked by the lowering.
+public fn irPirElementPartRoot(init: Ptr) -> Ptr {
+    let written = ptr_to_node(init)
+    if (written.kind != NodeKind.MEMBER_ACCESS_EXPR or irArgumentViewsCounted(written) == false) {
+        return ptr_null()
+    }
+    let mut at = init
+    while (ptr_to_node(at).kind == NodeKind.MEMBER_ACCESS_EXPR and irMemberIsInlineStruct(ptr_to_node(at))) {
+        at = ptr_to_node(at).child1
+    }
+    if (at == init) { return ptr_null() }
+    return at
+}
+
 // The same for argument `arg`, the `ordinal`th of a call of `symbol`, where the callee asks
 // for the Vec and the index beside the element.
 public fn irPirPassesElementView(symbol: String, ordinal: Int, arg: Ptr) -> Bool {

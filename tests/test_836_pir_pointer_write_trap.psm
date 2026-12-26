@@ -1,0 +1,23 @@
+// expect-trap: pointer => index 7 is out of range for an array of length 4
+// A write through a pointer changes the local it points at, so no range fact about it may hold.
+import std.io
+import std.string
+import std.process
+
+fn pick(n: Int) -> Int {
+    let a: Array<Int, 4> = [1, 2, 3, 4]
+    let mut i = 0
+    let mut p = &mut i
+    let mut sum = 0
+    while (i < n) {
+        sum = sum + a[i]
+        *p = i + 7
+        sum = sum + a[i]
+    }
+    return sum
+}
+
+fn main() -> Int {
+    if (process.args[1].equals("pointer")) { println(pick(1).toString()) }
+    return 0
+}

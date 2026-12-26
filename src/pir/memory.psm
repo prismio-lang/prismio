@@ -99,7 +99,7 @@ internal fn pirGlobalRead(program: PirProgram, f: PirFunc, s: PirScope, node: AS
 }
 
 internal fn pirGlobalStore(program: PirProgram, f: PirFunc, s: PirScope, target: ASTNode, source: ASTNode) {
-    if (program.topNames.getOr(target.s1.clone(), 0) != 1) {
+    if (program.topNames.getOr(target.s1.clone(), 0) != 1 and s.cells.contains(target.s1.clone()) == false) {
         pirRefuse(s, "unresolved name")
         return
     }
@@ -110,6 +110,12 @@ internal fn pirGlobalStore(program: PirProgram, f: PirFunc, s: PirScope, target:
     value = pirCoerce(program, f, s, value, stored, source)
     let operands: Vec<Int> = [value]
     pirWriteNode(program, f, s, PirOp.GLOBAL_SET, target.s1, operands, pirGlobalPlace(f, target.s1), stored, target)
+}
+
+// The first value a cell's `let` gives it: a write like any other, said at the statement.
+internal fn pirCellStore(program: PirProgram, f: PirFunc, s: PirScope, stmt: ASTNode, value: Int, declared: Int) {
+    let operands: Vec<Int> = [value]
+    pirWriteNode(program, f, s, PirOp.GLOBAL_SET, stmt.s1, operands, pirGlobalPlace(f, stmt.s1), declared, stmt)
 }
 
 internal fn pirFieldStore(program: PirProgram, f: PirFunc, s: PirScope, target: ASTNode, source: ASTNode) {
