@@ -10,9 +10,11 @@ async fn label(id: Int) -> String {
     return "a long string that cannot be stored inline ".concat(id.toString())
 }
 
+// The tasks print in the order of their sleeps, so these are far enough apart for a loaded
+// machine to keep them in that order.
 async fn task(id: Int) {
     let name = await label(id)
-    await pause((id * 20) as I64)
+    await pause((id * 200) as I64)
     println(name)
     let other = await label(id + 10)
     println(other)
