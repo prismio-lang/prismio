@@ -1,5 +1,5 @@
 // A temporary asked about with `== none`, which the comparison releases, and a number's `T?`
-// local asked about where the function keeps names. Also run with `--pir-emit --verify`
+// local asked about where the function keeps names; and a `for` over a temporary. Also run with `--pir-emit --verify`
 // (pir_stored_values).
 import std.io
 import std.string
@@ -34,10 +34,29 @@ fn held(n: Int) -> Int {
     return total
 }
 
+fn picked(n: Int) -> Vec<Int> {
+    let mut out: Vec<Int> = []
+    for i in 0..<n { out.push(i) }
+    return out
+}
+
+// What a `for` walks is read by the name the loop gives it.
+fn walked(n: Int) -> Int {
+    let name = "a name longer than twelve bytes ".concat(n.toString())
+    let mut total = name.length
+    for x in picked(n) { total = total + x }
+    for x in picked(n) {
+        if (x > 2) { break }
+        total = total + x * 100
+    }
+    return total
+}
+
 fn main() -> Int {
     println(asked(1).toString())
     println(asked(0).toString())
     println(held(4).toString())
     println(held(0).toString())
+    println(walked(4).toString())
     return 0
 }
