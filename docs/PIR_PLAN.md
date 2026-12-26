@@ -1826,8 +1826,12 @@ local names and registers. A range `for` is not in L1: its direction split and v
 (`FlatPlan`) and the bulk zero fill and copy (`BulkPlan`) each decide from syntax and emit from the plan alone, with
 the IR of 1,116 programs byte-identical. The range guard and stride tiling are not split: `RangeLoop` (ranges.psm)
 proves and emits in the same walks (`runWalk(EMIT)`, `relationsProve`, the backend's proof handle), and
-`generateStrideTiling` the same way. L3 can call both from a PIR step as they are, since both read only syntax.
-Not split either: the `for` direction split and the loop hints, which are one test each. L3 and L4 are not started.
+`generateStrideTiling` the same way. **L3 as planned cannot start from here:** lowering would have to know a loop's versions, and the
+range proof settles that only while it emits (`proved` is counted where each access is marked, in ranges.psm and
+relations.psm), as tiling settles its own.
+Not split either: the `for` direction split and the loop hints, which are one test each. What remains is either to separate the range proof's deciding from its emitting (first), or to let one step run
+the preheader and fan out the versions at emission, which is what `WALK_LOOP` already does under another name.
+L3 and L4 are not started.
 
 **Two things this plan does not solve, which block deleting the walk (§20.6, "what a claim here has to respect"):**
 
