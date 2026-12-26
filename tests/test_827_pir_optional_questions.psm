@@ -1,0 +1,43 @@
+// A temporary asked about with `== none`, which the comparison releases, and a number's `T?`
+// local asked about where the function keeps names. Also run with `--pir-emit --verify`
+// (pir_stored_values).
+import std.io
+import std.string
+
+fn made(n: Int) -> String? {
+    if (n == 0) { return none }
+    return "a value longer than twelve bytes ".concat(n.toString())
+}
+
+fn number(n: Int) -> Int? {
+    if (n == 0) { return none }
+    return n * 3
+}
+
+fn asked(n: Int) -> Int {
+    let there = made(n) != none
+    let mut total = 0
+    if (made(n) == none) { total = total + 1 }
+    if (there) { total = total + 10 }
+    if (none != made(n + 1)) { total = total + 100 }
+    return total
+}
+
+fn held(n: Int) -> Int {
+    let name = "a name longer than twelve bytes ".concat(n.toString())
+    let mut total = name.length
+    let mut runs = number(n)
+    if (runs != none) { total = total + (runs ?? 0) }
+    runs = number(n + 1)
+    if (runs == none) { total = total + 1000 }
+    if let count = number(n) { total = total + count * 1000 }
+    return total
+}
+
+fn main() -> Int {
+    println(asked(1).toString())
+    println(asked(0).toString())
+    println(held(4).toString())
+    println(held(0).toString())
+    return 0
+}

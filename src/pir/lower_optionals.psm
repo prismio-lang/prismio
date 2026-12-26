@@ -27,7 +27,9 @@ public fn pirSlotHolds(program: PirProgram, f: PirFunc, l: PirLowering, value: I
     let n = ptr_to_node(side)
     if (l.named == false or n.kind != NodeKind.IDENTIFIER_EXPR) { return true }
     if (pirReadsVersion(f, l, value, side) or pirReadsParameter(f, value, side)) { return true }
-    return pirBoundAs(l, value, n.s1) or (n.s1.equals(f.valName[value]) and pirIsNamedLocal(program, f, l, value))
+    // A local that owns nothing is declared by its `let`'s statement and stored to by every
+    // write, so its slot holds what the name reads, whether or not the value bears the name.
+    return pirBoundAs(l, value, n.s1) or pirHasPlainSlot(program, f, l, value, n.s1)
 }
 
 // An operator on a `T?`: the walk's emitter looks at each side's syntax to tell a `none`

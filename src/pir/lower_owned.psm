@@ -108,6 +108,17 @@ public fn pirIsStringLiteralNode(node: Ptr) -> Bool {
     return n.kind == NodeKind.LITERAL_EXPR and n.i1 == TokenType.STRING_LITERAL as Int
 }
 
+// How `lentAt` marks a call written as a side of `== none` or `!= none`, whose comparison
+// releases it; 1 marks the others.
+private const PIR_COMPARED = 2
+
+private fn pirScanCompared(l: PirLowering, side: Ptr, against: Ptr) {
+    if (nodeExists(side) and nodeExists(against) and ptr_to_node(side).kind == NodeKind.CALL_EXPR
+            and ptr_to_node(against).kind == NodeKind.NONE_LITERAL_EXPR) {
+        l.lentAt.set(addressOf(side) as U64, PIR_COMPARED)
+    }
+}
+
 // Where values anywhere under `node` are used in ways no operand says: calls written as
 // an argument or returned, which may be temporaries; discarded calls; returned literals;
 // and the bindings codegen added for temporaries. A call written anywhere else -- a `let`
@@ -153,6 +164,11 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
             l.binders.insert(addressOf(binder) as U64, 1)
             binder = ptr_to_node(binder).next
         }
+    }
+    // The comparison's emitter releases a temporary it only asks about.
+    if (n.kind == NodeKind.BINARY_EXPR and (n.s1.equals("==") or n.s1.equals("!="))) {
+        pirScanCompared(l, n.child1, n.child2)
+        pirScanCompared(l, n.child2, n.child1)
     }
     if (n.kind == NodeKind.STRUCT_LITERAL_EXPR) {
         // What a field is given may be a temporary the literal takes over.
@@ -868,6 +884,11 @@ public fn pirIsNamedLocal(program: PirProgram, f: PirFunc, l: PirLowering, value
     return name.equals("") == false and name.startsWith("$") == false and nodeExists(pirNameNode(f, l, name))
 }
 
+// Whether `name` is a local some statement writes and `value` owns nothing.
+public fn pirHasPlainSlot(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, name: String) -> Bool {
+    return pirIsPlain(program.types, f.valType[value]) and nodeExists(pirNameNode(f, l, name))
+}
+
 // Reads the local `value` is named for, as `value`.
 public fn pirLoadName(f: PirFunc, l: PirLowering, value: Int) {
     let at = pirNameNode(f, l, f.valName[value])
@@ -927,7 +948,8 @@ public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     // What a call answers may be what it was lent. The walk's emitter and declarations
     // decide what is released, so such a result is bound and handed on like any other.
     if (decl < 0) {
-        if (owned and l.lentAt.contains(addressOf(f.nodeAst[node]) as U64)) { l.pending.push(value) }
+        if (owned and l.lentAt.getOr(addressOf(f.nodeAst[node]) as U64, 0) == PIR_COMPARED) { l.disposed.push(value) }
+        else if (owned and l.lentAt.contains(addressOf(f.nodeAst[node]) as U64)) { l.pending.push(value) }
         else if (owned) { pirRefuse(l, "an owned call result no `let` binds") }
         return
     }
