@@ -120,9 +120,10 @@ private fn pirIsQuietRead(l: PirLowering, at: Ptr) -> Bool {
         and pirIsQuietRead(l, n.child1) and pirIsQuietRead(l, n.child2)
 }
 
-// Whether the one thing that takes `value`, the element `node` reads, is a `return` or a
-// call's argument reached with only field reads, and other elements left to the same call,
-// between, so the walk's emitter can read it from the source there, and it is read once.
+// Whether the one thing that takes `value`, the element `node` reads, is a `return`, a
+// call's argument or what a push or an element store takes, reached with only field reads,
+// and other elements left to the same reader, between, so the walk's emitter can read it
+// from the source there, and it is read once.
 private fn pirReaderTakesElement(f: PirFunc, node: Int, value: Int) -> Bool {
     if (pirReaderCount(f, value) != 1) { return false }
     let mut next = f.nodeNext[node]
@@ -130,6 +131,8 @@ private fn pirReaderTakesElement(f: PirFunc, node: Int, value: Int) -> Bool {
         for i in 0..<f.opCount[next] {
             if (pirOperandAt(f, next, i) != value) { continue }
             if (f.op[next] == PirOp.CALL) { return true }
+            if (f.op[next] == PirOp.PUSH) { return i == 1 }
+            if (f.op[next] == PirOp.ELEM_SET) { return i == 2 }
             return f.op[next] == PirOp.EXIT and f.nodePort[next] == PirPort.RETURN as Int and i == 0
         }
         if (f.op[next] != PirOp.FIELD and pirIsLeftElement(f, next) == false) { return false }
