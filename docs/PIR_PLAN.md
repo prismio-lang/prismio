@@ -2031,6 +2031,30 @@ into a nested literal, and an enum constructor in a function with a `sink` param
 in-place reuse (`beginArmReuse`), which PIR does not do: staging `Tree.Node(mapAdd(l, k), …)` leaked 45 blocks
 (`audit.py`). PIR needs that reuse as its own step before the walk can go.
 
+**Then 74 to 67:** a field read or written through a pointer local is read by its name (retry only).
+
+#### What is left (2026-12-27, 67 refusals, 46 kinds; 16,281 functions lowered)
+
+None of these was shown unsound to lower. They are not built. Counted over `tests/`, the hosted benchmarks and the
+compiler, by `pir_emit_compare.py --why`'s lines without its cut.
+
+| Refusals | Shape | What it needs |
+|---|---|---|
+| 5 | a `let` of something else where names are kept | data views, a bare `none`, `&` results |
+| 4 | a borrowed argument that is no parameter or field | a reassigned `[T]` or String parameter, a sized array |
+| 4 + 2 | counted elements and views with a real write between | `HOLD` (§20.8 B): test_744's `v[next()]` shapes, `let p = held[0..<2][1].pos` |
+| about 10 | a computed value or argument of a type not held | optional numbers, `DataView`, a struct literal pushed inline |
+| 4 | slices | a slice of an element, a self re-slice with a computed bound, a temporary's slice |
+| 3 + 2 | tasks and optionals | `join` of a handle no slot holds, `expect` / `== none` of a local no slot holds |
+| 2 + 1 | builtins and copies | `soa`, a variadic extern |
+| 2 + 1 | literals | a copy into a nested literal (closures), `Tree.Node(mapAdd(..), ..)` under a `sink` |
+| the rest | one each | see `refusals` output |
+
+**Deleting the walk (step 3 of the order above) still needs:** zero refusals; the walk's in-place constructor reuse
+(`beginArmReuse`) as a PIR step; loop decisions from PIR facts (L4) or the AST range passes kept; stride tiling
+split into a plan (L2's last part); and the walk's expression emitters stay, since PIR hands values to them.
+Stride tiling split and L4 were not started here.
+
 #### Order
 
 1 (a predicate and a builder flag; most refusals per line), then 2, then `HOLD`, then `STAGE`. Each: walk IR

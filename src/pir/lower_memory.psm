@@ -277,6 +277,13 @@ public fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     // A local bound to an element is read by the walk, by its name.
     if (pirReadsElementLet(f, l, object, objectPtr)) { return -1 }
     let kind = program.types.kind[f.valType[object]]
+    // Nor does a pointer under its own name, whose slot the walk reads.
+    let written = ptr_to_node(objectPtr)
+    if (kind == PirTypeKind.PTR and l.named and l.borrowers.contains("$borrow")
+            and written.kind == NodeKind.IDENTIFIER_EXPR
+            and (written.s1.equals(f.valBinding[object]) or written.s1.equals(f.valName[object]))) {
+        return -1
+    }
     // A pointer owns nothing, so one a call answers needs no release: it is only handed over.
     let answered = kind == PirTypeKind.PTR and f.valDef[object] >= 0 and f.nodeAst[f.valDef[object]] == objectPtr
     if ((kind != PirTypeKind.STRUCT and kind != PirTypeKind.PTR)
