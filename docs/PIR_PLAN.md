@@ -1985,8 +1985,10 @@ would hide from the plan that `last` views `slots`, and the plan is read by the 
   held inside one, or `none`. The name is its slot: loop ports, arm ports and merges load it.
 - Only for a function refused without it (a second attempt in `pirLowerFunctions`), so one that lowered before is
   emitted as before.
-- Still refused: an assigned frame literal (test_411), an element of an element (`g[0][0]`), a kept holder that starts
-  empty, a slice rebound.
+- Then 102 to 99: a slice rebound is a borrow (`s = v[0..<2]`), and a kept holder's port that no step holds is read
+  by name.
+- Still refused: an assigned frame literal (test_411), an element of an element (`g[0][0]`), a slice rebound from a
+  call (`v = back(b)`) or from itself with a computed bound (`rest = rest[1..<rest.length]`).
 
 #### 2 · Temporaries (10: nothing releases 6, no `let` binds 3, `??` keeps one 1)
 

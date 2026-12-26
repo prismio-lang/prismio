@@ -662,7 +662,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             continue
         }
         // A chain a `let` reads for itself takes no step (pir.lower_owned).
-        if ((f.op[node] == PirOp.ELEM or f.op[node] == PirOp.FIELD) and pirIsElementPart(l, f.nodeAst[node])) {
+        if ((f.op[node] == PirOp.ELEM or f.op[node] == PirOp.FIELD or f.op[node] == PirOp.SLICE)
+                and pirIsElementPart(l, f.nodeAst[node])) {
             pirLowerWrites(program, f, l, reg, node, floor)
             node = f.nodeNext[node]
             continue

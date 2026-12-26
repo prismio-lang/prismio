@@ -277,7 +277,11 @@ private fn pirScanBorrowed(l: PirLowering, at: Ptr) {
     // The function keeps names, so naming a local runs nothing.
     let named = l.named
     l.named = true
-    let quiet = pirIsElementRead(ptr_to_node(root)) and pirIsQuietElement(l, ptr_to_node(root))
+    let read = ptr_to_node(root)
+    let mut quiet = pirIsElementRead(read) and pirIsQuietElement(l, read)
+    if (read.kind == NodeKind.SLICE_EXPR) {
+        quiet = pirIsQuietRead(l, read.child1) and pirIsQuietRead(l, read.child2) and pirIsQuietRead(l, read.child3)
+    }
     l.named = named
     if (quiet == false) {
         pirMarkElementPart(l, stmt.child2)
@@ -294,8 +298,10 @@ private fn pirScanBorrowed(l: PirLowering, at: Ptr) {
 private fn pirIsBorrowed(program: PirProgram, l: PirLowering, stmt: ASTNode) -> Bool {
     if (l.borrowers.contains("$borrow") == false) { return false }
     let target = ptr_to_node(stmt.child1)
+    // A slice owns nothing, so rebinding one is a borrow too.
     if (target.kind != NodeKind.IDENTIFIER_EXPR or nodeIsNull(stmt.child2)
-            or pirBindsOwned(program, target) == false) {
+            or (pirBindsOwned(program, target) == false
+                and (nodeHasType(target) == false or nodeGetType(target).kind != TypeKind.SLICE))) {
         return false
     }
     for param in l.paramNames {
@@ -305,7 +311,7 @@ private fn pirIsBorrowed(program: PirProgram, l: PirLowering, stmt: ASTNode) -> 
 }
 
 // Whether every `let` and assignment of `name` gives it what the walk reads from the source:
-// another name, an element, or a part held inside one. One that a call or a literal
+// another name, a slice, an element, or a part held inside one. One that a call or a literal
 // initialises is a binding, which is lowered as any other.
 private fn pirAssignsOnlyRead(head: Ptr, name: String) -> Bool {
     let mut p = head
@@ -319,6 +325,7 @@ private fn pirAssignsOnlyRead(head: Ptr, name: String) -> Bool {
         }
         if (nodeExists(given) and ptr_to_node(given).kind != NodeKind.IDENTIFIER_EXPR
                 and ptr_to_node(given).kind != NodeKind.NONE_LITERAL_EXPR
+                and ptr_to_node(given).kind != NodeKind.SLICE_EXPR
                 and pirIsElementRead(ptr_to_node(pirPartRoot(given))) == false) {
             return false
         }
@@ -519,6 +526,14 @@ public fn pirOwnedPorts(program: PirProgram, f: PirFunc, l: PirLowering, branch:
             return
         }
         let same = pirSameAs(l, pirOperandAt(f, branch, j + 1))
+        // A kept view's holder (sema/keep_views) is a hidden name a loop takes no port for:
+        // the walk reads it by name, and its scope releases it.
+        if (l.known[same] == false and f.valName[port].startsWith("$keep")) {
+            l.typed[port] = f.nodeAst[branch]
+            pirName(l, port, pirEmitStep(l, PirLowOp.NOTHING, f.nodeAst[branch], 0, 0))
+            l.binderValues.push(port)
+            continue
+        }
         if (l.known[same] == false) {
             pirRefuse(l, "an owned value no `let` binds")
             return
