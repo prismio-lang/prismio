@@ -2311,13 +2311,13 @@ private fn irStringListContains(xs: Vec<String>, s: String) -> Bool {
 // predicate into the slot. The slot is the accumulator, which is what removes
 // the need to hold the receivers anywhere -- mem2reg turns the load/and/store
 // chain back into one `and` tree in the preheader.
-private fn irEmitFlatGuards(condPtr: Ptr, bodyPtr: Ptr, slot: String) {
+private fn irPlanFlatGuards(condPtr: Ptr, bodyPtr: Ptr, plan: FlatPlan) {
     let mut seen: Vec<String> = []
-    irEmitFlatGuardsRec(condPtr, slot, seen, bodyPtr)
-    irEmitFlatGuardsRec(bodyPtr, slot, seen, bodyPtr)
+    irCollectFlatGuards(condPtr, plan, seen, bodyPtr)
+    irCollectFlatGuards(bodyPtr, plan, seen, bodyPtr)
 }
 
-private fn irEmitFlatGuardsRec(nodePtr: Ptr, slot: String, inout seen: Vec<String>, bodyPtr: Ptr) {
+private fn irCollectFlatGuards(nodePtr: Ptr, plan: FlatPlan, inout seen: Vec<String>, bodyPtr: Ptr) {
     if (nodeIsNull(nodePtr)) { return }
     let n = ptr_to_node(nodePtr)
 
@@ -2342,25 +2342,23 @@ private fn irEmitFlatGuardsRec(nodePtr: Ptr, slot: String, inout seen: Vec<Strin
                 }
                 if (alreadySeen == false) {
                     if (key.equals("") == false) { seen.push(key.clone()) }
-                    let one = ir_get_temp_name(ir_list_is_flat(
-                        generateExpression(recvNode), stride))
-                    let prev = ir_get_temp_name(ir_load("i1", slot))
-                    ir_store("i1", ir_get_temp_name(ir_and("i1", prev, one)), slot)
+                    plan.receivers.push(n.child2)
+                    plan.strides.push(stride)
                 }
             }
         }
     }
 
-    irEmitFlatGuardsChain(n.child1, slot, seen, bodyPtr)
-    irEmitFlatGuardsChain(n.child2, slot, seen, bodyPtr)
-    irEmitFlatGuardsChain(n.child3, slot, seen, bodyPtr)
+    irCollectFlatChain(n.child1, plan, seen, bodyPtr)
+    irCollectFlatChain(n.child2, plan, seen, bodyPtr)
+    irCollectFlatChain(n.child3, plan, seen, bodyPtr)
 }
 
-private fn irEmitFlatGuardsChain(head: Ptr, slot: String, inout seen: Vec<String>, bodyPtr: Ptr) {
+private fn irCollectFlatChain(head: Ptr, plan: FlatPlan, inout seen: Vec<String>, bodyPtr: Ptr) {
     let mut p = head
     while (nodeExists(p)) {
         let n = ptr_to_node(p)
-        irEmitFlatGuardsRec(node_to_ptr(n), slot, seen, bodyPtr)
+        irCollectFlatGuards(node_to_ptr(n), plan, seen, bodyPtr)
         p = n.next
     }
 }
@@ -2405,8 +2403,10 @@ private fn irBodyPushesListChain(head: Ptr, name: String) -> Bool {
 // so a push there ends the receiver's stability as much as one in the body does.
 // It is also a place to *find* a receiver: a scan such as
 // `while (xs[i] < pivot) { i = i + 1 }` reads only in its condition.
-private fn irCaptureStableListBound(nodePtr: Ptr, bodyPtr: Ptr, condPtr: Ptr) -> Bool {
-    if (nodeIsNull(nodePtr)) { return false }
+// The first list the body or the condition reads by name and neither rebinds nor pushes,
+// whose base and length the loop can load once; null for none.
+private fn irStableListBound(nodePtr: Ptr, bodyPtr: Ptr, condPtr: Ptr) -> Ptr {
+    if (nodeIsNull(nodePtr)) { return ptr_null() }
     let n = ptr_to_node(nodePtr)
     if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)
             and nodeExists(n.child2)) {
@@ -2418,26 +2418,24 @@ private fn irCaptureStableListBound(nodePtr: Ptr, bodyPtr: Ptr, condPtr: Ptr) ->
                 and irBodyBindsName(bodyPtr, recv.s1) == false
                 and irBodyPushesList(bodyPtr, recv.s1) == false
                 and irBodyPushesList(condPtr, recv.s1) == false) {
-            irLoopHoistedBoundList = recv.s1.clone()
-            let listValue = generateExpression(recv)
-            irLoopHoistedBoundValue = ir_get_temp_name(ir_list_len(listValue))
-            irLoopHoistedDataValue = ir_get_temp_name(ir_list_data(listValue))
-            return true
+            return n.child2
         }
     }
-    if (irCaptureStableListBoundChain(n.child1, bodyPtr, condPtr)) { return true }
-    if (irCaptureStableListBoundChain(n.child2, bodyPtr, condPtr)) { return true }
-    return irCaptureStableListBoundChain(n.child3, bodyPtr, condPtr)
+    let mut found = irStableListBoundChain(n.child1, bodyPtr, condPtr)
+    if (nodeIsNull(found)) { found = irStableListBoundChain(n.child2, bodyPtr, condPtr) }
+    if (nodeIsNull(found)) { found = irStableListBoundChain(n.child3, bodyPtr, condPtr) }
+    return found
 }
 
-private fn irCaptureStableListBoundChain(head: Ptr, bodyPtr: Ptr, condPtr: Ptr) -> Bool {
+private fn irStableListBoundChain(head: Ptr, bodyPtr: Ptr, condPtr: Ptr) -> Ptr {
     let mut p = head
     while (nodeExists(p)) {
         let n = ptr_to_node(p)
-        if (irCaptureStableListBound(node_to_ptr(n), bodyPtr, condPtr)) { return true }
+        let found = irStableListBound(node_to_ptr(n), bodyPtr, condPtr)
+        if (nodeExists(found)) { return found }
         p = n.next
     }
-    return false
+    return ptr_null()
 }
 
 // `a[i]` on an array, read or written: in range, or the program stops
@@ -2477,16 +2475,39 @@ internal fn irAccessProved(expr: ASTNode) -> Bool {
 //
 // Conservative in one direction only. If the guard is false at run time every
 // site takes `list_get_inline`, which is exactly what they did before.
-internal fn generateLoopFlatGuard(condPtr: Ptr, body: ASTNode) -> String {
+// What the flat guard of a loop is: the lists it tests with their element strides, the
+// one whose base and length are loaded once, and the header bound. Decided from syntax.
+internal struct FlatPlan {
+    internal applies: Bool,
+    internal receivers: Vec<Ptr>,
+    internal strides: Vec<Int>,
+    internal stable: Ptr,
+    internal headerIndex: Ptr,
+    internal headerList: Ptr
+}
+
+internal fn irPlanFlatGuard(condPtr: Ptr, body: ASTNode) -> FlatPlan {
+    let mut plan = FlatPlan { applies: false, receivers: [], strides: [], stable: ptr_null(),
+                              headerIndex: ptr_null(), headerList: ptr_null() }
     let bodyPtr = node_to_ptr(body)
     let inBody = irFlatGuardCount(bodyPtr, bodyPtr)
-    if (inBody < 0) { return "" }
+    if (inBody < 0) { return plan }
     // The condition runs on every iteration of the copy the guard selects, so its
     // receivers need the same representation fact and its calls the same scrutiny
     // as the body's: a push there moves a block the body reads through a base
     // loaded once.
     let inCond = irFlatGuardCount(condPtr, bodyPtr)
-    if (inCond < 0 or inBody + inCond <= 0) { return "" }
+    if (inCond < 0 or inBody + inCond <= 0) { return plan }
+    plan.applies = true
+    irPlanFlatGuards(condPtr, bodyPtr, plan)
+    plan.stable = irStableListBound(bodyPtr, bodyPtr, condPtr)
+    if (nodeIsNull(plan.stable)) { plan.stable = irStableListBound(condPtr, bodyPtr, condPtr) }
+    if (nodeExists(condPtr)) { irPlanHeaderBound(ptr_to_node(condPtr), bodyPtr, plan) }
+    return plan
+}
+
+internal fn irEmitFlatGuard(plan: FlatPlan) -> String {
+    if (plan.applies == false) { return "" }
     // An enclosing loop's guard walked this whole loop, condition included.
     if (irLoopFlatGuard.equals("1")) { return "" }
 
@@ -2496,11 +2517,20 @@ internal fn generateLoopFlatGuard(condPtr: Ptr, body: ASTNode) -> String {
     let slot = ir_get_var_slot(name)
     ir_alloca("i1", slot)
     ir_store("i1", "true", slot)
-    irEmitFlatGuards(condPtr, bodyPtr, slot)
-    if (irCaptureStableListBound(bodyPtr, bodyPtr, condPtr) == false) {
-        irCaptureStableListBound(condPtr, bodyPtr, condPtr)
+    for i in 0..<plan.receivers.length {
+        let one = ir_get_temp_name(ir_list_is_flat(
+            generateExpression(ptr_to_node(plan.receivers[i])), plan.strides[i]))
+        let prev = ir_get_temp_name(ir_load("i1", slot))
+        ir_store("i1", ir_get_temp_name(ir_and("i1", prev, one)), slot)
     }
-    if (nodeExists(condPtr)) { generateLoopHeaderBound(ptr_to_node(condPtr), bodyPtr, slot) }
+    if (nodeExists(plan.stable)) {
+        let recv = ptr_to_node(plan.stable)
+        irLoopHoistedBoundList = recv.s1.clone()
+        let listValue = generateExpression(recv)
+        irLoopHoistedBoundValue = ir_get_temp_name(ir_list_len(listValue))
+        irLoopHoistedDataValue = ir_get_temp_name(ir_list_data(listValue))
+    }
+    irEmitHeaderBound(plan, slot)
     return slot
 }
 
@@ -2513,7 +2543,8 @@ internal fn generateLoopFlatGuard(condPtr: Ptr, body: ASTNode) -> String {
 // non-negative preheader conjunct supplies the half an unsigned bounds check
 // also needs; once the body assigns `head`, stmt.psm expires this fact, so a
 // later `queue[head]` remains checked.
-private fn generateLoopHeaderBound(cond: ASTNode, bodyPtr: Ptr, slot: String) {
+// Whether the condition is `i < list_len(v)` with `v` not bound in the body.
+private fn irPlanHeaderBound(cond: ASTNode, bodyPtr: Ptr, plan: FlatPlan) {
     if (cond.kind != NodeKind.BINARY_EXPR or cond.s1.equals("<") == false) { return }
     if (nodeIsNull(cond.child1) or nodeIsNull(cond.child2)) { return }
     let index = ptr_to_node(cond.child1)
@@ -2525,12 +2556,18 @@ private fn generateLoopHeaderBound(cond: ASTNode, bodyPtr: Ptr, slot: String) {
     if (listNode.kind != NodeKind.IDENTIFIER_EXPR) { return }
     if (nodeExists(listNode.next)) { return }
     if (irBodyBindsName(bodyPtr, listNode.s1)) { return }
+    plan.headerIndex = cond.child1
+    plan.headerList = bound.child2
+}
 
+private fn irEmitHeaderBound(plan: FlatPlan, slot: String) {
+    if (nodeIsNull(plan.headerIndex)) { return }
+    let index = ptr_to_node(plan.headerIndex)
     let value = generateExpression(index)
     let nonNegative = ir_get_temp_name(ir_icmp_sge("i32", value, "0"))
     let prev = ir_get_temp_name(ir_load("i1", slot))
     ir_store("i1", ir_get_temp_name(ir_and("i1", prev, nonNegative)), slot)
-    irLoopHeaderBoundList = listNode.s1.clone()
+    irLoopHeaderBoundList = ptr_to_node(plan.headerList).s1.clone()
     irLoopHeaderBoundIndex = index.s1.clone()
     irLoopHeaderBoundActive = true
 }

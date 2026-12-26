@@ -1191,7 +1191,7 @@ private fn generateWhile(stmt: ASTNode) {
     generateWholeBufferCopy(ptr_to_node(stmt.child1), ptr_to_node(stmt.child2),
                             endLabel)
 
-    let flatSlot = generateLoopFlatGuard(stmt.child1, ptr_to_node(stmt.child2))
+    let flatSlot = irEmitFlatGuard(irPlanFlatGuard(stmt.child1, ptr_to_node(stmt.child2)))
     let mut rangeSlot = ""
     let mut proof = 0
     let servesLists = flatSlot.equals("") == false or savedGuard.equals("1")
@@ -1584,7 +1584,7 @@ private fn generateForDirection(stmt: ASTNode, endLabel: Int, plain: String, end
         generateForBufferCopy(stmt, endVal, endLabel)
     }
     irLoopPushGuard = irEmitForPushGuard(irPlanForPushGuard(stmt), stmt, endVal, down)
-    let flatSlot = generateLoopFlatGuard(ptr_null(), ptr_to_node(stmt.child3))
+    let flatSlot = irEmitFlatGuard(irPlanFlatGuard(ptr_null(), ptr_to_node(stmt.child3)))
     let mut rangeSlot = ""
     let mut proof = 0
     let servesLists = flatSlot.equals("") == false or plain.equals("1")
