@@ -87,7 +87,7 @@ public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node
     if (pirIsStringLiteral(argPtr) or ptr_to_node(argPtr).kind == NodeKind.NONE_LITERAL_EXPR) { return }
     let operand = pirOperandAt(f, node, position)
     // A local bound to an element is read by the walk, by its name.
-    if (pirReadsElementLet(f, l, operand, argPtr)) { return }
+    if (pirReadsElementLet(f, l, operand, argPtr) or pirLeftToReader(f, l, operand)) { return }
     if (pirHolds(program, f, operand, PirHeldAs.ARGUMENT) == false) {
         pirRefuseHeld(program, f, l, operand, PirHeldAs.ARGUMENT)
         return

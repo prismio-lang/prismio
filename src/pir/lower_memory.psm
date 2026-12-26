@@ -14,6 +14,8 @@ import pir.lower_state
 import pir.lower_owned
 import ir.expr
 import ir.pir_owned
+import ir.bridge
+import symbols.bindings
 
 // Whether `value` is the parameter `argPtr` names. The walk's emitters look a borrowed
 // value's binding up by that name (a String's resolved bytes), and PIR makes no locals.
@@ -103,6 +105,57 @@ private fn pirIsOnlyReadThrough(program: PirProgram, f: PirFunc, value: Int) -> 
     return true
 }
 
+// Whether the walk can evaluate `at` later and get the same value, having done nothing
+// before: names it can read (without kept names, a parameter or a global), fields, literals
+// and arithmetic over them. No call, and nothing that writes.
+private fn pirIsQuietRead(l: PirLowering, at: Ptr) -> Bool {
+    if (nodeIsNull(at)) { return true }
+    let n = ptr_to_node(at)
+    if (n.kind == NodeKind.LITERAL_EXPR) { return true }
+    if (n.kind == NodeKind.IDENTIFIER_EXPR) {
+        return l.named or l.paramNames.contains(n.s1) or ir_var_is_global(n.s1) == 1
+    }
+    if (n.kind == NodeKind.MEMBER_ACCESS_EXPR) { return pirIsQuietRead(l, n.child1) }
+    return (n.kind == NodeKind.BINARY_EXPR or n.kind == NodeKind.UNARY_EXPR)
+        and pirIsQuietRead(l, n.child1) and pirIsQuietRead(l, n.child2)
+}
+
+// Whether the one thing that takes `value`, the element `node` reads, is a `return` or a
+// call's argument reached with only field reads, and other elements left to the same call,
+// between, so the walk's emitter can read it from the source there, and it is read once.
+private fn pirReaderTakesElement(f: PirFunc, node: Int, value: Int) -> Bool {
+    let mut uses = 0
+    for other in 0..<f.op.length {
+        for i in 0..<f.opCount[other] {
+            if (pirOperandAt(f, other, i) == value) { uses = uses + 1 }
+        }
+    }
+    if (uses != 1) { return false }
+    let mut next = f.nodeNext[node]
+    while (next >= 0) {
+        for i in 0..<f.opCount[next] {
+            if (pirOperandAt(f, next, i) != value) { continue }
+            if (f.op[next] == PirOp.CALL) { return true }
+            return f.op[next] == PirOp.EXIT and f.nodePort[next] == PirPort.RETURN as Int and i == 0
+        }
+        if (f.op[next] != PirOp.FIELD and pirIsLeftElement(f, next) == false) { return false }
+        next = f.nodeNext[next]
+    }
+    return false
+}
+
+private fn pirIsLeftElement(f: PirFunc, node: Int) -> Bool {
+    return f.op[node] == PirOp.ELEM and f.resCount[node] == 1 and irPirRereadsElement(f.nodeAst[node])
+        and pirReaderTakesElement(f, node, pirResultAt(f, node, 0))
+}
+
+// Whether no step holds `value`, an element its reader reads for itself (pirLowerElement).
+public fn pirLeftToReader(f: PirFunc, l: PirLowering, value: Int) -> Bool {
+    let node = f.valDef[value]
+    return node >= 0 and f.op[node] == PirOp.ELEM and l.known[value] and l.made[value] >= 0
+        and l.steps[l.made[value]].op == PirLowOp.NOTHING
+}
+
 // The object `node` reads or writes through: a borrowed struct, handed over for `objectPtr`.
 public fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, objectPtr: Ptr) -> Int {
     let object = pirOperandAt(f, node, 0)
@@ -176,17 +229,49 @@ private fn pirIsElementCall(node: ASTNode, name: String, count: Int) -> Bool {
         and ptr_to_node(node.child1).s1.equals(name) and chainLength(node.child2) == count
 }
 
+// The collection and the index the element read `node` is written with, or null pointers
+// for another form.
+private fn pirElementBase(node: ASTNode) -> Ptr {
+    if (node.kind == NodeKind.INDEX_EXPR) { return node.child1 }
+    if (pirIsElementCall(node, "list_get", 2)) { return node.child2 }
+    return ptr_null()
+}
+
+private fn pirElementIndex(node: ASTNode) -> Ptr {
+    if (node.kind == NodeKind.INDEX_EXPR) { return node.child2 }
+    if (pirIsElementCall(node, "list_get", 2)) { return ptr_to_node(node.child2).next }
+    return ptr_null()
+}
+
+// Whether the walk has to read an element of this function by name: it holds a counted
+// element it reads from the source, and no reader can take it from there as it stands
+// (pirReaderTakesElement). Such a function keeps its names, so the walk's `let` declares the
+// element and finds what its base and index name.
+public fn pirElementsNeedNames(program: PirProgram, f: PirFunc, l: PirLowering) -> Bool {
+    for node in 0..<f.op.length {
+        if (f.op[node] != PirOp.ELEM or f.resCount[node] != 1) { continue }
+        let value = pirResultAt(f, node, 0)
+        if (pirIsLentElement(program.types, f.valType[value]) == false
+                or irPirRereadsElement(f.nodeAst[node]) == false
+                or pirIsOnlyReadThrough(program, f, value)) {
+            continue
+        }
+        let written = ptr_to_node(f.nodeAst[node])
+        let basePtr = pirElementBase(written)
+        let indexPtr = pirElementIndex(written)
+        if (nodeIsNull(indexPtr)) { continue }
+        if (f.valBinding[value].equals("") == false or pirIsQuietRead(l, basePtr) == false
+                or pirIsQuietRead(l, indexPtr) == false or pirReaderTakesElement(f, node, value) == false) {
+            return true
+        }
+    }
+    return false
+}
+
 public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
-    let mut basePtr = ptr_null()
-    let mut indexPtr = ptr_null()
-    if (written.kind == NodeKind.INDEX_EXPR) {
-        basePtr = written.child1
-        indexPtr = written.child2
-    } else if (pirIsElementCall(written, "list_get", 2)) {
-        basePtr = written.child2
-        indexPtr = ptr_to_node(basePtr).next
-    }
+    let basePtr = pirElementBase(written)
+    let indexPtr = pirElementIndex(written)
     if (nodeIsNull(indexPtr) or f.opCount[node] != 2 or f.resCount[node] != 1) {
         pirRefuse(l, "an element read of another form")
         return
@@ -203,7 +288,18 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
         return
     }
     if (irPirRereadsElement(f.nodeAst[node]) and pirIsOnlyReadThrough(program, f, value) == false) {
-        pirRefuse(l, "a counted element the walk reads again")
+        if (pirIsQuietRead(l, basePtr) and pirIsQuietRead(l, indexPtr)
+                and pirReaderTakesElement(f, node, value)) {
+            pirName(l, value, pirEmitStep(l, PirLowOp.NOTHING, f.nodeAst[node], 0, 0))
+        } else {
+            let mut uses = ""
+            for other in 0..<f.op.length {
+                for i in 0..<f.opCount[other] {
+                    if (pirOperandAt(f, other, i) == value) { uses = uses.concat(" op=").concat((f.op[other] as Int).toString()).concat("@").concat(other.toString()) }
+                }
+            }
+            pirRefuse(l, "a counted element the walk reads again")
+        }
         return
     }
     let base = pirCollection(program, f, l, node, basePtr)

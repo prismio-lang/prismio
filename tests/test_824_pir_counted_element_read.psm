@@ -1,0 +1,95 @@
+// A counted element read where it is used: returned, passed to a call, bound by a `let`.
+// The old value must be the one read even where a later argument replaces it.
+
+import std.string
+
+struct Token {
+    text: String,
+    line: Int,
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    at: Int,
+}
+
+fn token(text: String, line: Int) -> Token {
+    return Token { text: text.clone(), line: line }
+}
+
+impl Parser {
+    fn current(self) -> Token { return self.tokens[self.at] }
+
+    fn next(self) -> Token { return self.tokens[self.at + 1] }
+
+    fn moved(self, t: Token) -> Token { return Token { text: t.text.clone(), line: t.line + 10 } }
+
+    fn rewrite(self) {
+        for i in 0..<self.tokens.length {
+            self.tokens[i] = self.moved(self.tokens[i])
+        }
+    }
+
+    fn lines(self) -> Int {
+        let mut total = 0
+        for i in 0..<self.tokens.length {
+            let held = self.tokens[i]
+            total = total + held.line
+        }
+        return total
+    }
+}
+
+fn joined(a: Token, b: Token) -> String { return a.text.concat(b.text) }
+
+fn replace(p: Parser) -> Token {
+    p.tokens[0] = token("z", 9)
+    return token("y", 8)
+}
+
+fn parser() -> Parser {
+    let mut tokens: Vec<Token> = []
+    tokens.push(token("a", 1))
+    tokens.push(token("b", 2))
+    return Parser { tokens: tokens, at: 0 }
+}
+
+@test
+fn returnedElements() {
+    let p = parser()
+    let mut kept: Vec<Token> = []
+    kept.push(p.current())
+    kept.push(p.next())
+    p.tokens[0] = token("c", 3)
+    assert(kept[0].text.equals("a"))
+    assert(kept[1].text.equals("b"))
+}
+
+@test
+fn elementArguments() {
+    let p = parser()
+    let mut kept: Vec<Token> = []
+    kept.push(p.current())
+    assert(joined(p.tokens[0], p.tokens[1]).equals("ab"))
+}
+
+// A call between the read and its use: the element read first is the one passed.
+@test
+fn elementBeforeAWrite() {
+    let p = parser()
+    let mut kept: Vec<Token> = []
+    kept.push(p.current())
+    assert(joined(p.tokens[0], replace(p)).equals("ay"))
+    assert(p.tokens[0].text.equals("z"))
+    assert(kept[0].text.equals("a"))
+}
+
+@test
+fn replacedInALoop() {
+    let p = parser()
+    let mut kept: Vec<Token> = []
+    kept.push(p.current())
+    p.rewrite()
+    assert(p.lines() == 23)
+    assert(kept[0].line == 1)
+}

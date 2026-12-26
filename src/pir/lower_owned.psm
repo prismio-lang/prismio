@@ -333,7 +333,7 @@ public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl:
     }
     pirScanUses(l, decl.child2)
     pirScanBlock(program, l, decl.child2)
-    if (l.owned) { l.named = true }
+    if (l.owned or (l.named == false and pirElementsNeedNames(program, f, l))) { l.named = true }
     // Where no names are kept, a second name is only the value again.
     if (l.named) {
         for at in l.seconds {
