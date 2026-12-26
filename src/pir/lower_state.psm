@@ -158,7 +158,10 @@ public fn pirHeldReason(program: PirProgram, valueType: Int, heldAs: PirHeldAs) 
 
 // Gives the function back to the statements' walk. The first reason is the one kept.
 public fn pirRefuse(l: PirLowering, why: String) {
-    if (l.ok) { l.why = why.clone() }
+    if (l.ok) {
+        l.why = why.clone()
+        l.refusedAt = l.here
+    }
     l.ok = false
 }
 
@@ -276,8 +279,11 @@ public struct PirLowering {
     public runOf: HashMap<U64, Int>,
     public run: Int,
     public ok: Bool,
-    // Why it was refused; "" while `ok`.
-    public why: String
+    // Why it was refused; "" while `ok`. `here` is what the node being lowered was written
+    // as, and `refusedAt` the one it was at the first refusal.
+    public why: String,
+    public here: Ptr,
+    public refusedAt: Ptr
 }
 
 // One lowering serves every function, one after another: what a function's lowering
@@ -345,7 +351,9 @@ public fn pirLoweringNew() -> PirLowering {
         runOf: HashMap<U64, Int>(),
         run: 0 - 1,
         ok: true,
-        why: "".clone()
+        why: "".clone(),
+        here: ptr_null(),
+        refusedAt: ptr_null()
     }
 }
 
@@ -353,6 +361,8 @@ public fn pirLoweringNew() -> PirLowering {
 // Every field of PirLowering is set here: one left out keeps the last function's. A map's
 // `clear` walks the room its fullest function left, so one with nothing in it is left alone.
 public fn pirLoweringStart(l: PirLowering, values: Int, writes: Int, body: Ptr, named: Bool) {
+    l.here = ptr_null()
+    l.refusedAt = ptr_null()
     l.steps.clear()
     l.made.clear()
     l.known.clear()
