@@ -101,22 +101,30 @@ def build(compiler, source, flags, out):
         return handle.read(), done.stdout
 
 
+def walk_flags(compiler):
+    """What makes `compiler` emit every function by the statements' walk."""
+    said = subprocess.run([compiler, "build", "--help-all"], capture_output=True, text=True).stdout
+    return ["--no-pir-emit"] if "--no-pir-emit" in said else []
+
+
 def one(source, args, scratch):
     work = tempfile.mkdtemp(dir=scratch)
     level = args.build_flag + ([] if args.raw or args.against else ["-O3"])
     result = {"source": os.path.relpath(source, REPO), "lowered": 0, "why": [], "differ": [], "renamed": 0, "moved": [], "broken": ""}
     if args.against:
-        for flag in (level, level + ["--pir-emit"]):
+        for emit in (False, True):
+            flag = level + (["--pir-emit"] if emit else [])
             texts = []
             for compiler in (args.against, args.compiler):
-                text, said = build(compiler, source, flag, os.path.join(work, "x.ll"))
+                mode = flag if emit else level + walk_flags(compiler)
+                text, said = build(compiler, source, mode, os.path.join(work, "x.ll"))
                 texts.append(text)
                 count = COUNT.search(said) if text else None
                 result["lowered"] = int(count.group(1)) if count else result["lowered"]
             if texts[0] != texts[1]:
                 result["differ"].append("IR " + (" ".join(flag) or "without the flag"))
         return result
-    walked, _ = build(args.compiler, source, level, os.path.join(work, "walk.ll"))
+    walked, _ = build(args.compiler, source, level + walk_flags(args.compiler), os.path.join(work, "walk.ll"))
     lowered, said = build(args.compiler, source, [*level, "--pir-emit", "--pir-coverage"],
                           os.path.join(work, "pir.ll"))
     if (walked is None) != (lowered is None):

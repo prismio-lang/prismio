@@ -383,7 +383,7 @@ def run_pir_facts_edges_test():
     with tempfile.TemporaryDirectory(prefix="prismio-pir-facts-") as tmp:
         for checks in [[], ["--overflow-checks"]]:
             seen = {}
-            for label, flags in [("walk", []), ("pir", ["--pir-emit", "--pir-coverage"])]:
+            for label, flags in [("walk", ["--no-pir-emit"]), ("pir", ["--pir-emit", "--pir-coverage"])]:
                 name = label + ("-checked" if checks else "")
                 program = Path(tmp) / name
                 built = run([str(PRISMIO_EXE), "build", str(source), "-o", str(program)]

@@ -141,7 +141,7 @@ private fn cliEmitLibrary(sourceIndex: Int) -> Int {
     let mut output = ""
     let mut targets: Vec<String> = []
     let mut freestandingTargets: Vec<String> = []
-    let mut pirEmit = false
+    let mut pirEmit = true
     let mut pirCoverage = false
     let parser = cliArgParser(2)
     while (parser.hasNext()) {
@@ -151,8 +151,8 @@ private fn cliEmitLibrary(sourceIndex: Int) -> Int {
         }
         let option = parser.peek()
         let optionId = parser.optionId("emit")
-        if (optionId.equals("pir-emit")) {
-            pirEmit = true
+        if (optionId.equals("pir-emit") or optionId.equals("no-pir-emit")) {
+            pirEmit = optionId.equals("pir-emit")
             parser.advance()
             continue
         }
@@ -375,7 +375,7 @@ private fn cliCheck() -> Int {
 private fn cliTestFile(sourceIndex: Int) -> Int {
     let mut filters: Vec<String> = []
     let mut depsFile = ""
-    let mut pirEmit = false
+    let mut pirEmit = true
     let parser = cliArgParser(2)
     while (parser.hasNext()) {
         if (parser.index == sourceIndex) {
@@ -388,8 +388,8 @@ private fn cliTestFile(sourceIndex: Int) -> Int {
             let path = consumeEmitEqPath(parser, "--emit-deps=", "--emit-deps")
             if (path == none) { return 1 }
             depsFile = expect(path)
-        } else if (optionId.equals("pir-emit")) {
-            pirEmit = true
+        } else if (optionId.equals("pir-emit") or optionId.equals("no-pir-emit")) {
+            pirEmit = optionId.equals("pir-emit")
             parser.advance()
         } else if (arg.startsWith("-")) {
             diag_error_code(DIAG_CLI_TEST_UNKNOWN_ARGUMENT, "unknown argument ".concat(diagQuote(arg)))
@@ -757,8 +757,8 @@ private fn parseBuildCliRequest(command: String, path: String, startIndex: Int, 
         } else if (optionId.equals("pir-coverage")) {
             req.options.pirCoverage = true
             parser.advance()
-        } else if (optionId.equals("pir-emit")) {
-            req.options.pirEmit = true
+        } else if (optionId.equals("pir-emit") or optionId.equals("no-pir-emit")) {
+            req.options.pirEmit = optionId.equals("pir-emit")
             parser.advance()
         } else if (optionId.equals("pir-run")) {
             req.options.pirRun = true

@@ -74,7 +74,8 @@ public struct CompileOptions {
     public emitPir: String,
     // `--pir-coverage`: report how much of the program PIR can build.
     public pirCoverage: Bool,
-    // `--pir-emit`: emit what PIR can lower (pir.lower) from PIR.
+    // Emit what PIR can lower (pir.lower) from PIR, the rest by the statements' walk.
+    // On unless `--no-pir-emit`.
     public pirEmit: Bool,
     // `--pir-run`: interpret the program over PIR instead of emitting it.
     public pirRun: Bool,
@@ -99,7 +100,7 @@ public fn compileOptions() -> CompileOptions {
         quiet: false,
         emitPir: "".clone(),
         pirCoverage: false,
-        pirEmit: false,
+        pirEmit: true,
         pirRun: false,
         testMode: false,
         runDirectory: "".clone()
