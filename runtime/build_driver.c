@@ -3278,15 +3278,28 @@ static char* compiler_resolved_path(const char* path) {
     HANDLE handle = CreateFileA(path, FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    if (handle == INVALID_HANDLE_VALUE) return NULL;
-    DWORD size = GetFinalPathNameByHandleA(handle, NULL, 0, FILE_NAME_NORMALIZED);
-    char* result = size ? (char*)malloc(size) : NULL;
-    DWORD used = result ? GetFinalPathNameByHandleA(handle, result, size, FILE_NAME_NORMALIZED) : 0;
-    CloseHandle(handle);
-    if (used == 0 || used >= size) {
-        tmp_free(result);
+    if (handle == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "prismio: cannot open %s to resolve it (error %lu)\n", path, GetLastError());
         return NULL;
     }
+    // Ask with a buffer and grow to what the call says it needs: a size asked with no
+    // buffer is not relied on to count the terminator.
+    DWORD size = MAX_PATH;
+    char* result = NULL;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        result = (char*)malloc((size_t)size + 1);
+        if (!result) break;
+        DWORD used = GetFinalPathNameByHandleA(handle, result, size + 1, FILE_NAME_NORMALIZED);
+        if (used > 0 && used <= size) break;
+        if (used == 0) {
+            fprintf(stderr, "prismio: cannot resolve %s (error %lu)\n", path, GetLastError());
+        }
+        tmp_free(result);
+        result = NULL;
+        if (used == 0) break;
+        size = used;
+    }
+    CloseHandle(handle);
     return result;
 #else
     return realpath(path, NULL);
