@@ -206,6 +206,7 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
             arg = ptr_to_node(arg).next
         }
     }
+    if (n.kind == NodeKind.CALL_EXPR and n.s2.equals("") == false) { pirMarkElementArguments(l, n.child2) }
     pirScanUses(l, n.child1)
     pirScanUses(l, n.child2)
     pirScanUses(l, n.child3)
@@ -280,6 +281,18 @@ private fn pirMarkElementPart(l: PirLowering, init: Ptr) {
         at = ptr_to_node(at).child1
     }
     l.filled.insert(addressOf(root) as U64, PIR_ELEMENT_PART)
+}
+
+// A part of a counted element passed to a call is the walk's too, where no later argument
+// runs anything that could write before the call's emitter reads it.
+private fn pirMarkElementArguments(l: PirLowering, first: Ptr) {
+    let mut arg = first
+    while (nodeExists(arg)) {
+        let mut later = ptr_to_node(arg).next
+        while (nodeExists(later) and pirIsQuietRead(l, later)) { later = ptr_to_node(later).next }
+        if (nodeIsNull(later)) { pirMarkElementPart(l, arg) }
+        arg = ptr_to_node(arg).next
+    }
 }
 
 // Whether `at` is a node of a chain a `let` reads for itself (pirMarkElementPart).
@@ -896,7 +909,7 @@ public fn pirOwnedExitVoid(f: PirFunc, l: PirLowering, node: Int, branch: Int) {
 // The builtins that make, build or read a String, whose emitters only evaluate their
 // arguments, once each and in order.
 public fn pirOwnedBuiltin(name: String) -> Bool {
-    if (name.startsWith("chan_")) { return true }
+    if (name.startsWith("chan_") or name.equals("list_hold")) { return true }
     if (name.equals("list_new") or name.equals("list_new_with_capacity") or name.equals("list_new_filled")) {
         return true
     }

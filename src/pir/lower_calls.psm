@@ -91,6 +91,8 @@ public fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, 
 public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, position: Int, argPtr: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
     // Nor is `none`, which the walk builds from the parameter's type.
     if (pirIsStringLiteral(argPtr) or ptr_to_node(argPtr).kind == NodeKind.NONE_LITERAL_EXPR) { return }
+    // A part of a counted element the walk reads whole, from the source.
+    if (pirIsElementPart(l, argPtr)) { return }
     let operand = pirOperandAt(f, node, position)
     // A local bound to an element is read by the walk, by its name.
     if (pirReadsElementLet(f, l, operand, argPtr) or pirLeftToReader(f, l, operand)) { return }
@@ -148,7 +150,8 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     let name = ptr_to_node(written.child1).s1
     let mut paramPtr = ptr_null()
     let mut declared = false
-    if (written.s2.equals("")) {
+    // `list_hold`, which sema.keep_views inserts with a symbol and no declaration, is one too.
+    if (written.s2.equals("") or name.equals("list_hold")) {
         // What `list_insert` takes is the collection's, as a push's value is.
         if (pirTakesValues(name) == false and pirOwnedBuiltin(name) == false
                 and name.equals("list_insert") == false) {
