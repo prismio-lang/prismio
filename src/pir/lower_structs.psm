@@ -85,7 +85,7 @@ private fn pirCallWritesNothing(program: PirProgram, call: ASTNode, depth: Int) 
     if (decl.kind != NodeKind.FUNCTION) { return false }
     if (fileFromLibraryRoot(decl.file)) {
         return name.startsWith("HashMap.new$") or name.startsWith("HashSet.new$") or name.startsWith("vecFilled$")
-            or name.equals("clone") or name.equals("toString")
+            or name.equals("clone") or name.equals("toString") or name.equals("concat")
     }
     let mut body = decl.child2
     if (nodeExists(body) and ptr_to_node(body).kind == NodeKind.BLOCK) { body = ptr_to_node(body).child1 }
@@ -96,22 +96,24 @@ private fn pirCallWritesNothing(program: PirProgram, call: ASTNode, depth: Int) 
 
 // Whether the call at `source` answers a struct nobody else holds, so nothing later can
 // write to it: an empty table of the standard library's, or what a function that only returns
-// a literal writes down.
+// a literal writes down. What such a literal's fields run cannot reach the struct being made.
 private fn pirMakesNew(program: PirProgram, source: Ptr) -> Bool {
     let call = ptr_to_node(source)
-    if (call.kind != NodeKind.CALL_EXPR or call.s2.equals("")
-            or pirCallWritesNothing(program, call, 0) == false) {
-        return false
-    }
-    let name = ptr_to_node(call.child1).s1
-    let decl = ptr_to_node(program.declNodes[program.declBySymbol.getOr(call.s2.clone(), -1)])
+    if (call.kind != NodeKind.CALL_EXPR or call.s2.equals("") or nodeIsNull(call.child1)) { return false }
+    let at = program.declBySymbol.getOr(call.s2.clone(), -1)
+    if (at < 0) { return false }
+    let decl = ptr_to_node(program.declNodes[at])
+    if (decl.kind != NodeKind.FUNCTION) { return false }
     if (fileFromLibraryRoot(decl.file)) {
+        let name = ptr_to_node(call.child1).s1
         return name.startsWith("HashMap.new$") or name.startsWith("HashSet.new$")
     }
     let mut body = decl.child2
-    if (ptr_to_node(body).kind == NodeKind.BLOCK) { body = ptr_to_node(body).child1 }
-    let answered = ptr_to_node(body).child1
-    return nodeExists(answered) and ptr_to_node(answered).kind == NodeKind.STRUCT_LITERAL_EXPR
+    if (nodeExists(body) and ptr_to_node(body).kind == NodeKind.BLOCK) { body = ptr_to_node(body).child1 }
+    if (nodeIsNull(body) or nodeExists(ptr_to_node(body).next)) { return false }
+    let only = ptr_to_node(body)
+    return only.kind == NodeKind.RETURN_STATEMENT and nodeExists(only.child1)
+        and ptr_to_node(only.child1).kind == NodeKind.STRUCT_LITERAL_EXPR
 }
 
 // Gives the arguments the literal at `given` holds to `taker`, or emits them where `taker`

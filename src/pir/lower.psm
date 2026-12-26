@@ -918,6 +918,8 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
                 or why.equals("a field of something that is no borrowed struct")
                 or why.equals("a collection that is no borrowed one")
                 or why.equals("an `assert` with a computed message")
+                or why.startsWith("a loop's local of type [")
+                or why.startsWith("a merged value of type [")
                 or why.startsWith("a String dispatch whose arms read")
                 or why.equals("a String dispatch on a local no slot holds")
                 or (why.equals("") == false and pirNamesTwice(decl)))) {

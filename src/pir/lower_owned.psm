@@ -928,7 +928,10 @@ private fn pirNameNode(f: PirFunc, l: PirLowering, name: String) -> Ptr {
 
 // Whether `value` is a local that owns nothing, under its own name, so its slot is where it is kept.
 public fn pirIsNamedLocal(program: PirProgram, f: PirFunc, l: PirLowering, value: Int) -> Bool {
-    if (l.named == false or pirIsPlain(program.types, f.valType[value]) == false) { return false }
+    if (l.named == false or (pirIsPlain(program.types, f.valType[value]) == false
+            and pirIsNumberArray(program.types, f.valType[value]) == false)) {
+        return false
+    }
     let name = f.valName[value]
     return name.equals("") == false and name.startsWith("$") == false and nodeExists(pirNameNode(f, l, name))
 }
