@@ -29,6 +29,7 @@ public fn pirSlotHolds(program: PirProgram, f: PirFunc, l: PirLowering, value: I
     if (pirReadsVersion(f, l, value, side) or pirReadsParameter(f, value, side)) { return true }
     // A local that owns nothing is declared by its `let`'s statement and stored to by every
     // write, so its slot holds what the name reads, whether or not the value bears the name.
+    // No call writes it (an `inout` is never a number), so only a statement can change it.
     return pirBoundAs(l, value, n.s1) or pirHasPlainSlot(program, f, l, value, n.s1)
 }
 

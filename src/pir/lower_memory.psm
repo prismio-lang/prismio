@@ -161,7 +161,7 @@ private fn pirCollection(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     if (pirReadsElementLet(f, l, base, basePtr)) { return -1 }
     // So is what a `for` walks, which the loop's emitter holds under a name of its own.
     let written = ptr_to_node(basePtr)
-    if (written.kind == NodeKind.IDENTIFIER_EXPR and written.s1.startsWith("$for_")) { return -1 }
+    if (l.named and written.kind == NodeKind.IDENTIFIER_EXPR and written.s1.startsWith("$for_")) { return -1 }
     if (pirIsBorrowedCollection(program.types, f.valType[base]) == false
             or (pirReadsBorrow(f, base, basePtr) == false and pirReadsVersion(f, l, base, basePtr) == false
                 and (pirIsBound(l, base) == false or ptr_to_node(basePtr).kind != NodeKind.IDENTIFIER_EXPR))) {
