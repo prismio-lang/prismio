@@ -1591,8 +1591,8 @@ the statements' walk, one function at a time. `--pir-coverage` says why each oth
 
 | | Lowered | Refused |
 |---|---:|---:|
-| `src/main.psm` | 6,572 | 78 |
-| `tests/`, the hosted benchmarks and the probes (619 programs) | 15,203 | see `tools/pir_emit_compare.py --why` |
+| `src/main.psm` | 6,612 | 43 |
+| `tests/`, the hosted benchmarks and the probes (625 programs) | 15,630 | see `tools/pir_emit_compare.py --why` |
 
 **How it works.**
 
@@ -1699,15 +1699,26 @@ Clearing the graphs before code generation gives back nothing, since a cleared `
 **Left, in order.**
 
 1. Done (2026-12-26): a function emitted from PIR takes no mark from the walk's range pass.
-2. The refusals in the compiler: 201 on 2026-12-26, then 78, with 6,572 functions built from PIR. Gone: computed
-   `String`s, an owned value no `let` binds, operands computed on another path, `Ptr?` values, and most of the fields
-   computed after a copied struct. What was behind them: a literal or a moved local stored into a `Vec` is the emitter's to
-   write; a `for`'s hidden collection is the loop's; a drop must not sweep the traps numbered before it; the
-   standard library's empty tables read nothing. Left: a field computed after a copied struct (11), a counted
-   element (11), an owned call result no `let` binds, an operator on a local no slot holds, an assignment to
-   something but an owned local and a collection that is no borrowed one (8 each), and temporaries of a struct
-   pushed into a `Vec` (6). Each of these is its own rule. Then a scope step for `region` and `scope` blocks, and loops and their
-   versions as steps of their own.
+2. The refusals in the compiler: 201 on 2026-12-26, then 43, with 6,612 functions built from PIR.
+   `--pir-coverage` prints where each one was refused. What lifted them: a literal or a moved local stored into a
+   `Vec` is the emitter's to write; a `for`'s hidden collection is the loop's; a drop must not sweep the traps
+   numbered before it; a `Ptr?` is a `Ptr`; a field after a copied struct is asked whether it writes anything; a
+   temporary asked `== none` is released by the comparison; a plain local is read from its slot; the raw memory
+   builtins and `list_remove_at` take handed values. Left, each its own rule:
+
+   | Refused | Why it is not done |
+   |---|---|
+   | a counted element the walk reads again (11) | the walk reads it again from its source, so handing it a value runs the index twice. Leaving the read to the consumer needs a proof that nothing writes between |
+   | an assignment to something but an owned local (8) | six are a value `if`'s temporary, declared with no value, so no release is bound to it |
+   | temporaries of a struct pushed into a `Vec` (6) | an inline element must be built in place, so the literal's arguments have to wait for the push |
+   | a field after a copied struct (4) | the later call emits IR or fills a local list, and nothing proves it leaves the source alone |
+   | an owned store into a frame struct's field (3), a merged value (3), two names (2), a result nothing releases (2) | each is a release the walk decides and no step records |
+   | `__builtin_cstring`, an array form, a runtime callee, a borrowed argument (1 each) | |
+
+   Then a scope step for `region` and `scope` blocks, and loops and their versions as steps of their own. That is
+   the larger part of what is left: in a function that keeps names the walk still emits every loop (`WALK_LOOP`),
+   with its guards, hoists, reductions, tiling and kept lists, and each of those has to be split into what is decided
+   and what is emitted.
 
    One miscompile came out of it, there since the flag could emit owned memory: where a function keeps names, a
    number a `??` made was read from a step that yields nothing, so it read 0. No test had the shape; the compiler
