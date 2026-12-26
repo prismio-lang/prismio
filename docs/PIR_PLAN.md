@@ -1817,18 +1817,19 @@ L1 to L3 move who emits without changing what is decided. L4 changes decisions a
 passes behind it are about 7,000 lines (`ranges`, `relations`, `nowrap`, `contents`, `residues`, `strides`,
 `tiling`).
 
-**L1 is built (2026-12-27).** A `while` or `loop` with no element access, list call, `for` or array literal inside
-(`irLoopIsPlain`) is emitted from PIR's steps (`irPlainLoopOpen`/`irPlainLoopClose`). 1,297 of 6,835 loop emissions
-over `tests/`, the hosted benchmarks and `src/` qualify. The IR of 1,116 programs is the same but for the numbers in
-local names and registers. A range `for` is not in L1: its direction split and versions come with L3.
+**L3 is built, at emission time (2026-12-27).** `WALK_LOOP` no longer hands a loop back to the walk's statements:
+`irPirLoop` (ir.pir_body) builds it from the pieces ir.stmt's own loops are now made of (`irWhileOpen`, `irForOpen`,
+`irForPass`, `irRepeatOpen`, then `irCopyOpen`, the body, `irCopyClose` for each copy), and runs the body's steps in
+each. The IR is byte-identical to that of the compiler before L1, over 1,116 programs, with and without `-g`. L1's
+separate path for plain loops is gone with it (it had changed more than local names on 26 of them).
 
-**L2, built but for tiling (2026-12-27).** The push guard (`PushPlan`), the flat guard with its hoisted base and header
-bound (`FlatPlan`), the bulk zero fill and copy (`BulkPlan`) and the range guard (`RangeDecision`) each decide first
-and emit from what they decided, with the IR of 1,116 programs byte-identical. The range proof records the
-instructions its facts need (`ir.range_ops`) instead of building them, so a loop's versions are known when it has
-decided: a slot or none, and `complete`. A mark on an access is made while deciding and written again after building,
-with the data pointer's real name. Stride tiling is not split (`generateStrideTiling` returns the label of its own
-extra copy); the `for` direction split and the loop hints are one test each. L3 and L4 are not started.
+Not as the table says: **lowering does not list a loop's versions.** The decisions read the declared types and slots
+of locals, which exist only as code is built, and a nested loop's copies depend on the copy of the outer loop it is
+in. Moving them to lowering means deciding from PIR's facts, which is L4.
+
+**L2.** The push guard (`PushPlan`), the flat guard with its hoisted base and header bound (`FlatPlan`), the bulk
+zero fill and copy (`BulkPlan`) and the range guard (`RangeDecision`, its instructions recorded by `ir.range_ops`)
+decide first and emit from what they decided. Stride tiling is not split. L4 is not started.
 
 **Two things this plan does not solve, which block deleting the walk (§20.6, "what a claim here has to respect"):**
 

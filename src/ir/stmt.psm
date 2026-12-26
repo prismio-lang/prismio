@@ -1143,7 +1143,65 @@ private fn generateIf(stmt: ASTNode) {
     ir_label_numbered(endLabel)
 }
 
-private fn generateWhile(stmt: ASTNode) {
+// The state the loop pieces share that a loop sets for itself and gives back.
+internal struct LoopState {
+    internal guard: String,
+    internal proof: Int,
+    internal push: String,
+    internal headerList: String,
+    internal headerIndex: String,
+    internal headerActive: Bool,
+    internal hoistedList: String,
+    internal hoistedValue: String,
+    internal hoistedData: String
+}
+
+private fn irLoopStateSave() -> LoopState {
+    return LoopState { guard: irLoopFlatGuard.clone(), proof: irLoopRangeProof, push: irLoopPushGuard.clone(),
+                       headerList: irLoopHeaderBoundList.clone(), headerIndex: irLoopHeaderBoundIndex.clone(),
+                       headerActive: irLoopHeaderBoundActive, hoistedList: irLoopHoistedBoundList.clone(),
+                       hoistedValue: irLoopHoistedBoundValue.clone(), hoistedData: irLoopHoistedDataValue.clone() }
+}
+
+private fn irLoopStateRestore(saved: LoopState) {
+    irLoopFlatGuard = saved.guard.clone()
+    irLoopRangeProof = saved.proof
+    irLoopPushGuard = saved.push.clone()
+    irLoopHeaderBoundList = saved.headerList.clone()
+    irLoopHeaderBoundIndex = saved.headerIndex.clone()
+    irLoopHeaderBoundActive = saved.headerActive
+    irLoopHoistedBoundList = saved.hoistedList.clone()
+    irLoopHoistedBoundValue = saved.hoistedValue.clone()
+    irLoopHoistedDataValue = saved.hoistedData.clone()
+}
+
+// One copy of a loop's body: where it is entered, and the representation fact and range
+// proof in force for its accesses.
+internal struct LoopCopy {
+    internal entry: Int,
+    internal flat: String,
+    internal proof: Int
+}
+
+// A copy whose body is being emitted, with the blocks it closes on.
+internal struct OpenCopy {
+    internal entry: Int,
+    internal body: Int,
+    internal latch: Int,
+    internal step: Int,
+    internal end: Int
+}
+
+// A `while` or a direction of a range `for` whose preheader is built: its end and copies.
+internal struct LoopCopies {
+    internal end: Int,
+    internal copies: Vec<LoopCopy>,
+    internal saved: LoopState
+}
+
+// A `while`: the preheader, the branches between the copies, and the copies to emit, each
+// with irCopyOpen, the body and irCopyClose, before irWhileClose.
+internal fn irWhileOpen(stmt: ASTNode) -> LoopCopies {
     let endLabel = ir_get_label()
 
     // A sieve-shaped nest gets a copy that runs it one cache-sized window at a
@@ -1156,15 +1214,7 @@ private fn generateWhile(stmt: ASTNode) {
 
     // M4.2, the loop half. Emitted here because here is the preheader: the
     // guards have to dominate the loop and be computed once.
-    let savedGuard = irLoopFlatGuard
-    let savedProof = irLoopRangeProof
-    let savedPush = irLoopPushGuard
-    let savedHeaderList = irLoopHeaderBoundList
-    let savedHeaderIndex = irLoopHeaderBoundIndex
-    let savedHeaderActive = irLoopHeaderBoundActive
-    let savedHoistedBoundList = irLoopHoistedBoundList
-    let savedHoistedBoundValue = irLoopHoistedBoundValue
-    let savedHoistedDataValue = irLoopHoistedDataValue
+    let saved = irLoopStateSave()
     irLoopRangeProof = 0
     irLoopHeaderBoundList = ""
     irLoopHeaderBoundIndex = ""
@@ -1192,27 +1242,30 @@ private fn generateWhile(stmt: ASTNode) {
     let flatSlot = irEmitFlatGuard(irPlanFlatGuard(stmt.child1, ptr_to_node(stmt.child2)))
     let mut rangeSlot = ""
     let mut proof = 0
-    let servesLists = flatSlot.equals("") == false or savedGuard.equals("1")
+    let servesLists = flatSlot.equals("") == false or saved.guard.equals("1")
     if (servesLists or rangeServesArrays(stmt.child1, stmt.child2)) {
         rangeSlot = irEmitRangeGuard(irDecideWhileRange(ptr_to_node(stmt.child1),
                                                         ptr_to_node(stmt.child2), servesLists == false))
         proof = irLoopRangeProofPending
     }
-    generateLoopVersions(stmt, endLabel, flatSlot, rangeSlot, proof, savedGuard, "", "", false)
-    if (tiledFallback >= 0) {
-        generateLoopCopy(stmt, tiledFallback, endLabel, "", 0, "", "", false)
-    }
+    let mut copies = irLoopVersions(flatSlot, rangeSlot, proof, saved.guard)
+    if (tiledFallback >= 0) { copies.push(LoopCopy { entry: tiledFallback, flat: "".clone(), proof: 0 }) }
+    return LoopCopies { end: endLabel, copies: copies, saved: saved }
+}
 
-    irLoopFlatGuard = savedGuard.clone()
-    irLoopRangeProof = savedProof
-    irLoopPushGuard = savedPush.clone()
-    irLoopHeaderBoundList = savedHeaderList.clone()
-    irLoopHeaderBoundIndex = savedHeaderIndex.clone()
-    irLoopHeaderBoundActive = savedHeaderActive
-    irLoopHoistedBoundList = savedHoistedBoundList.clone()
-    irLoopHoistedBoundValue = savedHoistedBoundValue.clone()
-    irLoopHoistedDataValue = savedHoistedDataValue.clone()
-    ir_label_numbered(endLabel)
+internal fn irWhileClose(loop_: LoopCopies) {
+    irLoopStateRestore(loop_.saved)
+    ir_label_numbered(loop_.end)
+}
+
+private fn generateWhile(stmt: ASTNode) {
+    let open = irWhileOpen(stmt)
+    for i in 0..<open.copies.length {
+        let copy = irCopyOpen(stmt, open.copies[i], open.end, "", "", false)
+        irLoopBody(stmt, stmt.child2)
+        irCopyClose(stmt, copy, "", "", false)
+    }
+    irWhileClose(open)
 }
 
 // The loop once per version its guards ask for. Behind the flat guard, every
@@ -1229,9 +1282,8 @@ private fn generateWhile(stmt: ASTNode) {
 // aos_vs_soa that the proof never touched. `plain` is the representation a loop
 // with no guard of its own inherits from the one around it. `down` is a range
 // `for` counting down.
-private fn generateLoopVersions(stmt: ASTNode, endLabel: Int, flatSlot: String,
-                                rangeSlot: String, proof: Int, plain: String,
-                                forEnd: String, forStep: String, down: Bool) {
+// Branches to the copies the guards ask for, and lists them in the order they are emitted.
+private fn irLoopVersions(flatSlot: String, rangeSlot: String, proof: Int, plain: String) -> Vec<LoopCopy> {
     let hasFlat = flatSlot.equals("") == false
     let mut hasRange = rangeSlot.equals("") == false
     let mut fastProof = 0
@@ -1249,6 +1301,7 @@ private fn generateLoopVersions(stmt: ASTNode, endLabel: Int, flatSlot: String,
         ir_cond_br_numbered(ir_get_temp_name(ir_load("i1", flatSlot)), flatLabel, genericLabel)
         ir_label_numbered(flatLabel)
     }
+    let mut copies: Vec<LoopCopy> = []
     if (hasRange) {
         // Behind the flat guard, or an enclosing one, every list is flat; a proof
         // over sized arrays alone says nothing about lists.
@@ -1258,35 +1311,73 @@ private fn generateLoopVersions(stmt: ASTNode, endLabel: Int, flatSlot: String,
         let checkedLabel = ir_get_label()
         ir_cond_br_numbered(ir_get_temp_name(ir_load("i1", rangeSlot)), provedLabel,
                             checkedLabel)
-        generateLoopCopy(stmt, provedLabel, endLabel, rangeFlat, proof, forEnd, forStep, down)
-        generateLoopCopy(stmt, checkedLabel, endLabel, rangeFlat, 0, forEnd, forStep, down)
+        copies.push(LoopCopy { entry: provedLabel, flat: rangeFlat.clone(), proof: proof })
+        copies.push(LoopCopy { entry: checkedLabel, flat: rangeFlat.clone(), proof: 0 })
     } else if (hasFlat) {
         let flatCopy = ir_get_label()
         ir_br_numbered(flatCopy)
-        generateLoopCopy(stmt, flatCopy, endLabel, "1", fastProof, forEnd, forStep, down)
+        copies.push(LoopCopy { entry: flatCopy, flat: "1".clone(), proof: fastProof })
     }
     if (hasFlat) {
-        generateLoopCopy(stmt, genericLabel, endLabel, "", 0, forEnd, forStep, down)
+        copies.push(LoopCopy { entry: genericLabel, flat: "".clone(), proof: 0 })
     }
     if (hasFlat == false and hasRange == false) {
         ir_br_numbered(genericLabel)
-        generateLoopCopy(stmt, genericLabel, endLabel, plain, 0, forEnd, forStep, down)
+        copies.push(LoopCopy { entry: genericLabel, flat: plain.clone(), proof: 0 })
     }
+    return copies
 }
 
-// One copy of a `while` or a range `for`, entered at `entryLabel`, with the
-// representation fact `flat` and range proof `proof` in force for its accesses.
-private fn generateLoopCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int, flat: String,
-                            proof: Int, forEnd: String, forStep: String, down: Bool) {
-    irLoopFlatGuard = flat.clone()
-    irLoopRangeProof = proof
+// Opens one copy up to its body. `forEnd`, `forStep` and `down` are a range `for`'s.
+internal fn irCopyOpen(stmt: ASTNode, copy: LoopCopy, endLabel: Int, endVal: String, stepVal: String,
+                       down: Bool) -> OpenCopy {
+    irLoopFlatGuard = copy.flat.clone()
+    irLoopRangeProof = copy.proof
+    let entryLabel = copy.entry
     if (stmt.kind == NodeKind.FOR_STATEMENT) {
         if (down or forIsGeneral(stmt)) {
-            generateForGeneralCopy(stmt, entryLabel, endLabel, forEnd, forStep, down)
+        let loopVar = ir_get_var_slot(stmt.s1)
+        let included = stmt.i1 == 1
+
+        let bodyLabel = ir_get_label()
+        let latchLabel = ir_get_label()
+        let incrLabel = ir_get_label()
+
+        ir_label_numbered(entryLabel)
+        let first = ir_get_temp_name(ir_load("i32", loopVar))
+        let mut enter = ""
+        if (down and included) {
+            enter = ir_get_temp_name(ir_icmp_sge("i32", first, endVal))
+        } else if (down) {
+            enter = ir_get_temp_name(ir_icmp_sgt("i32", first, endVal))
+        } else if (included) {
+            enter = ir_get_temp_name(ir_icmp_sle("i32", first, endVal))
         } else {
-            generateForCopy(stmt, entryLabel, endLabel, forEnd)
+            enter = ir_get_temp_name(ir_icmp_slt("i32", first, endVal))
         }
-        return
+        ir_cond_br_numbered(enter, bodyLabel, endLabel)
+
+        ir_label_numbered(bodyLabel)
+        irLoopHintsBegin(stmt, bodyLabel)
+
+        irLoopEnter(stmt, latchLabel, endLabel)   // continue jumps to the latch
+        irLoopDepth = irLoopDepth + 1
+            return OpenCopy { entry: entryLabel, body: bodyLabel, latch: latchLabel, step: incrLabel, end: endLabel }
+        }
+        let loopVar = ir_get_var_slot(stmt.s1)
+        let bodyLabel = ir_get_label()
+        let incrLabel = ir_get_label()
+
+        ir_label_numbered(entryLabel)
+        irLoopHintsBegin(stmt, entryLabel)
+        let iv = ir_load("i32", loopVar)
+        let cmp = ir_icmp_slt("i32", ir_get_temp_name(iv), endVal)
+        ir_cond_br_numbered(ir_get_temp_name(cmp), bodyLabel, endLabel)
+
+        ir_label_numbered(bodyLabel)
+        irLoopEnter(stmt, incrLabel, endLabel)   // continue jumps to the increment step
+        irLoopDepth = irLoopDepth + 1
+        return OpenCopy { entry: entryLabel, body: bodyLabel, latch: incrLabel, step: incrLabel, end: endLabel }
     }
     let bodyLabel = ir_get_label()
     ir_label_numbered(entryLabel)
@@ -1298,13 +1389,75 @@ private fn generateLoopCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int, flat:
     irLoopHeaderBoundActive = irLoopHeaderBoundList.equals("") == false
     irLoopEnter(stmt, entryLabel, endLabel)
     irLoopDepth = irLoopDepth + 1
-    irLoopBody(stmt, stmt.child2)
+    return OpenCopy { entry: entryLabel, body: bodyLabel, latch: entryLabel, step: entryLabel, end: endLabel }
+}
+
+internal fn irCopyClose(stmt: ASTNode, open: OpenCopy, endVal: String, stepVal: String, down: Bool) {
+    if (stmt.kind == NodeKind.FOR_STATEMENT and (down or forIsGeneral(stmt))) {
+        let loopVar = ir_get_var_slot(stmt.s1)
+        let included = stmt.i1 == 1
+        let endLabel = open.end
+        let bodyLabel = open.body
+        let latchLabel = open.latch
+        let incrLabel = open.step
+        irLoopDepth = irLoopDepth - 1
+        irLoopExit()
+        if (ir_has_returned() == 0) { ir_br_numbered(latchLabel) }
+        ir_clear_returned()
+
+        ir_label_numbered(latchLabel)
+        let current = ir_get_temp_name(ir_load("i32", loopVar))
+        let mut left = ""
+        if (down) {
+            left = ir_get_temp_name(ir_sub("i32", current, endVal))
+        } else {
+            left = ir_get_temp_name(ir_sub("i32", endVal, current))
+        }
+        let mut more = ""
+        if (included) {
+            more = ir_get_temp_name(ir_icmp_uge("i32", left, stepVal))
+        } else {
+            more = ir_get_temp_name(ir_icmp_ugt("i32", left, stepVal))
+        }
+        ir_cond_br_numbered(more, incrLabel, endLabel)
+
+        // The latch let it through only if `step` fits in what is left to `end`.
+        ir_label_numbered(incrLabel)
+        let mut next = 0
+        if (down) {
+            next = ir_sub_nsw("i32", current, stepVal)
+        } else {
+            next = ir_add_nsw("i32", current, stepVal)
+        }
+        ir_store("i32", ir_get_temp_name(next), loopVar)
+        ir_br_numbered(bodyLabel)
+        irLoopHintsEnd(stmt, bodyLabel)
+        return
+    }
+    if (stmt.kind == NodeKind.FOR_STATEMENT) {
+        let loopVar = ir_get_var_slot(stmt.s1)
+        let entryLabel = open.entry
+        let incrLabel = open.latch
+        irLoopDepth = irLoopDepth - 1
+        irLoopExit()
+        if (ir_has_returned() == 0) { ir_br_numbered(incrLabel) }
+        ir_clear_returned()
+
+        // `i < end` held and `end` is an Int, so the increment cannot wrap.
+        ir_label_numbered(incrLabel)
+        let iv2 = ir_load("i32", loopVar)
+        let next = ir_add_nsw("i32", ir_get_temp_name(iv2), "1")
+        ir_store("i32", ir_get_temp_name(next), loopVar)
+        ir_br_numbered(entryLabel)
+        irLoopHintsEnd(stmt, entryLabel)
+        return
+    }
     irLoopDepth = irLoopDepth - 1
     irLoopExit()
 
-    if (ir_has_returned() == 0) { ir_br_numbered(entryLabel) }
+    if (ir_has_returned() == 0) { ir_br_numbered(open.entry) }
     ir_clear_returned()
-    irLoopHintsEnd(stmt, entryLabel)
+    irLoopHintsEnd(stmt, open.entry)
 }
 
 // The `@unroll`, `@vectorize` and `@interleave` written on a loop. Every copy of the
@@ -1325,98 +1478,7 @@ internal fn irLoopHintsEnd(stmt: ASTNode, header: Int) {
     ir_loop_hints_end(header, tagsLoopUnroll(body), tagsLoopVectorWidth(body), tagsLoopInterleave(body))
 }
 
-// Whether no transformation of generateWhile or generateLoop can apply to the loop: each
-// needs an element access, or a list the loop keeps between iterations. PIR emits such a
-// loop from its own steps (ir.pir_body).
-internal fn irLoopIsPlain(stmt: ASTNode) -> Bool {
-    if (stmt.kind != NodeKind.WHILE_STATEMENT and stmt.kind != NodeKind.LOOP_STATEMENT) { return false }
-    if (tagsBlockUnchecked(ptr_to_node(loopBodyOf(stmt)))) { return false }
-    return irHasNoAccess(stmt.child1) and irHasNoAccess(stmt.child2)
-}
-
-private fn irHasNoAccess(at: Ptr) -> Bool {
-    let mut p = at
-    while (nodeExists(p)) {
-        let n = ptr_to_node(p)
-        if (n.kind == NodeKind.INDEX_EXPR or n.kind == NodeKind.ARRAY_LITERAL_EXPR
-                or n.kind == NodeKind.FOR_STATEMENT) { return false }
-        if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)) {
-            let name = ptr_to_node(n.child1).s1
-            if (name.startsWith("list_") or name.startsWith("slice_") or name.startsWith("data_")) { return false }
-        }
-        if (irHasNoAccess(n.child1) == false or irHasNoAccess(n.child2) == false
-                or irHasNoAccess(n.child3) == false) { return false }
-        p = n.next
-    }
-    return true
-}
-
-// The blocks around the body of a plain `while` or `loop`, for the steps PIR emits it
-// from: what generateWhile and generateLoop build when nothing applies.
-internal struct PlainLoop {
-    internal header: Int,
-    internal end: Int,
-    internal headerList: String,
-    internal headerIndex: String,
-    internal headerActive: Bool,
-    internal proof: Int,
-    internal push: String
-}
-
-internal fn irPlainLoopOpen(stmt: ASTNode) -> PlainLoop {
-    debugAt(stmt)
-    let repeats = stmt.kind == NodeKind.LOOP_STATEMENT
-    // The order the labels are taken in is generateWhile's and generateLoop's.
-    let mut body = 0
-    let mut end = 0
-    let mut header = 0
-    if (repeats) {
-        body = ir_get_label()
-        end = ir_get_label()
-        header = body
-    } else {
-        end = ir_get_label()
-        header = ir_get_label()
-    }
-    let open = PlainLoop { header: header, end: end, headerList: irLoopHeaderBoundList.clone(),
-                           headerIndex: irLoopHeaderBoundIndex.clone(), headerActive: irLoopHeaderBoundActive,
-                           proof: irLoopRangeProof, push: irLoopPushGuard.clone() }
-    ir_br_numbered(header)
-    ir_label_numbered(header)
-    irLoopHintsBegin(stmt, header)
-    if (repeats) {
-        irLoopEnter(stmt, header, end)
-        return open
-    }
-    irLoopRangeProof = 0
-    irLoopHeaderBoundList = ""
-    irLoopHeaderBoundIndex = ""
-    irLoopHeaderBoundActive = false
-    irLoopPushGuard = ""
-    let condition = generateExpression(ptr_to_node(stmt.child1))
-    body = ir_get_label()
-    ir_cond_br_numbered(condition, body, end)
-    ir_label_numbered(body)
-    irLoopEnter(stmt, header, end)
-    irLoopDepth = irLoopDepth + 1
-    return open
-}
-
-internal fn irPlainLoopClose(stmt: ASTNode, open: PlainLoop) {
-    if (stmt.kind == NodeKind.WHILE_STATEMENT) { irLoopDepth = irLoopDepth - 1 }
-    irLoopExit()
-    if (ir_has_returned() == 0) { ir_br_numbered(open.header) }
-    ir_clear_returned()
-    irLoopHintsEnd(stmt, open.header)
-    irLoopHeaderBoundList = open.headerList.clone()
-    irLoopHeaderBoundIndex = open.headerIndex.clone()
-    irLoopHeaderBoundActive = open.headerActive
-    irLoopRangeProof = open.proof
-    irLoopPushGuard = open.push.clone()
-    ir_label_numbered(open.end)
-}
-
-private fn generateLoop(stmt: ASTNode) {
+internal fn irRepeatOpen(stmt: ASTNode) -> OpenCopy {
     let bodyLabel = ir_get_label()
     let endLabel = ir_get_label()
 
@@ -1424,19 +1486,27 @@ private fn generateLoop(stmt: ASTNode) {
     ir_label_numbered(bodyLabel)
     irLoopHintsBegin(stmt, bodyLabel)
     irLoopEnter(stmt, bodyLabel, endLabel)
-    irLoopBody(stmt, stmt.child1)
-    irLoopExit()
-
-    if (ir_has_returned() == 0) { ir_br_numbered(bodyLabel) }
-    ir_clear_returned()
-    irLoopHintsEnd(stmt, bodyLabel)
-
-    ir_label_numbered(endLabel)
+    return OpenCopy { entry: bodyLabel, body: bodyLabel, latch: bodyLabel, step: bodyLabel, end: endLabel }
 }
 
-// The body of one copy of a loop: the walk's block, or the steps PIR recorded for it.
+internal fn irRepeatClose(stmt: ASTNode, open: OpenCopy) {
+    irLoopExit()
+
+    if (ir_has_returned() == 0) { ir_br_numbered(open.entry) }
+    ir_clear_returned()
+    irLoopHintsEnd(stmt, open.entry)
+
+    ir_label_numbered(open.end)
+}
+
+private fn generateLoop(stmt: ASTNode) {
+    let open = irRepeatOpen(stmt)
+    irLoopBody(stmt, stmt.child1)
+    irRepeatClose(stmt, open)
+}
+
 private fn irLoopBody(stmt: ASTNode, body: Ptr) {
-    if (irPirLoopBody(stmt) == false) { generateBlock(ptr_to_node(body)) }
+    generateBlock(ptr_to_node(body))
 }
 
 // Every loop enters its body through here, so a label is recorded on the same
@@ -1487,7 +1557,21 @@ internal fn forIsGeneral(stmt: ASTNode) -> Bool {
 // copy. Each copy has its own flat guard and range proof. A descending copy
 // that was only checked cost knapsack's `for at in capacity..weight` 8x against
 // the `while` it replaced: two `list_get` calls and a `list_set` per element.
-private fn generateFor(stmt: ASTNode) {
+// A range `for` entered: its counter and bounds, and the state it was entered with.
+internal struct ForLoop {
+    internal end: Int,
+    internal up: Int,
+    internal direction: Int,
+    internal start: String,
+    internal endVal: String,
+    internal stepVal: String,
+    internal stepIsLiteral: Bool,
+    internal saved: LoopState
+}
+
+// Declares the counter and evaluates the bounds. irForPass then gives each direction's
+// copies, one pass or two, and irForClose ends the loop.
+internal fn irForOpen(stmt: ASTNode) -> ForLoop {
     // Scoped to the loop, matching sema.
     ir_scope_push()
     // The counter is declared before the bounds unless one of them names it: `for i in 0..<i`
@@ -1518,43 +1602,54 @@ private fn generateFor(stmt: ASTNode) {
     }
 
     let endLabel = ir_get_label()
-    let savedGuard = irLoopFlatGuard
-    let savedProof = irLoopRangeProof
-    let savedPush = irLoopPushGuard
-    let savedHeaderList = irLoopHeaderBoundList
-    let savedHeaderIndex = irLoopHeaderBoundIndex
-    let savedHeaderActive = irLoopHeaderBoundActive
-    let savedHoistedBoundList = irLoopHoistedBoundList
-    let savedHoistedBoundValue = irLoopHoistedBoundValue
-    let savedHoistedDataValue = irLoopHoistedDataValue
+    let saved = irLoopStateSave()
     irLoopHeaderBoundList = ""
     irLoopHeaderBoundIndex = ""
     irLoopHeaderBoundActive = false
+    return ForLoop { end: endLabel, up: 0, direction: forDirection(stmt), start: startVal, endVal: endVal,
+                     stepVal: stepVal, stepIsLiteral: stepIsLiteral, saved: saved }
+}
 
-    let direction = forDirection(stmt)
-    if (direction == 0) {
-        let upLabel = ir_get_label()
+internal fn irForPasses(open: ForLoop) -> Int { return if (open.direction == 0) { 2 } else { 1 } }
+
+// Whether pass `pass` counts down.
+internal fn irForDown(open: ForLoop, pass: Int) -> Bool {
+    if (open.direction == 0) { return pass == 0 }
+    return open.direction < 0
+}
+
+internal fn irForPass(stmt: ASTNode, open: ForLoop, pass: Int) -> Vec<LoopCopy> {
+    if (open.direction == 0 and pass == 0) {
+        open.up = ir_get_label()
         let downLabel = ir_get_label()
-        ir_cond_br_numbered(ir_get_temp_name(ir_icmp_sle("i32", startVal, endVal)),
-                            upLabel, downLabel)
+        ir_cond_br_numbered(ir_get_temp_name(ir_icmp_sle("i32", open.start, open.endVal)),
+                            open.up, downLabel)
         ir_label_numbered(downLabel)
-        generateForDirection(stmt, endLabel, savedGuard, endVal, stepVal, stepIsLiteral, true)
-        ir_label_numbered(upLabel)
+    } else if (open.direction == 0) {
+        ir_label_numbered(open.up)
     }
-    generateForDirection(stmt, endLabel, savedGuard, endVal, stepVal, stepIsLiteral,
-                         direction < 0)
-    irLoopFlatGuard = savedGuard.clone()
-    irLoopRangeProof = savedProof
-    irLoopPushGuard = savedPush.clone()
-    irLoopHeaderBoundList = savedHeaderList.clone()
-    irLoopHeaderBoundIndex = savedHeaderIndex.clone()
-    irLoopHeaderBoundActive = savedHeaderActive
-    irLoopHoistedBoundList = savedHoistedBoundList.clone()
-    irLoopHoistedBoundValue = savedHoistedBoundValue.clone()
-    irLoopHoistedDataValue = savedHoistedDataValue.clone()
+    return irForDirection(stmt, open.end, open.saved.guard, open.endVal, open.stepVal, open.stepIsLiteral,
+                          irForDown(open, pass))
+}
 
-    ir_label_numbered(endLabel)
+internal fn irForClose(open: ForLoop) {
+    irLoopStateRestore(open.saved)
+    ir_label_numbered(open.end)
     ir_scope_pop()
+}
+
+private fn generateFor(stmt: ASTNode) {
+    let open = irForOpen(stmt)
+    for pass in 0..<irForPasses(open) {
+        let copies = irForPass(stmt, open, pass)
+        let down = irForDown(open, pass)
+        for i in 0..<copies.length {
+            let copy = irCopyOpen(stmt, copies[i], open.end, open.endVal, open.stepVal, down)
+            irLoopBody(stmt, stmt.child3)
+            irCopyClose(stmt, copy, open.endVal, open.stepVal, down)
+        }
+    }
+    irForClose(open)
 }
 
 private fn irDeclareCounter(stmt: ASTNode) -> String {
@@ -1568,8 +1663,8 @@ private fn irDeclareCounter(stmt: ASTNode) -> String {
 // time runs this twice, once in each arm of the test, so each starts from the
 // state the loop was entered with: the copies the first arm emitted leave their
 // own representation fact and proof behind.
-private fn generateForDirection(stmt: ASTNode, endLabel: Int, plain: String, endVal: String,
-                                stepVal: String, stepIsLiteral: Bool, down: Bool) {
+private fn irForDirection(stmt: ASTNode, endLabel: Int, plain: String, endVal: String,
+                          stepVal: String, stepIsLiteral: Bool, down: Bool) -> Vec<LoopCopy> {
     irLoopFlatGuard = plain.clone()
     irLoopRangeProof = 0
     irLoopHoistedBoundList = ""
@@ -1589,7 +1684,7 @@ private fn generateForDirection(stmt: ASTNode, endLabel: Int, plain: String, end
                                           down, servesLists == false))
         proof = irLoopRangeProofPending
     }
-    generateLoopVersions(stmt, endLabel, flatSlot, rangeSlot, proof, plain, endVal, stepVal, down)
+    return irLoopVersions(flatSlot, rangeSlot, proof, plain)
 }
 
 // Which way the loop counts, where the source settles it: 1 up, -1 down, 0 when
@@ -1629,34 +1724,6 @@ private fn forIsLength(n: ASTNode) -> Bool {
 }
 
 // The plain counted copy: test `i < end`, run the body, add one.
-private fn generateForCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int, endVal: String) {
-    let loopVar = ir_get_var_slot(stmt.s1)
-    let bodyLabel = ir_get_label()
-    let incrLabel = ir_get_label()
-
-    ir_label_numbered(entryLabel)
-    irLoopHintsBegin(stmt, entryLabel)
-    let iv = ir_load("i32", loopVar)
-    let cmp = ir_icmp_slt("i32", ir_get_temp_name(iv), endVal)
-    ir_cond_br_numbered(ir_get_temp_name(cmp), bodyLabel, endLabel)
-
-    ir_label_numbered(bodyLabel)
-    irLoopEnter(stmt, incrLabel, endLabel)   // continue jumps to the increment step
-    irLoopDepth = irLoopDepth + 1
-    irLoopBody(stmt, stmt.child3)
-    irLoopDepth = irLoopDepth - 1
-    irLoopExit()
-    if (ir_has_returned() == 0) { ir_br_numbered(incrLabel) }
-    ir_clear_returned()
-
-    // `i < end` held and `end` is an Int, so the increment cannot wrap.
-    ir_label_numbered(incrLabel)
-    let iv2 = ir_load("i32", loopVar)
-    let next = ir_add_nsw("i32", ir_get_temp_name(iv2), "1")
-    ir_store("i32", ir_get_temp_name(next), loopVar)
-    ir_br_numbered(entryLabel)
-    irLoopHintsEnd(stmt, entryLabel)
-}
 
 // Sema has refused a literal step that is not positive, so only a computed one
 // needs testing at run time.
@@ -1675,67 +1742,6 @@ internal fn generateForStepCheck(stepNode: ASTNode, stepVal: String) {
     ir_call_end("void", "prismio_step_check")
 }
 
-private fn generateForGeneralCopy(stmt: ASTNode, entryLabel: Int, endLabel: Int,
-                                  endVal: String, stepVal: String, down: Bool) {
-    let loopVar = ir_get_var_slot(stmt.s1)
-    let included = stmt.i1 == 1
-
-    let bodyLabel = ir_get_label()
-    let latchLabel = ir_get_label()
-    let incrLabel = ir_get_label()
-
-    ir_label_numbered(entryLabel)
-    let first = ir_get_temp_name(ir_load("i32", loopVar))
-    let mut enter = ""
-    if (down and included) {
-        enter = ir_get_temp_name(ir_icmp_sge("i32", first, endVal))
-    } else if (down) {
-        enter = ir_get_temp_name(ir_icmp_sgt("i32", first, endVal))
-    } else if (included) {
-        enter = ir_get_temp_name(ir_icmp_sle("i32", first, endVal))
-    } else {
-        enter = ir_get_temp_name(ir_icmp_slt("i32", first, endVal))
-    }
-    ir_cond_br_numbered(enter, bodyLabel, endLabel)
-
-    ir_label_numbered(bodyLabel)
-    irLoopHintsBegin(stmt, bodyLabel)
-    irLoopEnter(stmt, latchLabel, endLabel)   // continue jumps to the latch
-    irLoopDepth = irLoopDepth + 1
-    irLoopBody(stmt, stmt.child3)
-    irLoopDepth = irLoopDepth - 1
-    irLoopExit()
-    if (ir_has_returned() == 0) { ir_br_numbered(latchLabel) }
-    ir_clear_returned()
-
-    ir_label_numbered(latchLabel)
-    let current = ir_get_temp_name(ir_load("i32", loopVar))
-    let mut left = ""
-    if (down) {
-        left = ir_get_temp_name(ir_sub("i32", current, endVal))
-    } else {
-        left = ir_get_temp_name(ir_sub("i32", endVal, current))
-    }
-    let mut more = ""
-    if (included) {
-        more = ir_get_temp_name(ir_icmp_uge("i32", left, stepVal))
-    } else {
-        more = ir_get_temp_name(ir_icmp_ugt("i32", left, stepVal))
-    }
-    ir_cond_br_numbered(more, incrLabel, endLabel)
-
-    // The latch let it through only if `step` fits in what is left to `end`.
-    ir_label_numbered(incrLabel)
-    let mut next = 0
-    if (down) {
-        next = ir_sub_nsw("i32", current, stepVal)
-    } else {
-        next = ir_add_nsw("i32", current, stepVal)
-    }
-    ir_store("i32", ir_get_temp_name(next), loopVar)
-    ir_br_numbered(bodyLabel)
-    irLoopHintsEnd(stmt, bodyLabel)
-}
 
     // SPEC 5.2. The arena is pushed on entry and popped on every exit; the
     // block inside is otherwise ordinary, and the escape facts that decide what
@@ -2070,6 +2076,41 @@ private fn generateMatch(stmt: ASTNode) {
     ir_label_numbered(endLabel)
 }
 
+// What a statement sets around itself: unchecked indexing for what it marks, and for a loop
+// the lists it keeps between iterations, given back when it ends.
+internal struct StatementAround {
+    internal unchecked: Bool,
+    internal reuseCaches: Vec<String>
+}
+
+internal fn irStatementOpen(stmt: ASTNode) -> StatementAround {
+    // `@unchecked` on a loop, and an `unsafe { }` block (an `if (true)` whose block the parser marked):
+    // the array and `[T]` indexes written inside are not checked against the length.
+    let mut unchecked = false
+    if (stmt.kind == NodeKind.WHILE_STATEMENT or stmt.kind == NodeKind.LOOP_STATEMENT
+            or stmt.kind == NodeKind.FOR_STATEMENT) {
+        unchecked = tagsBlockUnchecked(ptr_to_node(loopBodyOf(stmt)))
+    } else if (stmt.kind == NodeKind.IF_STATEMENT and nodeExists(stmt.child2)) {
+        unchecked = tagsBlockUnchecked(ptr_to_node(stmt.child2))
+    }
+    if (unchecked) { irUncheckedDepth = irUncheckedDepth + 1 }
+    let isLoop = stmt.kind == NodeKind.WHILE_STATEMENT or stmt.kind == NodeKind.LOOP_STATEMENT
+        or stmt.kind == NodeKind.FOR_STATEMENT
+    let mut reuseCaches: Vec<String> = []
+    if (isLoop) { reuseCaches = declareLoopReuseCaches(stmt) }
+    return StatementAround { unchecked: unchecked, reuseCaches: reuseCaches }
+}
+
+internal fn irStatementClose(around: StatementAround) {
+    if (around.unchecked) { irUncheckedDepth = irUncheckedDepth - 1 }
+    // The loop ended: the block its last iteration kept goes back to the allocator.
+    for name in around.reuseCaches {
+        let slot = ir_get_var_slot(name)
+        ir_free_list(ir_get_temp_name(ir_load("ptr", slot)))
+        ir_store("ptr", "null", slot)
+    }
+}
+
 // One statement kind per line. Each lowering is the function named beside it,
 // defined directly above in this order.
 //
@@ -2084,18 +2125,7 @@ internal fn generateStatement(stmt: ASTNode) {
     debugAt(stmt)
     // `@unchecked` on a loop, and an `unsafe { }` block (an `if (true)` whose block the parser marked):
     // the array and `[T]` indexes written inside are not checked against the length.
-    let mut unchecked = false
-    if (stmt.kind == NodeKind.WHILE_STATEMENT or stmt.kind == NodeKind.LOOP_STATEMENT
-            or stmt.kind == NodeKind.FOR_STATEMENT) {
-        unchecked = tagsLoopUnchecked(ptr_to_node(loopBodyOf(stmt)))
-    } else if (stmt.kind == NodeKind.IF_STATEMENT and nodeExists(stmt.child2)) {
-        unchecked = tagsBlockUnchecked(ptr_to_node(stmt.child2))
-    }
-    if (unchecked) { irUncheckedDepth = irUncheckedDepth + 1 }
-    let isLoop = stmt.kind == NodeKind.WHILE_STATEMENT or stmt.kind == NodeKind.LOOP_STATEMENT
-        or stmt.kind == NodeKind.FOR_STATEMENT
-    let mut reuseCaches: Vec<String> = []
-    if (isLoop) { reuseCaches = declareLoopReuseCaches(stmt) }
+    let around = irStatementOpen(stmt)
     match (stmt.kind) {
         NodeKind.VARIABLE_DECL => { generateVariableDecl(stmt) }
         NodeKind.ASSIGNMENT_STATEMENT => { generateAssignment(stmt) }
@@ -2111,13 +2141,7 @@ internal fn generateStatement(stmt: ASTNode) {
         NodeKind.MATCH_STATEMENT => { generateMatch(stmt) }
         _ => { }
     }
-    if (unchecked) { irUncheckedDepth = irUncheckedDepth - 1 }
-    // The loop ended: the block its last iteration kept goes back to the allocator.
-    for name in reuseCaches {
-        let slot = ir_get_var_slot(name)
-        ir_free_list(ir_get_temp_name(ir_load("ptr", slot)))
-        ir_store("ptr", "null", slot)
-    }
+    irStatementClose(around)
 }
 
 // The hidden bindings that hold a loop's kept lists (ir/loop_reuse.psm), declared in the

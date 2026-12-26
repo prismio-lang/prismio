@@ -56,21 +56,50 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
     irPirEmitting = false
 }
 
-// Emits the body of `stmt`, a loop the walk has open, where it is the innermost one a step
-// asked the walk for. False for any other loop.
-internal fn irPirLoopBody(stmt: ASTNode) -> Bool {
-    if (irPirEmitting == false) { return false }
-    let e = irPirActive[0]
-    let depth = e.walked.length - 1
-    if (depth < 0 or e.walked[depth] != node_to_ptr(stmt)) { return false }
+// One copy's body: the steps from `from` to `to`, inside the loop ir.stmt has open.
+private fn irPirCopyBody(e: PirEmission, from: Int, to: Int) {
     e.loopEnds.push(ir_loop_break_label())
     e.conts.push(ir_loop_continue_label())
     e.loopDepths.push(ir_region_depth())
-    irPirRun(e, e.walkedFrom[depth], e.walkedTo[depth])
+    irPirRun(e, from, to)
     let _ = e.loopDepths.pop()
     let _ = e.loopEnds.pop()
     let _ = e.conts.pop()
-    return true
+}
+
+private fn irPirLoop(e: PirEmission, stmt: ASTNode, from: Int, to: Int) {
+    debugAt(stmt)
+    let around = irStatementOpen(stmt)
+    // What was handed over before the loop is its bounds, which opening it takes.
+    if (stmt.kind == NodeKind.LOOP_STATEMENT) {
+        let open = irRepeatOpen(stmt)
+        irHandedClear()
+        irPirCopyBody(e, from, to)
+        irRepeatClose(stmt, open)
+    } else if (stmt.kind == NodeKind.WHILE_STATEMENT) {
+        let open = irWhileOpen(stmt)
+        irHandedClear()
+        for i in 0..<open.copies.length {
+            let copy = irCopyOpen(stmt, open.copies[i], open.end, "", "", false)
+            irPirCopyBody(e, from, to)
+            irCopyClose(stmt, copy, "", "", false)
+        }
+        irWhileClose(open)
+    } else {
+        let open = irForOpen(stmt)
+        irHandedClear()
+        for pass in 0..<irForPasses(open) {
+            let copies = irForPass(stmt, open, pass)
+            let down = irForDown(open, pass)
+            for i in 0..<copies.length {
+                let copy = irCopyOpen(stmt, copies[i], open.end, open.endVal, open.stepVal, down)
+                irPirCopyBody(e, from, to)
+                irCopyClose(stmt, copy, open.endVal, open.stepVal, down)
+            }
+        }
+        irForClose(open)
+    }
+    irStatementClose(around)
 }
 
 private fn irPirRun(e: PirEmission, from: Int, to: Int) {
@@ -349,28 +378,10 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 let _ = e.loopDepths.pop()
             }
             // The walk emits the loop, and asks for the body through irPirLoopBody.
+            // The loop, driven from here: the pieces ir.stmt builds it from, with the steps
+            // that follow as the body of each copy.
             PirLowOp.WALK_LOOP => {
-                if (irLoopIsPlain(node)) {
-                    let open = irPlainLoopOpen(node)
-                    irHandedClear()
-                    e.loopEnds.push(ir_loop_break_label())
-                    e.conts.push(ir_loop_continue_label())
-                    e.loopDepths.push(ir_region_depth())
-                    irPirRun(e, step + 1, step + 1 + left)
-                    let _ = e.loopDepths.pop()
-                    let _ = e.loopEnds.pop()
-                    let _ = e.conts.pop()
-                    irPlainLoopClose(node, open)
-                } else {
-                e.walked.push(pirPlanStepAst(step))
-                e.walkedFrom.push(step + 1)
-                e.walkedTo.push(step + 1 + left)
-                generateStatement(node)
-                irHandedClear()
-                let _ = e.walked.pop()
-                let _ = e.walkedFrom.pop()
-                let _ = e.walkedTo.pop()
-                }
+                irPirLoop(e, node, step + 1, step + 1 + left)
                 step = step + left
             }
             PirLowOp.WALK_LOOP_END => {}
@@ -413,7 +424,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 ir_label_numbered(downLabel)
             }
             PirLowOp.FOR_UP => { ir_label_numbered(e.upLabels[e.upLabels.length - 1]) }
-            // The blocks of generateForCopy and generateForGeneralCopy.
+            // The blocks irCopyOpen and irCopyClose build for a range `for`.
             PirLowOp.FOR_HEAD => {
                 let counter = e.slots.getOr(left, "")
                 let endValue = e.endValues[e.endValues.length - 1].clone()
