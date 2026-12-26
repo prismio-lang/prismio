@@ -1,0 +1,58 @@
+// A struct copied into a literal is read when the literal is made, so what is computed
+// after it may not write to it. Also run with `--pir-emit --verify` (pir_stored_values).
+import std.io
+import std.map
+import std.string
+
+struct Counter {
+    hits: Int,
+    label: String,
+}
+
+struct Holder {
+    seen: HashMap<String, Int>,
+    inner: Counter,
+    doubled: Int,
+    table: HashMap<String, Int>,
+    marks: Vec<Int>,
+    named: String,
+}
+
+fn blank() -> Counter { return Counter { hits: 0, label: "a label longer than twelve bytes".clone() } }
+
+// Writes what it is lent, so it may not follow a copy of it.
+fn bump(inout c: Counter) -> Int {
+    c.hits = c.hits + 100
+    return c.hits
+}
+
+struct Pair {
+    first: Counter,
+    after: Int,
+}
+
+fn built(n: Int) -> Int {
+    let mut spare: Vec<Int> = []
+    for i in 0..<n { spare.push(i) }
+    let h = Holder {
+        seen: HashMap<String, Int>(), inner: blank(), doubled: spare.length * 2 + n,
+        table: HashMap<String, Int>(), marks: Vec<Int>.filled(spare.length, 7), named: n.toString()
+    }
+    h.seen.set("k", n)
+    return h.doubled + h.inner.label.length + h.marks.length + h.marks[0] + h.seen.getOr("k", 0) + h.named.length
+}
+
+// The copy is made before the call that writes its source.
+fn ordered(n: Int) -> Int {
+    let mut all: Vec<Counter> = []
+    all.push(blank())
+    all[0].hits = n
+    let p = Pair { first: all[0], after: bump(all[0]) }
+    return p.first.hits * 1000 + p.after
+}
+
+fn main() -> Int {
+    println(built(3).toString())
+    println(ordered(3).toString())
+    return 0
+}

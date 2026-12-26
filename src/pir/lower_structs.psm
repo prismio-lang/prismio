@@ -29,22 +29,89 @@ private fn pirIsHeldElsewhere(source: Ptr) -> Bool {
     return kind == NodeKind.LITERAL_EXPR or kind == NodeKind.IDENTIFIER_EXPR or kind == NodeKind.MEMBER_ACCESS_EXPR
 }
 
-// An empty list, which writes to nothing that was there before it.
-private fn pirIsNewList(source: Ptr) -> Bool {
+// Whether running the expression at `source` writes to nothing that was there before it, so a
+// struct read before it reads the same after. A call does where it is one of the standard
+// library's that only allocates and reads, or a function that only returns such an expression.
+private fn pirWritesNothing(program: PirProgram, source: Ptr, depth: Int) -> Bool {
+    if (nodeIsNull(source)) { return true }
     let n = ptr_to_node(source)
-    return n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1) and ptr_to_node(n.child1).s1.startsWith("list_new")
-        and nodeIsNull(n.child2)
+    return match (n.kind) {
+        NodeKind.LITERAL_EXPR => true
+        NodeKind.NONE_LITERAL_EXPR => true
+        NodeKind.IDENTIFIER_EXPR => true
+        NodeKind.MEMBER_ACCESS_EXPR => pirWritesNothing(program, n.child1, depth)
+        NodeKind.UNARY_EXPR => pirWritesNothing(program, n.child1, depth)
+        NodeKind.CAST_EXPR => pirWritesNothing(program, n.child1, depth)
+        NodeKind.BINARY_EXPR => pirWritesNothing(program, n.child1, depth) and pirWritesNothing(program, n.child2, depth)
+        NodeKind.INDEX_EXPR => pirWritesNothing(program, n.child1, depth) and pirWritesNothing(program, n.child2, depth)
+        NodeKind.ARRAY_LITERAL_EXPR => pirAllWriteNothing(program, n.child1, depth)
+        NodeKind.STRUCT_LITERAL_EXPR => pirFieldsWriteNothing(program, n.child1, depth)
+        NodeKind.CALL_EXPR => pirCallWritesNothing(program, n, depth)
+        _ => false
+    }
 }
 
-// `HashMap.new()` or `HashSet.new()` of the standard library's: a table of its own, made
-// without reading or writing anything that was there before it.
-private fn pirIsNewTable(program: PirProgram, source: Ptr) -> Bool {
-    let n = ptr_to_node(source)
-    if (n.kind != NodeKind.CALL_EXPR or nodeExists(n.child2) or nodeIsNull(n.child1)) { return false }
-    let name = ptr_to_node(n.child1).s1
-    if (name.startsWith("HashMap.new$") == false and name.startsWith("HashSet.new$") == false) { return false }
-    let at = program.declBySymbol.getOr(n.s2.clone(), -1)
-    return at >= 0 and fileFromLibraryRoot(ptr_to_node(program.declNodes[at]).file)
+private fn pirAllWriteNothing(program: PirProgram, first: Ptr, depth: Int) -> Bool {
+    let mut p = first
+    while (nodeExists(p)) {
+        if (pirWritesNothing(program, p, depth) == false) { return false }
+        p = ptr_to_node(p).next
+    }
+    return true
+}
+
+private fn pirFieldsWriteNothing(program: PirProgram, first: Ptr, depth: Int) -> Bool {
+    let mut p = first
+    while (nodeExists(p)) {
+        if (pirWritesNothing(program, ptr_to_node(p).child1, depth) == false) { return false }
+        p = ptr_to_node(p).next
+    }
+    return true
+}
+
+private fn pirCallWritesNothing(program: PirProgram, call: ASTNode, depth: Int) -> Bool {
+    if (depth > 3 or nodeIsNull(call.child1) or pirAllWriteNothing(program, call.child2, depth) == false) {
+        return false
+    }
+    let name = ptr_to_node(call.child1).s1
+    if (call.s2.equals("")) {
+        return name.equals("list_new") or name.equals("list_new_with_capacity") or name.equals("list_new_filled")
+            or name.equals("list_len") or name.equals("list_length") or name.equals("list_capacity")
+            or name.equals("__builtin_string_len")
+    }
+    let at = program.declBySymbol.getOr(call.s2.clone(), -1)
+    if (at < 0) { return false }
+    let decl = ptr_to_node(program.declNodes[at])
+    if (decl.kind != NodeKind.FUNCTION) { return false }
+    if (fileFromLibraryRoot(decl.file)) {
+        return name.startsWith("HashMap.new$") or name.startsWith("HashSet.new$") or name.startsWith("vecFilled$")
+            or name.equals("clone") or name.equals("toString")
+    }
+    let mut body = decl.child2
+    if (nodeExists(body) and ptr_to_node(body).kind == NodeKind.BLOCK) { body = ptr_to_node(body).child1 }
+    if (nodeIsNull(body) or nodeExists(ptr_to_node(body).next)) { return false }
+    let only = ptr_to_node(body)
+    return only.kind == NodeKind.RETURN_STATEMENT and pirWritesNothing(program, only.child1, depth + 1)
+}
+
+// Whether the call at `source` answers a struct nobody else holds, so nothing later can
+// write to it: an empty table of the standard library's, or what a function that only returns
+// a literal writes down.
+private fn pirMakesNew(program: PirProgram, source: Ptr) -> Bool {
+    let call = ptr_to_node(source)
+    if (call.kind != NodeKind.CALL_EXPR or call.s2.equals("")
+            or pirCallWritesNothing(program, call, 0) == false) {
+        return false
+    }
+    let name = ptr_to_node(call.child1).s1
+    let decl = ptr_to_node(program.declNodes[program.declBySymbol.getOr(call.s2.clone(), -1)])
+    if (fileFromLibraryRoot(decl.file)) {
+        return name.startsWith("HashMap.new$") or name.startsWith("HashSet.new$")
+    }
+    let mut body = decl.child2
+    if (ptr_to_node(body).kind == NodeKind.BLOCK) { body = ptr_to_node(body).child1 }
+    let answered = ptr_to_node(body).child1
+    return nodeExists(answered) and ptr_to_node(answered).kind == NodeKind.STRUCT_LITERAL_EXPR
 }
 
 // Gives the arguments the literal at `given` holds to `taker`, or emits them where `taker`
@@ -91,8 +158,7 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
             return
         }
-        if (copies and pirIsHeldElsewhere(source) == false and pirIsNewList(source) == false
-                and pirIsNewTable(program, source) == false) {
+        if (copies and pirWritesNothing(program, source, 0) == false) {
             pirRefuse(l, "a field computed after a struct that is copied")
             return
         }
@@ -109,7 +175,8 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             if (l.ok == false) { return }
             // A struct a call just made is nobody else's to write to; one it hands back,
             // or an element it lends, is still where a later field's call can reach it.
-            if (program.types.kind[f.valType[value]] == PirTypeKind.STRUCT and irPirCallIsFresh(source) == false) {
+            if (program.types.kind[f.valType[value]] == PirTypeKind.STRUCT and irPirCallIsFresh(source) == false
+                    and pirMakesNew(program, source) == false) {
                 if (inside) {
                     pirRefuse(l, "a struct copied into a nested literal")
                     return

@@ -1058,13 +1058,15 @@ def run_pir_contents_test():
 
 
 @harness_test(suite="pir", reads=["tests/test_824_pir_stored_values.psm",
-                                  "tests/test_825_pir_nullable_pointers.psm"])
+                                  "tests/test_825_pir_nullable_pointers.psm",
+                                  "tests/test_826_pir_copied_struct.psm"])
 def run_pir_stored_values_test():
     """Under `--pir-emit` a stored literal or moved local leaves the answers and the ledger
     what they are."""
     print(f"\n{BLUE}--- Running pir_stored_values ---{RESET}")
     exe = scratch() / ("stored" + (".exe" if platform.system() == "Windows" else ""))
-    for name in ("test_824_pir_stored_values.psm", "test_825_pir_nullable_pointers.psm"):
+    for name in ("test_824_pir_stored_values.psm", "test_825_pir_nullable_pointers.psm",
+                 "test_826_pir_copied_struct.psm"):
         said = []
         for emit in ([], ["--pir-emit"]):
             built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / name), "--verify", *emit, "-o", str(exe)])
