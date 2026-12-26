@@ -69,6 +69,29 @@ internal fn irHandedKeepRoot(node: Ptr, root: String) {
     irHandedRoots.insert(addressOf(node) as U64, root.clone())
 }
 
+// A literal's field initialiser a step prepared where the source writes it (PirLowOp.STAGE),
+// by the initialiser: its literal takes this instead of evaluating it. Kept until then.
+private let mut irStagedValues: HashMap<U64, String>
+private let mut irStagedMade = false
+
+internal fn irStagedKeep(node: Ptr, value: String) {
+    if (irStagedMade == false) {
+        irStagedValues = HashMap<U64, String>()
+        irStagedMade = true
+    }
+    irStagedValues.set(addressOf(node) as U64, value.clone())
+}
+
+internal fn irStagedClear() {
+    if (irStagedMade and irStagedValues.isEmpty == false) { irStagedValues.clear() }
+}
+
+// "" for a field no step prepared.
+internal fn irStaged(node: Ptr) -> String {
+    if (irStagedMade == false) { return "".clone() }
+    return irStagedValues.getOr(addressOf(node) as U64, "".clone())
+}
+
 // Forgets the last function's chains.
 internal fn irHandedRootsClear() {
     if (irHandedRootsMade and irHandedRoots.isEmpty == false) { irHandedRoots.clear() }

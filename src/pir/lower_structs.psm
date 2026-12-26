@@ -192,7 +192,9 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             pirRefuse(l, "a temporary field of a frame struct")
             return
         }
-        if (constant == false and kind != NodeKind.STRUCT_LITERAL_EXPR) {
+        // One a step staged is the literal's already (pir.lower_owned).
+        if (constant == false and kind != NodeKind.STRUCT_LITERAL_EXPR and pirStageMark(l, source) == 0
+                and pirIsElementPart(l, source) == false) {
             operands.push(pirOperandOf(program, f, l, value))
             values.push(source)
             if (l.ok == false) { return }

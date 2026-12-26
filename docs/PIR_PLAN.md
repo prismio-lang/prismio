@@ -2023,6 +2023,14 @@ base, bound and index is quiet and no later argument writes (`pirMarkReaderEleme
 later field or payload that writes (`Box { item: held[0], pad: pad() }`, `Slot.Full(held[0])`, test_744), an index
 that is a call (`v[next()]`), and `let p = held[0..<2][1].pos`.
 
+**4, built (2026-12-27): 83 to 74.** `STAGE` runs after the node that made the field's value, not at a marked write:
+every refused source but a name read has such a node. It copies an inline struct into a scratch slot, or takes the
+value as stored (`irStageField`); `generateStructLiteralFields` then uses that. Retry only. A literal whose later
+fields write nothing reads an element field itself. Still refused: a field read by name before a later write, a copy
+into a nested literal, and an enum constructor in a function with a `sink` parameter. That last is the walk's
+in-place reuse (`beginArmReuse`), which PIR does not do: staging `Tree.Node(mapAdd(l, k), …)` leaked 45 blocks
+(`audit.py`). PIR needs that reuse as its own step before the walk can go.
+
 #### Order
 
 1 (a predicate and a builder flag; most refusals per line), then 2, then `HOLD`, then `STAGE`. Each: walk IR

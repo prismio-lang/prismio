@@ -4144,6 +4144,40 @@ public fn irPirFieldIsInline(at: Ptr, name: String) -> Bool {
     return isStructTypeKey(key) and isValueStructKey(key) == false
 }
 
+// Copies the struct `init` makes or names into `dest`. Where `init` is a call whose result
+// the callee handed over, that struct is freed here.
+private fn irCopyFieldSource(init: ASTNode, structName: String, dest: String) {
+    let src = generateExpression(init)
+    ir_copy_struct(structName, dest, src)
+    let owned = aif_owns_call_result_at_node(node_to_ptr(init))
+    if (owned == AIF_ELEM_TYPED) {
+        ir_free_typed(src, releaseFnName(structName))
+    } else if (owned != AIF_ELEM_NONE) {
+        ir_free_object(src)
+    }
+}
+
+private let mut irStageCounter = 0
+
+// A literal's field initialiser `init`, evaluated where the source writes it and kept for the
+// literal: what an inline field copies goes into a slot of its own, what any other stores is
+// the value itself (generateStructLiteralFields).
+internal fn irStageField(initPtr: Ptr, inline: Bool) {
+    let init = ptr_to_node(initPtr)
+    if (inline == false) {
+        irStagedKeep(initPtr, irGenerateStoredValue(init))
+        return
+    }
+    let key = getExprType(init)
+    let name = "stage.".concat(irStageCounter.toString())
+    irStageCounter = irStageCounter + 1
+    ir_set_var_type(name, key)
+    let slot = ir_get_var_slot(name)
+    let scratch = ir_get_temp_name(ir_alloca(key, slot))
+    irCopyFieldSource(init, structTypeName(key), scratch)
+    irStagedKeep(initPtr, scratch)
+}
+
 private fn generateStructLiteralFields(expr: ASTNode, structName: String, destPtr: String,
                                        listElement: Bool, onFrame: Bool) {
     // Every array field starts at zero, as `Array<T, N>` on its own does -- one
@@ -4172,6 +4206,8 @@ private fn generateStructLiteralFields(expr: ASTNode, structName: String, destPt
             if (init.kind == NodeKind.STRUCT_LITERAL_EXPR) {
                 generateStructLiteralFields(init, innerName, ir_get_temp_name(slot), listElement,
                                             onFrame)
+            } else if (irStaged(field.child1).equals("") == false) {
+                ir_copy_struct(innerName, ir_get_temp_name(slot), irStaged(field.child1))
             } else {
                 // An inline field is the object's own storage, so this **copies**
                 // and the source keeps whatever ownership it had. Where the source
@@ -4184,18 +4220,13 @@ private fn generateStructLiteralFields(expr: ASTNode, structName: String, destPt
                 // the pointer on the floor, 2730 times. A binding gets the same
                 // treatment one level up, through ir_mark_droppable; an expression
                 // has no binding to hang it on and needs saying here.
-                let src = generateExpression(init)
-                ir_copy_struct(innerName, ir_get_temp_name(slot), src)
-                let owned = aif_owns_call_result_at_node(node_to_ptr(init))
-                if (owned == AIF_ELEM_TYPED) {
-                    ir_free_typed(src, releaseFnName(innerName))
-                } else if (owned != AIF_ELEM_NONE) {
-                    ir_free_object(src)
-                }
+                irCopyFieldSource(init, innerName, ir_get_temp_name(slot))
             }
         } else {
             let init = ptr_to_node(field.child1)
-            let declaredVal = storeAsDeclared(irKeptString(init, irGenerateStoredValue(init)), storageType(getExprType(init)),
+            let mut stored = irStaged(field.child1)
+            if (stored.equals("")) { stored = irGenerateStoredValue(init) }
+            let declaredVal = storeAsDeclared(irKeptString(init, stored), storageType(getExprType(init)),
                                               fieldStorageType(ir_get_struct_field_type(structName, field.s1)))
             // A closure's capture is a `[T]` field, and what it captures may state its length.
             let fieldVal = irValueForPlace(init, declaredVal, fieldType.clone())

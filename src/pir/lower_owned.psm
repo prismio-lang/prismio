@@ -117,6 +117,10 @@ private const PIR_COMPARED = 2
 // And how it marks a call whose result is read through an element: the walk's emitters read
 // the whole chain and release it (pirMarkTemporaryRead).
 private const PIR_CHAIN_ROOT = 3
+// How it marks a field initialiser a step prepares where the source writes it, one copied
+// inline and one stored (pirMarkStaged).
+public const PIR_STAGE_INLINE = 4
+public const PIR_STAGE_STORED = 5
 // How `filled` marks such a chain; 1 marks the `none`s the walk writes.
 private const PIR_ELEMENT_PART = 2
 // The top of a temporary's chain that is a number: one step computes it.
@@ -264,6 +268,91 @@ private fn pirNamesElementQuietly(l: PirLowering, at: Ptr) -> Bool {
     if (quiet == false) { return false }
     if (n.kind == NodeKind.SLICE_EXPR) { return pirNamesElementQuietly(l, n.child1) }
     return pirNamesElementQuietly(l, pirElementBase(n))
+}
+
+// A struct field copied, or counted, before a later field writes: the walk copies it where it
+// evaluates it, and PIR has run the later field's call by then. So a step copies it where the
+// source writes it, after the node that made its value. One read by name has no node, and is
+// left refused.
+// A constructor in a function with a `sink` parameter is left too: the walk may make it in
+// the block of the one it takes apart (beginArmReuse), which no step does.
+private fn pirMarkStaged(program: PirProgram, l: PirLowering, head: Ptr, sinks: Bool) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.STRUCT_LITERAL_EXPR and (sinks == false or pirIsConstructor(n) == false)) {
+            let mut field = n.child1
+            while (nodeExists(field)) {
+                let source = ptr_to_node(field).child1
+                let mut later = ptr_to_node(field).next
+                while (nodeExists(later) and pirWritesNothing(program, ptr_to_node(later).child1, 0)) {
+                    later = ptr_to_node(later).next
+                }
+                if (nodeExists(later)) {
+                    pirMarkStagedField(l, p, field, source)
+                } else if (pirMarkReaderElement(l, source)) {
+                    // Nothing writes after it, so the literal reads it where it stores it.
+                    l.named = true
+                }
+                field = ptr_to_node(field).next
+            }
+        }
+        pirMarkStaged(program, l, n.child1, sinks)
+        pirMarkStaged(program, l, n.child2, sinks)
+        pirMarkStaged(program, l, n.child3, sinks)
+        p = n.next
+    }
+}
+
+private fn pirIsConstructor(literal: ASTNode) -> Bool {
+    let mut field = literal.child1
+    while (nodeExists(field)) {
+        if (ptr_to_node(field).s1.equals("$tag")) { return true }
+        field = ptr_to_node(field).next
+    }
+    return false
+}
+
+private fn pirMarkStagedField(l: PirLowering, literal: Ptr, field: Ptr, source: Ptr) {
+    let written = ptr_to_node(source)
+    if ((written.kind != NodeKind.CALL_EXPR and written.kind != NodeKind.MEMBER_ACCESS_EXPR
+            and written.kind != NodeKind.INDEX_EXPR) or nodeHasType(written) == false
+            or nodeGetType(written).kind != TypeKind.STRUCT) {
+        return
+    }
+    let mut mark = PIR_STAGE_STORED
+    if (irPirFieldIsInline(literal, ptr_to_node(field).s1)) { mark = PIR_STAGE_INLINE }
+    l.lentAt.set(addressOf(source) as U64, mark)
+    // An element is read by the step itself, from the source.
+    let root = pirPartRoot(source)
+    if (pirIsElementRead(ptr_to_node(root)) and pirNamesElementQuietly(l, root)) {
+        let _ = pirMarkReaderElement(l, source)
+    }
+}
+
+public fn pirStageMark(l: PirLowering, source: Ptr) -> Int {
+    let mark = l.lentAt.getOr(addressOf(source) as U64, 0)
+    if (mark == PIR_STAGE_INLINE or mark == PIR_STAGE_STORED) { return mark }
+    return 0
+}
+
+// The `STAGE` step after `node`, where it made such an initialiser's value.
+public fn pirStageAt(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
+    let source = f.nodeAst[node]
+    let mark = pirStageMark(l, source)
+    if (mark == 0 or l.ok == false) { return }
+    let mut operand = -1
+    if (pirIsElementPart(l, source) == false) {
+        if (f.resCount[node] != 1) {
+            pirRefuse(l, "a staged field of another form")
+            return
+        }
+        operand = pirOperandOf(program, f, l, pirResultAt(f, node, 0))
+        if (l.ok == false) { return }
+    }
+    let mut inline = 0
+    if (mark == PIR_STAGE_INLINE) { inline = 1 }
+    pirEmitStep(l, PirLowOp.STAGE, source, operand, inline)
 }
 
 private fn pirScanUses(l: PirLowering, node: Ptr) {
@@ -638,6 +727,15 @@ public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl:
     pirScanUses(l, decl.child2)
     if (l.borrowers.contains("$borrow") and pirMarkTemporaryReads(l, decl.child2, false)) { l.named = true }
     if (l.borrowers.contains("$borrow") and pirMarkReaderElements(program, l, decl.child2)) { l.named = true }
+    if (l.borrowers.contains("$borrow")) {
+        let mut sinks = false
+        let mut given = decl.child1
+        while (nodeExists(given)) {
+            if (ptr_to_node(given).s2.equals("sink")) { sinks = true }
+            given = ptr_to_node(given).next
+        }
+        pirMarkStaged(program, l, decl.child2, sinks)
+    }
     pirScanBlock(program, l, decl.child2)
     if (l.borrowers.keys().length > 1) { l.named = true }
     if (l.owned or semaRefsTakesAddress(decl.child2) or (l.named == false and pirElementsNeedNames(program, f, l))) {

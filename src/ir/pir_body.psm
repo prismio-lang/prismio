@@ -39,6 +39,7 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
     let e = irPirActive[0]
     pirEmissionReset(e)
     irHandedRootsClear()
+    irStagedClear()
     let mut p = func.child1
     while (nodeExists(p)) {
         e.params.push(p)
@@ -316,6 +317,11 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 generateRegionExits(ir_region_depth())
                 ir_ret(e.retStore, result)
                 ir_set_returned()
+            }
+            PirLowOp.STAGE => {
+                if (left >= 0) { irHandOver(pirPlanStepAst(step), pirStepValue(e, left)) }
+                irStageField(pirPlanStepAst(step), right == 1)
+                irHandedClear()
             }
             PirLowOp.ARRAY_ZERO => {
                 let annotation = ptr_to_node(node.child1)

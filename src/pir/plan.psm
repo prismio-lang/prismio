@@ -124,7 +124,10 @@ public enum PirLowOp {
     UNCHECKED_BEGIN,
     UNCHECKED_END,
     // The `right` `if`s from the statement `ast` on, as one switch on a String.
-    DISPATCH
+    DISPATCH,
+    // A literal's field initialiser `ast`, copied where the source writes it, over its value
+    // `left` where a step holds it, into the field inline when `right` is 1.
+    STAGE
 }
 
 public struct PirLowStep {
