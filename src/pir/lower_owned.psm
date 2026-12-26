@@ -183,6 +183,14 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
             field = ptr_to_node(field).next
         }
     }
+    if (n.kind == NodeKind.ARRAY_LITERAL_EXPR) {
+        let mut element = n.child1
+        while (nodeExists(element)) {
+            l.lentAt.insert(addressOf(element) as U64, 1)
+            element = ptr_to_node(element).next
+        }
+    }
+    if (n.kind == NodeKind.DYN_MAKE and nodeExists(n.child1)) { l.lentAt.insert(addressOf(n.child1) as U64, 1) }
     if (n.kind == NodeKind.CALL_EXPR) {
         let mut arg = n.child2
         while (nodeExists(arg)) {
@@ -240,7 +248,7 @@ public fn pirIsSecondNaming(n: ASTNode) -> Bool {
 private fn pirIsMade(node: Ptr) -> Bool {
     let kind = ptr_to_node(node).kind
     return kind == NodeKind.CALL_EXPR or kind == NodeKind.STRUCT_LITERAL_EXPR or kind == NodeKind.SPAWN_EXPR
-        or kind == NodeKind.JOIN_EXPR or pirIsStringLiteralNode(node)
+        or kind == NodeKind.JOIN_EXPR or kind == NodeKind.DYN_CALL or pirIsStringLiteralNode(node)
 }
 
 private fn pirBindsOwned(program: PirProgram, node: ASTNode) -> Bool {
@@ -669,7 +677,7 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
     l.written[write] = true
     if (stmt.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(stmt.child2)
             and l.assigned.contains(addressOf(stmt.child2) as U64)) {
-        pirOwnedAssign(f, l, write)
+        pirOwnedAssign(program, f, l, write)
         return
     }
     // With no value there is only the storage the walk's declaration makes. An array's is
@@ -724,7 +732,7 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
 // An assignment to an owned local: the walk's statement makes the value, over the arguments
 // PIR computed, and releases what it displaces. The new value is another name of the
 // binding, read from its slot.
-private fn pirOwnedAssign(f: PirFunc, l: PirLowering, write: Int) {
+private fn pirOwnedAssign(program: PirProgram, f: PirFunc, l: PirLowering, write: Int) {
     let at = f.writes.ast[write]
     let stmt = ptr_to_node(at)
     let name = ptr_to_node(stmt.child1).s1
@@ -732,6 +740,14 @@ private fn pirOwnedAssign(f: PirFunc, l: PirLowering, write: Int) {
     let mut i = l.boundName.length - 1
     while (i >= 0 and l.boundName[i].equals(name) == false) { i = i - 1 }
     let second = pirIsSecondName(stmt.child2)
+    if (i < 0 and second and value >= 0 and pirBindsOwned(program, ptr_to_node(stmt.child1)) == false) {
+        if (pirHandSecond(l, stmt.child2, value)) {
+            pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
+            l.typed[value] = stmt.child1
+            pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
+        }
+        return
+    }
     if (i < 0 or value < 0 or (second == false and l.known[value])) {
         pirRefuse(l, "an assignment to something but an owned local")
         return
@@ -1012,8 +1028,13 @@ public fn pirOwnedDrop(f: PirFunc, l: PirLowering, node: Int) -> Bool {
     return l.owned or pirHas(l.disposed, pirSameAs(l, pirOperandAt(f, node, 0)))
 }
 
-public fn pirOwnedFinish(l: PirLowering) {
-    if (l.pending.length > 0) { pirRefuse(l, "an owned call result nothing releases") }
+public fn pirOwnedFinish(f: PirFunc, l: PirLowering) {
+    if (l.pending.length > 0) {
+        // Said of where the value was made, which is what nothing takes.
+        let made = f.valDef[l.pending[0]]
+        if (made >= 0) { l.here = f.nodeAst[made] }
+        pirRefuse(l, "an owned call result nothing releases")
+    }
     // Its binding is where the walk releases it, so it takes the function's scopes.
     if (l.hidden and l.owned == false) { pirRefuse(l, "a temporary given a binding of its own") }
     // Wherever names are kept: the walk would read a name nothing declared.

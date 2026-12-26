@@ -342,11 +342,18 @@ private fn pirCollection(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     if (pirReadsElementLet(f, l, base, basePtr)) { return -1 }
     // One a call made and nothing binds, the walk's emitter indexes and releases.
     if (pirReadsTemporary(f, l, base, basePtr)) { return pirOperandOf(program, f, l, base) }
+    if (pirIsNumberArray(program.types, f.valType[base]) and f.valDef[base] >= 0 and f.nodeAst[f.valDef[base]] == basePtr) {
+        return pirOperandOf(program, f, l, base)
+    }
     // So is what a `for` walks, which the loop's emitter holds under a name of its own.
     let written = ptr_to_node(basePtr)
     if (l.named and written.kind == NodeKind.IDENTIFIER_EXPR and written.s1.startsWith("$for_")) { return -1 }
     // What an `inout` argument gives back is the array it was, under the same name.
     let same = pirSameAs(l, base)
+    if (l.named and l.known[same] and pirIsNumberArray(program.types, f.valType[base])
+            and ptr_to_node(basePtr).kind == NodeKind.IDENTIFIER_EXPR) {
+        return pirOperandOf(program, f, l, base)
+    }
     if (pirIsBorrowedCollection(program.types, f.valType[base]) == false
             or (pirReadsBorrow(f, base, basePtr) == false and pirReadsBorrow(f, same, basePtr) == false
                 and pirReadsVersion(f, l, base, basePtr) == false
@@ -432,9 +439,15 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
     }
     let value = pirResultAt(f, node, 0)
     // A String, struct or Vec read is the element where it lies, borrowed.
-    let lent = pirIsLentElement(program.types, f.valType[value])
+    let lent = pirIsLentElement(program.types, f.valType[value]) or pirIsNumberArray(program.types, f.valType[value])
     if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false and lent == false) {
         pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
+        return
+    }
+    // So does an assignment of one, which the statement reads (pir.lower_owned).
+    if (l.named and lent and l.assigned.contains(addressOf(f.nodeAst[node]) as U64)
+            and pirIsQuietRead(l, basePtr) and pirIsQuietRead(l, indexPtr)) {
+        l.deferred.insert(addressOf(f.nodeAst[node]) as U64, 1)
         return
     }
     // The walk's `let` of such an element reads it itself, and takes no value handed to it.
@@ -475,7 +488,10 @@ private fn pirIsTakenOver(program: PirProgram, f: PirFunc, l: PirLowering, value
     if (pirIsTemporary(l, value) == false) { return false }
     if (program.types.kind[f.valType[value]] == PirTypeKind.STRING) { return true }
     let list = ptr_to_node(listPtr)
-    let kind = program.types.kind[f.valType[value]]
+    let mut kind = program.types.kind[f.valType[value]]
+    if (kind == PirTypeKind.OPTIONAL and program.types.child[f.valType[value]] >= 0) {
+        kind = program.types.kind[program.types.child[f.valType[value]]]
+    }
     if ((kind != PirTypeKind.STRUCT and kind != PirTypeKind.VEC) or nodeHasType(list) == false
             or nodeGetType(list).kind != TypeKind.LIST) {
         return false
@@ -624,10 +640,13 @@ public fn pirLowerArray(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     let result = pirResultAt(f, node, 0)
     if (pirIsNumberCollection(program.types, f.valType[result]) == false) {
         // Of literals, or of names the walk can read there.
-        if (pirIsBorrowedCollection(program.types, f.valType[result]) == false
-                or (pirIsLiteralArray(f.nodeAst[node]) == false and pirAllNamed(l, written.child1) == false)) {
+        if (pirIsBorrowedCollection(program.types, f.valType[result]) == false) {
             pirRefuse(l, "an array of another form")
             return
+        }
+        if (pirIsLiteralArray(f.nodeAst[node]) == false and pirAllNamed(l, written.child1) == false) {
+            pirHandElements(program, f, l, node, written.child1)
+            if (l.ok == false) { return }
         }
         l.typed[result] = f.nodeAst[node]
         pirName(l, result, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
@@ -651,6 +670,32 @@ public fn pirLowerArray(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     let value = pirResultAt(f, node, 0)
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+}
+
+// Hands the walk's array literal the elements a step made; it writes literals and reads names
+// itself. What is owned among them the array takes over.
+private fn pirHandElements(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, first: Ptr) {
+    let mut values: Vec<Ptr> = []
+    let mut operands: Vec<Int> = []
+    let mut element = first
+    let mut position = 0
+    while (nodeExists(element)) {
+        if (position >= f.opCount[node]) { break }
+        let kind = ptr_to_node(element).kind
+        if (kind != NodeKind.LITERAL_EXPR and kind != NodeKind.NONE_LITERAL_EXPR and kind != NodeKind.IDENTIFIER_EXPR) {
+            operands.push(pirOperandOf(program, f, l, pirOperandAt(f, node, position)))
+            values.push(element)
+            if (l.ok == false) { return }
+        }
+        position = position + 1
+        element = ptr_to_node(element).next
+    }
+    if (nodeExists(element) or position != f.opCount[node]) {
+        pirRefuse(l, "an array whose elements are not its operands")
+        return
+    }
+    for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, values[i], operands[i], 0) }
+    for k in 0..<f.opCount[node] { pirDispose(l, pirOperandAt(f, node, k)) }
 }
 
 private fn pirIsLiteralArray(at: Ptr) -> Bool {

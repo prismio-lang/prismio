@@ -11,6 +11,7 @@ import pir.plan
 import pir.lower_state
 import pir.lower_calls
 import pir.lower_optionals
+import pir.lower_owned
 
 public fn pirLowerDynCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
@@ -25,10 +26,10 @@ public fn pirLowerDynCall(program: PirProgram, f: PirFunc, l: PirLowering, node:
     let mut position = 1
     let mut argPtr = written.child2
     while (nodeExists(argPtr) and l.ok) {
-        // A method may take what it is handed, which a value this function releases
-        // cannot be: whether this one does is not read here.
-        if (position >= f.opCount[node] or pirIsBound(l, pirOperandAt(f, node, position))) {
-            pirRefuse(l, "a `dyn` call handed an owned local")
+        // Whether the method takes what it is handed is the walk's declaration's to know,
+        // which is where the releases of this scope come from.
+        if (position >= f.opCount[node]) {
+            pirRefuse(l, "a call whose arguments are not its operands")
             return
         }
         pirLowerArgument(program, f, l, node, position, argPtr, args, operands)
@@ -59,6 +60,7 @@ public fn pirLowerDynMake(program: PirProgram, f: PirFunc, l: PirLowering, node:
     let operand = pirOperandOf(program, f, l, value)
     if (l.ok == false) { return }
     pirEmitStep(l, PirLowOp.ARG, written.child1, operand, 0)
+    pirDispose(l, value)
     let object = pirResultAt(f, node, 0)
     l.typed[object] = at
     pirName(l, object, pirEmitStep(l, PirLowOp.CALL, at, 0, 0))

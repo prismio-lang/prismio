@@ -524,12 +524,6 @@ private fn pirCheckPattern(l: PirLowering, scrutinee: ASTNode, arm: ASTNode) {
         pirRefuse(l, "a payload `match` of a computed value")
         return
     }
-    for name in l.sinkNames {
-        if (name.equals(scrutinee.s1)) {
-            pirRefuse(l, "a payload `match` of a `sink` parameter")
-            return
-        }
-    }
     let pattern = ptr_to_node(arm.child1)
     if (pattern.kind != NodeKind.CALL_EXPR) { return }
     let mut binder = pattern.child2
@@ -726,6 +720,11 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             pirLowerSlice(f, l, node)
         } else if (f.op[node] == PirOp.ELEM) {
             pirLowerElement(program, f, l, node)
+            // A number is copied out, so the list may go. What is lent out of a temporary
+            // would outlive it, and stays unclaimed, which refuses the function.
+            if (l.ok and f.resCount[node] == 1 and pirIsPlain(program.types, f.valType[pirResultAt(f, node, 0)])) {
+                pirDispose(l, pirOperandAt(f, node, 0))
+            }
         } else if (f.op[node] == PirOp.ELEM_SET) {
             pirLowerElementSet(program, f, l, node)
         } else if (f.op[node] == PirOp.PUSH) {
@@ -869,7 +868,7 @@ private fn pirLowerFunction(program: PirProgram, decl: ASTNode, f: PirFunc, name
     pirRegionsClose(l, inner)
     pirOwnedClose(l, decl.child2)
     pirRegionsClose(l, 0)
-    pirOwnedFinish(l)
+    pirOwnedFinish(f, l)
     return l.why.clone()
 }
 
