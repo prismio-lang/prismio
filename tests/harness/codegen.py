@@ -607,10 +607,23 @@ def run_index_strides_test():
 
     if checks("run") != 0:
         problems.append("run: a field below 4 still has a bounds check")
-    if checks("runMutable") == 0:
-        problems.append("runMutable: a `let mut` base proved an index it cannot")
-    if checks("wideField") == 0:
-        problems.append("wideField: a field of 9 lost its check")
+
+    def unproved(arm):
+        if checks("runMutable") == 0:
+            problems.append(f"{arm}runMutable: a `let mut` base proved an index it cannot")
+        if checks("wideField") == 0:
+            problems.append(f"{arm}wideField: a field of 9 lost its check")
+
+    unproved("")
+    # The default, from PIR: it may keep more checks, and must not lose these.
+    with tempfile.TemporaryDirectory(prefix="prismio-index-strides-") as tmp:
+        ir_path = Path(tmp) / "strides.ll"
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "-o", str(ir_path)])
+        if built.returncode != 0:
+            print(f"{RED}[FAIL] index strides IR from PIR: {built.stdout} {built.stderr}{RESET}")
+            return False
+        ir = ir_path.read_text()
+    unproved("from PIR, ")
     if problems:
         print(f"{RED}[FAIL] index strides{RESET}")
         for problem in problems:
@@ -737,10 +750,26 @@ def run_array_contents_test():
         stray = [source for source in sources(name) if source not in allowed]
         if stray:
             problems.append(f"{name}: an op that can wrap is nsw ({', '.join(stray)})")
-    for name, literal in (("movingBound", 2147483640), ("stepThenUse", 2147483638)):
-        match = re.search(rf'^define [^\n]*@{name}__[^\n]*\n(.*?)^}}', ir, re.MULTILINE | re.DOTALL)
-        if match and re.search(rf'add nsw i32 %\S+, {literal}\b', match.group(1)):
-            problems.append(f"{name}: the sum with {literal}, which can wrap, is nsw")
+    def wrapping(arm):
+        for name, literal in (("movingBound", 2147483640), ("stepThenUse", 2147483638)):
+            match = re.search(rf'^define [^\n]*@{name}__[^\n]*\n(.*?)^}}', ir, re.MULTILINE | re.DOTALL)
+            if match and re.search(rf'add nsw i32 %\S+, {literal}\b', match.group(1)):
+                problems.append(f"{arm}{name}: the sum with {literal}, which can wrap, is nsw")
+        # `return b[0] + 1`, the value returned.
+        match = re.search(r'^define [^\n]*@readsFailed__[^\n]*\n(.*?)^}', ir, re.MULTILINE | re.DOTALL)
+        if match and re.search(r'(%\S+) = add nsw i32 [^\n]*\n\s*ret i32 \1\b', match.group(1)):
+            problems.append(f"{arm}readsFailed: the returned sum, which wraps, is nsw")
+
+    wrapping("")
+    # The default, from PIR: its values have no names to sort the other marks by.
+    with tempfile.TemporaryDirectory(prefix="prismio-array-contents-") as tmp:
+        ir_path = Path(tmp) / "contents.ll"
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "-o", str(ir_path)])
+        if built.returncode != 0:
+            print(f"{RED}[FAIL] array contents IR from PIR: {built.stdout} {built.stderr}{RESET}")
+            return False
+        ir = ir_path.read_text()
+    wrapping("from PIR, ")
     if problems:
         print(f"{RED}[FAIL] array contents{RESET}")
         for problem in problems:

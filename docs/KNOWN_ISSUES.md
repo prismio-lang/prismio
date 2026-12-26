@@ -132,10 +132,19 @@ loses an `nsw` the walk had. Answers and traps are the walk's; `--no-pir-emit` g
 
 - An index into a flattened record array stays checked: PIR's facts have no congruence
   (`tests/test_315_index_strides.psm`, `run`).
-- An element add is not `nsw` where the array's contents come through a `min` of its own elements
-  (`editRows` in `tests/test_271_array_contents.psm`).
+- An element add the walk marks `nsw` is left plain: `editRows`, whose contents come through a `min` of its
+  own elements, and `independent`, whose array reads only itself (`tests/test_271_array_contents.psm`).
 - `lz4_compress` keeps 7 bounds checks against 3, its hash table's contents widening past the input's length
   (PIR_PLAN §20.6).
+
+## The PIR interpreter shares a struct a literal copies
+
+`tests/test_648_pir_nested_structs.psm` and `tests/test_766_pir_copied_and_returned.psm` fail
+`tools/pir_differential.py`, so `prismio verify` fails. A struct field filled from a view (`v[0]`, `same(p)`,
+`d.inner`) is a copy in the compiled program, and the interpreter stores the object itself, so a later field's
+call that writes the source changes it. The compiled programs are right. The interpreter has no struct copy
+(`pirStored` copies only arrays), and PIR has no copy node at the read. It predates PIR emission being the
+default (the compiler at 134d7356 does the same).
 
 ## Element views
 

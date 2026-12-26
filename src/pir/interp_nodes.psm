@@ -234,9 +234,12 @@ private fn pirBinaryNode(program: PirProgram, shapes: PirShapes, heap: PirHeap, 
         y = pirNormalize(b, 8, true)
         signed = true
     }
-    if ((f.nodeFlags[node] & PIR_MAY_TRAP) != 0 and (op == PIR_ADD or op == PIR_SUB or op == PIR_MUL)) {
-        if (pirOverflows(op, x, y, bits, signed)) {
-            let at = ptr_to_node(f.nodeAst[node])
+    // A flagged `+ - *` is one anchored where it is written, which with kept sites every
+    // operator is; whether it is checked is the graph's rule (pir.expr).
+    if ((f.nodeFlags[node] & PIR_MAY_TRAP) != 0 and program.overflowChecks
+            and (op == PIR_ADD or op == PIR_SUB or op == PIR_MUL)) {
+        let at = ptr_to_node(f.nodeAst[node])
+        if (fileFromLibraryRoot(at.file) == false and pirOverflows(op, x, y, bits, signed)) {
             pirFail(m, 1, "runtime error: integer overflow in `".concat(f.nodeName[node], "` at ",
                 diag_file_path(at.file), ":", at.line.toString(),
                 "\nnote: Int is signed 32-bit and wraps in release builds; ",
