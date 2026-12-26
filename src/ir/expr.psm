@@ -4008,6 +4008,13 @@ internal fn spillOwnedFieldTemporary(init: ASTNode, value: String) -> String {
 
 // `onFrame` is true for a literal AIF placed on the stack (T0): the one kind of
 // storage whose fields nothing will ever release.
+// Whether the literal `at` holds `name` inline, so that making it copies the source.
+public fn irPirFieldIsInline(at: Ptr, name: String) -> Bool {
+    let structName = memberObjectStructName(ptr_to_node(at))
+    let key = fieldStorageType(ir_get_struct_field_type(structName, name))
+    return isStructTypeKey(key) and isValueStructKey(key) == false
+}
+
 private fn generateStructLiteralFields(expr: ASTNode, structName: String, destPtr: String,
                                        listElement: Bool, onFrame: Bool) {
     // Every array field starts at zero, as `Array<T, N>` on its own does -- one

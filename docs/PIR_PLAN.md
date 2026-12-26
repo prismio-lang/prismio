@@ -1914,6 +1914,17 @@ pointer to a pointer, each with a range check that must still fire.
   safe for A, but it let `mapAdd` in test_74 lower and lose the walk's in-place reuse: 45 blocks leaked. `STAGE` has to
   deal with `$reuse.` bindings first.
 
+- **Then 120 to 117:** a pointer field filled from a local that no later field names is stored, not copied.
+- **`STAGE` was tried and removed.** Emitted with the literal, it copied after the later field's call had run
+  (`test_648` failed). It has to run where the source writes the field, and a local read by name has no node on the
+  spine to run it at. It needs that position marked by the builder first.
+
+#### What is left (2026-12-26)
+
+117 refusals. Nothing here is blocked; it is not built. The largest groups need: `HOLD` (counted elements and views
+passed to calls), the position marker for `STAGE`, and cells for `&` of a field or element. Loop steps L1 to L4
+(§20.7) are not started. Step 3 (deleting the walk) waits on zero refusals.
+
 #### Order and size
 
 1. `let` of an inline part of a counted element (B, no new step): small.

@@ -5,6 +5,7 @@ import common.source_files
 import std.string
 import std.sys
 import ast.nodes
+import ir.expr
 import pir.types
 import pir.graph
 import pir.builder
@@ -130,6 +131,26 @@ private fn pirPassHeld(l: PirLowering, given: Ptr, taker: Ptr) {
     }
 }
 
+// Whether `field` of the literal `at` stores the pointer a local holds, which no later
+// field can change: none names the local.
+private fn pirKeepsPointer(at: Ptr, field: Ptr) -> Bool {
+    let written = ptr_to_node(field)
+    let source = ptr_to_node(written.child1)
+    return source.kind == NodeKind.IDENTIFIER_EXPR and irPirFieldIsInline(at, written.s1) == false
+        and pirNames(written.next, source.s1) == false
+}
+
+private fn pirNames(at: Ptr, name: String) -> Bool {
+    let mut p = at
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.IDENTIFIER_EXPR and n.s1.equals(name)) { return true }
+        if (pirNames(n.child1, name) or pirNames(n.child2, name) or pirNames(n.child3, name)) { return true }
+        p = n.next
+    }
+    return false
+}
+
 public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let at = f.nodeAst[node]
     let written = ptr_to_node(at)
@@ -179,6 +200,7 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             // or an element it lends, is still where a later field's call can reach it.
             let copied = program.types.kind[f.valType[value]] == PirTypeKind.STRUCT and irPirCallIsFresh(source) == false
                     and pirMakesNew(program, source) == false
+                    and pirKeepsPointer(at, field) == false
             if (copied or (pirIsNumberArray(program.types, f.valType[value])
                     and ptr_to_node(source).kind != NodeKind.ARRAY_LITERAL_EXPR)) {
                 if (inside) {

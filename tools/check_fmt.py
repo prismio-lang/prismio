@@ -107,6 +107,8 @@ def check_damaged(compiler, files, count, seed):
 # column it came from (`$repeat_132_5`), and a `step` check and a panic report theirs. A formatter that moves
 # a line moves these and nothing else; any other difference in the IR is a changed program.
 POSITIONS = (
+    # A closure's environment type is named by the line it is written on.
+    (re.compile(rb"(Closure\$)\d+(\$\d+)"), rb"\1L\2"),
     (re.compile(rb"(\$[A-Za-z]+)_\d+_\d+"), rb"\1_L_C"),
     (re.compile(rb"(@prismio_step_check\([^\n]*, i32 )\d+\)"), rb"\1L)"),
     (re.compile(rb"(@prismio_division_trap\([^\n]*, i32 )\d+\)"), rb"\1L)"),
