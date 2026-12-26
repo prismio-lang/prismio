@@ -1586,8 +1586,9 @@ Decided in 0.3 and not to be reopened without a measurement:
 
 ### 20.6 · P8 and P9: emitting from PIR (2026-12-25)
 
-`--pir-emit` (off by default) emits every function `src/pir/lower*.psm` covers from its graph and leaves the rest to
-the statements' walk, one function at a time. `--pir-coverage` says why each other one was refused.
+**Since 2026-12-26 this is the default**, in file and project builds alike: every function `src/pir/lower*.psm`
+covers is emitted from its graph and the rest by the statements' walk, one function at a time. `--no-pir-emit` gives
+the walk for everything (a project build has no switch), and `--pir-coverage` says why each refused function was.
 
 | | Lowered | Refused |
 |---|---:|---:|
@@ -1616,7 +1617,7 @@ the statements' walk, one function at a time. `--pir-coverage` says why each oth
 - A global or a field is *lent* (`PirHeldAs.LENT`): read where it lies, released by nobody, and taken by no store.
 - A second name (`let b = a`) is the walk's own declaration. Lowering releases every binding in scope but the one a
   `return` hands out, and refuses a returned value that two names hold.
-- Every build mode takes the flag but a project build. Under `-g` a function is lowered with its names or not at all,
+- Every build mode emits from PIR. Under `-g` a function is lowered with its names or not at all,
   and `src/ir/pir_debug.psm` gives each step the line of the statement it is written in.
 
 **P8.** Interval facts are computed over the steps, not the graph (`src/pir/facts_ranges.psm`): steps are what is
@@ -1723,8 +1724,11 @@ Clearing the graphs before code generation gives back nothing, since a cleared `
    One miscompile came out of it, there since the flag could emit owned memory: where a function keeps names, a
    number a `??` made was read from a step that yields nothing, so it read 0. No test had the shape; the compiler
    from before this round printed it wrong too.
-3. `--pir-emit` as the default, project builds included, with the full suite, `verify`, benchmarks and the gate; then
-   delete the statements' walk and the AST range passes.
+3. Done (2026-12-26): PIR emission is the default. With it, the gate and `verify` each pass every test but
+   `pir_differential`, which fails on two older interpreter bugs (KNOWN_ISSUES, "The PIR interpreter shares a struct
+   a literal copies"). A struct copy node in the graph would fix those and the four refusals after a copied struct.
+   What the default proves less of than the walk is in KNOWN_ISSUES. Still to do: delete the statements' walk and the
+   AST range passes, which needs the refusals and the loop steps above first.
 4. P10, PIR in `.plib`: waits on question 4 of §22.
 
 ## 21 · Alternatives considered and rejected
