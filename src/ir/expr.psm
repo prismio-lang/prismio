@@ -3081,33 +3081,28 @@ private fn irPushGuardChain(head: Ptr, bodyPtr: Ptr) -> Bool {
 // Fold one receiver's `elem_size == stride && cap - len >= pushes * trip` into
 // the slot. Emitted once per push *site*; a receiver pushed twice contributes the
 // same conjunct twice, which is idempotent and which the optimiser folds.
-private fn irEmitPushGuards(nodePtr: Ptr, bodyPtr: Ptr, trip: String, slot: String) {
+private fn irCollectPushes(nodePtr: Ptr, bodyPtr: Ptr, plan: PushPlan) {
     if (nodeIsNull(nodePtr)) { return }
     let n = ptr_to_node(nodePtr)
     if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)) {
         let stride = flatPushStride(n, ptr_to_node(n.child1).s1)
         if (stride > 0) {
             let recv = ptr_to_node(n.child2)
-            let per = irCountPushes(bodyPtr, recv.s1)
-            let need = ir_get_temp_name(ir_mul("i64", trip, per.toString()))
-            let flat = ir_get_temp_name(ir_list_is_flat(generateExpression(recv), stride))
-            let room = ir_get_temp_name(ir_list_has_room(generateExpression(recv), need))
-            let both = ir_get_temp_name(ir_and("i1", flat, room))
-            let prev = ir_get_temp_name(ir_load("i1", slot))
-            ir_store("i1", ir_get_temp_name(ir_and("i1", prev, both)), slot)
+            plan.receivers.push(n.child2)
+            plan.strides.push(stride)
+            plan.pushes.push(irCountPushes(bodyPtr, recv.s1))
         }
     }
-    irEmitPushChain(n.child1, bodyPtr, trip, slot)
-    irEmitPushChain(n.child2, bodyPtr, trip, slot)
-    irEmitPushChain(n.child3, bodyPtr, trip, slot)
+    irCollectPushChain(n.child1, bodyPtr, plan)
+    irCollectPushChain(n.child2, bodyPtr, plan)
+    irCollectPushChain(n.child3, bodyPtr, plan)
 }
 
-private fn irEmitPushChain(head: Ptr, bodyPtr: Ptr, trip: String, slot: String) {
+private fn irCollectPushChain(head: Ptr, bodyPtr: Ptr, plan: PushPlan) {
     let mut p = head
     while (nodeExists(p)) {
-        let n = ptr_to_node(p)
-        irEmitPushGuards(node_to_ptr(n), bodyPtr, trip, slot)
-        p = n.next
+        irCollectPushes(p, bodyPtr, plan)
+        p = ptr_to_node(p).next
     }
 }
 
@@ -3137,32 +3132,68 @@ private fn irScalarFillValue(nodePtr: Ptr) -> Bool {
 // body checkless -- strictly less work than the rejected form, which still
 // branched. Empty lists can now prepare capacity for a pure scalar fill before
 // this test; all other insufficient-capacity loops retain the ordinary path.
-internal fn generateLoopPushGuard(cond: ASTNode, body: ASTNode) -> String {
-    if (irFunctionPinsLocals) { return "" }
+// What the push guard of a loop is, decided from syntax alone; the emission below reads only
+// this. `fills` are the pushes whose capacity is reserved ahead, each `fillCounts` per
+// iteration; `receivers` the lists tested, each pushed `pushes` times per iteration.
+internal struct PushPlan {
+    internal applies: Bool,
+    internal inclusive: Bool,
+    internal induction: Ptr,
+    internal bound: Ptr,
+    internal fills: Vec<Ptr>,
+    internal fillCounts: Vec<Int>,
+    internal receivers: Vec<Ptr>,
+    internal strides: Vec<Int>,
+    internal pushes: Vec<Int>
+}
+
+private fn pushPlanNone() -> PushPlan {
+    return PushPlan { applies: false, inclusive: false, induction: ptr_null(), bound: ptr_null(),
+                      fills: [], fillCounts: [], receivers: [], strides: [], pushes: [] }
+}
+
+private fn pushPlanOf(bodyPtr: Ptr, inclusive: Bool, induction: Ptr, bound: Ptr) -> PushPlan {
+    let mut plan = pushPlanNone()
+    plan.applies = true
+    plan.inclusive = inclusive
+    plan.induction = induction
+    plan.bound = bound
+    irPlanFills(bodyPtr, plan)
+    irCollectPushes(bodyPtr, bodyPtr, plan)
+    return plan
+}
+
+internal fn irPlanLoopPushGuard(cond: ASTNode, body: ASTNode) -> PushPlan {
+    if (irFunctionPinsLocals) { return pushPlanNone() }
     let bodyPtr = node_to_ptr(body)
-    if (irPushGuardOk(bodyPtr, bodyPtr) == false) { return "" }
+    if (irPushGuardOk(bodyPtr, bodyPtr) == false) { return pushPlanNone() }
 
     // The trip count, from the same loop shape the range guard recognises: one
     // update of the induction variable, by one, as the body's last statement.
-    if (cond.kind != NodeKind.BINARY_EXPR) { return "" }
-    if (cond.s1.equals("<") == false and cond.s1.equals("<=") == false) { return "" }
-    if (nodeIsNull(cond.child1) or nodeIsNull(cond.child2)) { return "" }
+    if (cond.kind != NodeKind.BINARY_EXPR) { return pushPlanNone() }
+    if (cond.s1.equals("<") == false and cond.s1.equals("<=") == false) { return pushPlanNone() }
+    if (nodeIsNull(cond.child1) or nodeIsNull(cond.child2)) { return pushPlanNone() }
     let ivNode = ptr_to_node(cond.child1)
-    if (ivNode.kind != NodeKind.IDENTIFIER_EXPR) { return "" }
+    if (ivNode.kind != NodeKind.IDENTIFIER_EXPR) { return pushPlanNone() }
     let iv = ivNode.s1
-    if (irCountAssigns(bodyPtr, iv) != 1) { return "" }
-    if (irIVStepText(bodyPtr, iv, "+").equals("1") == false) { return "" }
-    if (irIVUpdateIsLast(bodyPtr, iv) == false) { return "" }
+    if (irCountAssigns(bodyPtr, iv) != 1) { return pushPlanNone() }
+    if (irIVStepText(bodyPtr, iv, "+").equals("1") == false) { return pushPlanNone() }
+    if (irIVUpdateIsLast(bodyPtr, iv) == false) { return pushPlanNone() }
     let boundNode = ptr_to_node(cond.child2)
-    if (irIsInvariantTerm(boundNode, iv, bodyPtr) == false) { return "" }
+    if (irIsInvariantTerm(boundNode, iv, bodyPtr) == false) { return pushPlanNone() }
 
-    let init = ir_get_temp_name(ir_sext("i32", generateExpression(ivNode), "i64"))
-    let bound = ir_get_temp_name(ir_sext("i32", generateExpression(boundNode), "i64"))
+    return pushPlanOf(bodyPtr, cond.s1.equals("<="), cond.child1, cond.child2)
+}
+
+internal fn irEmitLoopPushGuard(plan: PushPlan) -> String {
+    if (plan.applies == false) { return "" }
+    let init = ir_get_temp_name(ir_sext("i32", generateExpression(ptr_to_node(plan.induction)), "i64"))
+    let bound = ir_get_temp_name(ir_sext("i32", generateExpression(ptr_to_node(plan.bound)), "i64"))
     let span = ir_get_temp_name(ir_sub("i64", bound, init))
     let mut trip = span.clone()
     let mut finite = "true"
     let mut preparedTrip = span.clone()
-    if (cond.s1.equals("<=")) {
+    if (plan.inclusive) {
         trip = ir_get_temp_name(ir_add("i64", span, "1"))
         // i = i + 1 wraps after Int.MAX. That loop has no finite append bound,
         // even when its first few iterations fit in the current capacity.
@@ -3171,7 +3202,7 @@ internal fn generateLoopPushGuard(cond: ASTNode, body: ASTNode) -> String {
         preparedTrip = ir_get_temp_name(ir_mul("i64", trip, valid))
     }
 
-    return generateTripPushGuard(bodyPtr, trip, finite, preparedTrip)
+    return irEmitTripPushGuard(plan, trip, finite, preparedTrip)
 }
 
 // The range `for` half of E1. A range knows its trip count without reading it
@@ -3184,12 +3215,16 @@ internal fn generateLoopPushGuard(cond: ASTNode, body: ASTNode) -> String {
 // Without this a `for` fill paid a `list_push_inline_scalar` call per element
 // that the `while` it replaced did not: `large_buffer_copy`'s fill loop, written
 // as `for i in 0..<n`, took the benchmark from 1.20x of C++ to 1.80x.
-internal fn generateForPushGuard(stmt: ASTNode, endVal: String, down: Bool) -> String {
-    if (irFunctionPinsLocals) { return "" }
+internal fn irPlanForPushGuard(stmt: ASTNode) -> PushPlan {
+    if (irFunctionPinsLocals) { return pushPlanNone() }
     let bodyPtr = stmt.child3
-    if (irPushGuardOk(bodyPtr, bodyPtr) == false) { return "" }
-    if (nodeExists(ptr_to_node(stmt.child2).next)) { return "" }
+    if (irPushGuardOk(bodyPtr, bodyPtr) == false) { return pushPlanNone() }
+    if (nodeExists(ptr_to_node(stmt.child2).next)) { return pushPlanNone() }
+    return pushPlanOf(bodyPtr, stmt.i1 == 1, ptr_null(), ptr_null())
+}
 
+internal fn irEmitForPushGuard(plan: PushPlan, stmt: ASTNode, endVal: String, down: Bool) -> String {
+    if (plan.applies == false) { return "" }
     let first = ir_get_temp_name(ir_load("i32", ir_get_var_slot(stmt.s1)))
     let start = ir_get_temp_name(ir_sext("i32", first, "i64"))
     let end = ir_get_temp_name(ir_sext("i32", endVal, "i64"))
@@ -3200,10 +3235,10 @@ internal fn generateForPushGuard(stmt: ASTNode, endVal: String, down: Bool) -> S
         span = ir_get_temp_name(ir_sub("i64", end, start))
     }
     let mut trip = span.clone()
-    if (stmt.i1 == 1) {
+    if (plan.inclusive) {
         trip = ir_get_temp_name(ir_add("i64", span, "1"))
     }
-    return generateTripPushGuard(bodyPtr, trip, "true", trip)
+    return irEmitTripPushGuard(plan, trip, "true", trip)
 }
 
 // Capacity for the lists a counted loop fills, reserved once at their final size
@@ -3221,7 +3256,7 @@ internal fn generateForPushGuard(stmt: ASTNode, endVal: String, down: Bool) -> S
 // that follows still tests every receiver against its upper bound, so reserving
 // the lower one is safe whatever it gets wrong. Populated and tiny lists are
 // declined at run time by ir_list_prepare_fill itself.
-private fn irPrepareFills(bodyPtr: Ptr, preparedTrip: String) {
+private fn irPlanFills(bodyPtr: Ptr, plan: PushPlan) {
     let head = ptr_to_node(bodyPtr).child1
     if (irBodyMayLeave(head)) { return }
     let mut p = head
@@ -3229,14 +3264,8 @@ private fn irPrepareFills(bodyPtr: Ptr, preparedTrip: String) {
     while (nodeExists(p)) {
         let fillPtr = irStatementFill(p)
         if (nodeExists(fillPtr) and irFillsBefore(head, at, irFillReceiver(fillPtr)) == 0) {
-            let fill = ptr_to_node(fillPtr)
-            let fills = irFillsBefore(head, -1, irFillReceiver(fillPtr))
-            let mut need = preparedTrip
-            if (fills > 1) {
-                need = ir_get_temp_name(ir_mul("i64", preparedTrip, fills.toString()))
-            }
-            ir_list_prepare_fill(generateExpression(ptr_to_node(fill.child2)), need,
-                                 flatPushStride(fill, ptr_to_node(fill.child1).s1))
+            plan.fills.push(fillPtr)
+            plan.fillCounts.push(irFillsBefore(head, -1, irFillReceiver(fillPtr)))
         }
         p = ptr_to_node(p).next
         at = at + 1
@@ -3295,9 +3324,17 @@ private fn irBodyMayLeave(head: Ptr) -> Bool {
 
 // The guard itself, once a loop's trip count is known: the fill's capacity
 // preparation, then one conjunct per push site into a fresh slot.
-private fn generateTripPushGuard(bodyPtr: Ptr, trip: String, finite: String,
-                                 preparedTrip: String) -> String {
-    irPrepareFills(bodyPtr, preparedTrip)
+private fn irEmitTripPushGuard(plan: PushPlan, trip: String, finite: String,
+                               preparedTrip: String) -> String {
+    for i in 0..<plan.fills.length {
+        let fill = ptr_to_node(plan.fills[i])
+        let mut need = preparedTrip.clone()
+        if (plan.fillCounts[i] > 1) {
+            need = ir_get_temp_name(ir_mul("i64", preparedTrip, plan.fillCounts[i].toString()))
+        }
+        ir_list_prepare_fill(generateExpression(ptr_to_node(fill.child2)), need,
+                             flatPushStride(fill, ptr_to_node(fill.child1).s1))
+    }
 
     let name = "pushguard.".concat(irLoopPushGuardCounter.toString())
     irLoopPushGuardCounter = irLoopPushGuardCounter + 1
@@ -3305,7 +3342,15 @@ private fn generateTripPushGuard(bodyPtr: Ptr, trip: String, finite: String,
     let slot = ir_get_var_slot(name)
     ir_alloca("i1", slot)
     ir_store("i1", finite, slot)
-    irEmitPushGuards(bodyPtr, bodyPtr, trip, slot)
+    for i in 0..<plan.receivers.length {
+        let recv = ptr_to_node(plan.receivers[i])
+        let need = ir_get_temp_name(ir_mul("i64", trip, plan.pushes[i].toString()))
+        let flat = ir_get_temp_name(ir_list_is_flat(generateExpression(recv), plan.strides[i]))
+        let room = ir_get_temp_name(ir_list_has_room(generateExpression(recv), need))
+        let both = ir_get_temp_name(ir_and("i1", flat, room))
+        let prev = ir_get_temp_name(ir_load("i1", slot))
+        ir_store("i1", ir_get_temp_name(ir_and("i1", prev, both)), slot)
+    }
     return slot
 }
 

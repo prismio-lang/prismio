@@ -1182,8 +1182,8 @@ private fn generateWhile(stmt: ASTNode) {
     // pay the fallback loop's duplicate capacity and representation tests.
     generateWholeBufferZeroFill(ptr_to_node(stmt.child1), ptr_to_node(stmt.child2),
                                 endLabel)
-    irLoopPushGuard = generateLoopPushGuard(ptr_to_node(stmt.child1),
-                                            ptr_to_node(stmt.child2))
+    irLoopPushGuard = irEmitLoopPushGuard(irPlanLoopPushGuard(ptr_to_node(stmt.child1),
+                                                              ptr_to_node(stmt.child2)))
 
     // MEM-006, and it has to come first: the block transfer replaces the
     // whole loop, so it is emitted in the preheader before the loop's own
@@ -1583,7 +1583,7 @@ private fn generateForDirection(stmt: ASTNode, endLabel: Int, plain: String, end
     if (down == false and forIsGeneral(stmt) == false) {
         generateForBufferCopy(stmt, endVal, endLabel)
     }
-    irLoopPushGuard = generateForPushGuard(stmt, endVal, down)
+    irLoopPushGuard = irEmitForPushGuard(irPlanForPushGuard(stmt), stmt, endVal, down)
     let flatSlot = generateLoopFlatGuard(ptr_null(), ptr_to_node(stmt.child3))
     let mut rangeSlot = ""
     let mut proof = 0
