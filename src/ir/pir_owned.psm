@@ -121,9 +121,10 @@ private fn irPirReleaseHidden(e: PirEmission, floor: Int, end: Int, keep: String
 
 // Releases what the binding in `slot` holds, where its declaration made it droppable.
 internal fn irPirRelease(e: PirEmission, slot: String) {
+    if (slot.equals(e.keptSlot)) { return }
     for i in 0..<ir_drop_count(0) {
         if (ir_drop_slot(0, i).equals(slot)) {
-            irPirReleaseHidden(e, 0, i, "")
+            irPirReleaseHidden(e, 0, i, e.keptSlot)
             generateDrop(0, i)
             e.released.push(slot.clone())
             return
@@ -139,10 +140,12 @@ internal fn irPirReturnValue(e: PirEmission, stmt: ASTNode, value: String) {
     irHandedClear()
     e.returnValue = prepared.value.clone()
     e.returnType = prepared.valueType.clone()
+    e.keptSlot = returnKeptSlot(stmt)
 }
 
 internal fn irPirOwnedReturn(e: PirEmission, stmt: ASTNode) {
-    irPirCheckReleases(e, 0, returnKeptSlot(stmt))
+    irPirCheckReleases(e, 0, e.keptSlot)
+    e.keptSlot = "".clone()
     generateRegionExits(ir_region_depth())
     ir_ret(e.returnType, e.returnValue)
     ir_set_returned()

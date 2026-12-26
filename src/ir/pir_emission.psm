@@ -66,6 +66,8 @@ public struct PirEmission {
     public walkedTo: Vec<Int>,
     public returnValue: String,
     public returnType: String,
+    // Between a `return`'s value and its `ret`, the slot the walk's `return` leaves alone.
+    public keptSlot: String,
     // `-g` (ir.pir_debug): the statement each node is written in, and the source block of
     // each open scope, or null.
     public debug: Bool,
@@ -113,6 +115,7 @@ public fn pirEmissionNew(sink params: Vec<Ptr>) -> PirEmission {
         walkedTo: [],
         returnValue: "".clone(),
         returnType: "".clone(),
+        keptSlot: "".clone(),
         debug: false,
         statements: HashMap<U64, Ptr>(),
         blocks: []
@@ -160,6 +163,7 @@ public fn pirEmissionReset(e: PirEmission) {
     e.walkedTo.clear()
     e.returnValue = "".clone()
     e.returnType = "".clone()
+    e.keptSlot = "".clone()
     e.debug = false
     e.statements.clear()
     e.blocks.clear()

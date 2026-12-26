@@ -436,26 +436,16 @@ public fn pirOwnedMerged(l: PirLowering, result: Int) {
 }
 
 public fn pirReleaseFrom(l: PirLowering, at: Ptr, mark: Int) {
-    pirReleaseAllBut(l, at, mark, -1, -1)
+    pirReleaseAllBut(l, at, mark, -1)
 }
 
-// Releases the bindings from `mark`, newest first, but the one at `kept` and any that holds
-// `carried`.
-private fn pirReleaseAllBut(l: PirLowering, at: Ptr, mark: Int, kept: Int, carried: Int) {
+// Releases the bindings from `mark`, newest first, but any that holds `carried`.
+private fn pirReleaseAllBut(l: PirLowering, at: Ptr, mark: Int, carried: Int) {
     let mut i = l.boundValue.length
     while (i > mark) {
         i = i - 1
-        if (i != kept and l.boundValue[i] != carried) { pirEmitStep(l, PirLowOp.RELEASE, at, l.boundStep[i], 0) }
+        if (l.boundValue[i] != carried) { pirEmitStep(l, PirLowOp.RELEASE, at, l.boundStep[i], 0) }
     }
-}
-
-// Whether a binding other than `at` holds `value`.
-private fn pirHeldElsewhere(l: PirLowering, value: Int, at: Int) -> Bool {
-    let same = pirSameAs(l, value)
-    for i in 0..<l.boundValue.length {
-        if (i != at and (l.boundValue[i] == same or l.boundValue[i] == l.boundValue[at])) { return true }
-    }
-    return false
 }
 
 // The innermost binding below `mark` of the local `name`, or -1.
@@ -564,13 +554,6 @@ public fn pirOwnedWraps(f: PirFunc, l: PirLowering, node: Int) -> Bool {
     return nodeExists(pirWrappedReturn(f, l, node))
 }
 
-// The binding that `let s = expect(q); return s` keeps in place of `s`: `q`'s, which holds
-// what `s` reads (returnKeptSlot). -1 for any other `return`.
-private fn pirKeptOnReturn(l: PirLowering, returned: ASTNode) -> Int {
-    if (returned.kind != NodeKind.IDENTIFIER_EXPR) { return -1 }
-    return pirNamedBinding(l, irUnwrapSourceIn(l.body, returned.s1), l.boundName.length)
-}
-
 // A `return` of an owning function, or of an owned value: the value, then every open
 // scope's releases, then out.
 public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
@@ -624,10 +607,8 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     else { operand = pirOperandOf(program, f, l, value) }
     if (l.ok == false) { return true }
     let prepared = pirEmitStep(l, PirLowOp.RETURN_VALUE, at, operand, 0)
-    // What goes out is not released: a returned name is that binding, or a parameter's and
-    // no binding's; anything else is whichever holds the value. The exit's check holds
-    // this against what the walk keeps.
-    let mut kept = -1
+    // What goes out is not released. Which binding a returned name keeps is the walk's to
+    // say, at emission (ir.pir_owned); anything else is whichever holds the value.
     let mut carried = -1
     if (owned) {
         // A name the walk wraps itself is still what is handed out.
@@ -637,22 +618,10 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         if (ptr_to_node(returned).kind == NodeKind.CAST_EXPR and nodeExists(ptr_to_node(returned).child1)) {
             returned = ptr_to_node(returned).child1
         }
-        if (ptr_to_node(returned).kind == NodeKind.IDENTIFIER_EXPR) {
-            let mut holds = handed
-            kept = pirKeptOnReturn(l, ptr_to_node(written.child1))
-            if (kept >= 0) { holds = l.boundValue[kept] }
-            else { kept = pirNamedBinding(l, ptr_to_node(returned).s1, l.boundName.length) }
-            // Which of two names the walk keeps is its declarations' to say.
-            if (kept >= 0 and pirHeldElsewhere(l, holds, kept)) {
-                pirRefuse(l, "a returned value with two names")
-                return true
-            }
-        } else {
-            carried = pirSameAs(l, handed)
-        }
+        if (ptr_to_node(returned).kind != NodeKind.IDENTIFIER_EXPR) { carried = pirSameAs(l, handed) }
         pirDispose(l, handed)
     }
-    pirReleaseAllBut(l, at, 0, kept, carried)
+    pirReleaseAllBut(l, at, 0, carried)
     pirEmitStep(l, PirLowOp.OWNED_RETURN, at, prepared, 0)
     return true
 }
