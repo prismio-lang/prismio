@@ -24,6 +24,7 @@
 // expect-trap: pointed => index 9 is out of range for a Vec of length 4
 // expect-trap: element => index 9 is out of range for a Vec of length 4
 // expect-trap: inserted => index 9 is out of range for a Vec of length 4
+// expect-trap: viewed => index 9 is out of range for a Vec of length 4
 // expect-trap: unchecked => index 9 is out of range for a Vec of length 4
 // An index past the end stops the program, also where `--pir-emit` drops the checks it can
 // prove: each case is one access that the facts must not take for one of those.
@@ -303,6 +304,14 @@ fn insertedElement(n: Int) -> Int {
     held.insert(0, n + 5)
     return small[held[0]]
 }
+// Nor is what a view writes.
+fn viewStored(n: Int) -> Int {
+    let small = Vec<Int>.filled(4, 1)
+    let mut held = Vec<Int>.filled(4, 1)
+    let mut view = held[0..<2]
+    view[0] = n + 5
+    return small[held[0]]
+}
 fn main() -> Int {
     let name = process.args[1]
     let n = process.args.count + 2
@@ -332,6 +341,7 @@ fn main() -> Int {
     if (name.equals("element")) { println(pointedElement(n).toString()) }
     if (name.equals("unchecked")) { println(uncheckedFirst(n).toString()) }
     if (name.equals("inserted")) { println(insertedElement(n).toString()) }
+    if (name.equals("viewed")) { println(viewStored(n).toString()) }
     if (name.equals("negative")) { println(negative(n).toString()) }
     return 0
 }

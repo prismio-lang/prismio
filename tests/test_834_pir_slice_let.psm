@@ -1,0 +1,39 @@
+// A view a `let` takes, emitted from PIR: the `let` is the walk's own, and reads through
+// the view keep their checks.
+
+fn total(values: Vec<Int>, from: Int, to: Int) -> Int {
+    let view = values[from..<to]
+    let mut sum = 0
+    for i in 0..<view.length { sum = sum + view[i] }
+    return sum
+}
+
+fn ofAView(values: Vec<Int>) -> Int {
+    let outer = values[1..<5]
+    let inner = outer[1..<3]
+    return inner[0] * 10 + inner[1] + inner.length * 100
+}
+
+fn words(count: Int) -> Vec<String> {
+    let mut out: Vec<String> = []
+    for i in 0..<count { out.push("w".concat(i.toString())) }
+    return out
+}
+
+fn joinedMiddle() -> String {
+    let all = words(5)
+    let middle = all[1..<4]
+    let mut out = ""
+    for i in 0..<middle.length { out = out.concat(middle[i]) }
+    return out
+}
+
+@test
+fn readsThroughAView() {
+    let values: Vec<Int> = [1, 2, 3, 4, 5, 6]
+    assert(total(values, 0, 6) == 21, "the whole")
+    assert(total(values, 2, 4) == 7, "a part")
+    assert(total(values, 3, 3) == 0, "nothing")
+    assert(ofAView(values) == 234 + 0, "a view of a view")
+    assert(joinedMiddle() == "w1w2w3", "of owned Strings")
+}

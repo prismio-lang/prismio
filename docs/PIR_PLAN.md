@@ -1593,11 +1593,12 @@ the walk for everything (a project build has no switch), and `--pir-coverage` sa
 | | Lowered | Refused |
 |---|---:|---:|
 | `src/main.psm` | 6,663 | 18 |
-| `tests/`, the hosted benchmarks and the probes (630 programs; two that need their own flags are not counted) | 15,870 | 413, of 108 kinds |
+| `tests/`, the hosted benchmarks and the probes (630 programs; two that need their own flags are not counted) | 15,893 | 404, of 116 kinds |
 
-**Lifted since (2026-12-26): 515 to 413.** The builtins that only evaluate their arguments (the system call, inline
+**Lifted since (2026-12-26): 515 to 404.** The builtins that only evaluate their arguments (the system call, inline
 assembly, a raw store, the atomics, `list_insert` of a number, `list_shrink_to_fit`, `drop`); a counted element a push
-or an element store takes, read by that emitter; a field read or written through a `Ptr<T>`. Most of what is left is
+or an element store takes, read by that emitter; a field read or written through a `Ptr<T>`; a `let` of a view, which the walk declares; an owned local declared
+as `none`. Most of what is left is
 ownership: each case is a release or a move the walk decides and no step records.
 
 The count is of program code. std's own bodies, `-g` builds, the freestanding benchmarks, project and harness

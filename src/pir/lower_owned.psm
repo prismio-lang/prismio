@@ -264,10 +264,11 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     let stmt = ptr_to_node(at)
     if (stmt.kind == NodeKind.VARIABLE_DECL) {
         // A binding the walk declares where the call or literal that initialises it is emitted.
-        if (pirBindsNumber(program, stmt) or pirBindsElement(stmt) or nodeIsNull(stmt.child2)) {
+        if (pirBindsNumber(program, stmt) or pirBindsElement(stmt) or nodeIsNull(stmt.child2)
+                or pirDeclaresEmpty(program, stmt)) {
             // Emitted from the builder's record of the write (pirLowerWrite). One with no
             // value yet is released by the scope all the same.
-            if (nodeIsNull(stmt.child2) and pirBindsOwned(program, stmt)) { l.owned = true }
+            if (pirDeclaresEmpty(program, stmt)) { l.owned = true }
         } else if (nodeExists(stmt.child2) and pirIsMade(stmt.child2)) {
             l.letOf.insert(addressOf(stmt.child2) as U64, l.lets.length)
             l.lets.push(at)
@@ -640,10 +641,18 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     return true
 }
 
-// A `let` of a String, struct or Vec element read where it lies: borrowed, so nothing releases it.
+// Whether `stmt` declares an owned local holding nothing yet, with no value or as `none`.
+private fn pirDeclaresEmpty(program: PirProgram, stmt: ASTNode) -> Bool {
+    if (nodeExists(stmt.child2) and ptr_to_node(stmt.child2).kind != NodeKind.NONE_LITERAL_EXPR) { return false }
+    return pirBindsOwned(program, stmt)
+}
+
+// A `let` the walk reads from the source and that nothing releases: of a view, or of a
+// String, struct or Vec element read where it lies.
 public fn pirBindsElement(stmt: ASTNode) -> Bool {
     if (nodeIsNull(stmt.child2)) { return false }
     let init = ptr_to_node(stmt.child2)
+    if (init.kind == NodeKind.SLICE_EXPR) { return true }
     return pirIsElementRead(init) and nodeHasType(init)
         and (nodeGetType(init).kind == TypeKind.STRING or nodeGetType(init).kind == TypeKind.STRUCT
             or nodeGetType(init).kind == TypeKind.LIST)
@@ -665,7 +674,7 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
     }
     // With no value there is only the storage the walk's declaration makes. An array's is
     // declared by its own node (pirLowerArrayZero).
-    if (stmt.kind == NodeKind.VARIABLE_DECL and nodeIsNull(stmt.child2)) {
+    if (stmt.kind == NodeKind.VARIABLE_DECL and (nodeIsNull(stmt.child2) or pirDeclaresEmpty(program, stmt))) {
         if (nodeHasType(stmt) and nodeGetType(stmt).kind == TypeKind.ARRAY) { return }
         let declared = f.writes.value[write]
         // The scope releases what an arm or a later statement assigns an owned one.
