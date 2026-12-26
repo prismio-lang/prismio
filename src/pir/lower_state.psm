@@ -58,6 +58,13 @@ public fn pirIsNumberCollection(types: PirTypes, valueType: Int) -> Bool {
         and types.child[valueType] >= 0 and pirIsNumber(types, types.child[valueType])
 }
 
+// An array or a slice of numbers, which owns nothing.
+public fn pirIsNumberArray(types: PirTypes, valueType: Int) -> Bool {
+    let kind = types.kind[valueType]
+    return (kind == PirTypeKind.ARRAY or kind == PirTypeKind.SLICE)
+        and types.child[valueType] >= 0 and pirIsNumber(types, types.child[valueType])
+}
+
 // A Vec, array or slice, lent whatever it holds: what reads or writes its elements asks
 // about them.
 public fn pirIsBorrowedCollection(types: PirTypes, valueType: Int) -> Bool {
@@ -118,11 +125,15 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
             or heldAs == PirHeldAs.ARGUMENT) and pirIsNullablePtr(program.types, valueType)) {
         return true
     }
+    if ((heldAs == PirHeldAs.RETURNED or heldAs == PirHeldAs.CALL_RESULT) and pirIsNumberArray(program.types, valueType)) {
+        return true
+    }
     let owned = pirIsOwnedType(program.types, valueType)
     let borrowed = owned or program.types.kind[valueType] == PirTypeKind.DYN
         or pirIsBorrowedCollection(program.types, valueType)
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
+            or program.types.kind[valueType] == PirTypeKind.DATAVIEW
         PirHeldAs.CALL_RESULT => owned or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.RETURNED => owned or pirIsNumberOptional(program.types, valueType)
         PirHeldAs.ARGUMENT => borrowed or pirIsNumberOptional(program.types, valueType)

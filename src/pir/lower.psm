@@ -534,10 +534,6 @@ private fn pirCheckPattern(l: PirLowering, scrutinee: ASTNode, arm: ASTNode) {
     if (pattern.kind != NodeKind.CALL_EXPR) { return }
     let mut binder = pattern.child2
     while (nodeExists(binder)) {
-        if (pirPlanIsTake(binder)) {
-            pirRefuse(l, "a payload taken out of its value")
-            return
-        }
         if (l.nameWrite.contains(ptr_to_node(binder).s1)) {
             pirRefuse(l, "a binder named like a local")
             return
@@ -745,6 +741,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             // Nothing is made.
         } else if (pirOwnedDrop(f, l, node)) {
             // The walk's scope releases it.
+        } else if (f.op[node] == PirOp.SETTLE) {
+            // The walk's call emitter settles the arguments, by the same plan.
         } else if (f.op[node] == PirOp.IS_SOME) {
             // The test of the `??` that follows, whose emitter makes it.
         } else if (f.op[node] == PirOp.BRANCH and pirIsCoalesce(f.nodeAst[node])) {
@@ -912,6 +910,7 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
                 or why.equals("a borrowed argument that is no parameter or field")
                 or why.equals("a field of something that is no borrowed struct")
                 or why.equals("a collection that is no borrowed one")
+                or why.equals("an `assert` with a computed message")
                 or why.startsWith("a String dispatch whose arms read")
                 or why.equals("a String dispatch on a local no slot holds")
                 or (why.equals("") == false and pirNamesTwice(decl)))) {

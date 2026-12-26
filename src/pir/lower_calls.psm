@@ -280,7 +280,7 @@ public fn pirLowerAssert(program: PirProgram, f: PirFunc, l: PirLowering, branch
         return
     }
     let message = ptr_to_node(written.child2).next
-    if (nodeExists(message) and pirIsStringLiteral(message) == false) {
+    if (nodeExists(message) and pirIsStringLiteral(message) == false and l.named == false) {
         pirRefuse(l, "an `assert` with a computed message")
         return
     }

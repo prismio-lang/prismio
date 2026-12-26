@@ -155,7 +155,8 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
     }
     // A call read through a field: what the walk releases of it, its emitters decide.
     if (n.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(n.child1)
-            and ptr_to_node(n.child1).kind == NodeKind.CALL_EXPR) {
+            and (ptr_to_node(n.child1).kind == NodeKind.CALL_EXPR
+                or ptr_to_node(n.child1).kind == NodeKind.STRUCT_LITERAL_EXPR)) {
         l.lentAt.insert(addressOf(n.child1) as U64, 1)
     }
     if (n.kind == NodeKind.MATCH_ARM and n.s2.equals("") == false and nodeExists(n.child1)
@@ -268,7 +269,10 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
                 or pirDeclaresEmpty(program, stmt)) {
             // Emitted from the builder's record of the write (pirLowerWrite). One with no
             // value yet is released by the scope all the same.
-            if (pirDeclaresEmpty(program, stmt)) { l.owned = true }
+            if (pirDeclaresEmpty(program, stmt)) {
+                l.owned = true
+                if (nodeExists(stmt.child2)) { l.filled.insert(addressOf(stmt.child2) as U64, 1) }
+            }
         } else if (nodeExists(stmt.child2) and pirIsMade(stmt.child2)) {
             l.letOf.insert(addressOf(stmt.child2) as U64, l.lets.length)
             l.lets.push(at)
@@ -554,6 +558,13 @@ public fn pirOwnedWraps(f: PirFunc, l: PirLowering, node: Int) -> Bool {
     return nodeExists(pirWrappedReturn(f, l, node))
 }
 
+// Whether `value` is an element some `let` names, which the walk reads by that name.
+private fn pirIsElementLet(f: PirFunc, l: PirLowering, value: Int) -> Bool {
+    let same = pirSameAs(l, value)
+    let node = f.valDef[same]
+    return node >= 0 and f.op[node] == PirOp.ELEM and f.valBinding[same].equals("") == false
+}
+
 // A `return` of an owning function, or of an owned value: the value, then every open
 // scope's releases, then out.
 public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
@@ -566,7 +577,8 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     if (nodeExists(wrapped)) { value = pirOperandAt(f, from, 0) }
     let owned = pirIsOwnedValue(program, f, value)
     // An optional's `return` is made by the walk too, which wraps a bare value.
-    let optional = f.returnTypes.length > 0 and program.types.kind[f.returnTypes[0]] == PirTypeKind.OPTIONAL
+    let optional = f.returnTypes.length > 0 and (program.types.kind[f.returnTypes[0]] == PirTypeKind.OPTIONAL
+        or pirIsNumberArray(program.types, f.returnTypes[0]))
     if (l.named == false and owned == false and optional == false) { return false }
     let at = f.nodeAst[node]
     let written = ptr_to_node(at)
@@ -577,7 +589,8 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     // A literal is nobody's, and a name no `let` here declares is a parameter's.
     let literal = pirIsStringLiteralNode(written.child1)
     let mut unbound = false
-    if (owned and literal == false and unmade == false and pirBindingOf(l, value) < 0 and pirIsLentStruct(program, f, value) == false
+    if (owned and literal == false and unmade == false and pirIsElementLet(f, l, value) == false
+            and pirBindingOf(l, value) < 0 and pirIsLentStruct(program, f, value) == false
             and pirHas(l.pending, pirSameAs(l, value)) == false
             and pirHas(l.binderValues, pirSameAs(l, value)) == false) {
         if (ptr_to_node(written.child1).kind == NodeKind.IDENTIFIER_EXPR) {
@@ -585,6 +598,7 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         } else {
             // A field's value is the holder's, and the walk's return copies what must outlive it.
             unbound = l.owned and ptr_to_node(written.child1).kind != NodeKind.MEMBER_ACCESS_EXPR
+                and pirIsElementRead(ptr_to_node(written.child1)) == false
         }
     }
     if (unbound) {
@@ -724,12 +738,6 @@ private fn pirOwnedAssign(f: PirFunc, l: PirLowering, write: Int) {
     if (second == false and pirIsStringLiteralNode(stmt.child2) == false
             and l.deferred.contains(addressOf(stmt.child2) as U64) == false) {
         pirRefuse(l, "an assigned value of another form")
-        return
-    }
-    // The walk releases it when the block ends, from a binding of its own, which no step
-    // here would release.
-    if (pirPlanDelayedHolders(at).equals("") == false) {
-        pirRefuse(l, "a replaced value released when its block ends")
         return
     }
     // The walk reads a name itself; a field or an array was made by a step.
