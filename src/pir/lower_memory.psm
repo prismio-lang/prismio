@@ -291,8 +291,11 @@ public fn pirLowerField(program: PirProgram, f: PirFunc, l: PirLowering, node: I
         pirName(l, bound, pirEmitStep(l, PirLowOp.NAME_LOAD, f.nodeAst[node], 0, 0))
         return
     }
+    // A move gives the object back beside the field.
+    let mut results = 1
+    if (f.op[node] == PirOp.TAKE) { results = 2 }
     if (written.kind != NodeKind.MEMBER_ACCESS_EXPR or nodeIsNull(written.child1)
-            or f.opCount[node] != 1 or f.resCount[node] != 1) {
+            or f.opCount[node] != 1 or f.resCount[node] != results) {
         pirRefuse(l, "a field read of another form")
         return
     }
@@ -306,7 +309,16 @@ public fn pirLowerField(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     if (object >= 0) { pirEmitStep(l, PirLowOp.ARG, written.child1, object, 0) }
     l.typed[value] = f.nodeAst[node]
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+    if (results == 2) { pirPassOn(f, l, pirOperandAt(f, node, 0), pirResultAt(f, node, 1)) }
     pirDispose(l, pirOperandAt(f, node, 0))
+}
+
+// `result` is the object `value` was, under the same hold.
+private fn pirPassOn(f: PirFunc, l: PirLowering, value: Int, result: Int) {
+    if (l.known[value] == false) { return }
+    l.same[result] = pirSameAs(l, value)
+    l.typed[result] = l.typed[value]
+    pirName(l, result, l.made[value])
 }
 
 // A borrowed collection of numbers, named by its parameter or field, that `node` reads or

@@ -1027,6 +1027,9 @@ public fn pirOwnedDrop(f: PirFunc, l: PirLowering, node: Int) -> Bool {
     }
     if (f.op[node] != PirOp.DROP) { return false }
     if (f.nodeName[node].equals("arm")) { return true }
+    // What a field was moved out of is released by the walk's scope, over the slot the move emptied.
+    let taken = f.valDef[pirOperandAt(f, node, 0)]
+    if (l.owned and taken >= 0 and f.op[taken] == PirOp.TAKE) { return true }
     if (f.nodeName[node].equals("path") == false) { return false }
     return l.owned or pirHas(l.disposed, pirSameAs(l, pirOperandAt(f, node, 0)))
 }
