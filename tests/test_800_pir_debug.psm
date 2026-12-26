@@ -83,7 +83,7 @@ fn sum(v: Vec<Int>) -> Int {
 }
 
 // A `let` in a `region` or `scope` block that takes an outer name, one shape a function:
-// no step opens a scope for such a block, so each is the walk's.
+// the block gets a scope of its own, and each local answers only inside it.
 fn textInRegion(n: Int) -> Int {
     let x = n + 1
     let mut got = 0
