@@ -1592,22 +1592,28 @@ the walk for everything (a project build has no switch), and `--pir-coverage` sa
 
 | | Lowered | Refused |
 |---|---:|---:|
-| `src/main.psm` | 6,674 | 15 |
-| `tests/`, the hosted benchmarks and the probes (632 programs; two that need their own flags are not counted) | 16,111 | 193, of 64 kinds |
+| `src/main.psm` | 6,675 | 15 |
+| `tests/`, the hosted benchmarks and the probes (632 programs; two that need their own flags are not counted) | 16,167 | 137, of 57 kinds |
 
 The other bodies, counted for the first time at the same commit (2026-12-26). A program that does not build alone is not
 counted:
 
 | | Lowered | Refused |
 |---|---:|---:|
-| the same programs under `-g` | 16,109 | 195 |
-| the same, with `std` compiled from source | 16,111 | 193 |
-| the same, for `x86_64-unknown-linux-gnu` (634 programs) | 16,116 | 193 |
+| the same programs under `-g` | 16,168 | 136 |
+| the same, with `std` compiled from source | 16,167 | 137 |
+| the same, for `x86_64-unknown-linux-gnu` (634 programs) | 16,172 | 137 |
 | the five freestanding benchmarks, AArch64 Linux | 71 | 4 (a loop's local of type `[U32; 2048]`) |
 | `data_placement_probe`, `module_asm_probe`, AArch64 Linux | 3 | 0 |
 | project and harness fixture files (29 of 39 build alone) | 439 | 0 |
 
 Sources written inline in the harness have not been counted. Each function reports only its first refusal.
+
+**Then 193 to 137.** A number read out of a temporary list releases it (a lent element does not: releasing there was a
+use-after-free); an array literal's elements and a trait object's value are taken over where they are written; an
+element assigned into a local is read by the assignment; nested array rows and temporary arrays; a `dyn` call handed an
+owned local; a `sink` parameter's payload `match`; a push that takes a temporary optional reference; a struct a
+constructor just returned is nobody else's to write; a number array stays under its name.
 
 **Lifted since (2026-12-26): 295 to 193.** A field moved out by a take, and the drop of what it left; a returned value two
 names hold (lowering releases every binding, emission skips the slot `returnKeptSlot` names, and `irPirCheckReleases`
@@ -1631,9 +1637,9 @@ under a subscript a call made.
 |---|---|
 | `&` on a local (18) | the graph has no notion of a local in memory: `&x` is built as a read of `x`. It has to version the local across every write through a pointer, and every fact source has to leave it alone, before the refusal can go |
 | a counted element the walk reads again (18), an element view (7) | the walk's emitter runs the source a second time. The index has to run once and the element stay alive if the callee replaces it |
-| a field computed after a copied struct (17) | the copy as a step at its source position, and the walk's literal told not to copy again. Computing the later field first moves its call before the copy; leaving it to the walk hides its writes from the range facts |
-| an owned call result nothing releases (13), or no `let` binds (11), an assignment to something but an owned local (9) | releases and moves the walk decides that no step records: a temporary in an array literal, through a `dyn` call, or assigned from a branch that hands out a lent element |
-| a nested literal with a copied struct (5), arrays of arrays (5), a payload `match` of a `sink` parameter or a computed value (4), `dyn` calls with owned or `inout` arguments (4), `join` handles, `spawn`ed owned locals, `??` forms | each its own rule |
+| a field computed after a copied struct (9), a nested literal with one (4) | the copy as a step at its source position, and the walk's literal told not to copy again |
+| an owned call result nothing releases (6) | a String, struct or Vec lent out of a temporary list: the list has to live as long as what takes the element |
+| a field of a pointer's struct (4), a borrowed argument (4), assignments and declarations of views (4), optionals made by `??` or parsing, stores of literals into slices, `DataView` elements and `soa`, `join` handles, frame struct fields | each its own rule |
 
 A literal that reads the pushed Vec's length stays refused too: the walk reads it after the push took its slot
 (`KNOWN_ISSUES.md`). None of these was lowered by calling the walk's statement traversal under another name.
@@ -1752,7 +1758,7 @@ before the facts were PIR's own.)
    - An owned local declared with no value (a value `if`'s temporary, `let v: String`) is bound like any other.
    - `__builtin_cstring`, and an array literal of named Strings.
 
-   Then 17, then 15 with 6,674 built from PIR. Left, each its own rule:
+   Then 17, then 15 with 6,675 built from PIR. Left, each its own rule:
 
    | Refused | Why it is not done |
    |---|---|
