@@ -269,7 +269,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             PirLowOp.CALL => {
                 value = generateExpression(node)
                 irHandedClear()
-                if (node.kind == NodeKind.MEMBER_ACCESS_EXPR) {
+                if (irIsRootedChain(node)) {
                     irHandedKeepRoot(pirPlanStepAst(step), irMemberRootValue)
                 }
             }

@@ -133,11 +133,11 @@ private fn pirScanCompared(l: PirLowering, side: Ptr, against: Ptr) {
 // an argument or returned, which may be temporaries; discarded calls; returned literals;
 // and the bindings codegen added for temporaries. A call written anywhere else -- a `let`
 // no scan reached, an assignment -- keeps its result, and is not lowered unbound.
-// `make()[0].length`: a number read off a temporary's element. One step computes it from the
+// `make()[0].length`: a number or a String read off a temporary's element. One step computes it from the
 // source, over the call's value handed to it just before, and the walk's emitter releases
 // that value where the walk does. So each node between takes no step. Only where naming the
-// indices runs nothing, which a second reading would run again, and only a number: what
-// else reads the chain is another node's emitter, which is handed nothing here.
+// indices runs nothing, which a second reading would run again. A String's reader is handed
+// the call's value with it (ir/handed.psm, irHandedKeepRoot), and releases as the walk does.
 private fn pirMarkTemporaryRead(l: PirLowering, node: Ptr) {
     let mut at = node
     let mut elements = 0
@@ -159,7 +159,7 @@ private fn pirMarkTemporaryRead(l: PirLowering, node: Ptr) {
     }
     let top = ptr_to_node(node)
     if (elements == 0 or ptr_to_node(at).kind != NodeKind.CALL_EXPR or nodeHasType(top) == false
-            or typeIsScalarRead(nodeGetType(top)) == false) {
+            or typeIsChainTop(nodeGetType(top)) == false) {
         return
     }
     let mut part = node
@@ -173,8 +173,10 @@ private fn pirMarkTemporaryRead(l: PirLowering, node: Ptr) {
     l.filled.set(addressOf(node) as U64, PIR_CHAIN_VALUE)
 }
 
-private fn typeIsScalarRead(t: TypeInfo) -> Bool {
+// A number, or a String read where it lies.
+private fn typeIsChainTop(t: TypeInfo) -> Bool {
     return t.kind == TypeKind.INT or t.kind == TypeKind.BOOL or t.kind == TypeKind.CHAR or t.kind == TypeKind.FLOAT
+        or t.kind == TypeKind.STRING
 }
 
 private fn pirMarkTemporaryReads(l: PirLowering, head: Ptr, inChain: Bool) -> Bool {

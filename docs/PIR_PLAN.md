@@ -1995,9 +1995,11 @@ would hide from the plan that `last` views `slots`, and the plan is read by the 
 **Part built (2026-12-27): 99 to 98, and not by `irReleasePoint`.** A number read off a temporary's element
 (`words(i)[0].length`, `h.items()[0].id`) is one step: the walk's emitter reads the chain from the source over the
 call's value, handed to it just before, and releases it where the walk does. Retry attempts only, so a function
-already lowered is unchanged. A chain ending in a String stays refused: it is read by another node's emitter (a
-comparison, a call), and a value handed to a step lasts only until the next is emitted. Handing it early made the
-walk call the function twice and leak (`audit.py`, 606 blocks). Those still need the `RELEASE` step below.
+already lowered is unchanged. Then 98 to 93: a String at the end of such a chain is one step too. `irHandedKeepRoot` already restored the root a
+consumer releases for a field chain; it now does for an element read (`irIsRootedChain`). The hand-over of the call's
+own value has to be emitted just before the chain's step: a handed value lasts until the next step only, and handing
+it early made the walk call the function twice and leak (`audit.py`, 606 blocks). No `RELEASE` step is needed for
+these.
 
 `words(i)[0].length`, `h.items()[0].id == 1`. The walk releases at one of four points: after the call that was lent
 it, after the comparison that read through it, at the end of an `and`/`or` arm, or at scope exit (the `bt.N` binding

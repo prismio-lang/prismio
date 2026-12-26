@@ -6985,6 +6985,14 @@ private fn irCallMayReturnView(call: ASTNode, symbol: String) -> Bool {
     return aif_fn_lookup(symbol) < 0 or aif_fn_may_return_view_of_param(symbol) == 1
 }
 
+// A field or an element read, which a temporary may stand under: what releases that
+// temporary takes its value from `irMemberRootValue`.
+internal fn irIsRootedChain(expr: ASTNode) -> Bool {
+    if (expr.kind == NodeKind.MEMBER_ACCESS_EXPR) { return true }
+    return expr.kind == NodeKind.CALL_EXPR and nodeExists(expr.child1)
+        and ptr_to_node(expr.child1).s1.equals("list_get")
+}
+
 // What `root`, an element read or a binding of one, views.
 private fn irGenerateViewRoot(root: ASTNode) -> ViewOrigin {
     if (irIsHeldElementRead(root)) { return irGenerateBoxedElementView(root) }
@@ -8132,7 +8140,7 @@ internal fn generateExpression(expr: ASTNode) -> String {
     if (irHandedAny()) {
         let handed = irHandedValue(node_to_ptr(expr))
         if (handed.equals("") == false) {
-            if (expr.kind == NodeKind.MEMBER_ACCESS_EXPR) {
+            if (irIsRootedChain(expr)) {
                 let root = irHandedRoot(node_to_ptr(expr))
                 if (root.equals("") == false) { irMemberRootValue = root.clone() }
             }
