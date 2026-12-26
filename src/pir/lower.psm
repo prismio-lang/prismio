@@ -741,8 +741,16 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             // Nothing is made.
         } else if (pirOwnedDrop(f, l, node)) {
             // The walk's scope releases it.
+        } else if (l.named and f.op[node] == PirOp.COPY and f.resCount[node] == 1) {
+            // The walk's declaration copies the elements.
+            let copied = pirResultAt(f, node, 0)
+            l.typed[copied] = f.nodeAst[node]
+            pirName(l, copied, pirEmitStep(l, PirLowOp.NOTHING, f.nodeAst[node], 0, 0))
         } else if (f.op[node] == PirOp.SETTLE) {
             // The walk's call emitter settles the arguments, by the same plan.
+            if (f.opCount[node] > 0 and f.resCount[node] == 1) {
+                pirPassOn(f, l, pirOperandAt(f, node, 0), pirResultAt(f, node, 0))
+            }
         } else if (f.op[node] == PirOp.IS_SOME) {
             // The test of the `??` that follows, whose emitter makes it.
         } else if (f.op[node] == PirOp.BRANCH and pirIsCoalesce(f.nodeAst[node])) {

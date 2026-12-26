@@ -144,6 +144,10 @@ private fn pirReaderTakesElement(f: PirFunc, node: Int, value: Int) -> Bool {
 
 // Whether what takes `value` comes straight after `node`, so no step between them
 // forgets what has been handed over.
+private fn pirReaderTakes(f: PirFunc, node: Int, value: Int) -> Bool {
+    return pirReaderCount(f, value) == 1 and pirReaderFollows(f, node, value)
+}
+
 private fn pirReaderFollows(f: PirFunc, node: Int, value: Int) -> Bool {
     let next = f.nodeNext[node]
     if (next < 0) { return false }
@@ -255,7 +259,8 @@ private fn pirReaderCount(f: PirFunc, value: Int) -> Int {
 // Whether no step holds `value`, an element its reader reads for itself (pirLowerElement).
 public fn pirLeftToReader(f: PirFunc, l: PirLowering, value: Int) -> Bool {
     let node = f.valDef[value]
-    return node >= 0 and (f.op[node] == PirOp.ELEM or f.op[node] == PirOp.STRUCT) and l.known[value] and l.made[value] >= 0
+    return node >= 0 and (f.op[node] == PirOp.ELEM or f.op[node] == PirOp.STRUCT or f.op[node] == PirOp.SLICE)
+        and l.known[value] and l.made[value] >= 0
         and l.steps[l.made[value]].op == PirLowOp.NOTHING
 }
 
@@ -284,7 +289,10 @@ public fn pirLowerField(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     // A payload `match`: the tag is read by the walk, and so are the binders, which the
     // arm then loads by name.
     if (written.kind == NodeKind.MATCH_STATEMENT and f.nodeName[node].equals("$tag")) { return }
-    if (l.binders.contains(addressOf(f.nodeAst[node]) as U64) and f.resCount[node] == 1) {
+    if (l.binders.contains(addressOf(f.nodeAst[node]) as U64) and f.resCount[node] >= 1) {
+        if (f.op[node] == PirOp.TAKE and f.resCount[node] == 2) {
+            pirPassOn(f, l, pirOperandAt(f, node, 0), pirResultAt(f, node, 1))
+        }
         let bound = pirResultAt(f, node, 0)
         l.typed[bound] = f.nodeAst[node]
         l.binderValues.push(bound)
@@ -314,7 +322,7 @@ public fn pirLowerField(program: PirProgram, f: PirFunc, l: PirLowering, node: I
 }
 
 // `result` is the object `value` was, under the same hold.
-private fn pirPassOn(f: PirFunc, l: PirLowering, value: Int, result: Int) {
+public fn pirPassOn(f: PirFunc, l: PirLowering, value: Int, result: Int) {
     if (l.known[value] == false) { return }
     l.same[result] = pirSameAs(l, value)
     l.typed[result] = l.typed[value]
@@ -372,8 +380,10 @@ private fn pirElementIndex(node: ASTNode) -> Ptr {
 // to be a `let` over names and arithmetic it can read there, and nothing is emitted here.
 public fn pirLowerSlice(f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
-    if (l.named == false or f.resCount[node] != 1 or written.kind != NodeKind.SLICE_EXPR
-            or f.valBinding[pirResultAt(f, node, 0)].equals("")
+    if (f.resCount[node] != 1 or written.kind != NodeKind.SLICE_EXPR
+            or (f.valBinding[pirResultAt(f, node, 0)].equals("")
+                and pirReaderTakes(f, node, pirResultAt(f, node, 0)) == false)
+            or (l.named == false and f.valBinding[pirResultAt(f, node, 0)].equals("") == false)
             or pirIsQuietRead(l, written.child1) == false or pirIsQuietRead(l, written.child2) == false
             or pirIsQuietRead(l, written.child3) == false) {
         pirRefuse(l, "a view no `let` takes from names")

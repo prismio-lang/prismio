@@ -50,7 +50,7 @@ private fn pirTakesValues(name: String) -> Bool {
         // The same of the system call, inline assembly, a raw store and an atomic, whose
         // literal text and ordering they read from the source.
         or syscallBuiltin(name) or asmBuiltinKind(name) > 0 or ptrStoreBuiltin(name) or ptrAtomicKind(name) > 0
-        or name.equals("list_shrink_to_fit")
+        or name.equals("list_shrink_to_fit") or name.equals("data_len")
         // `drop` frees what it is handed, by a kind it reads from the argument's type.
         or name.equals("drop")
 }
@@ -94,6 +94,8 @@ public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node
     let operand = pirOperandAt(f, node, position)
     // A local bound to an element is read by the walk, by its name.
     if (pirReadsElementLet(f, l, operand, argPtr) or pirLeftToReader(f, l, operand)) { return }
+    // So is what a `for` walks, under the name the loop's emitter holds it by.
+    if (l.named and ptr_to_node(argPtr).kind == NodeKind.IDENTIFIER_EXPR and ptr_to_node(argPtr).s1.startsWith("$for_")) { return }
     if (pirHolds(program, f, operand, PirHeldAs.ARGUMENT) == false) {
         pirRefuseHeld(program, f, l, operand, PirHeldAs.ARGUMENT)
         return
@@ -137,7 +139,7 @@ public fn pirResultIsHeld(program: PirProgram, f: PirFunc, l: PirLowering, node:
 // or of a builtin `pirTakesValues` names.
 public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
-    if (written.kind != NodeKind.CALL_EXPR or written.i2 == 1 or nodeIsNull(written.child1)) {
+    if (written.kind != NodeKind.CALL_EXPR or nodeIsNull(written.child1)) {
         pirRefuse(l, "a call of an unnamed callee")
         return
     }
@@ -157,7 +159,7 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
                 and name.equals("list_swap") == false and name.equals("list_truncate") == false
                 and name.equals("list_reserve") == false and name.equals("list_capacity") == false
                 and name.equals("list_remove_at") == false and name.equals("list_shrink_to_fit") == false
-                and name.equals("drop") == false)) {
+                and name.equals("drop") == false and name.equals("data_len") == false)) {
             pirRefuse(l, "a callee codegen or the C runtime supplies")
             return
         }
@@ -236,7 +238,10 @@ private fn pirRebound(f: PirFunc, l: PirLowering, after: Int, before: Int, argPt
     let same = pirSameAs(l, before)
     if (l.known[same] == false) {
         // The walk reads an element's `let` itself, by the name.
-        if (pirReadsElementLet(f, l, before, argPtr) == false) { pirRefuse(l, "an `inout` local no step holds") }
+        let walked = ptr_to_node(argPtr).kind == NodeKind.IDENTIFIER_EXPR and ptr_to_node(argPtr).s1.startsWith("$for_")
+        if (walked == false and pirReadsElementLet(f, l, before, argPtr) == false) {
+            pirRefuse(l, "an `inout` local no step holds")
+        }
         return
     }
     l.same[after] = same

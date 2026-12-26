@@ -595,6 +595,7 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             and pirHas(l.binderValues, pirSameAs(l, value)) == false) {
         if (ptr_to_node(written.child1).kind == NodeKind.IDENTIFIER_EXPR) {
             unbound = pirIsParam(l, value, written.child1) == false
+                and pirNamedBinding(l, ptr_to_node(written.child1).s1, l.boundName.length) < 0
         } else {
             // A field's value is the holder's, and the walk's return copies what must outlive it.
             unbound = l.owned and ptr_to_node(written.child1).kind != NodeKind.MEMBER_ACCESS_EXPR

@@ -77,6 +77,10 @@ public fn pirIsBorrowedCollection(types: PirTypes, valueType: Int) -> Bool {
 // a Vec.
 public fn pirIsLentElement(types: PirTypes, valueType: Int) -> Bool {
     let kind = types.kind[valueType]
+    if (kind == PirTypeKind.OPTIONAL) {
+        return types.child[valueType] >= 0 and types.kind[types.child[valueType]] != PirTypeKind.OPTIONAL
+            and pirIsLentElement(types, types.child[valueType])
+    }
     return kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT or kind == PirTypeKind.VEC
 }
 
