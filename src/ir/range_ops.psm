@@ -1,0 +1,137 @@
+// The instructions a range proof needs in the preheader, kept as data while it decides
+// (ir.ranges, ir.relations) and built afterwards, in the order they were asked for. Each
+// value is a name, `#n` for the nth recorded one, so deciding builds nothing.
+
+import std.map
+import std.string
+import std.sys
+import ast.nodes
+import ir.bridge
+import ir.expr
+import symbols.facts
+
+internal enum RangeOpKind {
+    SEXT, SITOFP, FPTOSI,
+    ADD, SUB, MUL, SDIV, AND,
+    ICMP_SGE, ICMP_SGT, ICMP_SLT, ICMP_SLE,
+    SELECT, LOAD, STORE, ALLOCA,
+    CALL_ARG, CALL, LIST_DATA, EXPRESSION, MARK
+}
+
+internal struct RangeOp {
+    internal kind: RangeOpKind,
+    internal type: String,
+    internal a: String,
+    internal b: String,
+    internal c: String,
+    internal node: Ptr
+}
+
+private let mut rangeOps: Vec<RangeOp>
+private let mut rangeOpsMade = false
+
+private fn rangeRecord(kind: RangeOpKind, type: String, a: String, b: String, c: String, node: Ptr) -> Int {
+    if (rangeOpsMade == false) {
+        rangeOps = []
+        rangeOpsMade = true
+    }
+    rangeOps.push(RangeOp { kind: kind, type: type.clone(), a: a.clone(), b: b.clone(), c: c.clone(), node: node })
+    return rangeOps.length - 1
+}
+
+internal fn rangeValue(op: Int) -> String { return "#".concat(op.toString()) }
+
+internal fn rangeSext(from: String, value: String, to: String) -> Int { return rangeRecord(RangeOpKind.SEXT, from, value, to, "", ptr_null()) }
+internal fn rangeSitofp(from: String, value: String, to: String) -> Int { return rangeRecord(RangeOpKind.SITOFP, from, value, to, "", ptr_null()) }
+internal fn rangeFptosi(from: String, value: String, to: String) -> Int { return rangeRecord(RangeOpKind.FPTOSI, from, value, to, "", ptr_null()) }
+internal fn rangeAdd(type: String, a: String, b: String) -> Int { return rangeRecord(RangeOpKind.ADD, type, a, b, "", ptr_null()) }
+internal fn rangeSub(type: String, a: String, b: String) -> Int { return rangeRecord(RangeOpKind.SUB, type, a, b, "", ptr_null()) }
+internal fn rangeMul(type: String, a: String, b: String) -> Int { return rangeRecord(RangeOpKind.MUL, type, a, b, "", ptr_null()) }
+internal fn rangeSdiv(type: String, a: String, b: String) -> Int { return rangeRecord(RangeOpKind.SDIV, type, a, b, "", ptr_null()) }
+internal fn rangeAnd(type: String, a: String, b: String) -> Int { return rangeRecord(RangeOpKind.AND, type, a, b, "", ptr_null()) }
+internal fn rangeIcmpSge(type: String, a: String, b: String) -> Int { return rangeRecord(RangeOpKind.ICMP_SGE, type, a, b, "", ptr_null()) }
+internal fn rangeIcmpSgt(type: String, a: String, b: String) -> Int { return rangeRecord(RangeOpKind.ICMP_SGT, type, a, b, "", ptr_null()) }
+internal fn rangeIcmpSlt(type: String, a: String, b: String) -> Int { return rangeRecord(RangeOpKind.ICMP_SLT, type, a, b, "", ptr_null()) }
+internal fn rangeIcmpSle(type: String, a: String, b: String) -> Int { return rangeRecord(RangeOpKind.ICMP_SLE, type, a, b, "", ptr_null()) }
+internal fn rangeSelect(type: String, condition: String, whenTrue: String, whenFalse: String) -> Int {
+    return rangeRecord(RangeOpKind.SELECT, type, condition, whenTrue, whenFalse, ptr_null())
+}
+internal fn rangeLoad(type: String, from: String) -> Int { return rangeRecord(RangeOpKind.LOAD, type, from, "", "", ptr_null()) }
+internal fn rangeStore(type: String, value: String, to: String) { let _ = rangeRecord(RangeOpKind.STORE, type, value, to, "", ptr_null()) }
+internal fn rangeAlloca(type: String, name: String) { let _ = rangeRecord(RangeOpKind.ALLOCA, type, name, "", "", ptr_null()) }
+// A call: its arguments, then the call itself.
+internal fn rangeCallArg(type: String, value: String) { let _ = rangeRecord(RangeOpKind.CALL_ARG, type, value, "", "", ptr_null()) }
+internal fn rangeCallEnd(type: String, callee: String) -> Int { return rangeRecord(RangeOpKind.CALL, type, callee, "", "", ptr_null()) }
+internal fn rangeListData(list: String) -> Int { return rangeRecord(RangeOpKind.LIST_DATA, "", list, "", "", ptr_null()) }
+// The proof's mark on `node`. Made now, since deciding asks which nodes are marked, and
+// again once the instructions exist, with the name `data` then has.
+internal fn rangeMark(node: Ptr, proof: Int, data: String) {
+    ir_range_proof_mark(node, proof, data)
+    let _ = rangeRecord(RangeOpKind.MARK, "", data, proof.toString(), "", node)
+}
+
+// An expression of the source, evaluated where the others are built.
+internal fn rangeExpression(node: ASTNode) -> String {
+    return rangeValue(rangeRecord(RangeOpKind.EXPRESSION, "", "", "", "", node_to_ptr(node)))
+}
+
+// What has been recorded since the last take.
+internal fn rangeOpsTake() -> Vec<RangeOp> {
+    let mut taken: Vec<RangeOp> = []
+    if (rangeOpsMade) {
+        for op in rangeOps { taken.push(RangeOp { kind: op.kind, type: op.type.clone(), a: op.a.clone(), b: op.b.clone(), c: op.c.clone(), node: op.node }) }
+        rangeOps.clear()
+    }
+    return taken
+}
+
+private fn rangeNamed(names: HashMap<String, String>, value: String) -> String {
+    return names.getOr(value.clone(), value.clone())
+}
+
+// Builds what `ops` records, in order.
+internal fn rangeOpsBuild(ops: Vec<RangeOp>) {
+    let mut names = HashMap<String, String>()
+    let mut argTypes: Vec<String> = []
+    let mut argValues: Vec<String> = []
+    for i in 0..<ops.length {
+        let op = ops[i]
+        let a = rangeNamed(names, op.a)
+        let b = rangeNamed(names, op.b)
+        let c = rangeNamed(names, op.c)
+        let mut made = ""
+        match (op.kind) {
+            RangeOpKind.SEXT => { made = ir_get_temp_name(ir_sext(op.type, a, b)) }
+            RangeOpKind.SITOFP => { made = ir_get_temp_name(ir_sitofp(op.type, a, b)) }
+            RangeOpKind.FPTOSI => { made = ir_get_temp_name(ir_fptosi(op.type, a, b)) }
+            RangeOpKind.ADD => { made = ir_get_temp_name(ir_add(op.type, a, b)) }
+            RangeOpKind.SUB => { made = ir_get_temp_name(ir_sub(op.type, a, b)) }
+            RangeOpKind.MUL => { made = ir_get_temp_name(ir_mul(op.type, a, b)) }
+            RangeOpKind.SDIV => { made = ir_get_temp_name(ir_sdiv(op.type, a, b)) }
+            RangeOpKind.AND => { made = ir_get_temp_name(ir_and(op.type, a, b)) }
+            RangeOpKind.ICMP_SGE => { made = ir_get_temp_name(ir_icmp_sge(op.type, a, b)) }
+            RangeOpKind.ICMP_SGT => { made = ir_get_temp_name(ir_icmp_sgt(op.type, a, b)) }
+            RangeOpKind.ICMP_SLT => { made = ir_get_temp_name(ir_icmp_slt(op.type, a, b)) }
+            RangeOpKind.ICMP_SLE => { made = ir_get_temp_name(ir_icmp_sle(op.type, a, b)) }
+            RangeOpKind.SELECT => { made = ir_get_temp_name(ir_select(op.type, a, b, c)) }
+            RangeOpKind.LOAD => { made = ir_get_temp_name(ir_load(op.type, a)) }
+            RangeOpKind.STORE => { ir_store(op.type, a, b) }
+            RangeOpKind.ALLOCA => { let _ = ir_alloca(op.type, a) }
+            RangeOpKind.CALL_ARG => {
+                argTypes.push(op.type.clone())
+                argValues.push(a.clone())
+            }
+            RangeOpKind.CALL => {
+                ir_call_begin()
+                for k in 0..<argTypes.length { ir_call_arg(argTypes[k], argValues[k]) }
+                made = ir_get_temp_name(ir_call_end(op.type, a))
+                argTypes.clear()
+                argValues.clear()
+            }
+            RangeOpKind.LIST_DATA => { made = ir_get_temp_name(ir_list_data(a)) }
+            RangeOpKind.EXPRESSION => { made = generateExpression(ptr_to_node(op.node)) }
+            RangeOpKind.MARK => { ir_range_proof_mark(op.node, op.b.parseIntOr(0), a) }
+        }
+        if (made.equals("") == false) { names.insert(rangeValue(i), made) }
+    }
+}

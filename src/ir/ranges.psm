@@ -46,6 +46,7 @@ import common.text
 import common.diagnostics
 import common.source_files
 import std.string
+import ir.range_ops
 
 const RANGE_OPAQUE = 0
 const RANGE_UP = 1
@@ -188,7 +189,41 @@ private fn rangeLoopNew(condPtr: Ptr, bodyPtr: Ptr, arrays: Bool) -> RangeLoop {
 // A `while` loop. Returns the guard slot for the proved copy, or "" when no access
 // could be proved; `irLoopRangeProofPending` then holds the proof to activate.
 // `arrays` serves the loop's sized-array accesses instead of its list accesses.
-internal fn generateWhileRangeGuard(cond: ASTNode, body: ASTNode, arrays: Bool) -> String {
+// What a loop's range proof settled, before anything of it is built: the guard slot of the
+// proved copy ("" where nothing is proved), the proof to activate there, whether it covers
+// every access, and the preheader instructions the facts need.
+internal struct RangeDecision {
+    internal slot: String,
+    internal proof: Int,
+    internal complete: Bool,
+    internal ops: Vec<RangeOp>
+}
+
+private fn rangeDecided(slot: String) -> RangeDecision {
+    return RangeDecision { slot: slot, proof: irLoopRangeProofPending, complete: irLoopRangeProofComplete,
+                           ops: rangeOpsTake() }
+}
+
+// Builds the preheader of a decided proof and answers its guard slot.
+internal fn irEmitRangeGuard(decision: RangeDecision) -> String {
+    rangeOpsBuild(decision.ops)
+    return decision.slot.clone()
+}
+
+internal fn irDecideWhileRange(cond: ASTNode, body: ASTNode, arrays: Bool) -> RangeDecision {
+    irLoopRangeProofPending = 0
+    irLoopRangeProofComplete = false
+    return rangeDecided(rangeProveWhile(cond, body, arrays))
+}
+
+internal fn irDecideForRange(stmt: ASTNode, endVal: String, stepVal: String, stepIsLiteral: Bool,
+                             inclusive: Bool, down: Bool, arrays: Bool) -> RangeDecision {
+    irLoopRangeProofPending = 0
+    irLoopRangeProofComplete = false
+    return rangeDecided(rangeProveFor(stmt, endVal, stepVal, stepIsLiteral, inclusive, down, arrays))
+}
+
+private fn rangeProveWhile(cond: ASTNode, body: ASTNode, arrays: Bool) -> String {
     if (irFunctionPinsLocals) { return "" }
     let rl = rangeLoopNew(node_to_ptr(cond), node_to_ptr(body), arrays)
     rl.line = cond.line
@@ -202,7 +237,7 @@ internal fn generateWhileRangeGuard(cond: ASTNode, body: ASTNode, arrays: Bool) 
 // required to be positive before it is entered. `endVal` is exclusive unless
 // `inclusive`. `down` counts from the start down to `endVal`, which is then the
 // low end rather than the high one.
-internal fn generateForRangeGuard(stmt: ASTNode, endVal: String, stepVal: String,
+private fn rangeProveFor(stmt: ASTNode, endVal: String, stepVal: String,
                                   stepIsLiteral: Bool, inclusive: Bool, down: Bool,
                                   arrays: Bool) -> String {
     if (irFunctionPinsLocals) { return "" }
@@ -229,14 +264,14 @@ internal fn generateForRangeGuard(stmt: ASTNode, endVal: String, stepVal: String
     // never past it at the head and never wraps: no fact to fold for it.
     let slotName = rangeSlotName()
     rl.slot = slotName.clone()
-    let start = ir_get_temp_name(ir_sext("i32",
-        ir_get_temp_name(ir_load("i32", ir_get_var_slot(stmt.s1))), "i64"))
-    let end64 = ir_get_temp_name(ir_sext("i32", endVal, "i64"))
+    let start = rangeValue(rangeSext("i32",
+        rangeValue(rangeLoad("i32", ir_get_var_slot(stmt.s1))), "i64"))
+    let end64 = rangeValue(rangeSext("i32", endVal, "i64"))
     let mut last = end64.clone()
     if (inclusive == false and down) {
-        last = ir_get_temp_name(ir_add("i64", end64, "1"))
+        last = rangeValue(rangeAdd("i64", end64, "1"))
     } else if (inclusive == false) {
-        last = ir_get_temp_name(ir_sub("i64", end64, "1"))
+        last = rangeValue(rangeSub("i64", end64, "1"))
     }
     rl.inits[index] = start.clone()
     if (down) {
@@ -247,7 +282,7 @@ internal fn generateForRangeGuard(stmt: ASTNode, endVal: String, stepVal: String
         rl.highs[index] = last.clone()
     }
     if (stepIsLiteral == false) {
-        rl.unitValues[index] = ir_get_temp_name(ir_sext("i32", stepVal, "i64"))
+        rl.unitValues[index] = rangeValue(rangeSext("i32", stepVal, "i64"))
     }
     rl.folded[index] = 1
     return rl.finish()
@@ -303,15 +338,15 @@ private fn rangeSlotName() -> String {
     irLoopFlatGuardCounter = irLoopFlatGuardCounter + 1
     ir_set_var_type(name, "Bool")
     let slot = ir_get_var_slot(name)
-    ir_alloca("i1", slot)
-    ir_store("i1", "true", slot)
+    rangeAlloca("i1", slot)
+    rangeStore("i1", "true", slot)
     return slot.clone()
 }
 
 impl RangeLoop {
     internal fn fold(self, fact: String) {
-        let prev = ir_get_temp_name(ir_load("i1", self.slot))
-        ir_store("i1", ir_get_temp_name(ir_and("i1", prev, fact)), self.slot)
+        let prev = rangeValue(rangeLoad("i1", self.slot))
+        rangeStore("i1", rangeValue(rangeAnd("i1", prev, fact)), self.slot)
     }
 }
 
@@ -968,10 +1003,9 @@ impl RangeLoop {
         if (e.kind == NodeKind.INDEX_EXPR) {
             return nodeGetType(ptr_to_node(e.child1)).length.toString()
         }
-        ir_call_begin()
-        ir_call_arg("ptr", generateExpression(ptr_to_node(e.child2)))
-        return ir_get_temp_name(ir_sext("i32",
-            ir_get_temp_name(ir_call_end("i32", "list_len")), "i64"))
+        rangeCallArg("ptr", rangeExpression(ptr_to_node(e.child2)))
+        return rangeValue(rangeSext("i32",
+            rangeValue(rangeCallEnd("i32", "list_len")), "i64"))
     }
 }
 
@@ -989,7 +1023,7 @@ impl RangeLoop {
 impl RangeLoop {
     // Marks an arithmetic node `nsw` in the proved copy.
     internal fn markOp(self, nodePtr: Ptr) {
-        ir_range_proof_mark(nodePtr, self.proof, "")
+        rangeMark(nodePtr, self.proof, "")
         self.markedOps = self.markedOps + 1
     }
 }
@@ -1351,8 +1385,8 @@ impl RangeLoop {
 impl RangeLoop {
     private fn emitVarStart(self, i: Int) {
         let name: String = self.names[i]
-        let start = ir_get_temp_name(ir_sext("i32",
-            ir_get_temp_name(ir_load("i32", ir_get_var_slot(name))), "i64"))
+        let start = rangeValue(rangeSext("i32",
+            rangeValue(rangeLoad("i32", ir_get_var_slot(name))), "i64"))
         self.inits[i] = start.clone()
         if (self.kinds[i] == RANGE_UP) {
             self.lows[i] = start.clone()
@@ -1361,8 +1395,8 @@ impl RangeLoop {
         }
         let unit: String = self.units[i]
         if (unit.equals("") == false) {
-            let value = ir_get_temp_name(ir_sext("i32",
-                ir_get_temp_name(ir_load("i32", ir_get_var_slot(unit))), "i64"))
+            let value = rangeValue(rangeSext("i32",
+                rangeValue(rangeLoad("i32", ir_get_var_slot(unit))), "i64"))
             self.unitValues[i] = value.clone()
         }
     }
@@ -1405,12 +1439,12 @@ impl RangeLoop {
         let mut shift = ""
         if (nodeExists(shiftPtr)) {
             shift = rangeInvariantValue(ptr_to_node(shiftPtr))
-            bound = ir_get_temp_name(ir_sub("i64", bound, shift))
+            bound = rangeValue(rangeSub("i64", bound, shift))
         }
 
         // Strict comparisons take the extreme one step in: `k < n` admits n - 1.
-        if (op.equals("<")) { bound = ir_get_temp_name(ir_sub("i64", bound, "1")) }
-        if (op.equals(">")) { bound = ir_get_temp_name(ir_add("i64", bound, "1")) }
+        if (op.equals("<")) { bound = rangeValue(rangeSub("i64", bound, "1")) }
+        if (op.equals(">")) { bound = rangeValue(rangeAdd("i64", bound, "1")) }
         if (up) {
             self.highs[i] = bound.clone()
         } else {
@@ -1419,8 +1453,8 @@ impl RangeLoop {
 
         if (shift.equals("") == false) {
             let start: String = self.inits[i]
-            let first = ir_get_temp_name(ir_add("i64", start, shift))
-            let reach = ir_get_temp_name(ir_add("i64", self.reach(i, bound), shift))
+            let first = rangeValue(rangeAdd("i64", start, shift))
+            let reach = rangeValue(rangeAdd("i64", self.reach(i, bound), shift))
             self.fold(rangeWithinInt(first))
             self.fold(rangeWithinInt(reach))
         }
@@ -1449,19 +1483,18 @@ impl RangeLoop {
             boundSide = c.child1
         }
         let mut bound = rangeInvariantValue(ptr_to_node(boundSide))
-        if (op.equals("<")) { bound = ir_get_temp_name(ir_sub("i64", bound, "1")) }
-        let positive = ir_get_temp_name(ir_icmp_sgt("i64", bound, "0"))
-        let radicand = ir_get_temp_name(ir_select("i64", positive, bound, "0"))
-        ir_call_begin()
-        ir_call_arg("double", ir_get_temp_name(ir_sitofp("i64", radicand, "double")))
-        let root = ir_get_temp_name(ir_call_end("double", "llvm.sqrt.f64"))
-        let high = ir_get_temp_name(ir_fptosi("double", root, "i64"))
+        if (op.equals("<")) { bound = rangeValue(rangeSub("i64", bound, "1")) }
+        let positive = rangeValue(rangeIcmpSgt("i64", bound, "0"))
+        let radicand = rangeValue(rangeSelect("i64", positive, bound, "0"))
+        rangeCallArg("double", rangeValue(rangeSitofp("i64", radicand, "double")))
+        let root = rangeValue(rangeCallEnd("double", "llvm.sqrt.f64"))
+        let high = rangeValue(rangeFptosi("double", root, "i64"))
         self.highs[i] = high.clone()
 
         let start: String = self.inits[i]
-        self.fold(ir_get_temp_name(ir_icmp_sge("i64", start, RANGE_SQUARE_EDGE_LOW)))
-        self.fold(ir_get_temp_name(ir_icmp_sle("i64", start, RANGE_SQUARE_EDGE)))
-        self.fold(ir_get_temp_name(ir_icmp_sle("i64", self.reach(i, high), RANGE_SQUARE_EDGE)))
+        self.fold(rangeValue(rangeIcmpSge("i64", start, RANGE_SQUARE_EDGE_LOW)))
+        self.fold(rangeValue(rangeIcmpSle("i64", start, RANGE_SQUARE_EDGE)))
+        self.fold(rangeValue(rangeIcmpSle("i64", self.reach(i, high), RANGE_SQUARE_EDGE)))
     }
 }
 
@@ -1472,9 +1505,9 @@ impl RangeLoop {
     private fn reach(self, i: Int, head: String) -> String {
         let amount = self.growthValue(i)
         if (self.kinds[i] == RANGE_UP) {
-            return ir_get_temp_name(ir_add("i64", head, amount))
+            return rangeValue(rangeAdd("i64", head, amount))
         }
-        return ir_get_temp_name(ir_sub("i64", head, amount))
+        return rangeValue(rangeSub("i64", head, amount))
     }
 }
 
@@ -1485,15 +1518,15 @@ impl RangeLoop {
         let growth = self.growth[i].toString()
         let unit: String = self.unitValues[i]
         if (unit.equals("")) { return growth }
-        return ir_get_temp_name(ir_mul("i64", growth, unit))
+        return rangeValue(rangeMul("i64", growth, unit))
     }
 }
 
 
 private fn rangeWithinInt(value: String) -> String {
-    let low = ir_get_temp_name(ir_icmp_sge("i64", value, RANGE_INT_MIN))
-    let high = ir_get_temp_name(ir_icmp_sle("i64", value, RANGE_INT_MAX))
-    return ir_get_temp_name(ir_and("i1", low, high))
+    let low = rangeValue(rangeIcmpSge("i64", value, RANGE_INT_MIN))
+    let high = rangeValue(rangeIcmpSle("i64", value, RANGE_INT_MAX))
+    return rangeValue(rangeAnd("i1", low, high))
 }
 
 impl RangeLoop {
@@ -1510,8 +1543,8 @@ impl RangeLoop {
                 if (up) { edge = self.highs[i].clone() } else { edge = self.lows[i].clone() }
                 if (edge.equals("")) { return }
                 let start: String = self.inits[i]
-                let moved = ir_get_temp_name(ir_sub("i64", edge, start))
-                acc = ir_get_temp_name(ir_add("i64", acc, moved))
+                let moved = rangeValue(rangeSub("i64", edge, start))
+                acc = rangeValue(rangeAdd("i64", acc, moved))
             }
             i = i + 1
         }
@@ -1533,14 +1566,14 @@ impl RangeLoop {
         self.folded[i] = 1
         let unit: String = self.unitValues[i]
         if (unit.equals("") == false) {
-            self.fold(ir_get_temp_name(ir_icmp_sge("i64", unit, "0")))
+            self.fold(rangeValue(rangeIcmpSge("i64", unit, "0")))
         }
         if (self.kinds[i] == RANGE_UP) {
             let reach = self.reach(i, self.highs[i])
-            self.fold(ir_get_temp_name(ir_icmp_sle("i64", reach, RANGE_INT_MAX)))
+            self.fold(rangeValue(rangeIcmpSle("i64", reach, RANGE_INT_MAX)))
         } else {
             let reach = self.reach(i, self.lows[i])
-            self.fold(ir_get_temp_name(ir_icmp_sge("i64", reach, RANGE_INT_MIN)))
+            self.fold(rangeValue(rangeIcmpSge("i64", reach, RANGE_INT_MIN)))
         }
         // With these facts in the guard, no update of the variable wraps in the
         // proved copy, and saying so lets LLVM widen it.
@@ -1614,16 +1647,16 @@ private fn rangeEmitAccess(e: ASTNode, rl: RangeLoop) {
     let used = rl.usedMask
 
     let len = rl.accessLength(e)
-    let lowOk = ir_get_temp_name(ir_icmp_sge("i64", lo, "0"))
-    let highOk = ir_get_temp_name(ir_icmp_slt("i64", hi, len))
-    let inside = ir_get_temp_name(ir_and("i1", lowOk, highOk))
-    rl.fold(ir_get_temp_name(ir_and("i1", inside, extra)))
+    let lowOk = rangeValue(rangeIcmpSge("i64", lo, "0"))
+    let highOk = rangeValue(rangeIcmpSlt("i64", hi, len))
+    let inside = rangeValue(rangeAnd("i1", lowOk, highOk))
+    rl.fold(rangeValue(rangeAnd("i1", inside, extra)))
     let mut i = 0
     while (i < rl.names.length) {
         if ((used & rangeShift(i)) != 0) { rl.foldVar(i) }
         i = i + 1
     }
-    ir_range_proof_mark(node_to_ptr(e), rl.proof, rl.accessData(e))
+    rangeMark(node_to_ptr(e), rl.proof, rl.accessData(e))
     rangeMarkIndex(indexPtr, rl, true, 0, rangeIntMax() - 1)
     rl.proved = rl.proved + 1
 }
@@ -1727,7 +1760,7 @@ impl RangeLoop {
             if (known.equals(list.s1)) { return self.dataValues[i].clone() }
             i = i + 1
         }
-        let data = ir_get_temp_name(ir_list_data(generateExpression(list)))
+        let data = rangeValue(rangeListData(rangeExpression(list)))
         self.dataNames.push(list.s1.clone())
         self.dataValues.push(data.clone())
         return data
@@ -1768,8 +1801,8 @@ private fn rangeInterval(exprPtr: Ptr, rl: RangeLoop, spans: Vec<Int>, row: Int)
     if (e.kind == NodeKind.UNARY_EXPR and e.s1.equals("-")) {
         if (rangeInterval(e.child1, rl, spans, row) == false) { return false }
         let lo = rl.outLo.clone()
-        rl.outLo = ir_get_temp_name(ir_sub("i64", "0", rl.outHi))
-        rl.outHi = ir_get_temp_name(ir_sub("i64", "0", lo))
+        rl.outLo = rangeValue(rangeSub("i64", "0", rl.outHi))
+        rl.outHi = rangeValue(rangeSub("i64", "0", lo))
         return true
     }
     if (e.kind == NodeKind.BINARY_EXPR) { return rangeBinaryInterval(e, rl, spans, row) }
@@ -1862,9 +1895,9 @@ impl RangeLoop {
     private fn offset(self, index: Int, base: String, delta: Int) -> String {
         if (delta == 0) { return base.clone() }
         let unit: String = self.unitValues[index]
-        if (unit.equals("")) { return ir_get_temp_name(ir_add("i64", base, delta.toString())) }
-        let scaled = ir_get_temp_name(ir_mul("i64", unit, delta.toString()))
-        return ir_get_temp_name(ir_add("i64", base, scaled))
+        if (unit.equals("")) { return rangeValue(rangeAdd("i64", base, delta.toString())) }
+        let scaled = rangeValue(rangeMul("i64", unit, delta.toString()))
+        return rangeValue(rangeAdd("i64", base, scaled))
     }
 }
 
@@ -1895,11 +1928,11 @@ private fn rangeBinaryInterval(e: ASTNode, rl: RangeLoop, spans: Vec<Int>, row: 
     let bLo = rl.outLo.clone()
     let bHi = rl.outHi.clone()
     if (op.equals("+")) {
-        rl.outLo = ir_get_temp_name(ir_add("i64", aLo, bLo))
-        rl.outHi = ir_get_temp_name(ir_add("i64", aHi, bHi))
+        rl.outLo = rangeValue(rangeAdd("i64", aLo, bLo))
+        rl.outHi = rangeValue(rangeAdd("i64", aHi, bHi))
     } else {
-        rl.outLo = ir_get_temp_name(ir_sub("i64", aLo, bHi))
-        rl.outHi = ir_get_temp_name(ir_sub("i64", aHi, bLo))
+        rl.outLo = rangeValue(rangeSub("i64", aLo, bHi))
+        rl.outHi = rangeValue(rangeSub("i64", aHi, bLo))
     }
     return true
 }
@@ -1919,20 +1952,20 @@ private fn rangeScaledInterval(e: ASTNode, rl: RangeLoop, spans: Vec<Int>, row: 
     let aHi = rl.outHi.clone()
     let c = factor.toString()
     if (op.equals("*")) {
-        rl.outLo = ir_get_temp_name(ir_mul("i64", aLo, c))
-        rl.outHi = ir_get_temp_name(ir_mul("i64", aHi, c))
+        rl.outLo = rangeValue(rangeMul("i64", aLo, c))
+        rl.outHi = rangeValue(rangeMul("i64", aHi, c))
         return true
     }
     // Division and remainder see the operand the loop computed, wrapped, so the
     // interval is only the operand's when the operand stayed inside `Int`.
-    let lowOk = ir_get_temp_name(ir_icmp_sge("i64", aLo, RANGE_INT_MIN))
-    let highOk = ir_get_temp_name(ir_icmp_sle("i64", aHi, RANGE_INT_MAX))
+    let lowOk = rangeValue(rangeIcmpSge("i64", aLo, RANGE_INT_MIN))
+    let highOk = rangeValue(rangeIcmpSle("i64", aHi, RANGE_INT_MAX))
     let prev = rl.extra.clone()
-    rl.extra = ir_get_temp_name(ir_and("i1", prev,
-        ir_get_temp_name(ir_and("i1", lowOk, highOk))))
+    rl.extra = rangeValue(rangeAnd("i1", prev,
+        rangeValue(rangeAnd("i1", lowOk, highOk))))
     if (op.equals("/")) {
-        rl.outLo = ir_get_temp_name(ir_sdiv("i64", aLo, c))
-        rl.outHi = ir_get_temp_name(ir_sdiv("i64", aHi, c))
+        rl.outLo = rangeValue(rangeSdiv("i64", aLo, c))
+        rl.outHi = rangeValue(rangeSdiv("i64", aHi, c))
         return true
     }
     // A remainder takes the dividend's sign and is smaller than the divisor.
@@ -1952,25 +1985,23 @@ private fn rangeMaskInterval(e: ASTNode, rl: RangeLoop) -> Bool {
     }
     if (mask.equals("")) { return false }
     let prev = rl.extra.clone()
-    rl.extra = ir_get_temp_name(ir_and("i1", prev,
-        ir_get_temp_name(ir_icmp_sge("i64", mask, "0"))))
+    rl.extra = rangeValue(rangeAnd("i1", prev,
+        rangeValue(rangeIcmpSge("i64", mask, "0"))))
     rl.outLo = "0"
     rl.outHi = mask.clone()
     return true
 }
 
 internal fn rangeSmin(a: String, b: String) -> String {
-    ir_call_begin()
-    ir_call_arg("i64", a)
-    ir_call_arg("i64", b)
-    return ir_get_temp_name(ir_call_end("i64", "llvm.smin.i64"))
+    rangeCallArg("i64", a)
+    rangeCallArg("i64", b)
+    return rangeValue(rangeCallEnd("i64", "llvm.smin.i64"))
 }
 
 internal fn rangeSmax(a: String, b: String) -> String {
-    ir_call_begin()
-    ir_call_arg("i64", a)
-    ir_call_arg("i64", b)
-    return ir_get_temp_name(ir_call_end("i64", "llvm.smax.i64"))
+    rangeCallArg("i64", a)
+    rangeCallArg("i64", b)
+    return rangeValue(rangeCallEnd("i64", "llvm.smax.i64"))
 }
 
 // ---------------------------------------------------------------------------
@@ -2011,5 +2042,5 @@ private fn rangeIsInvariant(exprPtr: Ptr, rl: RangeLoop) -> Bool {
 // An invariant's value, computed in `Int` exactly as the loop computes it and
 // widened to i64.
 private fn rangeInvariantValue(e: ASTNode) -> String {
-    return ir_get_temp_name(ir_sext("i32", generateExpression(e), "i64"))
+    return rangeValue(rangeSext("i32", rangeExpression(e), "i64"))
 }

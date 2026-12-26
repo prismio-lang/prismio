@@ -1194,10 +1194,8 @@ private fn generateWhile(stmt: ASTNode) {
     let mut proof = 0
     let servesLists = flatSlot.equals("") == false or savedGuard.equals("1")
     if (servesLists or rangeServesArrays(stmt.child1, stmt.child2)) {
-        irLoopRangeProofPending = 0
-        irLoopRangeProofComplete = false
-        rangeSlot = generateWhileRangeGuard(ptr_to_node(stmt.child1),
-                                            ptr_to_node(stmt.child2), servesLists == false)
+        rangeSlot = irEmitRangeGuard(irDecideWhileRange(ptr_to_node(stmt.child1),
+                                                        ptr_to_node(stmt.child2), servesLists == false))
         proof = irLoopRangeProofPending
     }
     generateLoopVersions(stmt, endLabel, flatSlot, rangeSlot, proof, savedGuard, "", "", false)
@@ -1587,10 +1585,8 @@ private fn generateForDirection(stmt: ASTNode, endLabel: Int, plain: String, end
     let mut proof = 0
     let servesLists = flatSlot.equals("") == false or plain.equals("1")
     if (servesLists or rangeServesArrays(ptr_null(), stmt.child3)) {
-        irLoopRangeProofPending = 0
-        irLoopRangeProofComplete = false
-        rangeSlot = generateForRangeGuard(stmt, endVal, stepVal, stepIsLiteral, stmt.i1 == 1,
-                                          down, servesLists == false)
+        rangeSlot = irEmitRangeGuard(irDecideForRange(stmt, endVal, stepVal, stepIsLiteral, stmt.i1 == 1,
+                                          down, servesLists == false))
         proof = irLoopRangeProofPending
     }
     generateLoopVersions(stmt, endLabel, flatSlot, rangeSlot, proof, plain, endVal, stepVal, down)

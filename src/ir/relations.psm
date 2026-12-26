@@ -36,6 +36,7 @@ import ast.nodes
 import ast.types
 import common.text
 import std.string
+import ir.range_ops
 
 const REL_ZERO = 0
 const REL_LOOP = 1
@@ -721,8 +722,8 @@ impl RelLoop {
                 // z - y is in [0, d(z, y)], or in [0, hi(z) - lo(y)] where the state
                 // relates them no tighter than their anchors do.
                 if (dbmGet(self.count, self.cur, z, y) >= DBM_INF) {
-                    let span = ir_get_temp_name(ir_sub("i64", self.upper(rl, z, 0), self.lower(rl, y, 0)))
-                    rl.fold(ir_get_temp_name(ir_icmp_sle("i64", span, REL_INT_MAX)))
+                    let span = rangeValue(rangeSub("i64", self.upper(rl, z, 0), self.lower(rl, y, 0)))
+                    rl.fold(rangeValue(rangeIcmpSle("i64", span, REL_INT_MAX)))
                 }
                 rl.markOp(node_to_ptr(diff))
             }
@@ -749,10 +750,10 @@ impl RelLoop {
         }
         if (self.bounded(y) == false or self.bounded(z) == false) { return false }
         if (self.mode == REL_EMIT) {
-            let high = ir_get_temp_name(ir_add("i64", self.upper(rl, y, 0), self.upper(rl, z, 0)))
-            let low = ir_get_temp_name(ir_add("i64", self.lower(rl, y, 0), self.lower(rl, z, 0)))
-            rl.fold(ir_get_temp_name(ir_icmp_sle("i64", high, REL_INT_MAX)))
-            rl.fold(ir_get_temp_name(ir_icmp_sge("i64", low, REL_INT_MIN)))
+            let high = rangeValue(rangeAdd("i64", self.upper(rl, y, 0), self.upper(rl, z, 0)))
+            let low = rangeValue(rangeAdd("i64", self.lower(rl, y, 0), self.lower(rl, z, 0)))
+            rl.fold(rangeValue(rangeIcmpSle("i64", high, REL_INT_MAX)))
+            rl.fold(rangeValue(rangeIcmpSge("i64", low, REL_INT_MIN)))
             rl.markOp(node_to_ptr(sum))
         }
         self.between(x, y, z)
@@ -883,10 +884,10 @@ impl RelLoop {
         let low = self.lower(rl, v, c)
         let high = self.upper(rl, v, c)
         let len = rl.accessLength(e)
-        let lowOk = ir_get_temp_name(ir_icmp_sge("i64", low, "0"))
-        let highOk = ir_get_temp_name(ir_icmp_slt("i64", high, len))
-        rl.fold(ir_get_temp_name(ir_and("i1", lowOk, highOk)))
-        ir_range_proof_mark(node_to_ptr(e), rl.proof, rl.accessData(e))
+        let lowOk = rangeValue(rangeIcmpSge("i64", low, "0"))
+        let highOk = rangeValue(rangeIcmpSlt("i64", high, len))
+        rl.fold(rangeValue(rangeAnd("i1", lowOk, highOk)))
+        rangeMark(node_to_ptr(e), rl.proof, rl.accessData(e))
         rl.proved = rl.proved + 1
     }
 }
@@ -898,10 +899,10 @@ private fn relCommit(rs: RelLoop, rl: RangeLoop, node: ASTNode, high: Int, highC
                      low: Int, lowC: Int) {
     if (rs.mode != REL_EMIT) { return }
     if (rs.upperInInt(high, highC) == false) {
-        rl.fold(ir_get_temp_name(ir_icmp_sle("i64", rs.upper(rl, high, highC), REL_INT_MAX)))
+        rl.fold(rangeValue(rangeIcmpSle("i64", rs.upper(rl, high, highC), REL_INT_MAX)))
     }
     if (rs.lowerInInt(low, lowC) == false) {
-        rl.fold(ir_get_temp_name(ir_icmp_sge("i64", rs.lower(rl, low, lowC), REL_INT_MIN)))
+        rl.fold(rangeValue(rangeIcmpSge("i64", rs.lower(rl, low, lowC), REL_INT_MIN)))
     }
     rl.markOp(node_to_ptr(node))
 }
@@ -978,7 +979,7 @@ impl RelLoop {
         if (u == 0) { return k.toString() }
         let value = self.value(rl, u)
         if (k == 0) { return value }
-        return ir_get_temp_name(ir_add("i64", value, k.toString()))
+        return rangeValue(rangeAdd("i64", value, k.toString()))
     }
 }
 
@@ -992,13 +993,12 @@ impl RelLoop {
         let name: String = self.names[u]
         let mut value = ""
         if (self.kinds[u] == REL_LEN) {
-            let list = ir_get_temp_name(ir_load(storageType(ir_get_var_type(name)), ir_get_var_slot(name)))
-            ir_call_begin()
-            ir_call_arg("ptr", list)
-            value = ir_get_temp_name(ir_sext("i32", ir_get_temp_name(ir_call_end("i32", "list_len")), "i64"))
+            let list = rangeValue(rangeLoad(storageType(ir_get_var_type(name)), ir_get_var_slot(name)))
+            rangeCallArg("ptr", list)
+            value = rangeValue(rangeSext("i32", rangeValue(rangeCallEnd("i32", "list_len")), "i64"))
         } else {
-            value = ir_get_temp_name(ir_sext("i32",
-                ir_get_temp_name(ir_load("i32", ir_get_var_slot(name))), "i64"))
+            value = rangeValue(rangeSext("i32",
+                rangeValue(rangeLoad("i32", ir_get_var_slot(name))), "i64"))
         }
         self.values[u] = value.clone()
         return value

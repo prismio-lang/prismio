@@ -1822,16 +1822,13 @@ passes behind it are about 7,000 lines (`ranges`, `relations`, `nowrap`, `conten
 over `tests/`, the hosted benchmarks and `src/` qualify. The IR of 1,116 programs is the same but for the numbers in
 local names and registers. A range `for` is not in L1: its direction split and versions come with L3.
 
-**L2 is part built (2026-12-27).** The push guard (`PushPlan`), the flat guard with its hoisted base and header bound
-(`FlatPlan`) and the bulk zero fill and copy (`BulkPlan`) each decide from syntax and emit from the plan alone, with
-the IR of 1,116 programs byte-identical. The range guard and stride tiling are not split: `RangeLoop` (ranges.psm)
-proves and emits in the same walks (`runWalk(EMIT)`, `relationsProve`, the backend's proof handle), and
-`generateStrideTiling` the same way. **L3 as planned cannot start from here:** lowering would have to know a loop's versions, and the
-range proof settles that only while it emits (`proved` is counted where each access is marked, in ranges.psm and
-relations.psm), as tiling settles its own.
-Not split either: the `for` direction split and the loop hints, which are one test each. What remains is either to separate the range proof's deciding from its emitting (first), or to let one step run
-the preheader and fan out the versions at emission, which is what `WALK_LOOP` already does under another name.
-L3 and L4 are not started.
+**L2, built but for tiling (2026-12-27).** The push guard (`PushPlan`), the flat guard with its hoisted base and header
+bound (`FlatPlan`), the bulk zero fill and copy (`BulkPlan`) and the range guard (`RangeDecision`) each decide first
+and emit from what they decided, with the IR of 1,116 programs byte-identical. The range proof records the
+instructions its facts need (`ir.range_ops`) instead of building them, so a loop's versions are known when it has
+decided: a slot or none, and `complete`. A mark on an access is made while deciding and written again after building,
+with the data pointer's real name. Stride tiling is not split (`generateStrideTiling` returns the label of its own
+extra copy); the `for` direction split and the loop hints are one test each. L3 and L4 are not started.
 
 **Two things this plan does not solve, which block deleting the walk (§20.6, "what a claim here has to respect"):**
 
