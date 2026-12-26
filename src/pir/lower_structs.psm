@@ -17,7 +17,7 @@ import ir.pir_owned
 // or a Vec over as its own analysis says.
 private fn pirIsStoredField(program: PirProgram, f: PirFunc, value: Int) -> Bool {
     let kind = program.types.kind[f.valType[value]]
-    return pirIsNumber(program.types, f.valType[value])
+    return pirIsNumber(program.types, f.valType[value]) or pirIsNumberArray(program.types, f.valType[value])
         or kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT
         or pirIsMadeCollection(program.types, f.valType[value])
         // A reference's `T?` is its pointer.
@@ -175,8 +175,10 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             if (l.ok == false) { return }
             // A struct a call just made is nobody else's to write to; one it hands back,
             // or an element it lends, is still where a later field's call can reach it.
-            if (program.types.kind[f.valType[value]] == PirTypeKind.STRUCT and irPirCallIsFresh(source) == false
-                    and pirMakesNew(program, source) == false) {
+            let copied = program.types.kind[f.valType[value]] == PirTypeKind.STRUCT and irPirCallIsFresh(source) == false
+                    and pirMakesNew(program, source) == false
+            if (copied or (pirIsNumberArray(program.types, f.valType[value])
+                    and ptr_to_node(source).kind != NodeKind.ARRAY_LITERAL_EXPR)) {
                 if (inside) {
                     pirRefuse(l, "a struct copied into a nested literal")
                     return

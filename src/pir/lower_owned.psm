@@ -986,7 +986,7 @@ public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         else if (owned) { pirRefuse(l, "an owned call result no `let` binds") }
         return
     }
-    if (l.owned == false) { return }
+    if (l.owned == false and l.named == false) { return }
     pirBind(l, decl, value, l.made[value])
 }
 
