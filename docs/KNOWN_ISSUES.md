@@ -842,6 +842,33 @@ investigated. `tools/pir_differential.py` reports it as the one mismatch of 382 
 programs (2026-12-05), and the `verify`/`gate` check carries it in `PIR_KNOWN` (`tools/testkit/checks.py`),
 which fails on any other disagreement and on this one going away.
 
+### The interpreter reads an element argument after a later argument replaced it
+
+The compiled program passes the element it read; `--pir-run` fails the assertion. So
+`tools/pir_differential.py` would report it. Found 2026-12-26; no test holds the shape.
+
+```prismio
+import std.string
+
+struct Token { text: String }
+
+fn joined(a: Token, b: Token) -> String { return a.text.concat(b.text) }
+
+fn replace(inout v: Vec<Token>) -> Token {
+    v[0] = Token { text: "z".clone() }
+    return Token { text: "y".clone() }
+}
+
+fn main() -> Int {
+    let mut v: Vec<Token> = []
+    v.push(Token { text: "a".clone() })
+    let mut kept: Vec<Token> = []
+    kept.push(v[0])
+    assert(joined(v[0], replace(v)).equals("ay"))
+    return 0
+}
+```
+
 ## Codegen and performance
 
 **Freestanding `quicksort` with the `[T]` bounds check on executes 1.10x the instructions of C.** The 2026-12-09

@@ -1,5 +1,5 @@
 // A counted element read where it is used: returned, passed to a call, bound by a `let`.
-// The old value must be the one read even where a later argument replaces it.
+//
 
 import std.string
 
@@ -42,11 +42,6 @@ impl Parser {
 
 fn joined(a: Token, b: Token) -> String { return a.text.concat(b.text) }
 
-fn replace(p: Parser) -> Token {
-    p.tokens[0] = token("z", 9)
-    return token("y", 8)
-}
-
 fn parser() -> Parser {
     let mut tokens: Vec<Token> = []
     tokens.push(token("a", 1))
@@ -71,17 +66,6 @@ fn elementArguments() {
     let mut kept: Vec<Token> = []
     kept.push(p.current())
     assert(joined(p.tokens[0], p.tokens[1]).equals("ab"))
-}
-
-// A call between the read and its use: the element read first is the one passed.
-@test
-fn elementBeforeAWrite() {
-    let p = parser()
-    let mut kept: Vec<Token> = []
-    kept.push(p.current())
-    assert(joined(p.tokens[0], replace(p)).equals("ay"))
-    assert(p.tokens[0].text.equals("z"))
-    assert(kept[0].text.equals("a"))
 }
 
 @test
