@@ -23,6 +23,7 @@
 // expect-trap: restless => index 4 is out of range for a Vec of length 4
 // expect-trap: pointed => index 9 is out of range for a Vec of length 4
 // expect-trap: element => index 9 is out of range for a Vec of length 4
+// expect-trap: inserted => index 9 is out of range for a Vec of length 4
 // expect-trap: unchecked => index 9 is out of range for a Vec of length 4
 // An index past the end stops the program, also where `--pir-emit` drops the checks it can
 // prove: each case is one access that the facts must not take for one of those.
@@ -295,6 +296,13 @@ fn uncheckedFirst(n: Int) -> Int {
     unsafe { total = other[i] }
     return total + small[i]
 }
+// What an insert puts in is not what the pushes and stores say.
+fn insertedElement(n: Int) -> Int {
+    let small = Vec<Int>.filled(4, 1)
+    let mut held = Vec<Int>.filled(4, 1)
+    held.insert(0, n + 5)
+    return small[held[0]]
+}
 fn main() -> Int {
     let name = process.args[1]
     let n = process.args.count + 2
@@ -323,6 +331,7 @@ fn main() -> Int {
     if (name.equals("pointed")) { println(pointedCounter(n).toString()) }
     if (name.equals("element")) { println(pointedElement(n).toString()) }
     if (name.equals("unchecked")) { println(uncheckedFirst(n).toString()) }
+    if (name.equals("inserted")) { println(insertedElement(n).toString()) }
     if (name.equals("negative")) { println(negative(n).toString()) }
     return 0
 }
