@@ -1954,6 +1954,50 @@ passed to calls), the position marker for `STAGE`, and cells for `&` of a field 
 Each is one or two commits, checked as this round was: the walk's IR byte-identical after a split, `audit.py` equal in
 both modes, AddressSanitizer on the fixtures, the gate at the end.
 
+### 20.9 · Who owns what, said once (design, 2026-12-27; not built)
+
+At `01c342f8`: 118 refusals. About 59 are one problem in four forms: **who releases a value is decided while the walk
+emits it**, from the shape of the tree, so lowering has nothing to ask. The other 59 are not ownership (data views,
+slices, `&` of a field or element, typed pointers, optionals, single shapes) and this design does not touch them.
+
+The rule: every release is decided by one predicate that both emitters call, before the value is made. No second copy
+of the walk's conditions, and no release inferred by lowering. `sema/keep_views.psm` is the precedent: it names the
+owner in the tree, and either emitter then releases it as any local.
+
+#### 1 · Borrowing variables (18: assignment to no owned local 7, loop value 6, kept names 5)
+
+`let mut last = slots[3]; for … { last = slots[i]; … }`. `last` releases nothing on any path (the Vec parks what it
+displaces), so it needs no owner: only a slot.
+
+- Such a name is a **cell**, as a `&`-taken local is (§20.8 C): `GLOBAL` / `GLOBAL_SET`, no versions, no loop ports.
+- The test is "no assignment to it or declaration of it makes the walk release it". It has to be one predicate,
+  taken out of `generateVariableDeclaration` and the assignment path in `ir.stmt`.
+- **Verify first:** that the builder can ask it. The predicate reads AIF facts, which are there, but also walk state
+  (`viewsKeepsList`, `irMayHeldStrings`). A variable that sometimes owns (a fresh value assigned after a view) is not
+  a cell and stays refused.
+
+#### 2 · Temporaries (10: nothing releases 6, no `let` binds 3, `??` keeps one 1)
+
+`words(i)[0].length`, `h.items()[0].id == 1`. The walk releases at one of four points: after the call that was lent
+it, after the comparison that read through it, at the end of an `and`/`or` arm, or at scope exit (the `bt.N` binding
+of `irHoistBorrowedTemporaries`, which already runs before lowering and so already works).
+
+- Gather the other three into `irReleasePoint(node) -> (consumer node, arm or call, release kind)`, built from
+  `irCallReleasesTemporaries`, `listGetTempRoot`, `irComparisonRoot`, `irCallWithholdsTemporaries` and
+  `irCollectArmTemporaries`. The walk calls it: its IR byte-identical is the first commit's bar.
+- Lowering keeps the value `pending` until that consumer and emits a `RELEASE` step there.
+- Do **not** widen hoisting instead: it delays the release to scope exit, changes allocation order, and cannot hoist
+  out of a right-hand arm.
+
+#### 3 · Counted reads (21): `HOLD`, as §20.8 B. 4 · Copied fields (10): `STAGE`, as §20.8 A
+
+`STAGE` waits on the builder marking where each field is written, and on `$reuse.` bindings.
+
+#### Order
+
+1 (a predicate and a builder flag; most refusals per line), then 2, then `HOLD`, then `STAGE`. Each: walk IR
+byte-identical after the split, `audit.py` equal in both modes, AddressSanitizer on the fixtures.
+
 ## 21 · Alternatives considered and rejected
 
 | Alternative | Why not |
