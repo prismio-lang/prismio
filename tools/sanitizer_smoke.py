@@ -44,6 +44,8 @@ from harness.aif import OWNERSHIP_PROBES  # noqa: E402
 # or one element less. It checks `length <= capacity` itself, since an arena
 # chunk hides an overrun from ASan; a list on the heap overruns visibly here.
 FIXTURES = [
+    # A collected cycle was freed node by node while the walk was still on it.
+    ("test_52_aif_cycle_collector.psm", False),
     ("test_73_recursive_release.psm", True),
     ("test_92_field_view_provenance.psm", False),
     ("test_96_channels.psm", True),

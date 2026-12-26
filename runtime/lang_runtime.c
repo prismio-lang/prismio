@@ -2358,6 +2358,15 @@ static int cyc_cand_count, cyc_cand_cap;
 static void** cyc_walk;
 static int cyc_walk_len, cyc_walk_cap;
 
+// What the running collection found to be garbage, freed once its walk is over.
+static void** cyc_dead;
+static int cyc_dead_len, cyc_dead_cap;
+
+// Set for the length of a collection. A generated release run by one can reach
+// cyc_release, and a second collection started there would take over objects the
+// first still holds.
+static int cyc_collecting;
+
 static long long cyc_allocated, cyc_collected, cyc_collections;
 
 static void cyc_walk_push(void* p) {
@@ -2367,6 +2376,15 @@ static void cyc_walk_push(void* p) {
         cyc_walk_cap = grow;
     }
     cyc_walk[cyc_walk_len++] = p;
+}
+
+static void cyc_dead_push(void* p) {
+    if (cyc_dead_len == cyc_dead_cap) {
+        int grow = cyc_dead_cap ? cyc_dead_cap * 2 : 64;
+        cyc_dead = (void**)tmp_realloc(cyc_dead, (size_t)grow * sizeof(void*));
+        cyc_dead_cap = grow;
+    }
+    cyc_dead[cyc_dead_len++] = p;
 }
 
 static void cyc_buffer(void* p) {
@@ -2448,31 +2466,24 @@ static void cyc_scan(void* x) {
     cyc_walk_len = base;
 }
 
+// **Frees nothing, and that is the point.** White objects point at each other,
+// so the walk comes back round a cycle to one it has already taken, and a later
+// root is often one an earlier root reached. Both read its header, so no object
+// may be freed until every root has been walked.
 static void cyc_collect_white(void* x) {
     CycHeader* h = cyc_hdr(x);
     if (h->colour != CYC_WHITE || h->buffered) return;
     h->colour = CYC_BLACK;
+    cyc_dead_push(x);
+    if (!h->children) return;
 
-    // Children are gathered *before* the object is freed: cyc_free_object hands
-    // the storage back, and reading the field afterwards is a use-after-free.
     int base = cyc_walk_len;
-    if (h->children) h->children(x, cyc_walk_push);
+    h->children(x, cyc_walk_push);
     int end = cyc_walk_len;
-
-    int n = end - base;
-    void** kids = NULL;
-    if (n > 0) {
-        kids = (void**)malloc((size_t)n * sizeof(void*));
-        for (int i = 0; i < n; i++) kids[i] = cyc_walk[base + i];
+    for (int i = base; i < end; i++) {
+        if (cyc_walk[i]) cyc_collect_white(cyc_walk[i]);
     }
     cyc_walk_len = base;
-
-    cyc_free_object(x);
-
-    for (int i = 0; i < n; i++) {
-        if (kids[i]) cyc_collect_white(kids[i]);
-    }
-    tmp_free(kids);
 }
 
 // CYCLES 6.2: at most K roots per collection, and the rest stay buffered.
@@ -2481,7 +2492,8 @@ static void cyc_collect_white(void* x) {
 // only is bounded by the cyclic skeleton reachable from them.
 static void cyc_collect(int all) {
     int take = all ? cyc_cand_count : (cyc_cand_count < CYC_K_ROOTS ? cyc_cand_count : CYC_K_ROOTS);
-    if (take <= 0) return;
+    if (take <= 0 || cyc_collecting) return;
+    cyc_collecting = 1;
     cyc_collections++;
 
     void** roots = (void**)malloc((size_t)take * sizeof(void*));
@@ -2489,13 +2501,10 @@ static void cyc_collect(int all) {
     for (int i = take; i < cyc_cand_count; i++) cyc_candidates[i - take] = cyc_candidates[i];
     cyc_cand_count -= take;
 
-    // Unbuffered before the walk, so CollectWhite is allowed to reclaim a root:
-    // its own `buffered` flag is what would otherwise stop it.
-    for (int i = 0; i < take; i++) cyc_hdr(roots[i])->buffered = 0;
-
     // MarkRoots' other half. A root whose count reached zero while it waited is
     // garbage by itself -- nothing holds it, so no walk can reach it -- and
-    // cyc_release deferred its free to here.
+    // cyc_release deferred its free to here. Every root is still `buffered`
+    // while this runs, so a release that drops another root leaves it to us.
     int live = 0;
     for (int i = 0; i < take; i++) {
         if (cyc_hdr(roots[i])->rc == 0) cyc_free_object(roots[i]);
@@ -2503,11 +2512,18 @@ static void cyc_collect(int all) {
     }
     take = live;
 
+    // Unbuffered before the walk, so CollectWhite is allowed to reclaim a root:
+    // its own `buffered` flag is what would otherwise stop it.
+    for (int i = 0; i < take; i++) cyc_hdr(roots[i])->buffered = 0;
+
     for (int i = 0; i < take; i++) cyc_mark_grey(roots[i]);
     for (int i = 0; i < take; i++) cyc_scan(roots[i]);
     for (int i = 0; i < take; i++) cyc_collect_white(roots[i]);
-
     tmp_free(roots);
+
+    for (int i = 0; i < cyc_dead_len; i++) cyc_free_object(cyc_dead[i]);
+    cyc_dead_len = 0;
+    cyc_collecting = 0;
 }
 
 // A final pass at exit, which is CYCLES 6.1's "explicit request". Without it a
@@ -2520,10 +2536,13 @@ static void cyc_final(void) {
     while (cyc_cand_count > 0) cyc_collect(1);
     tmp_free(cyc_candidates);
     tmp_free(cyc_walk);
+    tmp_free(cyc_dead);
     cyc_candidates = NULL;
     cyc_walk = NULL;
+    cyc_dead = NULL;
     cyc_cand_count = cyc_cand_cap = 0;
     cyc_walk_len = cyc_walk_cap = 0;
+    cyc_dead_len = cyc_dead_cap = 0;
     cyc_leave();
 }
 

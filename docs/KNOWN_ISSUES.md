@@ -348,6 +348,19 @@ view into it back, where the analysis says it may keep it (a field, a global, a 
 another function), or where the call starts a task: one struct per such call is never released
 (`tests/test_539_counted_element_arguments.psm`, `tests/test_540_counted_element_indirect_calls.psm`).
 
+### A cycle-managed struct releases neither an edge that closes no cycle nor its own buffers
+
+Measured 2026-12-26 with `--verify`, 0 violations in both.
+
+- `cyc_release` reaching zero frees the object without releasing what its cyclic fields point at. In
+  `tests/test_52_aif_cycle_collector.psm`, delete `b.peer = ...` from `build_cycle`: the node `a.peer`
+  points at keeps the dead node's count and is never freed. A release on death needs every traversed
+  edge to be a counted one, and `aif_field_is_counted` can answer no for a field the collector
+  traverses.
+- No release function reaches `cyc_set_type` for such a type, so an owned field leaks: give `Node` a
+  `Vec<Int>` or a heap `String` field. If one ever does reach it, the generated release frees the
+  payload pointer, and the block starts `CYC_HDR` before it.
+
 ### Which of these PIR takes
 
 Most of what is open here is ownership that the analysis decides per name, per type or per function and that
