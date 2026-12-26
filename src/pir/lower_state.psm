@@ -76,7 +76,7 @@ public fn pirIsLentElement(types: PirTypes, valueType: Int) -> Bool {
 // A Vec a call can hand this function to own: of numbers, Strings, structs or Vecs.
 public fn pirIsMadeCollection(types: PirTypes, valueType: Int) -> Bool {
     return types.kind[valueType] == PirTypeKind.VEC and types.child[valueType] >= 0
-        and (pirIsNumber(types, types.child[valueType]) or pirIsLentElement(types, types.child[valueType]))
+        and (pirIsPlain(types, types.child[valueType]) or pirIsLentElement(types, types.child[valueType]))
 }
 
 // A value a release is owed for: what a call or a literal makes of one is bound to its

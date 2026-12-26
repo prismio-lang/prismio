@@ -145,10 +145,9 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     let mut paramPtr = ptr_null()
     let mut declared = false
     if (written.s2.equals("")) {
-        // An inserted number is nobody's to release.
+        // What `list_insert` takes is the collection's, as a push's value is.
         if (pirTakesValues(name) == false and pirOwnedBuiltin(name) == false
-                and (name.equals("list_insert") == false or f.opCount[node] != 3
-                    or pirIsNumber(program.types, f.valType[pirOperandAt(f, node, 2)]) == false)) {
+                and name.equals("list_insert") == false) {
             pirRefuse(l, "the builtin ".concat(name))
             return
         }
