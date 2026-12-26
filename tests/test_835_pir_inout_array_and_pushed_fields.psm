@@ -1,0 +1,41 @@
+// Two forms emitted from PIR: a frame array read after an `inout` parameter wrote it, and a
+// literal pushed or stored into an inline Vec whose fields calls computed.
+
+struct Pair { x: Int, y: Int }
+
+fn fill(inout out: [U8], n: Int) -> Int {
+    for i in 0..<n { out[i] = (65 + i) as U8 }
+    return n
+}
+
+fn filled(n: Int) -> Int {
+    let mut buffer: Array<U8, 8>
+    let written = fill(buffer, n)
+    let mut sum = buffer[0] as Int
+    for i in 1..<written { sum = sum + buffer[i] as Int }
+    return sum
+}
+
+fn next(inout count: Vec<Int>) -> Int {
+    count[0] = count[0] + 1
+    return count[0]
+}
+
+@test
+fn readsAnArrayAnInoutParameterWrote() {
+    assert(filled(1) == 65, "one byte")
+    assert(filled(4) == 65 + 66 + 67 + 68, "four")
+}
+
+// The calls run once each, left to right, and a read between them sees what had run.
+@test
+fn pushesFieldsThatCallsMade() {
+    let mut pairs: Vec<Pair> = []
+    let mut count: Vec<Int> = [0]
+    for i in 0..<3 { pairs.push(Pair { x: next(count), y: count[0] * 10 + next(count) }) }
+    pairs[1] = Pair { x: next(count), y: next(count) }
+    assert(pairs[0].x == 1 and pairs[0].y == 12, "the first push")
+    assert(pairs[1].x == 7 and pairs[1].y == 8, "the store")
+    assert(pairs[2].x == 5 and pairs[2].y == 56, "the last push")
+    assert(count[0] == 8, "eight calls")
+}

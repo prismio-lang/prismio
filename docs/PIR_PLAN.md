@@ -1592,14 +1592,21 @@ the walk for everything (a project build has no switch), and `--pir-coverage` sa
 
 | | Lowered | Refused |
 |---|---:|---:|
-| `src/main.psm` | 6,663 | 18 |
-| `tests/`, the hosted benchmarks and the probes (630 programs; two that need their own flags are not counted) | 15,893 | 404, of 116 kinds |
+| `src/main.psm` | 6,670 | 17 |
+| `tests/`, the hosted benchmarks and the probes (630 programs; two that need their own flags are not counted) | 16,009 | 295, of 93 kinds |
 
-**Lifted since (2026-12-26): 515 to 404.** The builtins that only evaluate their arguments (the system call, inline
+**Lifted since (2026-12-26): 515 to 295.** The builtins that only evaluate their arguments (the system call, inline
 assembly, a raw store, the atomics, `list_insert` of a number, `list_shrink_to_fit`, `drop`); a counted element a push
 or an element store takes, read by that emitter; a field read or written through a `Ptr<T>`; a `let` of a view, which the walk declares; an owned local declared
-as `none`. Most of what is left is
+as `none`; an array or collection read after an `inout` parameter wrote it; a literal pushed or stored into an inline
+`Vec` with computed number fields; a struct a call made, pushed inline; a field moved out; a wrap nothing writes; an
+element of a temporary list; a `Vec` of number optionals; `list_insert` of what a push would take; a counted element
+under a subscript a call made. Most of what is left is
 ownership: each case is a release or a move the walk decides and no step records.
+
+The largest left, with what each needs: `&` (18) a graph that versions a local whose address is taken; a field
+after a copied struct (17) the copy as its own step; a counted element (15), returns under two names (13) and owned
+results no `let` binds (11) a release or a move recorded as a step.
 
 The count is of program code. std's own bodies, `-g` builds, the freestanding benchmarks, project and harness
 fixtures and another target have not been counted, and each function reports only its first refusal.
