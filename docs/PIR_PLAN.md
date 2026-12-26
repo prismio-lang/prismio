@@ -1738,6 +1738,49 @@ before the facts were PIR's own.)
    AST range passes, which needs the refusals and the loop steps above first.
 4. P10, PIR in `.plib`: waits on question 4 of §22.
 
+### 20.7 · Loops and their versions as PIR steps (plan, 2026-12-26; not built)
+
+**Today.** A function that keeps names hands each loop back to the walk (`PirLowOp.WALK_LOOP`), which decides and
+emits in one pass: stride tiling, bulk zero fill and bulk copy, the push guard, the flat guard, the range guard and
+its proof, header bounds, hoisted base and length, the `for` direction split, loop hints, and one copy of the body per
+version. Each copy takes the body from PIR's steps. A function with no names already has its own loop steps
+(`LOOP_BEGIN` to `LOOP_END`, `FOR_*`), with no guards and no versions.
+
+**The split.** Each transformation becomes a *decision*, which reads syntax and facts and returns data, and an
+*emission*, which reads only that data. A loop is then described by one record:
+
+```
+LoopPlan { direction, hints, tiling, bulk, pushGuard, flatGuard, rangeGuard,
+           versions: [ { guard, flat, proof } ] }
+```
+
+and lowering writes it as steps: preheader, one `VERSION` branch per guard, the body's steps once per version under
+that version's facts, latch, end.
+
+| Slice | What | Bar |
+|---|---|---|
+| L1 | A loop with none of the transformations, in a function that keeps names, is emitted from PIR's loop steps | the same `-O3` IR as `WALK_LOOP` on every program; count the loops that qualify |
+| L2 | Split decide from emit inside the walk, one transformation at a time: push guard, flat guard, hoists, range guard, bulk, tiling | byte-identical IR after each, since the walk is still the only caller |
+| L3 | Lowering asks for the `LoopPlan` and emits its versions as steps; `WALK_LOOP` goes | the same `-O3` IR, `audit.py` equal, benchmarks within noise |
+| L4 | Move the decisions from syntax to PIR facts, starting with the range proof (`ranges.psm`, `relations.psm`) | measured change, per §20.6 |
+
+L1 to L3 move who emits without changing what is decided. L4 changes decisions and is most of the work: the AST
+passes behind it are about 7,000 lines (`ranges`, `relations`, `nowrap`, `contents`, `residues`, `strides`,
+`tiling`).
+
+**Two things this plan does not solve, which block deleting the walk (§20.5, "what a claim here has to respect"):**
+
+1. *Every refused function is emitted by the walk.* The compiler has 18. Across `tests/`, the hosted benchmarks and
+   the probes there are 456 refusals of 60 kinds (2026-12-26, `tools/pir_emit_compare.py --why`, 15,752 lowered), the
+   largest being builtins and value types PIR holds nowhere yet (`list_insert`, `__builtin_syscall`, arrays,
+   optionals of numbers, `DataView`). The walk can go only when that is zero. Refusing to compile instead is not an
+   option.
+2. *PIR hands values to the walk's expression emitters* (`ir/handed.psm`). What goes is the statement walk's order
+   and its loop logic, not those emitters.
+
+And when the walk is gone, `--no-pir-emit` goes with it. Its replacements are `pir_emit_compare.py --against` a
+compiler from before the change, the interpreter differential and `audit.py`.
+
 ## 21 · Alternatives considered and rejected
 
 | Alternative | Why not |
