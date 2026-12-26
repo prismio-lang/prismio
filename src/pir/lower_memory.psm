@@ -377,13 +377,13 @@ private fn pirIsElementCall(node: ASTNode, name: String, count: Int) -> Bool {
 
 // The collection and the index the element read `node` is written with, or null pointers
 // for another form.
-private fn pirElementBase(node: ASTNode) -> Ptr {
+internal fn pirElementBase(node: ASTNode) -> Ptr {
     if (node.kind == NodeKind.INDEX_EXPR) { return node.child1 }
     if (pirIsElementCall(node, "list_get", 2)) { return node.child2 }
     return ptr_null()
 }
 
-private fn pirElementIndex(node: ASTNode) -> Ptr {
+internal fn pirElementIndex(node: ASTNode) -> Ptr {
     if (node.kind == NodeKind.INDEX_EXPR) { return node.child2 }
     if (pirIsElementCall(node, "list_get", 2)) { return ptr_to_node(node.child2).next }
     return ptr_null()

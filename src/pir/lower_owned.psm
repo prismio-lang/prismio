@@ -114,8 +114,13 @@ public fn pirIsStringLiteralNode(node: Ptr) -> Bool {
 // How `lentAt` marks a call written as a side of `== none` or `!= none`, whose comparison
 // releases it; 1 marks the others.
 private const PIR_COMPARED = 2
+// And how it marks a call whose result is read through an element: the walk's emitters read
+// the whole chain and release it (pirMarkTemporaryRead).
+private const PIR_CHAIN_ROOT = 3
 // How `filled` marks such a chain; 1 marks the `none`s the walk writes.
 private const PIR_ELEMENT_PART = 2
+// The top of a temporary's chain that is a number: one step computes it.
+private const PIR_CHAIN_VALUE = 3
 
 private fn pirScanCompared(l: PirLowering, side: Ptr, against: Ptr) {
     if (nodeExists(side) and nodeExists(against) and ptr_to_node(side).kind == NodeKind.CALL_EXPR
@@ -128,6 +133,69 @@ private fn pirScanCompared(l: PirLowering, side: Ptr, against: Ptr) {
 // an argument or returned, which may be temporaries; discarded calls; returned literals;
 // and the bindings codegen added for temporaries. A call written anywhere else -- a `let`
 // no scan reached, an assignment -- keeps its result, and is not lowered unbound.
+// `make()[0].length`: a number read off a temporary's element. One step computes it from the
+// source, over the call's value handed to it just before, and the walk's emitter releases
+// that value where the walk does. So each node between takes no step. Only where naming the
+// indices runs nothing, which a second reading would run again, and only a number: what
+// else reads the chain is another node's emitter, which is handed nothing here.
+private fn pirMarkTemporaryRead(l: PirLowering, node: Ptr) {
+    let mut at = node
+    let mut elements = 0
+    while (true) {
+        let n = ptr_to_node(at)
+        if (n.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(n.child1)) {
+            at = n.child1
+        } else if (pirIsElementRead(n)) {
+            let named = l.named
+            l.named = true
+            let quiet = pirIsQuietRead(l, pirElementIndex(n))
+            l.named = named
+            if (quiet == false) { return }
+            elements = elements + 1
+            at = pirElementBase(n)
+        } else {
+            break
+        }
+    }
+    let top = ptr_to_node(node)
+    if (elements == 0 or ptr_to_node(at).kind != NodeKind.CALL_EXPR or nodeHasType(top) == false
+            or typeIsScalarRead(nodeGetType(top)) == false) {
+        return
+    }
+    let mut part = node
+    while (part != at) {
+        l.filled.insert(addressOf(part) as U64, PIR_ELEMENT_PART)
+        let n = ptr_to_node(part)
+        if (n.kind == NodeKind.MEMBER_ACCESS_EXPR) { part = n.child1 }
+        else { part = pirElementBase(n) }
+    }
+    l.lentAt.set(addressOf(at) as U64, PIR_CHAIN_ROOT)
+    l.filled.set(addressOf(node) as U64, PIR_CHAIN_VALUE)
+}
+
+private fn typeIsScalarRead(t: TypeInfo) -> Bool {
+    return t.kind == TypeKind.INT or t.kind == TypeKind.BOOL or t.kind == TypeKind.CHAR or t.kind == TypeKind.FLOAT
+}
+
+private fn pirMarkTemporaryReads(l: PirLowering, head: Ptr, inChain: Bool) -> Bool {
+    let mut marked = false
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        // Only the outermost read of a chain: one below it is already a part.
+        if ((n.kind == NodeKind.MEMBER_ACCESS_EXPR or pirIsElementRead(n)) and inChain == false) {
+            pirMarkTemporaryRead(l, p)
+            if (l.filled.getOr(addressOf(p) as U64, 0) > 1) { marked = true }
+        }
+        let below = n.kind == NodeKind.MEMBER_ACCESS_EXPR or pirIsElementRead(n)
+        if (pirMarkTemporaryReads(l, n.child1, below)) { marked = true }
+        if (pirMarkTemporaryReads(l, n.child2, below)) { marked = true }
+        if (pirMarkTemporaryReads(l, n.child3, false)) { marked = true }
+        p = n.next
+    }
+    return marked
+}
+
 private fn pirScanUses(l: PirLowering, node: Ptr) {
     if (nodeIsNull(node)) { return }
     let n = ptr_to_node(node)
@@ -377,6 +445,30 @@ private fn pirMarkElementArguments(l: PirLowering, first: Ptr) {
 }
 
 // Whether `at` is a node of a chain a `let` reads for itself (pirMarkElementPart).
+// Hands the call at the bottom of `node`'s chain its value, for the step emitted next.
+public fn pirHandChainRoot(f: PirFunc, l: PirLowering, node: Int) {
+    let mut at = node
+    while (l.lentAt.getOr(addressOf(f.nodeAst[at]) as U64, 0) != PIR_CHAIN_ROOT) {
+        let mut below = -1
+        if (f.opCount[at] > 0) { below = f.valDef[pirOperandAt(f, at, 0)] }
+        if (below < 0) {
+            pirRefuse(l, "a temporary's chain with no call")
+            return
+        }
+        at = below
+    }
+    let value = pirResultAt(f, at, 0)
+    if (l.known[value] == false) {
+        pirRefuse(l, "a temporary no step holds")
+        return
+    }
+    pirEmitStep(l, PirLowOp.ARG, f.nodeAst[at], l.made[value], 0)
+}
+
+public fn pirIsChainValue(l: PirLowering, at: Ptr) -> Bool {
+    return l.filled.getOr(addressOf(at) as U64, 0) == PIR_CHAIN_VALUE
+}
+
 public fn pirIsElementPart(l: PirLowering, at: Ptr) -> Bool {
     return l.filled.getOr(addressOf(at) as U64, 0) == PIR_ELEMENT_PART
 }
@@ -474,6 +566,7 @@ public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl:
         if (f.op[node] == PirOp.GLOBAL_SET) { l.globalStores.insert(addressOf(f.nodeAst[node]) as U64, 1) }
     }
     pirScanUses(l, decl.child2)
+    if (l.borrowers.contains("$borrow") and pirMarkTemporaryReads(l, decl.child2, false)) { l.named = true }
     pirScanBlock(program, l, decl.child2)
     if (l.borrowers.keys().length > 1) { l.named = true }
     if (l.owned or semaRefsTakesAddress(decl.child2) or (l.named == false and pirElementsNeedNames(program, f, l))) {
@@ -1173,7 +1266,11 @@ public fn pirOwnedCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     // What a call answers may be what it was lent. The walk's emitter and declarations
     // decide what is released, so such a result is bound and handed on like any other.
     if (decl < 0) {
-        if (owned and l.lentAt.getOr(addressOf(f.nodeAst[node]) as U64, 0) == PIR_COMPARED) { l.disposed.push(value) }
+        if (l.lentAt.getOr(addressOf(f.nodeAst[node]) as U64, 0) == PIR_CHAIN_ROOT) {
+            // Handed to the step that reads the chain (pirHandChainRoot).
+            l.disposed.push(value)
+        }
+        else if (owned and l.lentAt.getOr(addressOf(f.nodeAst[node]) as U64, 0) == PIR_COMPARED) { l.disposed.push(value) }
         else if (owned and l.lentAt.contains(addressOf(f.nodeAst[node]) as U64)) { l.pending.push(value) }
         else if (owned) { pirRefuse(l, "an owned call result no `let` binds") }
         return

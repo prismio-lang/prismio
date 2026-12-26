@@ -1992,6 +1992,13 @@ would hide from the plan that `last` views `slots`, and the plan is read by the 
 
 #### 2 · Temporaries (10: nothing releases 6, no `let` binds 3, `??` keeps one 1)
 
+**Part built (2026-12-27): 99 to 98, and not by `irReleasePoint`.** A number read off a temporary's element
+(`words(i)[0].length`, `h.items()[0].id`) is one step: the walk's emitter reads the chain from the source over the
+call's value, handed to it just before, and releases it where the walk does. Retry attempts only, so a function
+already lowered is unchanged. A chain ending in a String stays refused: it is read by another node's emitter (a
+comparison, a call), and a value handed to a step lasts only until the next is emitted. Handing it early made the
+walk call the function twice and leak (`audit.py`, 606 blocks). Those still need the `RELEASE` step below.
+
 `words(i)[0].length`, `h.items()[0].id == 1`. The walk releases at one of four points: after the call that was lent
 it, after the comparison that read through it, at the end of an `and`/`or` arm, or at scope exit (the `bt.N` binding
 of `irHoistBorrowedTemporaries`, which already runs before lowering and so already works).

@@ -668,6 +668,19 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             node = f.nodeNext[node]
             continue
         }
+        // A number read off a temporary's chain: the walk computes it, and releases the
+        // temporary, where the source reads it (pir.lower_owned).
+        if ((f.op[node] == PirOp.ELEM or f.op[node] == PirOp.FIELD or f.op[node] == PirOp.CALL)
+                and f.resCount[node] == 1 and pirIsChainValue(l, f.nodeAst[node])) {
+            pirRegionsAt(l, f.nodeAst[node], floor)
+            pirHandChainRoot(f, l, node)
+            let value = pirResultAt(f, node, 0)
+            l.typed[value] = f.nodeAst[node]
+            pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+            pirLowerWrites(program, f, l, reg, node, floor)
+            node = f.nodeNext[node]
+            continue
+        }
         if (f.op[node] == PirOp.EXIT) {
             pirRegionsExit(l, f.nodeAst[node], floor)
         } else {
