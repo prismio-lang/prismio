@@ -197,13 +197,18 @@ public fn pirLeftToReader(f: PirFunc, l: PirLowering, value: Int) -> Bool {
         and l.steps[l.made[value]].op == PirLowOp.NOTHING
 }
 
-// The object `node` reads or writes through: a borrowed struct, handed over for `objectPtr`.
+// The object `node` reads or writes through: a borrowed struct or a pointer to one, handed
+// over for `objectPtr`.
 public fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, objectPtr: Ptr) -> Int {
     let object = pirOperandAt(f, node, 0)
     // A local bound to an element is read by the walk, by its name.
     if (pirReadsElementLet(f, l, object, objectPtr)) { return -1 }
-    if (program.types.kind[f.valType[object]] != PirTypeKind.STRUCT
-            or (pirReadsBorrow(f, object, objectPtr) == false and pirReadsVersion(f, l, object, objectPtr) == false
+    let kind = program.types.kind[f.valType[object]]
+    // A pointer owns nothing, so one a call answers needs no release: it is only handed over.
+    let answered = kind == PirTypeKind.PTR and f.valDef[object] >= 0 and f.nodeAst[f.valDef[object]] == objectPtr
+    if ((kind != PirTypeKind.STRUCT and kind != PirTypeKind.PTR)
+            or (answered == false and pirReadsBorrow(f, object, objectPtr) == false
+                and pirReadsVersion(f, l, object, objectPtr) == false
                 and pirReadsLocal(l, object, objectPtr) == false
                 and pirReadsTemporary(f, l, object, objectPtr) == false)) {
         pirRefuse(l, "a field of something that is no borrowed struct")
