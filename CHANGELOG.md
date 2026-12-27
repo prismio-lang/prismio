@@ -174,6 +174,15 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Changed
 
+- **`prismio dump-ast` is much faster.** It made one system write for every token; it now writes a
+  declaration at a time. For the compiler's own source (86 MB of JSON) that is 3 s instead of 83 s,
+  with the same output.
+
+- **The memory-analysis check in `verify` and `gate` is about four times faster**, 63 s instead of
+  244 s on a 10-core Mac. It runs its comparisons at once, the Python oracle skips joins that cannot
+  change anything and runs on Python 3.14 where `python3.14` is on `PATH`, and the dump above is
+  faster. It reserves 6 GB of memory where it reserved 2.
+
 - **Breaking: items on one line need a comma.** Enum variants, `codeset` entries, struct fields and
   struct-variant fields end at a comma or a line break. `enum Value { Some Int }` declared two
   variants; it is now `P3028`. Struct-variant fields, which needed commas, may use line breaks.

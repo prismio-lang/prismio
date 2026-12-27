@@ -1686,7 +1686,13 @@ class Engine:
         if not owners:
             return False
         any_moved = False
+        E = self.E
         for c in owners:
+            # Nothing can raise it: already at the top, or already the target. Most
+            # calls end here, and the join below is the oracle's hottest path.
+            e = E[c]
+            if e == GLOBAL or e == target:
+                continue
             # A Region target names a scope of `in_fn`. When the collection was
             # allocated in a different function this rule contributes nothing:
             # the view dies with that activation, and the collection reached

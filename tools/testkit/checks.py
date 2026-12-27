@@ -89,7 +89,8 @@ def externs(check):
 # ----- the memory analysis and PIR ----------------------------------------------------
 
 def aif_differential(check):
-    found = check.python("aif_differential.py", "--compiler", check.compiler)
+    found = check.python("aif_differential.py", "--compiler", check.compiler,
+                         "--jobs", str(check.test.cpu))
     summary = last_line(found.text)
     return "agree on all" in summary and found.returncode == 0, summary
 
@@ -395,7 +396,7 @@ def catalogue() -> dict:
         _check("lint", lint, suite="tooling", cpu=1),
         _check("source_lists", source_lists, suite="tooling", cpu=1),
         _check("externs", externs, suite="tooling", cpu=1),
-        _check("aif_differential", aif_differential, suite="aif", cpu=4, mem=2000),
+        _check("aif_differential", aif_differential, suite="aif", cpu=4, mem=6000),
         _check("pir_differential", pir_differential, suite="pir", cpu=4, mem=2000,
                timeout=1800),
         _check("corpus", corpus, suite="corpus", cpu=2),
