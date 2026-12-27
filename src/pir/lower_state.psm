@@ -80,8 +80,8 @@ public fn pirIsBorrowedCollection(types: PirTypes, valueType: Int) -> Bool {
         and types.child[valueType] >= 0
 }
 
-// An element the walk reads where it lies, or keeps a pointer to: a String, a struct or
-// a Vec.
+// An element the walk reads where it lies, or keeps a pointer to: a String, a struct, a
+// Vec or a future.
 public fn pirIsLentElement(types: PirTypes, valueType: Int) -> Bool {
     let kind = types.kind[valueType]
     if (kind == PirTypeKind.OPTIONAL) {
@@ -89,6 +89,7 @@ public fn pirIsLentElement(types: PirTypes, valueType: Int) -> Bool {
             and pirIsLentElement(types, types.child[valueType])
     }
     return kind == PirTypeKind.STRING or kind == PirTypeKind.STRUCT or kind == PirTypeKind.VEC
+        or kind == PirTypeKind.TASK
 }
 
 // A Vec a call can hand this function to own: of numbers, Strings, structs or Vecs.

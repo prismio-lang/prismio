@@ -1260,12 +1260,13 @@ private fn pirDeclaresEmpty(program: PirProgram, stmt: ASTNode) -> Bool {
     return pirBindsOwned(program, stmt)
 }
 
-// `pirBindsElement`, and, for a function refused without it, an optional element too.
+// `pirBindsElement`, and, for a function refused without it, an optional or future element too.
 private fn pirBindsLent(l: PirLowering, stmt: ASTNode) -> Bool {
     if (pirBindsElement(stmt)) { return true }
     if (l.borrowers.contains("$borrow") == false or nodeIsNull(stmt.child2)) { return false }
     let init = ptr_to_node(stmt.child2)
-    return pirIsElementRead(init) and nodeHasType(init) and nodeGetType(init).kind == TypeKind.OPTIONAL
+    return pirIsElementRead(init) and nodeHasType(init)
+        and (nodeGetType(init).kind == TypeKind.OPTIONAL or typeIsTask(nodeGetType(init)))
 }
 
 // A `let` of `none`, whatever its type: the walk writes it from the source.

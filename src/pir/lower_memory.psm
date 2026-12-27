@@ -629,7 +629,9 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
 // copies and releases itself.
 private fn pirIsTakenOver(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, listPtr: Ptr) -> Bool {
     if (pirIsTemporary(l, value) == false) { return false }
-    if (program.types.kind[f.valType[value]] == PirTypeKind.STRING) { return true }
+    let written = program.types.kind[f.valType[value]]
+    // A future's handle is the collection's once stored.
+    if (written == PirTypeKind.STRING or written == PirTypeKind.TASK) { return true }
     let list = ptr_to_node(listPtr)
     let mut kind = program.types.kind[f.valType[value]]
     if (kind == PirTypeKind.OPTIONAL and program.types.child[f.valType[value]] >= 0) {

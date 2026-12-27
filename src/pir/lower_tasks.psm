@@ -17,6 +17,7 @@ import pir.lower_state
 import pir.lower_calls
 import pir.lower_owned
 import pir.lower_optionals
+import ir.expr
 
 // The expression statement that is `expr`, or null.
 private fn pirStatementOf(node: Ptr, expr: Ptr) -> Ptr {
@@ -104,6 +105,15 @@ public fn pirLowerSpawn(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     pirOwnedCall(program, f, l, node)
 }
 
+// Whether a `let` of an element, which is how a `for` over a collection binds, declares
+// `name`, and no statement assigns it.
+private fn pirLetsElement(body: Ptr, name: String) -> Bool {
+    let bound = name.clone()
+    return chainAssignsName(body, name) == false
+        and astAnyChain(body, |n: ASTNode| n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(bound)
+            and nodeExists(n.child2) and pirIsElementRead(ptr_to_node(n.child2)))
+}
+
 // `join handle`: the walk's emitter, over the handle.
 public fn pirLowerJoin(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let at = f.nodeAst[node]
@@ -113,14 +123,20 @@ public fn pirLowerJoin(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         return
     }
     let handle = pirOperandAt(f, node, 0)
-    if (pirSlotHolds(program, f, l, handle, written.child1) == false) {
+    // A future read out of a collection: its `let` holds it under that name.
+    let element = l.borrowers.contains("$borrow") and f.valDef[handle] >= 0 and f.op[f.valDef[handle]] == PirOp.ELEM
+        and pirLetsElement(l.body, ptr_to_node(written.child1).s1)
+    if (element == false and pirSlotHolds(program, f, l, handle, written.child1) == false) {
         pirRefuse(l, "a `join` of a handle no slot holds")
         return
     }
     if (f.resCount[node] > 0 and pirResultIsHeld(program, f, l, node) == false) { return }
-    let operand = pirOperandOf(program, f, l, handle)
-    if (l.ok == false) { return }
-    pirEmitStep(l, PirLowOp.ARG, written.child1, operand, 0)
+    // The walk reads an element's future by its name.
+    if (element == false) {
+        let operand = pirOperandOf(program, f, l, handle)
+        if (l.ok == false) { return }
+        pirEmitStep(l, PirLowOp.ARG, written.child1, operand, 0)
+    }
     let walkMakes = l.named and l.letOf.contains(addressOf(at) as U64)
     let mut emitted = PirLowOp.CALL
     if (walkMakes) { emitted = PirLowOp.NOTHING }
