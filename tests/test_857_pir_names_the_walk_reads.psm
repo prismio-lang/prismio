@@ -121,3 +121,19 @@ fn two_names_in_sibling_blocks() {
     let h = Held { name: "held".clone() }
     assert(twice(h, 2) == 12)
 }
+
+// Returned while it may still hold the borrow.
+fn kept(v: Vec<String>, c: Bool) -> String {
+    let mut op: String = v[0]
+    if (c) { op = marked(op) }
+    return op
+}
+
+@test
+fn a_view_name_returned() {
+    let mut ops = Vec<String>()
+    ops.push("a text long enough for the heap".clone())
+    assert(kept(ops, false).length == 31)
+    assert(kept(ops, true).length == 35)
+    assert(ops[0].length == 31)
+}
