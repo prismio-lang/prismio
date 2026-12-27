@@ -182,7 +182,8 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
                 and ptr_to_node(ptr_to_node(source).child1).kind == NodeKind.LITERAL_EXPR)
             or (l.named and l.borrowers.contains("$borrow") and kind == NodeKind.IDENTIFIER_EXPR
                 and program.types.kind[f.valType[value]] == PirTypeKind.SLICE)
-        if (constant == false and pirIsStoredField(program, f, value) == false) {
+        if (constant == false and pirIsStoredField(program, f, value) == false
+                and (l.borrowers.contains("$borrow") == false or pirIsNumberOptional(program.types, f.valType[value]) == false)) {
             pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
             return
         }
