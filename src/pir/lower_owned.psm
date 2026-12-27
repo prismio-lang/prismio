@@ -108,6 +108,12 @@ public fn pirSecondHolds(l: PirLowering, value: Int, name: String) -> Bool {
     return i >= 0 and l.boundValue[i] >= 0 and pirSameAs(l, l.boundValue[i]) == pirSameAs(l, value)
 }
 
+// Whether `value` is what a `match` arm bound, which the walk declares under the name that
+// reads it. No statement writes a binder, so the slot holds that value.
+public fn pirBinderHolds(l: PirLowering, value: Int) -> Bool {
+    return pirHas(l.binderValues, pirSameAs(l, value))
+}
+
 // Whether `value` is an owned result still waiting for what releases or takes it.
 public fn pirIsTemporary(l: PirLowering, value: Int) -> Bool {
     return pirHas(l.pending, pirSameAs(l, value))

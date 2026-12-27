@@ -32,6 +32,7 @@ public fn pirSlotHolds(program: PirProgram, f: PirFunc, l: PirLowering, value: I
     // No call writes it (an `inout` is never a number), so only a statement can change it.
     return pirBoundAs(l, value, n.s1) or pirSecondHolds(l, value, n.s1)
         or pirHasPlainSlot(program, f, l, value, n.s1) or pirViewSlot(l, n.s1)
+        or (l.borrowers.contains("$borrow") and pirBinderHolds(l, value))
 }
 
 // Whether `name` is declared only by a `let` of an element where it lies and never assigned,
