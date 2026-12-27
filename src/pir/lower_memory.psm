@@ -685,7 +685,8 @@ public fn pirLowerElementSet(program: PirProgram, f: PirFunc, l: PirLowering, no
             indexPtr = written.child2
             valuePtr = ptr_to_node(statement).child2
         }
-    } else if (pirIsElementCall(written, "list_set", 3) or pirIsElementCall(written, "slice_set", 3)) {
+    } else if (pirIsElementCall(written, "list_set", 3) or pirIsElementCall(written, "slice_set", 3)
+            or (l.borrowers.contains("$borrow") and pirIsElementCall(written, "list_set_exclusive", 3))) {
         basePtr = written.child2
         indexPtr = ptr_to_node(basePtr).next
         valuePtr = ptr_to_node(indexPtr).next
