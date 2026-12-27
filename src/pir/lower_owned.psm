@@ -802,7 +802,7 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
             return
         }
         // A binding the walk declares where the call or literal that initialises it is emitted.
-        if (pirBindsNumber(program, l, stmt) or pirBindsElement(stmt) or nodeIsNull(stmt.child2)
+        if (pirBindsNumber(program, l, stmt) or pirBindsLent(l, stmt) or nodeIsNull(stmt.child2)
                 or pirDeclaresEmpty(program, stmt) or pirDeclaresNone(l, stmt)) {
             // Emitted from the builder's record of the write (pirLowerWrite). One with no
             // value yet is released by the scope all the same.
@@ -1256,6 +1256,14 @@ private fn pirDeclaresEmpty(program: PirProgram, stmt: ASTNode) -> Bool {
     return pirBindsOwned(program, stmt)
 }
 
+// `pirBindsElement`, and, for a function refused without it, an optional element too.
+private fn pirBindsLent(l: PirLowering, stmt: ASTNode) -> Bool {
+    if (pirBindsElement(stmt)) { return true }
+    if (l.borrowers.contains("$borrow") == false or nodeIsNull(stmt.child2)) { return false }
+    let init = ptr_to_node(stmt.child2)
+    return pirIsElementRead(init) and nodeHasType(init) and nodeGetType(init).kind == TypeKind.OPTIONAL
+}
+
 // A `let` of `none`, whatever its type: the walk writes it from the source.
 private fn pirDeclaresNone(l: PirLowering, stmt: ASTNode) -> Bool {
     return l.borrowers.contains("$borrow") and nodeExists(stmt.child2)
@@ -1307,13 +1315,13 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
         if (declared >= 0) { pirName(l, declared, made) }
         return
     }
-    if (stmt.kind == NodeKind.VARIABLE_DECL and nodeExists(stmt.child2) and pirBindsElement(stmt) == false
+    if (stmt.kind == NodeKind.VARIABLE_DECL and nodeExists(stmt.child2) and pirBindsLent(l, stmt) == false
             and pirBindsNumber(program, l, stmt) == false and pirIsSecondName(stmt.child2)) {
         pirOwnedSecondLet(f, l, write)
         return
     }
     if (pirBindsNumber(program, l, ptr_to_node(named)) == false
-            and (stmt.kind != NodeKind.VARIABLE_DECL or pirBindsElement(stmt) == false)) {
+            and (stmt.kind != NodeKind.VARIABLE_DECL or pirBindsLent(l, stmt) == false)) {
         return
     }
     let value = f.writes.value[write]
@@ -1323,7 +1331,7 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
         let source = ptr_to_node(stmt.child2)
         if (source.kind != NodeKind.LITERAL_EXPR and source.kind != NodeKind.IDENTIFIER_EXPR
                 and source.kind != NodeKind.NONE_LITERAL_EXPR and pirIsWrappedAddress(l, stmt.child2) == false
-                and (stmt.kind != NodeKind.VARIABLE_DECL or pirBindsElement(stmt) == false)) {
+                and (stmt.kind != NodeKind.VARIABLE_DECL or pirBindsLent(l, stmt) == false)) {
             let operand = pirOperandOf(program, f, l, value)
             if (l.ok == false) { return }
             pirEmitStep(l, PirLowOp.ARG, stmt.child2, operand, 0)
@@ -1331,7 +1339,7 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
     }
     // A subscript a step computed is handed to the `let` that reads the element itself, so
     // that a call in it runs once.
-    if (stmt.kind == NodeKind.VARIABLE_DECL and nodeExists(stmt.child2) and pirBindsElement(stmt) and value >= 0) {
+    if (stmt.kind == NodeKind.VARIABLE_DECL and nodeExists(stmt.child2) and pirBindsLent(l, stmt) and value >= 0) {
         let index = pirElementIndex(ptr_to_node(stmt.child2))
         if (nodeExists(index) and pirRunsSomething(index)) {
             let read = f.valDef[value]
