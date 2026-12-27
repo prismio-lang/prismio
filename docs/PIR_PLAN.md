@@ -2058,6 +2058,9 @@ Stride tiling split and L4 were not started here.
 **Then:** a struct or number-array literal nested in a pushed one is written by the push, where no later field writes
 (the first cut did not ask that, and read a global after a later call had changed it). 65 refusals, plus 4 in test_855.
 Then a second `let`'s name reads the value it binds, and a local array of numbers is passed by its name: 59, plus those 4.
+Then `let _ =` of a `Void` call, a zeroed array declared in a loop's function, and a nullable pointer field: 53, plus 4.
+`HOLD` is not built. Of the shapes it was for, `v[next()]` handed to a store or a call has no write between: what it
+needs is the index handed to the element's reader, not a held element.
 
 #### Order
 
