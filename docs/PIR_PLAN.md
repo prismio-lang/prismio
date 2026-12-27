@@ -1831,6 +1831,29 @@ in. Moving them to lowering means deciding from PIR's facts, which is L4.
 zero fill and copy (`BulkPlan`) and the range guard (`RangeDecision`, its instructions recorded by `ir.range_ops`)
 decide first and emit from what they decided. Stride tiling is not split. L4 is not started.
 
+**L4, first slice (2026-12-27): a shadow that changes nothing.** `pir/facts_guards.psm` asks the graph, for a
+range `for` in which no call, push, spawn, join or inner loop can change a length, which accesses `v[i]` (`i` the
+counter, `v` the same value every turn) one preheader guard would prove. `--pir-coverage` prints it. Set beside
+`ir/ranges.psm`'s decisions over `tests/` and the hosted benchmarks, by loop:
+
+| | Loops |
+|---|---:|
+| Both prove every access | 139 |
+| Same number proved, different total | 6 |
+| The graph proves fewer | 11 |
+| The graph proves more | 0 |
+| Only the graph reports (the syntax pass does not version the loop, or does not report it) | 50 |
+| The graph proves nothing | 287 |
+| Only the syntax pass proves (`while` loops, other indexes, loops that call) | 117 |
+
+**No decision has moved.** The syntax passes still make every one. What is left for L4, in order: emit the guard
+from the graph's answer for this class (the same `RangeDecision` as `irDecideForRange`); indexes beside the
+counter; calls that cannot resize; `while` loops and relations; then the push, flat and bulk guards, and tiling.
+
+**L4 does not gate deleting the walk.** The guards are asked by the loop pieces both emitters share
+(`irForOpen`, `irWhileOpen`), and read syntax, not the walk. They outlive it as they are. `ir/nowrap.psm` outlives
+it too, whatever L4 does: `ir/param_ranges.psm` uses it for the ranges that seed the graph's own facts.
+
 **Two things this plan does not solve, which block deleting the walk (§20.6, "what a claim here has to respect"):**
 
 1. *Every refused function is emitted by the walk.* The compiler has 18. Across `tests/`, the hosted benchmarks and

@@ -3633,3 +3633,58 @@ def run_pir_facts_values_test():
         return False
     print(f"{GREEN}[PASS] pir_facts_values{RESET}")
     return True
+
+
+@harness_test(suite="codegen", reads=[])
+def run_pir_loop_guards_test():
+    """What the graph's loop-guard question answers (docs/PIR_PLAN.md §20.7, L4).
+
+    Nothing reads the answer yet, so only `--pir-coverage` can hold it: a loop that
+    grows its Vec or replaces it must prove nothing, and an index that is not the
+    counter is not proved.
+    """
+    print(f"\n{BLUE}--- Running pir_loop_guards ---{RESET}")
+    program = """import std.io.println
+fn sum(v: Vec<Int>, n: Int) -> Int {
+    let mut t = 0
+    for i in 0..<n { t = t + v[i] }
+    return t
+}
+fn grows(inout v: Vec<Int>, n: Int) -> Int {
+    let mut t = 0
+    for i in 0..<n {
+        t = t + v[i]
+        v.push(i)
+    }
+    return t
+}
+fn shifted(v: Vec<Int>, inout w: Vec<Int>, n: Int) {
+    for i in 0..<n {
+        if (i > 2) { w[i] = v[i] + v[i - 1] } else { w[i] = 0 }
+    }
+}
+fn swapped(a: Vec<Int>, b: Vec<Int>, n: Int) -> Int {
+    let mut v = a.clone()
+    let mut t = 0
+    for i in 0..<n {
+        t = t + v[i]
+        v = b.clone()
+    }
+    return t
+}
+fn main() { println(sum([1, 2], 2)) }
+"""
+    with tempfile.TemporaryDirectory(prefix="prismio-pir-guards-") as tmp:
+        source = Path(tmp) / "guards.psm"
+        source.write_text(program)
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "--pir-coverage",
+                             "-o", str(Path(tmp) / "guards.ll")])
+    got = [(int(a), int(b)) for a, b in
+           re.findall(r"pir guard: line \d+ proved (\d+) of (\d+)", built.stdout)]
+    want = [(1, 1), (0, 1), (3, 4), (0, 1)]
+    if built.returncode != 0 or got != want:
+        print(f"{RED}[FAIL] pir loop guards: expected {want}, got {got}{RESET}")
+        print(built.stderr)
+        return False
+    print(f"{GREEN}[PASS] {len(want)} loops answered as expected{RESET}")
+    return True
