@@ -326,7 +326,7 @@ public fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     let kind = program.types.kind[f.valType[object]]
     // Nor does a pointer under its own name, whose slot the walk reads.
     let written = ptr_to_node(objectPtr)
-    if (kind == PirTypeKind.PTR and l.named and l.borrowers.contains("$borrow")
+    if ((kind == PirTypeKind.PTR or kind == PirTypeKind.DATAELEMENT) and l.named and l.borrowers.contains("$borrow")
             and written.kind == NodeKind.IDENTIFIER_EXPR
             and (written.s1.equals(f.valBinding[object]) or written.s1.equals(f.valName[object]))) {
         return -1
@@ -502,6 +502,11 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
     let value = pirResultAt(f, node, 0)
     // A String, struct or Vec read is the element where it lies, borrowed.
     let lent = pirIsLentElement(program.types, f.valType[value]) or pirIsNumberArray(program.types, f.valType[value])
+    // A row of a data view, which the walk's `let` reads itself.
+    if (l.named and l.borrowers.contains("$borrow") and program.types.kind[f.valType[value]] == PirTypeKind.DATAELEMENT
+            and f.valBinding[value].equals("") == false) {
+        return
+    }
     if (pirHolds(program, f, value, PirHeldAs.COMPUTED) == false and lent == false) {
         pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
         return

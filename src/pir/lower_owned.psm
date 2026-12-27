@@ -1085,6 +1085,11 @@ public fn pirBindsElement(stmt: ASTNode) -> Bool {
     if (nodeIsNull(stmt.child2)) { return false }
     let init = ptr_to_node(stmt.child2)
     if (init.kind == NodeKind.SLICE_EXPR) { return true }
+    // A row of a data view is the view and an index: it owns nothing.
+    if (init.kind == NodeKind.INDEX_EXPR and nodeExists(init.child1) and nodeHasType(ptr_to_node(init.child1))
+            and nodeGetType(ptr_to_node(init.child1)).kind == TypeKind.DATAVIEW) {
+        return true
+    }
     return pirIsElementRead(init) and nodeHasType(init)
         and (nodeGetType(init).kind == TypeKind.STRING or nodeGetType(init).kind == TypeKind.STRUCT
             or nodeGetType(init).kind == TypeKind.LIST)
