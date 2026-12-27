@@ -458,7 +458,10 @@ private fn pirCollection(program: PirProgram, f: PirFunc, l: PirLowering, node: 
     if (pirIsBorrowedCollection(program.types, f.valType[base]) == false
             or (pirReadsBorrow(f, base, basePtr) == false and pirReadsBorrow(f, same, basePtr) == false
                 and pirReadsVersion(f, l, base, basePtr) == false
-                and (pirIsBound(l, base) == false or ptr_to_node(basePtr).kind != NodeKind.IDENTIFIER_EXPR))) {
+                and (pirIsBound(l, base) == false or ptr_to_node(basePtr).kind != NodeKind.IDENTIFIER_EXPR)
+                // Or under the name a second `let` gave it.
+                and (l.borrowers.contains("$borrow") == false or written.kind != NodeKind.IDENTIFIER_EXPR
+                    or pirSecondHolds(l, base, written.s1) == false))) {
         pirRefuse(l, "a collection that is no borrowed one")
         return 0
     }
