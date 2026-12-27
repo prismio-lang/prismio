@@ -14,20 +14,26 @@
 // `prismio build`. The rest of the features come from the compiler's semantic index (IDE_PROTOCOL.md).
 
 import analysis
-import completion
+import completionrun
 import documents
 import edits
 import features
+import findings
 import formatting
 import index
 import locator
 import manifest
 import positions
+import programs
 import projects
 import protocol
 import report
 import runner
+import scratch
+import shared
+import stamps
 import tokens
+import toolchain
 import transport
 import uri
 import std.fs
@@ -42,7 +48,13 @@ import std.time
 // How long the client must be quiet before the program is checked. Short enough that a pause
 // in typing shows its errors, long enough that typing does not start a run per keystroke.
 let DEBOUNCE_MS = 150
+// However fast the typing, a change waits no longer than this for its check to start.
+let MAX_WAIT_MS = 600
+// The longest the compiler may take over one attempt at a completion.
+let COMPLETION_LIMIT_MS = 8000
 let IDLE_MS = 60000
+// The longest a check may take before it is given up on; PRISMIO_LSP_CHECK_TIMEOUT_MS overrides it, for tests.
+let CHECK_LIMIT_MS = 60000
 
 struct Server {
     version: String,
@@ -57,31 +69,44 @@ struct Server {
     compiler: String,
     scratchDirectory: String,
     analysis: Analysis,
-    // Documents changed since the last run started.
+    // What the running check read, and what a manifest's check reads.
+    read: Snapshot,
+    completion: CompletionRun,
+    // What each file on disk looked like when last read.
+    onDisk: Stamps,
+    tools: Toolchain,
+    // Paths changed since the programs they belong to were queued; the first `dirtyCount` are waiting. A
+    // count rather than a removal, because a `String` removed from a Vec is not released.
     dirty: Vec<String>,
+    dirtyCount: Int,
     // Milliseconds on `clock` when the text last changed. An integer, not an `Instant`: a store
     // of an owned value into a field is never released, and an `Instant` is a heap value.
     clock: Instant,
     lastChangeMs: Int,
-    // Which files this server has published diagnostics for, and for which program: a program
-    // that no longer reports a file clears it, and another program's files are left alone.
-    publishedUris: Vec<String>,
-    publishedOwners: Vec<String>,
-    // The programs that have been checked, by entry file. Each has an index file in the scratch
-    // directory, `index-<position>.jsonl`, replaced when a run of that program finishes.
-    entries: Vec<String>,
-    // The keywords of the language, asked of the compiler the first time completion wants them.
-    keywords: Vec<String>,
-    keywordsLoaded: Bool,
+    // When the oldest change not yet taken up arrived.
+    firstChangeMs: Int,
+    // The wall-clock time the running check started, in milliseconds since 1970.
+    checkStartedWall: I64,
+    // Cell 0 is the path of the last change.
+    lastChanged: Vec<String>,
+    // What the client can do: register file watchers, and be told to ask for hints and tokens again.
+    watches: Bool,
+    refreshHints: Bool,
+    refreshTokens: Bool,
+    checkLimitMs: Int,
+    // The programs that are being or have been checked, and which wait for a check.
+    table: Programs,
+    // Set when a check has ended or an edit has been taken up: a waiting request may now be answerable.
+    settled: Bool,
+    // Set when a change on disk may matter to programs that did not read the file.
+    recheckAll: Bool,
     // Requests that need the analysis of the text as it now is, kept until it arrives: the numbers of
     // their files in the scratch directory. A request is a file rather than a string so that an answered
     // or cancelled one can be forgotten, which a string in a Vec cannot be.
     pending: Vec<Int>,
     pendingNext: Int,
-    // The files whose last check met expected diagnostics (`@expect`, `// expect-error:`), and for
-    // each the end-of-line hints that show them: `line<TAB>character<TAB>text` lines.
-    expectedPaths: Vec<String>,
-    expectedHints: Vec<String>
+    // The manifests already shown for having no target.
+    explained: Vec<String>
 }
 
 // Runs the server until the client exits or closes standard input. The exit status is the
@@ -91,6 +116,10 @@ public fn lspServe(version: String, compiler: String) -> Int {
     // The checks it starts are this compiler, not the project host a launcher would route to.
     process.setEnv("PRISMIO_INTERNAL_HOSTED", "1")
 
+    scratchSweep()
+    let directory = scratchDirectoryPath()
+    // A directory under this process's name is a killed server's whose id has come round again.
+    scratchRemove(directory)
     let server = Server {
         version: version.clone(),
         initialized: false,
@@ -98,41 +127,52 @@ public fn lspServe(version: String, compiler: String) -> Int {
         done: false,
         exitCode: 1,
         utf16: true,
-        docs: documents(serverScratchDirectoryPath()),
+        docs: documents(directory),
         programs: programCache(),
         compiler: serverCompilerPath(compiler),
-        scratchDirectory: serverScratchDirectoryPath(),
+        scratchDirectory: directory.clone(),
         analysis: idleAnalysis(),
+        read: snapshot(directory),
+        completion: idleCompletion(),
+        onDisk: stamps(),
+        tools: toolchain(serverCompilerPath(compiler)),
         dirty: [],
+        dirtyCount: 0,
         clock: Instant.now(),
         lastChangeMs: 0,
-        publishedUris: [],
-        publishedOwners: [],
-        entries: [],
-        keywords: [],
-        keywordsLoaded: false,
+        firstChangeMs: 0,
+        checkStartedWall: 0 as I64,
+        lastChanged: ["".clone()],
+        watches: false,
+        refreshHints: false,
+        refreshTokens: false,
+        checkLimitMs: serverCheckLimit(),
+        table: programs(directory),
+        settled: false,
+        recheckAll: false,
         pending: [],
         pendingNext: 0,
-        expectedPaths: [],
-        expectedHints: []
+        explained: []
     }
     makeDirectory(server.scratchDirectory)
 
     while (server.done == false) {
-        let ready = waitReadable(0, server.analysis.descriptor(), server.timeoutMilliseconds())
+        let ready = waitReadable([0, server.analysis.descriptor(), server.completion.descriptor()],
+                                 server.timeoutMilliseconds())
         let which = ready.unwrapOr(0 - 1)
         if (which == 0) {
             server.serveOne()
         } else if (which == 1) {
             server.pumpAnalysis()
+        } else if (which == 2) {
+            server.pumpCompletion()
         }
         server.tick()
     }
 
     server.analysis.cancel()
-    server.docs.discard()
-    server.discardIndexes()
-    removeDirectory(server.scratchDirectory)
+    server.completion.cancel()
+    scratchRemove(server.scratchDirectory)
     return server.exitCode
 }
 
@@ -145,34 +185,128 @@ fn serverCompilerPath(launched: String) -> String {
     return launched.clone()
 }
 
-// Where this server's scratch files go: under the system's temporary directory, in a directory
-// of its own named for the process so two servers do not meet.
-fn serverScratchDirectoryPath() -> String {
-    let mut base = process.env("TMPDIR").unwrapOr("")
-    if (base.equals("")) { base = process.env("TEMP").unwrapOr("") }
-    if (base.equals("")) { base = process.env("TMP").unwrapOr("") }
-    if (base.equals("")) { base = "/tmp" }
-    return joinPath(base, "prismio-lsp-".concat(process.pid.toString()))
+fn serverCheckLimit() -> Int {
+    let named = process.env("PRISMIO_LSP_CHECK_TIMEOUT_MS").unwrapOr("").parseInt().unwrapOr(0)
+    if (named > 0) { return named }
+    return CHECK_LIMIT_MS
+}
+
+// `textDocument/publishDiagnostics`; `version` is left out when it is negative (the file is not open).
+fn serverDiagnostics(uri: String, version: Int, diagnosticsJson: String) -> String {
+    let out = JsonWriter()
+    out.beginObject()
+    out.key("uri")
+    out.string(uri)
+    if (version >= 0) {
+        out.key("version")
+        out.int(version)
+    }
+    out.key("diagnostics")
+    out.raw(diagnosticsJson)
+    out.endObject()
+    return rpcNotification("textDocument/publishDiagnostics", out.finish())
 }
 
 impl Server {
-    // How long the loop may sleep: until the debounce expires if a run is waiting for it,
-    // otherwise a long time. A running check is waited on through its descriptor, not a timer.
+    // How long the loop may sleep: until a running child's time is up, until the changes are due to be taken
+    // up, not at all while a program waits to be checked, and otherwise a long time. A running child is waited
+    // on through its descriptor.
     fn timeoutMilliseconds(self) -> Int {
-        if (self.dirty.length == 0 or self.analysis.active) { return IDLE_MS }
-        let waited = self.nowMs() - self.lastChangeMs
-        if (waited >= DEBOUNCE_MS) { return 0 }
-        return DEBOUNCE_MS - waited
+        // Nothing is left to run: only the client is waited for.
+        if (self.shuttingDown) { return IDLE_MS }
+        let now = self.nowMs()
+        let mut left = IDLE_MS
+        if (self.analysis.active) {
+            left = self.checkLimitMs - (now - self.analysis.startedMs)
+        } else if (self.dirtyCount > 0) {
+            left = self.changesDueMs() - now
+        } else if (self.table.next() >= 0) {
+            left = 0
+        }
+        if (self.completion.active) {
+            let completing = self.completionLimit() - (now - self.completion.startedMs)
+            if (completing < left) { left = completing }
+        }
+        if (left < 0) { return 0 }
+        if (left > IDLE_MS) { return IDLE_MS }
+        return left
+    }
+
+    // When the changes are taken up: once the client is quiet, or the oldest has waited long enough.
+    fn changesDueMs(self) -> Int {
+        let quiet = self.lastChangeMs + DEBOUNCE_MS
+        let longest = self.firstChangeMs + MAX_WAIT_MS
+        if (quiet < longest) { return quiet }
+        return longest
+    }
+
+    fn completionLimit(self) -> Int {
+        if (self.checkLimitMs < COMPLETION_LIMIT_MS) { return self.checkLimitMs }
+        return COMPLETION_LIMIT_MS
     }
 
     fn nowMs(self) -> Int {
         return self.clock.elapsed().asMillis as Int
     }
 
+    // Moves the work along. The one place waiting requests are answered from: when no edit is waiting and
+    // no check is running, none is left waiting.
     fn tick(self) {
-        if (self.dirty.length == 0 or self.analysis.active) { return }
-        if (self.nowMs() - self.lastChangeMs < DEBOUNCE_MS) { return }
-        self.startAnalysis()
+        if (self.completion.active and self.nowMs() - self.completion.startedMs >= self.completionLimit()) {
+            let id = self.completion.id()
+            self.send(rpcResult(id, self.completion.giveUp(self.tools)))
+        }
+        if (self.shuttingDown) { return }
+        if (self.analysis.active) {
+            if (self.nowMs() - self.analysis.startedMs >= self.checkLimitMs) { self.abandonCheck() }
+        }
+        if (self.analysis.active == false) {
+            if (self.dirtyCount > 0) {
+                if (self.nowMs() < self.changesDueMs()) { return }
+                self.takeChanges()
+            }
+            self.startNext()
+        }
+        if (self.settled and self.dirtyCount == 0) {
+            self.settled = false
+            self.serveWaiting()
+        }
+    }
+
+    fn pumpCompletion(self) {
+        if (self.completion.pump() == false) { return }
+        let id = self.completion.id()
+        let result = self.completion.finish(self.tools, self.docs, self.nowMs())
+        if (result.equals("") == false) { self.send(rpcResult(id, result)) }
+    }
+
+    // A completion nobody will use any more is stopped and answered as cancelled.
+    fn cancelCompletion(self) {
+        if (self.completion.active == false) { return }
+        let id = self.completion.id()
+        self.completion.cancel()
+        self.send(rpcError(id, REQUEST_CANCELLED, "the request was cancelled"))
+    }
+
+    // After `shutdown` nothing more is run: what waits is answered as cancelled.
+    fn shutDown(self) {
+        self.shuttingDown = true
+        self.analysis.cancel()
+        self.cancelCompletion()
+        while (self.pending.length > 0) {
+            let file = self.pendingFile(self.pending[0])
+            let waiting = parseJson(readFile(file))
+            if (waiting.ok) {
+                self.send(rpcError(waiting.raw(waiting.member(waiting.root, "id").unwrapOr(0 - 1)), REQUEST_CANCELLED,
+                                   "the server is shutting down"))
+            }
+            deleteFile(file)
+            self.pending.removeAt(0)
+        }
+    }
+
+    fn pendingFile(self, number: Int) -> String {
+        return joinPath(self.scratchDirectory, "pending-".concat(number.toString(), ".json"))
     }
 
     fn send(self, body: String) {
@@ -222,12 +356,16 @@ impl Server {
             return
         }
         if (method.equals("initialized")) {
-            self.registerWatchers()
+            if (self.watches) { self.registerWatchers() }
             return
         }
         if (method.equals("shutdown")) {
-            self.shuttingDown = true
+            self.shutDown()
             self.send(rpcResult(idRaw, "null"))
+            return
+        }
+        if (self.shuttingDown and isRequest) {
+            self.send(rpcError(idRaw, INVALID_REQUEST, "the server is shutting down"))
             return
         }
         if (method.equals("textDocument/didOpen")) {
@@ -242,8 +380,12 @@ impl Server {
             self.didClose(message)
             return
         }
-        if (method.equals("textDocument/didSave") or method.equals("workspace/didChangeWatchedFiles")) {
-            self.markAllDirty()
+        if (method.equals("textDocument/didSave")) {
+            self.didSave(message)
+            return
+        }
+        if (method.equals("workspace/didChangeWatchedFiles")) {
+            self.didChangeWatched(message)
             return
         }
         if (method.equals("$/cancelRequest")) {
@@ -271,6 +413,9 @@ impl Server {
             }
         }
         self.utf16 = clientUtf8 == false
+        self.watches = self.clientCan(message, "workspace.didChangeWatchedFiles.dynamicRegistration")
+        self.refreshHints = self.clientCan(message, "workspace.inlayHint.refreshSupport")
+        self.refreshTokens = self.clientCan(message, "workspace.semanticTokens.refreshSupport")
         let rootUri = message.path(message.root, "params.rootUri")
         if (rootUri != none) { self.programs.root = uriToPath(message.text(expect(rootUri))) }
         self.initialized = true
@@ -306,6 +451,11 @@ impl Server {
         self.send(rpcResult(idRaw, out.finish()))
     }
 
+    fn clientCan(self, message: JsonDocument, capability: String) -> Bool {
+        let node = message.path(message.root, "params.capabilities.".concat(capability))
+        return node != none and message.bool(expect(node))
+    }
+
     fn didOpen(self, message: JsonDocument) {
         let item = message.path(message.root, "params.textDocument").unwrapOr(0 - 1)
         let uri = message.text(message.member(item, "uri").unwrapOr(0 - 1))
@@ -313,7 +463,7 @@ impl Server {
         let version = message.int(message.member(item, "version").unwrapOr(0 - 1))
         let text = message.text(message.member(item, "text").unwrapOr(0 - 1))
         self.docs.open(uri, version, text)
-        self.markDirty(uriToPath(uri))
+        self.markChanged(uriToPath(uri))
     }
 
     fn didChange(self, message: JsonDocument) {
@@ -327,30 +477,98 @@ impl Server {
         if (count == 0) { return }
         let last = message.element(changes, count - 1).unwrapOr(0 - 1)
         self.docs.change(uri, version, message.text(message.member(last, "text").unwrapOr(0 - 1)))
-        self.markDirty(uriToPath(uri))
+        self.markChanged(uriToPath(uri))
     }
 
     // A closed document goes back to what is on disk, which may differ from what was typed.
     fn didClose(self, message: JsonDocument) {
         let uri = message.text(message.path(message.root, "params.textDocument.uri").unwrapOr(0 - 1))
         self.docs.close(uri)
-        self.markDirty(uriToPath(uri))
+        self.markChanged(uriToPath(uri))
     }
 
-    // --- running the compiler ----------------------------------------------
+    // --- what changed -------------------------------------------------------
 
-    // The text changed, so any run in flight is about text that no longer exists.
-    fn markDirty(self, path: String) {
-        self.analysis.cancel()
-        self.lastChangeMs = self.nowMs()
-        for known in self.dirty {
-            if (known.equals(path)) { return }
+    // The text at `path` changed. A run in flight is about text that no longer exists, so it is killed and
+    // its program stays queued — unless the last run of that program was killed too: then it is let finish, so
+    // that typing without pause still shows results.
+    fn markChanged(self, path: String) {
+        if (self.analysis.active and self.table.wasInterrupted(self.analysis.slot) == false) {
+            self.table.interrupt(self.analysis.slot)
+            self.analysis.cancel()
         }
-        self.dirty.push(path.clone())
+        self.lastChangeMs = self.nowMs()
+        self.lastChanged[0] = path.clone()
+        if (self.dirtyCount == 0) { self.firstChangeMs = self.lastChangeMs }
+        for i in 0..<self.dirtyCount {
+            if (self.dirty[i].equals(path)) { return }
+        }
+        if (self.dirtyCount < self.dirty.length) {
+            self.dirty[self.dirtyCount] = path.clone()
+        } else {
+            self.dirty.push(path.clone())
+        }
+        self.dirtyCount = self.dirtyCount + 1
     }
 
     fn markAllDirty(self) {
-        for path in self.docs.paths { self.markDirty(path) }
+        for path in self.docs.paths { self.markChanged(path) }
+    }
+
+    // An open document's text is already what was checked, so saving it changes nothing. A saved manifest
+    // does: its targets are read from the disk.
+    fn didSave(self, message: JsonDocument) {
+        let path = uriToPath(message.text(message.path(message.root, "params.textDocument.uri").unwrapOr(0 - 1)))
+        if (path.equals("")) { return }
+        if (manifestIsPath(path)) {
+            self.markAllDirty()
+            self.markChanged(path)
+        } else if (self.docs.indexOfPath(path) == none) {
+            self.markChanged(path)
+        }
+    }
+
+    // Files changed on disk. A created or deleted one can change what any import resolves to, so everything
+    // checked is checked again. A changed one matters when no document holds its text and it differs from what
+    // was last read.
+    //
+    // An editor that saves by renaming a new file over the old one is reported as a creation, or a deletion
+    // and a creation: a "deleted" file that is there, and a "created" one already read, have only changed.
+    fn didChangeWatched(self, message: JsonDocument) {
+        let changes = message.path(message.root, "params.changes")
+        if (changes == none) { return }
+        for change in message.children(expect(changes)) {
+            let path = uriToPath(message.text(message.member(change, "uri").unwrapOr(0 - 1)))
+            if (path.equals("")) { continue }
+            let type = message.int(message.member(change, "type").unwrapOr(0 - 1))
+            let there = fileExists(path)
+            if ((type == 1 and self.onDisk.known(path) == false) or (type == 3 and there == false)) {
+                self.onDisk.record(path, unixTime().asMillis + (1 as I64))
+                self.recheckAll = true
+                self.markAllDirty()
+                self.markChanged(path)
+                continue
+            }
+            let manifest = manifestIsPath(path)
+            if (manifest == false and self.docs.indexOfPath(path) != none) { continue }
+            if (self.onDisk.unchanged(path)) { continue }
+            self.onDisk.record(path, unixTime().asMillis + (1 as I64))
+            // Its targets may have moved.
+            if (manifest) {
+                self.markAllDirty()
+            } else if (self.readByAny(path) == false) {
+                // A file no program read may be what an import failed to find.
+                self.recheckAll = true
+            }
+            self.markChanged(path)
+        }
+    }
+
+    fn readByAny(self, path: String) -> Bool {
+        for slot in 0..<self.table.count() {
+            if (self.table.contains(slot, path)) { return true }
+        }
+        return false
     }
 
     fn textOf(self, path: String) -> String {
@@ -359,37 +577,87 @@ impl Server {
         return readFile(path)
     }
 
-    // A manifest is checked in process, at once: no child, no index.
-    fn checkManifests(self) {
-        let mut at = 0
-        while (at < self.dirty.length) {
-            if (manifestIsPath(self.dirty[at])) {
-                let path = self.dirty[at].clone()
-                self.dirty.removeAt(at)
-                self.publishManifest(path)
-            } else {
-                at = at + 1
+    fn programOf(self, path: String) -> Program {
+        return self.programs.programFor(path, self.textOf(path), self.docs.attemptFor(path))
+    }
+
+    // Takes up the changes: the program of each changed open document is queued first, then every checked
+    // program that reads a changed file.
+    fn takeChanges(self) {
+        let count = self.dirtyCount
+        self.dirtyCount = 0
+        self.settled = true
+        // Something changed, so a check that failed is worth making again.
+        self.table.forgetFailures()
+        for i in 0..<count {
+            if (manifestIsPath(self.dirty[i]) == false) { continue }
+            self.publishManifest(self.dirty[i])
+            // Its targets decide which programs there are.
+            for slot in 0..<self.table.count() {
+                if (self.table.checked(slot) and self.superseded(slot)) { self.retire(slot) }
+            }
+        }
+        // Backwards, so that the first change taken up ends at the head of the queue.
+        let mut at = count
+        while (at > 0) {
+            at = at - 1
+            let path = self.dirty[at].clone()
+            if (manifestIsPath(path)) { continue }
+            for slot in 0..<self.table.count() {
+                if (self.table.contains(slot, path) and self.superseded(slot)) { self.retire(slot) }
+            }
+            if (self.docs.indexOfPath(path) != none and path.endsWith(".psm")) {
+                self.table.queueFirst(self.table.slot(self.programOf(path)))
+            }
+        }
+        for i in 0..<count {
+            for slot in 0..<self.table.count() {
+                if (self.table.contains(slot, self.dirty[i])) { self.table.queueLast(slot) }
+            }
+        }
+        if (self.recheckAll) {
+            self.recheckAll = false
+            for slot in 0..<self.table.count() {
+                if (self.table.checked(slot)) { self.table.queueLast(slot) }
             }
         }
     }
 
+    // A program that is no longer one: its entry is gone, or the file is now checked through another
+    // program (a manifest now names one, or a `main` was removed).
+    fn superseded(self, slot: Int) -> Bool {
+        let entry = self.table.entries[slot].clone()
+        if (self.docs.indexOfPath(entry) == none and fileExists(entry) == false) { return true }
+        return self.programOf(entry).entry.equals(entry) == false
+    }
+
+    fn retire(self, slot: Int) {
+        let mut paths: Vec<String> = []
+        findingsPaths(self.table.reportFile(slot), paths)
+        self.table.retire(slot)
+        self.publish(paths, false)
+    }
+
+    // --- running the compiler ----------------------------------------------
+
+    // A manifest is checked in process, at once: no child, no index. A closed one is shown only when no
+    // target can be read from it, since it then explains the errors missing from its project.
     fn publishManifest(self, path: String) {
         let uri = pathToUri(path)
         let open = self.docs.indexOfPath(path)
-        if (open == none) {
-            // Closed: what it said is withdrawn.
-            self.send(self.diagnosticsMessage(uri, "[]"))
-            self.forget(uri, "manifest")
-            return
-        }
-        let file = self.docs.files[expect(open)]
         let mut arguments: Vec<String> = []
         arguments.push("check")
         arguments.push(path.clone())
         arguments.push("--diagnostic-format=json")
-        arguments.push("--overlay")
-        arguments.push(path.clone())
-        arguments.push(file.clone())
+        if (open != none) {
+            arguments.push("--overlay")
+            arguments.push(path.clone())
+            arguments.push(self.docs.files[expect(open)].clone())
+        } else if (self.programs.manifestWithoutTargets(path).equals("")) {
+            // Closed and readable: what it said is withdrawn.
+            self.send(self.diagnosticsMessage(uri, "[]"))
+            return
+        }
         let ran = runCapturedErrors(self.compiler, arguments, 8000)
         if (ran.ok == false) {
             self.send(logMessage(2, "checking ".concat(path, " ended without a result")))
@@ -397,307 +665,193 @@ impl Server {
         }
         let report = parseReport(ran.output)
         if (report.complete == false) { return }
-        self.send(self.diagnosticsMessage(uri, self.diagnosticsFor(path, path, report)))
-        self.remember(uri, "manifest")
+        let record = joinPath(self.scratchDirectory, "manifest.txt")
+        // A snapshot of its own, taken without copies: the check that may be running has the other.
+        let now = snapshot(self.scratchDirectory)
+        now.take(self.docs, false, path)
+        findingsRecord(record, path, report, now, self.utf16, false)
+        let mut records: Vec<String> = []
+        records.push(record)
+        self.send(self.diagnosticsMessage(uri, findingsUnion(records, path)))
     }
 
-    fn startAnalysis(self) {
-        self.checkManifests()
-        if (self.dirty.length == 0) { return }
-        let path = self.dirty[0].clone()
-        let program = self.programs.programFor(path, self.textOf(path), self.docs.attemptFor(path))
-        // Every dirty file this run covers is done with it; the others wait for their own.
-        // Edited in place: reassigning the Vec would leak the one it replaces.
-        let mut at = 0
-        while (at < self.dirty.length) {
-            if (self.programs.programFor(self.dirty[at], self.textOf(self.dirty[at]), self.docs.attemptFor(self.dirty[at])).entry.equals(program.entry)) {
-                self.dirty.removeAt(at)
-            } else {
-                at = at + 1
+    // A manifest no target can be read from is what has to be fixed, so it is shown, once: a later change of
+    // it is published as any change is.
+    fn explainManifest(self, entry: String) {
+        let manifest = self.programs.manifestWithoutTargets(entry)
+        if (manifest.equals("")) { return }
+        for known in self.explained {
+            if (known.equals(manifest)) { return }
+        }
+        self.explained.push(manifest.clone())
+        self.publishManifest(manifest)
+    }
+
+    // Starts the next queued check.
+    fn startNext(self) {
+        loop {
+            let slot = self.table.next()
+            if (slot < 0) { return }
+            let entry = self.table.entries[slot].clone()
+            if (self.docs.indexOfPath(entry) == none and fileExists(entry) == false) {
+                self.retire(slot)
+                self.settled = true
+                continue
             }
+            self.explainManifest(entry)
+            let program = Program { entry: entry.clone(), module: self.table.modules[slot].clone(),
+                                    guessed: self.table.guessed[slot] }
+            self.read.take(self.docs, true, "")
+            self.checkStartedWall = unixTime().asMillis
+            if (self.analysis.start(self.compiler, program, self.read, self.table.indexTemp(slot), self.nowMs(), slot)) {
+                return
+            }
+            self.send(logMessage(1, "could not start ".concat(self.compiler, " to check ", entry)))
+            self.table.settle(slot, false)
+            self.settled = true
         }
-        let slot = self.entrySlot(program.entry)
-        if (self.analysis.start(self.compiler, program, self.docs, self.indexTemp(slot)) == false) {
-            self.send(logMessage(1, "could not start ".concat(self.compiler, " to check ", program.entry)))
-        }
+    }
+
+    // A check that has run past its limit is killed and remembered as failed.
+    fn abandonCheck(self) {
+        let entry = self.analysis.entry()
+        let slot = self.analysis.slot
+        self.analysis.cancel()
+        self.send(logMessage(2, "checking ".concat(entry, " took too long and was stopped")))
+        self.table.settle(slot, false)
+        deleteFile(self.table.indexTemp(slot))
+        self.settled = true
     }
 
     fn pumpAnalysis(self) {
         if (self.analysis.pump() == false) { return }
         let entry = self.analysis.entry()
         let report = self.analysis.finish()
+        let slot = self.analysis.slot
+        self.settled = true
         if (report.complete == false) {
             // Killed or crashed. What was shown before is still the best answer there is.
             self.send(logMessage(2, "checking ".concat(entry, " ended without a result")))
-            self.flushPending()
+            self.table.settle(slot, false)
+            deleteFile(self.table.indexTemp(slot))
             return
         }
         // The index of this run replaces the last good one.
-        let slot = self.entrySlot(entry)
-        if (fileExists(self.indexTemp(slot))) {
-            deleteFile(self.indexFile(slot))
-            rename(self.indexTemp(slot), self.indexFile(slot))
+        if (fileExists(self.table.indexTemp(slot))) {
+            deleteFile(self.table.indexFile(slot))
+            rename(self.table.indexTemp(slot), self.table.indexFile(slot))
         }
-        self.publish(entry, report)
+        self.table.settle(slot, true)
+        let mut read: Vec<String> = []
+        for file in indexFiles(self.table.indexFile(slot)) {
+            let path = pathCanonical(file.path)
+            if (file.user) { self.onDisk.record(path, self.checkStartedWall) }
+            read.push(path)
+        }
+        read.push(entry.clone())
+        self.table.setFiles(slot, read)
+
+        let mut paths: Vec<String> = []
+        findingsPaths(self.table.reportFile(slot), paths)
+        findingsRecord(self.table.reportFile(slot), entry, report, self.read, self.utf16, self.table.guessed[slot])
+        findingsPaths(self.table.reportFile(slot), paths)
+        self.publish(paths, true)
         self.nextPrograms(entry, report)
-        self.flushPending()
+        self.refresh(slot)
+    }
+
+    // What the client shows of another open document of the program may have changed with it: its inlay hints
+    // and colours are asked for again. The client asks, and the answer comes from the index; no check starts.
+    fn refresh(self, slot: Int) {
+        let mut other = false
+        for path in self.docs.paths {
+            if (path.equals(self.lastChanged[0]) == false and self.table.contains(slot, path)) { other = true }
+        }
+        if (other == false) { return }
+        if (self.refreshHints) { self.ask("workspace/inlayHint/refresh") }
+        if (self.refreshTokens) { self.ask("workspace/semanticTokens/refresh") }
+    }
+
+    // A request of the client's, whose reply is not waited for.
+    fn ask(self, method: String) {
+        self.pendingNext = self.pendingNext + 1
+        self.send(rpcCall(1000000 + self.pendingNext, method))
     }
 
     // A document the program that was just checked never read (P1075) is tried through the next program it could
     // belong to; a program that reads it is the one it keeps. The attempt is an integer in a Vec, which is replaced
     // in place, and survives edits.
     fn nextPrograms(self, entry: String, report: CheckReport) {
-        let mut outside: Vec<String> = []
-        for found in report.diagnostics {
-            if (found.code.equals("P1075")) { outside.push(found.message.clone()) }
-        }
-        if (outside.length == 0) { return }
         for i in 0..<self.docs.count() {
             let path = self.docs.paths[i]
-            if (path.endsWith(".psm") == false or self.mentionedAsOutside(outside, path) == false) { continue }
+            if (path.endsWith(".psm") == false or findingsSaysOutside(report, path) == false) { continue }
             let text = self.textOf(path)
             // Every open document is overlaid on every run, so a run reports the ones that belong to other programs
             // too; only a document that was checked through this program and not read by it moves on.
             if (self.programs.programFor(path, text, self.docs.attempts[i]).entry.equals(entry) == false) { continue }
             if (self.docs.attempts[i] + 1 < self.programs.programCount(path, text)) {
                 self.docs.attempts[i] = self.docs.attempts[i] + 1
-                self.markDirty(path)
+                self.table.queueLast(self.table.slot(self.programOf(path)))
             }
         }
     }
 
     // --- diagnostics --------------------------------------------------------
 
-    fn publish(self, entry: String, report: CheckReport) {
-        // Everything this run has something to say about, and every open document it covered
-        // even when it has nothing to say: an empty list is how a client learns a file was
-        // checked and is clean. A document the program never reached comes back from the
-        // compiler as "not part of the program" (P1075) and is left alone.
-        let mut paths: Vec<String> = []
-        let mut outside: Vec<String> = []
-        for found in report.diagnostics {
-            if (found.code.equals("P1075")) {
-                outside.push(found.message.clone())
-            }
+    // The report files of every checked program.
+    fn reportFiles(self) -> Vec<String> {
+        let mut files: Vec<String> = []
+        for slot in 0..<self.table.count() {
+            if (self.table.checked(slot)) { files.push(self.table.reportFile(slot)) }
         }
-        self.addPath(paths, entry)
-        for found in report.diagnostics {
-            if (found.code.equals("P1075")) { continue }
-            if (found.path.equals("")) { continue }
-            self.addPath(paths, found.path)
-        }
-        for open in self.docs.paths {
-            let mentioned = self.mentionedAsOutside(outside, open)
-            if (mentioned == false and open.endsWith(".psm")) { self.addPath(paths, open) }
-        }
+        return files
+    }
 
-        // Files this program reported before and no longer does are cleared.
-        let mut stale: Vec<String> = []
-        let mut at = 0
-        while (at < self.publishedUris.length) {
-            if (self.publishedOwners[at].equals(entry)) {
-                let path = uriToPath(self.publishedUris[at])
-                let mut still = false
-                for existing in paths {
-                    if (existing.equals(path)) { still = true }
-                }
-                if (still == false) { stale.push(self.publishedUris[at].clone()) }
-            }
-            at = at + 1
-        }
-        for uri in stale {
-            self.send(self.diagnosticsMessage(uri, "[]"))
-            self.forget(uri, entry)
-        }
-
+    // Sends the list of each path: what every program last said about it. An empty list is how a client
+    // learns a file was checked and is clean.
+    fn publish(self, paths: Vec<String>, checked: Bool) {
+        let records = self.reportFiles()
+        let mut sent: Vec<String> = []
         for path in paths {
-            let uri = pathToUri(path)
-            self.send(self.diagnosticsMessage(uri, self.diagnosticsFor(path, entry, report)))
-            self.remember(uri, entry)
-        }
-    }
-
-    fn addPath(self, inout paths: Vec<String>, path: String) {
-        for existing in paths {
-            if (existing.equals(path)) { return }
-        }
-        paths.push(path.clone())
-    }
-
-    // Whether a P1075 message ("`<path>` is not part of the program ...") names `path`.
-    fn mentionedAsOutside(self, messages: Vec<String>, path: String) -> Bool {
-        for message in messages {
-            if (message.contains("`".concat(path, "`"))) { return true }
-        }
-        return false
-    }
-
-    fn remember(self, uri: String, owner: String) {
-        for i in 0..<self.publishedUris.length {
-            if (self.publishedUris[i].equals(uri) and self.publishedOwners[i].equals(owner)) { return }
-        }
-        self.publishedUris.push(uri.clone())
-        self.publishedOwners.push(owner.clone())
-    }
-
-    fn forget(self, uri: String, owner: String) {
-        let mut i = 0
-        while (i < self.publishedUris.length) {
-            if (self.publishedUris[i].equals(uri) and self.publishedOwners[i].equals(owner)) {
-                self.publishedUris.removeAt(i)
-                self.publishedOwners.removeAt(i)
-                return
+            let mut again = false
+            for earlier in sent {
+                if (earlier.equals(path)) { again = true }
             }
-            i = i + 1
+            if (again) { continue }
+            sent.push(path.clone())
+            let mut version = 0 - 1
+            let open = self.docs.indexOfPath(path)
+            if (open != none) {
+                version = self.docs.versions[expect(open)]
+                // What a check found is about the text it read, which may have been edited since.
+                let at = self.read.indexOfPath(path)
+                if (checked and at != none) { version = self.read.versions[expect(at)] }
+            }
+            self.send(serverDiagnostics(pathToUri(path), version, findingsUnion(records, path)))
         }
     }
 
     fn diagnosticsMessage(self, uri: String, diagnosticsJson: String) -> String {
-        let out = JsonWriter()
-        out.beginObject()
-        out.key("uri")
-        out.string(uri)
         let at = self.docs.indexOfUri(uri)
-        if (at != none) {
-            out.key("version")
-            out.int(self.docs.versions[expect(at)])
-        }
-        out.key("diagnostics")
-        out.raw(diagnosticsJson)
-        out.endObject()
-        return rpcNotification("textDocument/publishDiagnostics", out.finish())
-    }
-
-    // The diagnostics of `path`, as a JSON array.
-    fn diagnosticsFor(self, path: String, entry: String, report: CheckReport) -> String {
-        let index = lineIndex(self.textOf(path))
-        let mut hints = "".clone()
-        let out = JsonWriter()
-        out.beginArray()
-        for found in report.diagnostics {
-            let mut owner = found.path.clone()
-            if (owner.equals("")) { owner = entry.clone() }
-            if (owner.equals(path) == false or found.code.equals("P1075")) { continue }
-            let start = index.position(found.line, found.column, self.utf16)
-            let end = index.position(found.line, found.column + found.length, self.utf16)
-            out.beginObject()
-            out.key("range")
-            out.beginObject()
-            out.key("start")
-            out.beginObject()
-            out.key("line")
-            out.int(start.line)
-            out.key("character")
-            out.int(start.character)
-            out.endObject()
-            out.key("end")
-            out.beginObject()
-            out.key("line")
-            out.int(end.line)
-            out.key("character")
-            out.int(end.character)
-            out.endObject()
-            out.endObject()
-            out.key("severity")
-            // An expected diagnostic is a hint: told on hover and at the end of its line, and
-            // neither underlined as a problem nor listed as one.
-            let expected = found.severity.equals("expected")
-            if (found.severity.equals("error")) {
-                out.int(1)
-            } else if (expected) {
-                out.int(4)
-            } else {
-                out.int(2)
-            }
-            let mut said = found.message.clone()
-            if (expected) {
-                said = "expected ".concat(found.code, ": ", found.message)
-                let line = start.line
-                let column = index.lineEnd(line) - index.lineStart(line) + 1
-                let after = index.position(found.line, column, self.utf16)
-                let first = said.split("\n")
-                hints = hints.concat(after.line.toString(), "\t", after.character.toString(), "\t", first[0], "\n")
-            }
-            if (found.code.equals("") == false) {
-                out.key("code")
-                out.string(found.code)
-            }
-            out.key("source")
-            out.string("prismio")
-            out.key("message")
-            out.string(said)
-            if (found.fix.equals("") == false) {
-                out.key("data")
-                out.beginObject()
-                out.key("addImport")
-                out.string(found.fix)
-                out.endObject()
-            }
-            out.endObject()
-        }
-        out.endArray()
-        self.rememberHints(path, hints)
-        return out.finish()
-    }
-
-    fn rememberHints(self, path: String, hints: String) {
-        let mut i = 0
-        while (i < self.expectedPaths.length) {
-            if (self.expectedPaths[i].equals(path)) {
-                self.expectedPaths.removeAt(i)
-                self.expectedHints.removeAt(i)
-            } else {
-                i = i + 1
-            }
-        }
-        if (hints.length == 0) { return }
-        self.expectedPaths.push(path.clone())
-        self.expectedHints.push(hints.clone())
-    }
-
-    fn hintsOf(self, path: String) -> String {
-        for i in 0..<self.expectedPaths.length {
-            if (self.expectedPaths[i].equals(path)) { return self.expectedHints[i].clone() }
-        }
-        return "".clone()
+        let mut version = 0 - 1
+        if (at != none) { version = self.docs.versions[expect(at)] }
+        return serverDiagnostics(uri, version, diagnosticsJson)
     }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Features
 
+// The indexes a request about a declaration is answered from, and what stands in the way.
+struct Gathered {
+    indexes: Vec<String>,
+    wait: Bool,
+    unchecked: String,
+    // Why a use of the name may be in none of the indexes, or "".
+    unread: String
+}
+
 impl Server {
-    // The slot of a program's entry in `entries`, adding it the first time.
-    fn entrySlot(self, entry: String) -> Int {
-        for i in 0..<self.entries.length {
-            if (self.entries[i].equals(entry)) { return i }
-        }
-        self.entries.push(entry.clone())
-        return self.entries.length - 1
-    }
-
-    // Removes the indexes' files: the server is going away.
-    fn discardIndexes(self) {
-        for slot in 0..<self.entries.length {
-            deleteFile(self.indexFile(slot))
-            deleteFile(self.indexTemp(slot))
-        }
-    }
-
-    // The last good index of the program in `slot`, and where a run in progress writes the next.
-    fn indexFile(self, slot: Int) -> String {
-        return joinPath(self.scratchDirectory, "index-".concat(slot.toString(), ".jsonl"))
-    }
-
-    fn indexTemp(self, slot: Int) -> String {
-        return joinPath(self.scratchDirectory, "index-".concat(slot.toString(), ".tmp"))
-    }
-
-    // The text the analysis has not caught up with: an edit is waiting for its check, or one is running.
-    fn stale(self) -> Bool {
-        return self.dirty.length > 0 or self.analysis.active
-    }
-
     fn isFeature(self, method: String) -> Bool {
         return method.equals("textDocument/hover") or method.equals("textDocument/definition")
             or method.equals("textDocument/typeDefinition") or method.equals("textDocument/references")
@@ -787,18 +941,19 @@ impl Server {
 
     fn deferRequest(self, message: JsonDocument) {
         self.pendingNext = self.pendingNext + 1
-        writeFile(joinPath(self.scratchDirectory, "pending-".concat(self.pendingNext.toString(), ".json")),
+        writeFile(self.pendingFile(self.pendingNext),
                   message.raw(message.root))
         self.pending.push(self.pendingNext)
     }
 
-    // Serves every waiting request once the text is current; those that wait still stay.
-    fn flushPending(self) {
-        if (self.stale()) { return }
-        while (self.pending.length > 0) {
+    // Serves each request that was waiting once; one that still has to wait is deferred again.
+    fn serveWaiting(self) {
+        let mut left = self.pending.length
+        while (left > 0) {
+            left = left - 1
             let number = self.pending[0]
             self.pending.removeAt(0)
-            let file = joinPath(self.scratchDirectory, "pending-".concat(number.toString(), ".json"))
+            let file = self.pendingFile(number)
             let body = readFile(file)
             deleteFile(file)
             let message = parseJson(body)
@@ -812,9 +967,13 @@ impl Server {
     // `$/cancelRequest`: a waiting request with that id is answered as cancelled and forgotten.
     fn cancelRequest(self, message: JsonDocument) {
         let wanted = message.raw(message.path(message.root, "params.id").unwrapOr(0 - 1))
+        if (self.completion.active and self.completion.id().equals(wanted)) {
+            self.cancelCompletion()
+            return
+        }
         let mut i = 0
         while (i < self.pending.length) {
-            let file = joinPath(self.scratchDirectory, "pending-".concat(self.pending[i].toString(), ".json"))
+            let file = self.pendingFile(self.pending[i])
             let waiting = parseJson(readFile(file))
             let id = waiting.raw(waiting.member(waiting.root, "id").unwrapOr(0 - 1))
             if (waiting.ok and id.equals(wanted)) {
@@ -824,40 +983,6 @@ impl Server {
                 return
             }
             i = i + 1
-        }
-    }
-
-    // --- the keywords ------------------------------------------------------------------------
-
-    fn loadKeywords(self) {
-        if (self.keywordsLoaded) { return }
-        self.keywordsLoaded = true
-        let mut arguments: Vec<String> = []
-        arguments.push("dump-tokens")
-        let result = runCaptured(self.compiler, arguments, 5000)
-        if (result.ok == false) { return }
-        let doc = parseJson(result.output)
-        if (doc.ok == false) { return }
-        let words = doc.member(doc.root, "keywords").unwrapOr(0 - 1)
-        for node in doc.children(words) { self.keywords.push(doc.text(node).clone()) }
-        // The words that are keywords in one position (`export`, `async`, `prop`...): offered with the rest.
-        let contextual = doc.member(doc.root, "contextualKeywords").unwrapOr(0 - 1)
-        for node in doc.children(contextual) {
-            let word = doc.text(doc.member(node, "word").unwrapOr(0 - 1))
-            let mut known = false
-            for earlier in self.keywords {
-                if (earlier.equals(word)) { known = true }
-            }
-            if (known == false and word.equals("") == false) { self.keywords.push(word.clone()) }
-        }
-        let literals = doc.member(doc.root, "literals").unwrapOr(0 - 1)
-        for node in doc.children(literals) {
-            let word = doc.text(node)
-            let mut known = false
-            for earlier in self.keywords {
-                if (earlier.equals(word)) { known = true }
-            }
-            if (known == false) { self.keywords.push(word.clone()) }
         }
     }
 
@@ -898,6 +1023,22 @@ impl Server {
 
     // --- serving a feature -------------------------------------------------------------------
 
+    // Whether a change not yet taken up could alter the answer about `path`, read from program `slot`. While
+    // a check is let finish, changes wait for it, and a request about another program need not.
+    fn changesReach(self, slot: Int, path: String, method: String) -> Bool {
+        if (self.dirtyCount == 0) { return false }
+        // These read every program that could use the name.
+        if (method.equals("textDocument/references") or method.equals("textDocument/rename")) { return true }
+        if (self.recheckAll) { return true }
+        for i in 0..<self.dirtyCount {
+            let changed = self.dirty[i]
+            if (changed.equals(path) or self.table.contains(slot, changed)) { return true }
+            // A file no program has read may be one an import of this program failed to find.
+            if (self.readByAny(changed) == false) { return true }
+        }
+        return false
+    }
+
     fn feature(self, message: JsonDocument, method: String, idRaw: String) {
         if (method.equals("workspace/symbol")) {
             self.workspaceSymbols(message, idRaw)
@@ -925,24 +1066,28 @@ impl Server {
         }
 
         // The rest read the index of the program the file belongs to, as of the text it has now.
-        let program = self.programs.programFor(path, text, self.docs.attemptFor(path))
-        let slot = self.entrySlot(program.entry)
-        if (self.stale()) {
+        let slot = self.table.slot(self.programs.programFor(path, text, self.docs.attemptFor(path)))
+        if (self.changesReach(slot, path, method) or self.table.queued(slot)) {
             self.deferRequest(message)
             return
         }
-        if (fileExists(self.indexFile(slot)) == false) {
+        // A check that failed is not made again until something changes, and an index from before it is
+        // about older text.
+        if (self.table.hasFailed(slot)) {
+            self.send(rpcResult(idRaw, self.emptyResult(method)))
+            return
+        }
+        if (self.table.hasIndex(slot) == false) {
             // Never checked: ask for it, and answer when it comes.
-            let open = self.docs.indexOfPath(path)
-            if (open != none) {
-                self.markDirty(path)
+            if (self.docs.indexOfPath(path) != none) {
+                self.table.queueFirst(slot)
                 self.deferRequest(message)
                 return
             }
             self.send(rpcResult(idRaw, self.emptyResult(method)))
             return
         }
-        let index = self.indexFile(slot)
+        let index = self.table.indexFile(slot)
         let file = indexFileId(index, path)
         if (file < 0) {
             self.send(rpcResult(idRaw, self.emptyResult(method)))
@@ -955,7 +1100,7 @@ impl Server {
         let query = FeatureQuery { index: index.clone(), file: file, path: path.clone(), text: text.clone(), line: line0 + 1,
                                    col: offset - lines.lineStart(line0) + 1, utf16: self.utf16 }
         let located = indexFiles(index)
-        let loc = locator(located, self.utf16, joinPath(self.scratchDirectory, "stdlib"), self.compiler)
+        let loc = locator(located, self.utf16, self.libraryDirectory(), self.compiler)
 
         if (method.equals("textDocument/hover")) {
             self.send(rpcResult(idRaw, featureHover(query, self.docs, loc)))
@@ -964,8 +1109,7 @@ impl Server {
         } else if (method.equals("textDocument/typeDefinition")) {
             self.send(rpcResult(idRaw, featureTypeDefinition(query, self.docs, loc)))
         } else if (method.equals("textDocument/references")) {
-            let include = message.bool(message.path(message.root, "params.context.includeDeclaration").unwrapOr(0 - 1))
-            self.send(rpcResult(idRaw, featureReferences(query, self.docs, loc, include)))
+            self.references(message, idRaw, query, loc, slot)
         } else if (method.equals("textDocument/documentHighlight")) {
             self.send(rpcResult(idRaw, featureDocumentHighlight(query, self.docs, loc)))
         } else if (method.equals("textDocument/documentSymbol")) {
@@ -975,7 +1119,7 @@ impl Server {
         } else if (method.equals("textDocument/inlayHint")) {
             let from = message.int(message.path(message.root, "params.range.start.line").unwrapOr(0 - 1)) + 1
             let to = message.int(message.path(message.root, "params.range.end.line").unwrapOr(0 - 1)) + 1
-            self.send(rpcResult(idRaw, featureInlayHints(query, self.docs, loc, from, to, self.hintsOf(path))))
+            self.send(rpcResult(idRaw, featureInlayHints(query, self.docs, loc, from, to, findingsHints(self.reportFiles(), path))))
         } else if (method.equals("textDocument/semanticTokens/full")) {
             self.send(rpcResult(idRaw, tokensFull(index, file, self.docs, loc)))
         } else if (method.equals("textDocument/foldingRange")) {
@@ -983,35 +1127,148 @@ impl Server {
         } else if (method.equals("textDocument/prepareRename")) {
             self.send(rpcResult(idRaw, featurePrepareRename(query, self.docs, loc)))
         } else if (method.equals("textDocument/rename")) {
-            self.rename(message, idRaw, query, loc)
+            self.rename(message, idRaw, query, loc, slot)
         } else if (method.equals("textDocument/codeAction")) {
             let context = message.path(message.root, "params.context").unwrapOr(0 - 1)
             self.send(rpcResult(idRaw, featureCodeActions(query, self.docs, loc, message, context)))
         }
     }
 
-    fn rename(self, message: JsonDocument, idRaw: String, query: FeatureQuery, loc: Locator) {
-        self.loadKeywords()
+    // --- across programs -----------------------------------------------------
+
+    // The indexes to look in for `decl`, declared in the file at `path`: its own, or, when other files can
+    // name it, those of every checked program that reads that file and every target of its manifest.
+    fn indexesFor(self, path: String, decl: IndexDecl, own: String, ownSlot: Int) -> Gathered {
+        let mut indexes: Vec<String> = []
+        let mut slots: Vec<Int> = []
+        let mut wait = false
+        let mut unchecked = "".clone()
+        let visible = sharedIsVisible(decl)
+        if (visible) {
+            for slot in 0..<self.table.count() {
+                if (self.table.contains(slot, path)) { slots.push(slot) }
+            }
+            for target in self.programs.targetsOf(path) {
+                let slot = self.table.slot(target)
+                if (self.table.contains(slot, path) == false) { slots.push(slot) }
+            }
+        }
+        // The program the request was made in read the file, however its index spells the path.
+        let mut askedIncluded = false
+        for slot in slots {
+            if (slot == ownSlot) { askedIncluded = true }
+        }
+        if (askedIncluded == false) { slots.push(ownSlot) }
+        let mut checked: Vec<Int> = []
+        for slot in slots {
+            if (self.table.queued(slot)) {
+                wait = true
+            } else if (self.table.hasFailed(slot)) {
+                unchecked = self.table.entries[slot].clone()
+            } else if (self.table.hasIndex(slot) == false) {
+                self.table.queueLast(slot)
+                wait = true
+            } else {
+                indexes.push(self.table.indexFile(slot))
+                checked.push(slot)
+            }
+        }
+        let mut unread = "".clone()
+        if (wait == false) { unread = self.unreadUse(checked, path, decl.name, visible) }
+        return Gathered { indexes: indexes, wait: wait, unchecked: unchecked, unread: unread }
+    }
+
+    // A statement the parser dropped is in no index. What other files can name may be used in any file of a
+    // program; anything else only in its own.
+    fn unreadUse(self, slots: Vec<Int>, path: String, name: String, visible: Bool) -> String {
+        let mut only = path.clone()
+        if (visible) { only = "".clone() }
+        for slot in slots {
+            let broken = findingsUnreadable(self.table.reportFile(slot), only)
+            if (broken.equals("") == false) {
+                return "`".concat(broken, "` has to parse first: a use of this name may be in what could not be read")
+            }
+            let index = self.table.indexFile(slot)
+            let mut file = 0 - 1
+            if (visible == false) {
+                file = indexFileId(index, path)
+                if (file < 0) { continue }
+            }
+            let at = indexUnresolvedFile(index, name, file)
+            if (at >= 0) {
+                return "`".concat(indexFilePath(indexFiles(index), at), "` uses `", name,
+                                  "` where it resolves to nothing, which has to be fixed first")
+            }
+        }
+        return "".clone()
+    }
+
+    fn references(self, message: JsonDocument, idRaw: String, query: FeatureQuery, loc: Locator, slot: Int) {
+        let decl = featureDeclAt(query)
+        if (decl.found == false) {
+            self.send(rpcResult(idRaw, "[]"))
+            return
+        }
+        let path = pathCanonical(indexFilePath(indexFiles(query.index), decl.file))
+        let gathered = self.indexesFor(path, decl, query.index, slot)
+        if (gathered.wait) {
+            self.deferRequest(message)
+            return
+        }
+        let include = message.bool(message.path(message.root, "params.context.includeDeclaration").unwrapOr(0 - 1))
+        // What could be checked is answered: a list that is short of some places is still of use.
+        self.send(rpcResult(idRaw, sharedReferences(gathered.indexes, path, decl, include, self.docs, self.utf16,
+                                                    self.libraryDirectory(), self.compiler)))
+    }
+
+    fn rename(self, message: JsonDocument, idRaw: String, query: FeatureQuery, loc: Locator, slot: Int) {
+        self.tools.loadKeywords()
         let newName = message.text(message.path(message.root, "params.newName").unwrapOr(0 - 1))
-        let problem = featureRenameProblem(query, newName, self.keywords)
+        let problem = featureRenameProblem(query, newName, self.tools.keywords)
         if (problem.equals("") == false) {
             self.send(rpcError(idRaw, 0 - 32803, problem))
             return
         }
-        self.send(rpcResult(idRaw, featureRename(query, self.docs, loc, newName)))
+        let decl = featureDeclAt(query)
+        let path = pathCanonical(indexFilePath(indexFiles(query.index), decl.file))
+        let gathered = self.indexesFor(path, decl, query.index, slot)
+        if (gathered.wait) {
+            self.deferRequest(message)
+            return
+        }
+        // Renaming with a program unread would leave it broken.
+        if (gathered.unchecked.equals("") == false) {
+            self.send(rpcError(idRaw, 0 - 32803, "`".concat(gathered.unchecked, "` could not be checked, so it may use this name")))
+            return
+        }
+        if (gathered.unread.equals("") == false) {
+            self.send(rpcError(idRaw, 0 - 32803, gathered.unread))
+            return
+        }
+        let elsewhere = sharedRenameProblem(gathered.indexes, path, decl, newName, self.tools.keywords, self.utf16)
+        if (elsewhere.equals("") == false) {
+            self.send(rpcError(idRaw, 0 - 32803, elsewhere))
+            return
+        }
+        self.send(rpcResult(idRaw, sharedRename(gathered.indexes, path, decl, newName, self.docs, self.utf16,
+                                                self.libraryDirectory(), self.compiler)))
+    }
+
+    fn libraryDirectory(self) -> String {
+        return joinPath(self.scratchDirectory, "stdlib")
     }
 
     fn workspaceSymbols(self, message: JsonDocument, idRaw: String) {
         let query = message.text(message.path(message.root, "params.query").unwrapOr(0 - 1))
         let mut indexes: Vec<String> = []
-        for slot in 0..<self.entries.length {
-            if (fileExists(self.indexFile(slot))) { indexes.push(self.indexFile(slot)) }
+        for slot in 0..<self.table.count() {
+            if (fileExists(self.table.indexFile(slot))) { indexes.push(self.table.indexFile(slot)) }
         }
         self.send(rpcResult(idRaw, featureWorkspaceSymbols(indexes, query, self.docs, self.utf16)))
     }
 
     fn complete(self, message: JsonDocument, idRaw: String, path: String, text: String) {
-        self.loadKeywords()
+        self.tools.loadKeywords()
         let lines = lineIndex(text)
         let line0 = message.int(message.path(message.root, "params.position.line").unwrapOr(0 - 1))
         let character = message.int(message.path(message.root, "params.position.character").unwrapOr(0 - 1))
@@ -1020,9 +1277,11 @@ impl Server {
             self.send(rpcResult(idRaw, manifestCompletion(text, offset)))
             return
         }
+        self.cancelCompletion()
         let program = self.programs.programFor(path, text, self.docs.attemptFor(path))
-        self.send(rpcResult(idRaw, completionItems(self.compiler, program, self.docs, path, text, offset,
-                                                    self.scratchDirectory, self.keywords)))
+        let answer = self.completion.begin(self.tools, program, self.docs, path, text, offset, self.scratchDirectory,
+                                           idRaw, self.nowMs())
+        if (answer.equals("") == false) { self.send(rpcResult(idRaw, answer)) }
     }
 
     fn format(self, message: JsonDocument, method: String, idRaw: String, path: String, text: String) {

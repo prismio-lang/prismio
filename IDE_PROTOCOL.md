@@ -161,24 +161,74 @@ keyword, a clash with a name already declared, or something that is not a name),
 "add import" quick fix, from the diagnostic's `data.addImport`), completion (members after a `.`, the
 names in scope, the language's keywords), and `textDocument/formatting` and `rangeFormatting`
 (`prismio fmt`). Capabilities are advertised only for what works; any other request answers `-32601`,
-and notifications it does not know are ignored. `workspace/didChangeWatchedFiles` (`**/*.psm`,
-`**/*.ums`, registered by the server after `initialized`) rechecks every open document, which is how
-an edit made on disk reaches a document that imports the changed file.
+and notifications it does not know are ignored. `workspace/didChangeWatchedFiles` (`**/*.psm`, `**/*.ums`) is registered after `initialized` with a client
+that declares `dynamicRegistration` for it; it is how an edit made on disk reaches a document that imports
+the changed file.
+
+**What starts a check.** An edit, and a change on disk that could change an answer:
+
+- A save of an open document starts nothing, since its text is what was checked. A saved `build.ums`
+  does, because targets are read from the disk.
+- A changed file that a document holds, or whose size and time are those last read, starts nothing. Any
+  other rechecks every checked program that reads it; one no checked program read rechecks every checked
+  program, since an import that failed may now resolve.
+- A created or deleted file rechecks every checked program. An editor that saves by renaming over the file
+  reports this too: "deleted" for a file that is there, and "created" for one already read, count as
+  changed.
+
+**Across programs.** Several programs can read one file. References and rename of a declaration other
+files can name (not a local, a parameter, a type parameter or a file-private one) cover every checked
+program that reads its file and every target of that file's manifest, checking those that need it
+first; each place is listed once. Rename is refused (`-32803`) when one of those programs cannot be
+checked, since it may use the name, and also when one of them has a lexical or syntax error, or an import
+that cannot be read, in a file that could use the declaration (for a local, a parameter or a file-private
+declaration, its own file): a use may be in the text that was dropped. The message names the file. A type
+error does not refuse. References answers with what it has. A declaration in the standard
+library is answered from the document's own program.
 
 **Requests wait for their analysis.** A feature reads the index of the program as of the text the
 document now has. A request that arrives while a check is pending or running is kept until it ends
 and then answered, and `$/cancelRequest` answers a waiting request with `-32800`. The answer to a
-request is never about text older than the request.
+request is never about text older than the request. A request about a program the pending change cannot
+affect is answered at once; references and rename, which read every program that could use the name, wait.
 
-**Diagnostics.** After the client has been quiet for 150 ms the server checks the program the
+**Completion** does not wait for the check, and nothing waits for it: the compiler runs beside the loop, so
+hover and the rest are answered meanwhile. One completion runs at a time. `$/cancelRequest` stops the
+compiler and answers `-32800`, and so does a newer completion, of any document, to the one it replaces. A
+compiler that runs for more than 8 seconds is stopped, and the request is answered with the keywords.
+`shutdown` stops both compilers and answers every waiting request with `-32800`.
+
+What the compiler says that cannot change while the server runs (`dump-tokens`, `dump-tags`,
+`library-modules`) is asked once.
+
+Every request is answered. A check that cannot be started, ends without a result or runs for more
+than 60 seconds (`PRISMIO_LSP_CHECK_TIMEOUT_MS` shortens it) is remembered as failed until something
+changes, and a request about that program is answered empty without starting another.
+
+**Diagnostics.** After the client has been quiet for 150 ms, or 600 ms after a change however fast the typing,
+the server checks the program the
 changed file belongs to (the file itself if it declares `main`, else the nearest `build.ums` entry
 whose directory holds it, else the file alone; a standard-library module in a checkout is checked
 alone under its module name) with `--partial`, and every open document's text overlaid. Results
 are published per file, with the document `version` it was computed for, `source: "prismio"`, the
 `P####` code as `code`, severity error or warning, and a compiler note appended to its
-diagnostic's message on a line of its own. A file that had diagnostics and no longer does gets an
-empty list. A check that is killed or crashes publishes nothing and is reported with
-`window/logMessage`: the last answer stays. An edit while a check runs kills it and starts over.
+diagnostic's message on a line of its own. A file's list is the union, without duplicates, of what
+every program that reads it last said about it, so one program's check never clears another's; an
+edit rechecks every checked program that reads the file, the document's own first. A file that had
+diagnostics and no longer does gets an empty list. A check that is killed or crashes publishes nothing
+and is reported with `window/logMessage`: the last answer stays. An edit while a check runs kills it, and
+it is run again, but never two runs of a program in a row: the second is let finish and published, with the
+version of the text it read, and the newer text is checked next. So diagnostics keep arriving while the
+user types, and the last edit's arrive after at most one other check and their own.
+
+After a check, when a document other than the one last changed is open in that program, the server sends
+`workspace/inlayHint/refresh` and `workspace/semanticTokens/refresh` to a client that declares
+`refreshSupport` for them: its hints and colours may have changed with that file. Asking again is answered
+from the index and starts no check.
+
+A manifest is read for its targets even when it does not validate. When no target can be read at all,
+its own diagnostics are published on `build.ums`, open or not, and a file whose program is therefore
+unknown gets only lexer and parser diagnostics (`P2`, `P3`).
 
 **Positions.** `initialize` negotiates `positionEncoding`: `utf-8` when the client offers it,
 else `utf-16`. The conversion from the compiler's byte columns happens in one place
@@ -190,7 +240,9 @@ a different executable to run the checks (tests, or an editor that wants another
 checking). Exit status follows the protocol: 0 after `shutdown` and `exit`, 1 otherwise. It keeps
 no document text in memory (each open document's text lives in a scratch file, which is also the
 overlay the compiler reads), so its memory stays flat however long it runs and however large the
-file; `tests/harness/tooling.py` (`lsp`) holds it to that.
+file; `tests/harness/tooling.py` (`lsp`) holds it to that. The scratch directory is
+`prismio-lsp-<pid>` under the temporary directory; a server removes its own on exit and, at start,
+those of servers that are no longer running.
 
 **Writing a client.** The test client `tests/lsp_client.py` is a complete example of the wire
 format. A client needs: spawn `prismio lsp`, `initialize` / `initialized`, `didOpen` for each open

@@ -1,0 +1,198 @@
+// What each program's last check said, and what a file's diagnostics are when several programs read it.
+//
+// **A file's list is the union of what every program last said about it**, each finding once; a program's
+// part changes only when that program is checked again. Each program's part is a file in the scratch
+// directory, one line per finding, so the server holds none of it in memory:
+//
+//     path <TAB> hint line <TAB> hint character <TAB> hint text <TAB> the diagnostic's JSON
+//
+// A path the program read and found nothing in has a line with an empty JSON field, which is how a client
+// learns the file was checked and is clean. The hint fields are for an expected diagnostic, shown at the
+// end of its line.
+
+import documents
+import index
+import positions
+import report
+import std.fs
+import std.core.option
+import std.json
+import std.string
+
+// The line and hint of one finding of `path`, in the client's terms.
+fn findingsLine(path: String, found: CompilerDiagnostic, index: LineIndex, utf16: Bool) -> String {
+    let start = index.position(found.line, found.column, utf16)
+    let end = index.position(found.line, found.column + found.length, utf16)
+    let out = JsonWriter()
+    out.beginObject()
+    out.key("range")
+    out.beginObject()
+    out.key("start")
+    out.beginObject()
+    out.key("line")
+    out.int(start.line)
+    out.key("character")
+    out.int(start.character)
+    out.endObject()
+    out.key("end")
+    out.beginObject()
+    out.key("line")
+    out.int(end.line)
+    out.key("character")
+    out.int(end.character)
+    out.endObject()
+    out.endObject()
+    out.key("severity")
+    // An expected diagnostic is a hint: told on hover and at the end of its line, and neither underlined
+    // as a problem nor listed as one.
+    let expected = found.severity.equals("expected")
+    if (found.severity.equals("error")) {
+        out.int(1)
+    } else if (expected) {
+        out.int(4)
+    } else {
+        out.int(2)
+    }
+    let mut said = found.message.clone()
+    let mut hint = "\t\t".clone()
+    if (expected) {
+        said = "expected ".concat(found.code, ": ", found.message)
+        let line = start.line
+        let column = index.lineEnd(line) - index.lineStart(line) + 1
+        let after = index.position(found.line, column, utf16)
+        let first = said.split("\n")
+        hint = after.line.toString().concat("\t", after.character.toString(), "\t", first[0].replaceAll("\t", " "))
+    }
+    if (found.code.equals("") == false) {
+        out.key("code")
+        out.string(found.code)
+    }
+    out.key("source")
+    out.string("prismio")
+    out.key("message")
+    out.string(said)
+    if (found.fix.equals("") == false) {
+        out.key("data")
+        out.beginObject()
+        out.key("addImport")
+        out.string(found.fix)
+        out.endObject()
+    }
+    out.endObject()
+    return path.concat("\t", hint, "\t", out.finish(), "\n")
+}
+
+// Whether a P1075 message ("`<path>` is not part of the program ...") names `path`.
+public fn findingsSaysOutside(report: CheckReport, path: String) -> Bool {
+    for found in report.diagnostics {
+        if (found.code.equals("P1075") and found.message.contains("`".concat(path, "`"))) { return true }
+    }
+    return false
+}
+
+fn findingsAddPath(inout paths: Vec<String>, path: String) {
+    for existing in paths {
+        if (existing.equals(path)) { return }
+    }
+    paths.push(path.clone())
+}
+
+// Writes `report`, what checking the program at `entry` said, to `file`: every file it has something to say
+// about, and every open document it covered even when it has nothing to say. A guessed program (`parseOnly`)
+// says only what the lexer and parser found, since its imports may be read against the wrong directory.
+public fn findingsRecord(file: String, entry: String, report: CheckReport, read: Snapshot, utf16: Bool,
+                         parseOnly: Bool) {
+    let mut paths: Vec<String> = []
+    findingsAddPath(paths, entry)
+    for found in report.diagnostics {
+        if (found.code.equals("P1075") or found.path.equals("")) { continue }
+        findingsAddPath(paths, found.path)
+    }
+    for i in 0..<read.count {
+        if (findingsSaysOutside(report, read.paths[i]) == false) { findingsAddPath(paths, read.paths[i]) }
+    }
+    let mut text = "".clone()
+    for path in paths {
+        let at = read.indexOfPath(path)
+        let mut source = "".clone()
+        if (at != none) {
+            source = readFile(read.files[expect(at)])
+        } else {
+            source = readFile(path)
+        }
+        let index = lineIndex(source)
+        let mut said = 0
+        for found in report.diagnostics {
+            let mut owner = found.path.clone()
+            if (owner.equals("")) { owner = entry.clone() }
+            if (owner.equals(path) == false or found.code.equals("P1075")) { continue }
+            if (parseOnly and found.code.startsWith("P2") == false and found.code.startsWith("P3") == false) { continue }
+            text = text.concat(findingsLine(path, found, index, utf16))
+            said = said + 1
+        }
+        if (said == 0) { text = text.concat(path, "\t\t\t\t\n") }
+    }
+    writeFile(file, text)
+}
+
+// The paths a recorded report covers, added to `paths`.
+public fn findingsPaths(file: String, inout paths: Vec<String>) {
+    for line in readLines(file) {
+        let at = line.indexOf("\t")
+        if (at < 0) { continue }
+        findingsAddPath(paths, line.slice(0, at).clone())
+    }
+}
+
+// The first file (`only`, or any when "") that the recorded check could not read in full: it has a lexer or
+// parser error, or an import that could not be read, so a use of a name may be missing from the index.
+public fn findingsUnreadable(file: String, only: String) -> String {
+    for line in readLines(file) {
+        if (line.contains("\"code\":\"P2") == false and line.contains("\"code\":\"P3") == false
+                and line.contains("\"code\":\"P1001\"") == false) {
+            continue
+        }
+        // A warning drops nothing.
+        if (line.contains("\"severity\":2,")) { continue }
+        let path = line.slice(0, line.indexOf("\t")).clone()
+        if (only.equals("") or indexNormal(path).equals(indexNormal(only))) { return path }
+    }
+    return "".clone()
+}
+
+// The diagnostics of `path` from every report in `files`, as a JSON array.
+public fn findingsUnion(files: Vec<String>, path: String) -> String {
+    let mut seen: Vec<String> = []
+    let prefix = path.concat("\t")
+    for file in files {
+        for line in readLines(file) {
+            if (line.startsWith(prefix) == false) { continue }
+            let parts = line.split("\t")
+            if (parts.length < 5 or parts[4].length == 0) { continue }
+            findingsAddPath(seen, parts[4])
+        }
+    }
+    let mut out = "[".clone()
+    for i in 0..<seen.length {
+        if (i > 0) { out = out.concat(",") }
+        out = out.concat(seen[i])
+    }
+    return out.concat("]")
+}
+
+// The end-of-line hints of `path` from every report in `files`: `line<TAB>character<TAB>text` lines.
+public fn findingsHints(files: Vec<String>, path: String) -> String {
+    let mut seen: Vec<String> = []
+    let prefix = path.concat("\t")
+    for file in files {
+        for line in readLines(file) {
+            if (line.startsWith(prefix) == false) { continue }
+            let parts = line.split("\t")
+            if (parts.length < 5 or parts[1].length == 0) { continue }
+            findingsAddPath(seen, parts[1].concat("\t", parts[2], "\t", parts[3]))
+        }
+    }
+    let mut out = "".clone()
+    for hint in seen { out = out.concat(hint, "\n") }
+    return out
+}

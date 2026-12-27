@@ -26,7 +26,11 @@ public struct Analysis {
     // into a Vec element releases the value it displaces; a store into a struct field reached
     // through `self` never does (the ownership analysis cannot prove the caller holds no view),
     // so a field kept the text of every run it ever held.
-    cells: Vec<String>
+    cells: Vec<String>,
+    // When the run started, on the server's clock: a run has a time limit.
+    public startedMs: Int,
+    // The program's place in the server's table.
+    public slot: Int
 }
 
 fn analysisNoStream() -> Stream {
@@ -43,7 +47,9 @@ public fn idleAnalysis() -> Analysis {
     return Analysis {
         active: false,
         child: analysisNoChild(),
-        cells: ["".clone(), "".clone()]
+        cells: ["".clone(), "".clone()],
+        startedMs: 0,
+        slot: 0
     }
 }
 
@@ -53,10 +59,9 @@ impl Analysis {
         return self.cells[0].clone()
     }
 
-    // Starts `compiler check` over `program` with every open document's text overlaid: the file
-    // each document keeps its text in is handed over as it is. False if the process could not be
+    // Starts `compiler check` over `program` with every open document's text overlaid, as `read` holds it. False if the process could not be
     // started.
-    public fn start(self, compiler: String, program: Program, docs: Documents, indexOut: String) -> Bool {
+    public fn start(self, compiler: String, program: Program, read: Snapshot, indexOut: String, nowMs: Int, slot: Int) -> Bool {
         let mut arguments: Vec<String> = []
         arguments.push("check")
         arguments.push(program.entry.clone())
@@ -74,11 +79,10 @@ impl Analysis {
             arguments.push("--std-source")
         }
 
-        for i in 0..<docs.count() {
-            if (docs.files[i].equals("") or docs.paths[i].endsWith(".ums")) { continue }
+        for i in 0..<read.count {
             arguments.push("--overlay")
-            arguments.push(docs.paths[i].clone())
-            arguments.push(docs.files[i].clone())
+            arguments.push(read.paths[i].clone())
+            arguments.push(read.files[i].clone())
         }
 
         let process = Process()
@@ -95,6 +99,8 @@ impl Analysis {
         self.cells[0] = program.entry.clone()
         self.cells[1] = "".clone()
         self.active = true
+        self.startedMs = nowMs
+        self.slot = slot
         return true
     }
 

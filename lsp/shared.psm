@@ -1,0 +1,127 @@
+// References and rename over every program that reads the declaration.
+//
+// A file imported by two programs is in both indexes, each with its own ids. The declaration is found in
+// each by its place (path, line, column), the places that use it are collected from all of them, and each
+// is answered once.
+
+import documents
+import edits
+import features
+import index
+import locator
+import std.json
+import std.string
+
+// Whether files other than the declaring one can name it, so that one program's index is not the whole answer.
+// A library's declarations are asked of the one program: every program that uses the library reads them.
+public fn sharedIsVisible(decl: IndexDecl) -> Bool {
+    if (decl.user == false) { return false }
+    if (decl.kind.equals("let") or decl.kind.equals("param") or decl.kind.equals("typeparam")) { return false }
+    return decl.vis.equals("private") == false
+}
+
+// The declaration at `path`:`line`:`col` as `index` knows it: the query that stands on it, or one whose
+// `file` is -1 when that program does not read the file.
+fn sharedQuery(index: String, path: String, line: Int, col: Int, utf16: Bool) -> FeatureQuery {
+    return FeatureQuery { index: index.clone(), file: indexFileId(index, path), path: path.clone(), text: "".clone(),
+                          line: line, col: col, utf16: utf16 }
+}
+
+fn sharedPad(value: Int) -> String {
+    let text = value.toString()
+    return "0000000000".slice(0, 10 - text.length).concat(text)
+}
+
+// A place as `uri <TAB> line <TAB> column <TAB> range`: sorting these puts a file's places in order, and
+// equal ones beside each other.
+fn sharedPlace(docs: Documents, loc: Locator, file: Int, line: Int, col: Int, len: Int) -> String {
+    let start = loc.position(docs, file, line, col)
+    return loc.uriOf(file).concat("\t", sharedPad(start.line), "\t", sharedPad(start.character), "\t",
+                                  loc.range(docs, file, line, col, line, col + len))
+}
+
+// Every place the declaration is written or used, from every index that reads it. `userOnly` leaves out the
+// library's files, which nothing may rewrite.
+fn sharedPlaces(indexes: Vec<String>, path: String, decl: IndexDecl, includeDecl: Bool, userOnly: Bool,
+                docs: Documents, utf16: Bool, library: String, compiler: String) -> Vec<String> {
+    let mut found: Vec<String> = []
+    for index in indexes {
+        let q = sharedQuery(index, path, decl.line, decl.col, utf16)
+        if (q.file < 0) { continue }
+        let here = featureDeclAt(q)
+        if (here.found == false or here.kind.equals(decl.kind) == false) { continue }
+        let files = indexFiles(index)
+        let loc = locator(files, utf16, library, compiler)
+        if (includeDecl and loc.openable(here.file)) {
+            found.push(sharedPlace(docs, loc, here.file, here.line, here.col, here.len))
+        }
+        for ref in indexRefsTo(index, here.id) {
+            if (loc.openable(ref.file) == false) { continue }
+            if (userOnly and loc.userFile(ref.file) == false) { continue }
+            found.push(sharedPlace(docs, loc, ref.file, ref.line, ref.col, ref.len))
+        }
+    }
+    sort(found)
+    return found
+}
+
+public fn sharedReferences(indexes: Vec<String>, path: String, decl: IndexDecl, includeDecl: Bool, docs: Documents,
+                           utf16: Bool, library: String, compiler: String) -> String {
+    let places = sharedPlaces(indexes, path, decl, includeDecl, false, docs, utf16, library, compiler)
+    let out = JsonWriter()
+    out.beginArray()
+    for i in 0..<places.length {
+        if (i > 0 and places[i].equals(places[i - 1])) { continue }
+        let parts = places[i].split("\t")
+        out.beginObject()
+        out.key("uri")
+        out.string(parts[0])
+        out.key("range")
+        out.raw(parts[3])
+        out.endObject()
+    }
+    out.endArray()
+    return out.finish()
+}
+
+// Why `newName` cannot be the declaration's name in any program that reads it, or "".
+public fn sharedRenameProblem(indexes: Vec<String>, path: String, decl: IndexDecl, newName: String,
+                              keywords: Vec<String>, utf16: Bool) -> String {
+    for index in indexes {
+        let q = sharedQuery(index, path, decl.line, decl.col, utf16)
+        if (q.file < 0) { continue }
+        let problem = featureRenameProblem(q, newName, keywords)
+        if (problem.equals("") == false) { return problem }
+    }
+    return "".clone()
+}
+
+public fn sharedRename(indexes: Vec<String>, path: String, decl: IndexDecl, newName: String, docs: Documents,
+                       utf16: Bool, library: String, compiler: String) -> String {
+    let places = sharedPlaces(indexes, path, decl, true, true, docs, utf16, library, compiler)
+    let out = JsonWriter()
+    out.beginObject()
+    out.key("changes")
+    out.beginObject()
+    let mut uri = "".clone()
+    for i in 0..<places.length {
+        if (i > 0 and places[i].equals(places[i - 1])) { continue }
+        let parts = places[i].split("\t")
+        if (parts[0].equals(uri) == false) {
+            if (uri.equals("") == false) { out.endArray() }
+            uri = parts[0].clone()
+            out.key(uri)
+            out.beginArray()
+        }
+        out.beginObject()
+        out.key("range")
+        out.raw(parts[3])
+        out.key("newText")
+        out.string(newName)
+        out.endObject()
+    }
+    if (uri.equals("") == false) { out.endArray() }
+    out.endObject()
+    out.endObject()
+    return out.finish()
+}

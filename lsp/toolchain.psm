@@ -1,0 +1,76 @@
+// What the compiler answers that cannot change while the server lives: asked the first time it is wanted and
+// kept. A failed run is asked again.
+
+import runner
+import std.json
+import std.string
+
+public struct Toolchain {
+    public compiler: String,
+    // 0 the output of `library-modules`, 1 of `dump-tags`. Replaced in place, so nothing is kept twice.
+    cells: Vec<String>,
+    modulesLoaded: Bool,
+    tagsLoaded: Bool,
+    // The keywords of the language, contextual ones and literals included.
+    public keywords: Vec<String>,
+    keywordsLoaded: Bool
+}
+
+public fn toolchain(compiler: String) -> Toolchain {
+    return Toolchain { compiler: compiler.clone(), cells: ["".clone(), "".clone()], modulesLoaded: false,
+                       tagsLoaded: false, keywords: [], keywordsLoaded: false }
+}
+
+fn toolchainAsk(compiler: String, command: String, limitMs: Int) -> Captured {
+    let mut arguments: Vec<String> = []
+    arguments.push(command.clone())
+    return runCaptured(compiler, arguments, limitMs)
+}
+
+impl Toolchain {
+    // What the library beside the compiler can be imported as, one module a line.
+    public fn libraryModules(self) -> String {
+        if (self.modulesLoaded == false) {
+            let run = toolchainAsk(self.compiler, "library-modules", 8000)
+            if (run.ok == false) { return "".clone() }
+            self.cells[0] = run.output.clone()
+            self.modulesLoaded = true
+        }
+        return self.cells[0].clone()
+    }
+
+    // The built-in tags, one a line (`dump-tags`).
+    public fn tags(self) -> String {
+        if (self.tagsLoaded == false) {
+            let run = toolchainAsk(self.compiler, "dump-tags", 5000)
+            if (run.ok == false) { return "".clone() }
+            self.cells[1] = run.output.clone()
+            self.tagsLoaded = true
+        }
+        return self.cells[1].clone()
+    }
+
+    public fn loadKeywords(self) {
+        if (self.keywordsLoaded) { return }
+        let run = toolchainAsk(self.compiler, "dump-tokens", 5000)
+        if (run.ok == false) { return }
+        let doc = parseJson(run.output)
+        if (doc.ok == false) { return }
+        self.keywordsLoaded = true
+        let words = doc.member(doc.root, "keywords").unwrapOr(0 - 1)
+        for node in doc.children(words) { self.addKeyword(doc.text(node)) }
+        // The words that are keywords in one position (`export`, `async`, `prop`...): offered with the rest.
+        let contextual = doc.member(doc.root, "contextualKeywords").unwrapOr(0 - 1)
+        for node in doc.children(contextual) { self.addKeyword(doc.text(doc.member(node, "word").unwrapOr(0 - 1))) }
+        let literals = doc.member(doc.root, "literals").unwrapOr(0 - 1)
+        for node in doc.children(literals) { self.addKeyword(doc.text(node)) }
+    }
+
+    fn addKeyword(self, word: String) {
+        if (word.equals("")) { return }
+        for known in self.keywords {
+            if (known.equals(word)) { return }
+        }
+        self.keywords.push(word.clone())
+    }
+}

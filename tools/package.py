@@ -274,7 +274,8 @@ def build_language_server(compiler, bin_dir):
     being shipped.
     """
     target = bin_dir / ("prismio-lsp.exe" if WINDOWS else "prismio-lsp")
-    result = subprocess.run([str(compiler), "build", str(REPO / "lsp" / "main.psm"), "-o", str(target)],
+    result = subprocess.run([str(compiler), "build", str(REPO / "lsp" / "main.psm"), "-o", str(target),
+                             "--native", str(REPO / "lsp" / "native" / "scratch.c")],
                             env=hosted_env(), capture_output=True, text=True)
     if result.returncode != 0:
         die("could not build the language server (lsp/main.psm):\n" + result.stderr[-2000:])

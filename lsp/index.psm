@@ -154,7 +154,7 @@ fn indexSamePath(a: String, b: String) -> Bool {
     return indexNormal(a).equals(indexNormal(b))
 }
 
-fn indexNormal(path: String) -> String {
+public fn indexNormal(path: String) -> String {
     let mut text = path.replaceAll("\\", "/")
     while (text.contains("/./")) { text = text.replaceAll("/./", "/") }
     while (text.contains("//")) { text = text.replaceAll("//", "/") }
@@ -310,6 +310,22 @@ public fn indexRefsOfFile(index: String, file: Int) -> Vec<IndexRef> {
         if (text.startsWith(prefix)) { found.push(indexParseRef(text)) }
     }
     return found
+}
+
+// The file where `name` is used and resolves to nothing (`only` when 0 or more), or -1: a use the compiler
+// could not tie to any declaration.
+public fn indexUnresolvedFile(index: String, name: String, only: Int) -> Int {
+    let needle = ",\"name\":".concat(jsonQuote(name), ",")
+    let mut lines = readLines(index)
+    for text in lines {
+        if (text.startsWith("{\"k\":\"unresolved\"") == false or text.contains(needle) == false) { continue }
+        let found = indexInt(parseJson(text), "f", 0 - 1)
+        if (only < 0 or found == only) {
+            lines.close()
+            return found
+        }
+    }
+    return 0 - 1
 }
 
 public struct IndexArg {

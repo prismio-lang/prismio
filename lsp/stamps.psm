@@ -1,0 +1,59 @@
+// What each file on disk looked like when it was last read, so that a report of a change that changed
+// nothing starts no work.
+
+import std.fs
+import std.core.option
+import std.string
+import std.time
+
+// The size and time of change of `path`, "" when it cannot be read.
+public fn fileStamp(path: String) -> String {
+    let found = metadata(path)
+    if (found == none) { return "".clone() }
+    let m = expect(found)
+    return m.size.toString().concat(":", m.modified.asMillis.toString())
+}
+
+public struct Stamps {
+    paths: Vec<String>,
+    values: Vec<String>
+}
+
+public fn stamps() -> Stamps {
+    return Stamps { paths: [], values: [] }
+}
+
+impl Stamps {
+    // Notes `path` as read by something that started at `since` (milliseconds since 1970). A file written
+    // after that may not be what was read, so it is noted as unknown.
+    public fn record(self, path: String, since: I64) {
+        let mut value = fileStamp(path)
+        let found = metadata(path)
+        if (found != none and expect(found).modified.asMillis >= since) { value = "".clone() }
+        for i in 0..<self.paths.length {
+            if (self.paths[i].equals(path)) {
+                self.values[i] = value.clone()
+                return
+            }
+        }
+        self.paths.push(path.clone())
+        self.values.push(value.clone())
+    }
+
+    // Whether `path` was there when it was last read.
+    public fn known(self, path: String) -> Bool {
+        for i in 0..<self.paths.length {
+            if (self.paths[i].equals(path)) { return self.values[i].length > 0 }
+        }
+        return false
+    }
+
+    public fn unchanged(self, path: String) -> Bool {
+        for i in 0..<self.paths.length {
+            if (self.paths[i].equals(path)) {
+                return self.values[i].length > 0 and self.values[i].equals(fileStamp(path))
+            }
+        }
+        return false
+    }
+}

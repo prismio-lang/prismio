@@ -211,6 +211,29 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ### Fixed
 
+- **Language server: rename and references reach every program.** A declaration in a file that several
+  programs import was renamed in one of them only, leaving the others broken. Rename is now refused when
+  one of those programs cannot be checked, or has a syntax error or an unreadable import where a use of
+  the name could be.
+
+- **Language server: it stays responsive.** Completion no longer blocks hover and the other requests, and
+  can be cancelled. Diagnostics keep arriving while you type without pause. Saving an unchanged file starts
+  no check. Other open files get their inlay hints and colours refreshed. File watching is registered only
+  with a client that supports it.
+
+- **Language server: every request is answered.** A request could wait for ever after an edit to
+  `build.ums` alone, or when the compiler could not be started or hung; a compiler that crashed on a
+  program's first check also left the server spinning at 100% CPU. A check now has 60 seconds.
+
+- **Language server: one program no longer clears another's errors** in a file they share.
+
+- **Language server: a manifest with an error no longer floods a project with false ones.** Its targets
+  are used even when it does not validate (a missing response file, say); when none can be read, the
+  manifest's error is shown and files get only syntax errors.
+
+- **Language server: completion emptied lines of its copy of the document** for errors in other files,
+  and a killed server left its scratch directory behind; a later server now removes it.
+
 - **A task could free its own result.** Where a `spawn`ed function answered one of its arguments, or a value
   holding one, the argument was released after the `join` while the result still pointed at it. Such arguments
   are no longer released. This leaks where it released before for some tasks that take a struct or a

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1581,6 +1582,916 @@ def lsp_where(text, needle, occurrence=0, within=None):
             seen += 1
             start = at + 1
     raise AssertionError(f"{needle!r} not found")
+
+
+def lsp_manifest_text(entries, extra=""):
+    targets = "".join(f'    executable("{name}") {{\n        entry = "{entry}"\n{extra}    }}\n'
+                      for name, entry in entries)
+    return ('project {\n    name = "p"\n    version = "0.1.0"\n    prismio = "0.1.0"\n}\n\n'
+            f'targets {{\n{targets}}}\n')
+
+
+def lsp_shim(directory, name, body):
+    """A stand-in for the compiler that runs the checks: `body`, then the real one (POSIX only)."""
+    shim = directory / name
+    shim.write_text(f'#!/bin/sh\n{body}\nexec "{PRISMIO_EXE}" "$@"\n')
+    shim.chmod(0o755)
+    return shim
+
+
+class LspProbe:
+    """A server over `root`, and what the last list published for each file was."""
+
+    def __init__(self, root, env=None, capabilities=None):
+        from lsp_client import LspClient
+        merged = {"PRISMIO_INTERNAL_HOSTED": "1"}
+        merged.update(env or {})
+        self.client = LspClient([str(PRISMIO_EXE), "lsp"], env=merged)
+        self.published = {}
+        self.versions = {}
+        # Every list published, in order, and every request the server made of us.
+        self.lists = []
+        self.asked = []
+        self.client.initialize(root.as_uri(),
+                               {"general": {"positionEncodings": ["utf-16"]}, **(capabilities or {})})
+
+    def keep(self, message):
+        if message.get("method") == "textDocument/publishDiagnostics":
+            self.published[message["params"]["uri"]] = message["params"]["diagnostics"]
+            self.lists.append(message["params"])
+        elif "method" in message and "id" in message:
+            self.asked.append(message)
+
+    def send_request(self, method, path, **extra):
+        """Sends a request and does not wait for its reply."""
+        identifier = self.client.next_id
+        self.client.next_id += 1
+        self.client.send({"jsonrpc": "2.0", "id": identifier, "method": method,
+                          "params": {"textDocument": {"uri": path.as_uri()}, **extra}})
+        return identifier
+
+    def reply(self, identifier, timeout=20):
+        def answer(message):
+            self.keep(message)
+            return message.get("id") == identifier and "method" not in message
+
+        return self.client.wait_for(answer, timeout)
+
+    def drain(self, seconds):
+        """Keeps what arrives in the next `seconds`."""
+        deadline = time.time() + seconds
+        while True:
+            try:
+                self.keep(self.client.wait_for(lambda m: True, deadline - time.time()))
+            except TimeoutError:
+                return
+
+    def open(self, path, text=None):
+        if text is None:
+            text = path.read_text()
+        self.versions[path] = 1
+        self.client.notify("textDocument/didOpen", {"textDocument": {
+            "uri": path.as_uri(), "languageId": "prismio", "version": 1, "text": text}})
+
+    def edit(self, path, text):
+        self.versions[path] += 1
+        self.client.notify("textDocument/didChange", {
+            "textDocument": {"uri": path.as_uri(), "version": self.versions[path]},
+            "contentChanges": [{"text": text}]})
+
+    def disk_changed(self, *paths):
+        self.client.notify("workspace/didChangeWatchedFiles",
+                           {"changes": [{"uri": p.as_uri(), "type": 2} for p in paths]})
+
+    def settle(self, quiet=1.5, limit=30):
+        """Reads until nothing arrives for `quiet` seconds; returns the lists as they now stand."""
+        deadline = time.time() + limit
+        while time.time() < deadline:
+            try:
+                message = self.client.wait_for(lambda m: True, quiet)
+            except TimeoutError:
+                break
+            self.keep(message)
+        return self.published
+
+    def list_of(self, path):
+        return self.published.get(path.as_uri())
+
+    def ask(self, method, path, timeout=20, **extra):
+        """The reply; lists published while it was awaited are kept, as `settle` keeps them."""
+        return self.reply(self.send_request(method, path, **extra), timeout)
+
+    def close(self):
+        self.client.process.kill()
+        self.client.process.wait()
+
+
+@harness_test("lsp_programs", suite="tooling", resources={"cpu": 2, "mem": 500})
+def run_lsp_programs_test():
+    """A file read by several programs: references and rename reach every one, including a target nobody
+    has opened and one changed on disk since it was checked; rename is refused when a program cannot be
+    checked; and one program's check does not clear what another says about a shared file."""
+    print(f"\n{BLUE}--- Running lsp_programs ---{RESET}")
+    sys.path.insert(0, str(TEST_DIR))
+    problems, note = lsp_problems()
+
+    lib_text = ("public fn shared(a: Int) -> Int { return a }\n"
+                "fn hidden() -> Int { return 1 }\n"
+                "public fn both() -> Int { return hidden() + hidden() }\n")
+    one_text = "import lib\n\nfn main() -> Int { return lib.shared(1) }\n"
+    two_text = "import lib\n\nfn main() -> Int { return lib.shared(2) }\n"
+
+    def names(places):
+        return sorted(p["uri"].rsplit("/", 1)[1] for p in places)
+
+    def rename(probe, path, text, needle, new="renamed"):
+        return probe.ask("textDocument/rename", path, position=lsp_where(text, needle), newName=new)
+
+    def references(probe):
+        return probe.ask("textDocument/references", lib, position=lsp_where(lib_text, "shared"),
+                         context={"includeDeclaration": True})["result"]
+
+    def counts(reply):
+        return {uri.rsplit("/", 1)[1]: len(edits)
+                for uri, edits in (reply.get("result") or {}).get("changes", {}).items()}
+
+    with tempfile.TemporaryDirectory(prefix="prismio-lspp-") as tmp:
+        root = Path(tmp).resolve()
+        lib, one, two = root / "lib.psm", root / "one.psm", root / "two.psm"
+
+        def write():
+            (root / "build.ums").write_text(lsp_manifest_text([("one", "one.psm"), ("two", "two.psm")]))
+            lib.write_text(lib_text)
+            one.write_text(one_text)
+            two.write_text(two_text)
+
+        def scenario(name, env, run):
+            probe = None
+            try:
+                probe = LspProbe(root, env)
+                run(probe)
+            except Exception as error:
+                said = probe.client.stderr_text[:300] if probe else b""
+                problems.append(f"{name}: {error!r}; server said: {said!r}")
+            finally:
+                if probe:
+                    probe.close()
+
+        # --- references and rename reach a target that was never opened ---
+        def every_program(probe):
+            probe.open(lib)
+            probe.settle()
+            note(names(references(probe)) == ["lib.psm", "one.psm", "two.psm"], "references in every program")
+            reply = rename(probe, lib, lib_text, "shared")
+            note(counts(reply) == {"lib.psm": 1, "one.psm": 1, "two.psm": 1}, f"rename edits each place once: {reply}")
+            reply = rename(probe, lib, lib_text, "hidden")
+            note(counts(reply) == {"lib.psm": 3}, f"a private function is its file's alone: {reply}")
+
+            # From a use, the programs are those of the declaration's file.
+            probe.open(one)
+            probe.settle()
+            reply = rename(probe, one, one_text, "shared")
+            note(counts(reply) == {"lib.psm": 1, "one.psm": 1, "two.psm": 1}, f"rename from a use: {reply}")
+
+            # A library's declaration is answered from the program that reads it.
+            probe.edit(lib, "import std.io\n\n" + lib_text + "public fn said() { println(1) }\n")
+            found = probe.ask("textDocument/references", lib, position={"line": 5, "character": 22},
+                              context={"includeDeclaration": False})["result"]
+            note(names(found) == ["lib.psm"], f"references of a library function: {found}")
+            probe.edit(lib, lib_text)
+
+            # A target whose entry is gone is left out, not waited for.
+            two.unlink()
+            probe.disk_changed(two)
+            reply = rename(probe, lib, lib_text, "shared")
+            note(counts(reply) == {"lib.psm": 1, "one.psm": 1}, f"a removed entry: {reply}")
+            two.write_text(two_text)
+            probe.disk_changed(two)
+
+            # A closed program changed on disk after it was checked is checked again first.
+            two.write_text("import lib\n\nfn main() -> Int { return lib.shared(2) + lib.shared(3) }\n")
+            probe.disk_changed(two)
+            reply = rename(probe, lib, lib_text, "shared")
+            note(counts(reply).get("two.psm") == 2, f"the program as it now is on disk: {reply}")
+
+        write()
+        scenario("across programs", None, every_program)
+
+        # --- a use the parser dropped is in no index, so rename is refused rather than leaving it behind ---
+        def refused(reply, *words):
+            error = reply.get("error") or {}
+            return error.get("code") == -32803 and all(w in error.get("message", "") for w in words)
+
+        def dropped(probe):
+            probe.open(lib)
+            probe.open(one)
+            probe.settle()
+            probe.edit(one, "import lib\n\nfn main() -> Int {\n    let a = lib.shared(1)\n    return lib.shared( }\n}\n")
+            reply = rename(probe, lib, lib_text, "shared")
+            note(refused(reply, "one.psm", "parse"), f"a syntax error where the name is used: {reply}")
+            found = names(references(probe))
+            note(found == ["lib.psm", "one.psm", "two.psm"], f"references still answers: {found}")
+            body = "public fn shared(a: Int) -> Int {\n    let kept = a\n    return kept\n}\n"
+            probe.edit(lib, body)
+            reply = rename(probe, lib, body, "kept")
+            note(counts(reply) == {"lib.psm": 2}, f"a local of a clean file is renamed all the same: {reply}")
+            probe.edit(lib, lib_text)
+            probe.edit(one, one_text)
+            # The other program's error, then an import that cannot be read, then a name that resolves to nothing.
+            for text, word in (("import lib\n\nfn main() -> Int { return lib.shared( }\n", "parse"),
+                               ("import absent\n\nfn main() -> Int { return 0 }\n", "parse"),
+                               ("fn main() -> Int { return shared(1) }\n", "nothing")):
+                two.write_text(text)
+                probe.disk_changed(two)
+                reply = rename(probe, lib, lib_text, "shared")
+                note(refused(reply, "two.psm", word), f"{text!r} in another program: {reply}")
+            two.write_text(two_text)
+            probe.disk_changed(two)
+            reply = rename(probe, lib, lib_text, "shared")
+            note(counts(reply) == {"lib.psm": 1, "one.psm": 1, "two.psm": 1}, f"renamed once everything reads: {reply}")
+
+        write()
+        scenario("dropped uses", None, dropped)
+
+        # --- an entry spelled another way, a file that appears, a manifest that changes ---
+        def spelled(probe):
+            probe.open(lib)
+            probe.settle()
+            note(names(references(probe)) == ["lib.psm", "one.psm", "two.psm"], "an entry written `./one.psm`")
+
+        write()
+        (root / "build.ums").write_text(lsp_manifest_text([("one", "./one.psm"), ("two", "two.psm")]))
+        scenario("a spelled entry", None, spelled)
+
+        def appears(probe):
+            probe.open(lib)
+            probe.settle()
+            # A closed program that failed on a missing import is checked through rename, and keeps its error
+            # until the file it names exists.
+            rename(probe, lib, lib_text, "shared")
+            probe.settle()
+            note(bool(probe.list_of(two)), f"the closed target's error: {probe.published}")
+            gone = root / "gone.psm"
+            gone.write_text("public fn value() -> Int { return 1 }\n")
+            probe.client.notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": gone.as_uri(), "type": 1}]})
+            probe.settle()
+            note(probe.list_of(two) == [], f"cleared once the file exists: {probe.list_of(two)}")
+            gone.unlink()
+
+        write()
+        two.write_text("import lib\nimport gone\n\nfn main() -> Int { return lib.shared(gone.value()) }\n")
+        scenario("a file that appears", None, appears)
+
+        # --- a program that cannot be checked ---
+        if sys.platform == "win32":
+            print("  (a program that cannot be checked is not exercised on Windows)")
+        else:
+            def unchecked(probe):
+                probe.open(lib)
+                probe.settle()
+                reply = rename(probe, lib, lib_text, "shared")
+                note(reply.get("error", {}).get("code") == -32803 and "two.psm" in reply["error"]["message"],
+                     f"rename is refused, naming the program: {reply}")
+                note(names(references(probe)) == ["lib.psm", "one.psm"], "references answers with what it has")
+
+            write()
+            shim = lsp_shim(root, "two-dies.sh", f'[ "$1" = check ] && [ "$2" = "{two}" ] && kill -9 $$')
+            scenario("an unchecked program", {"PRISMIO_LSP_CHECK": str(shim)}, unchecked)
+
+        # --- one program's check leaves what another says about a shared file ---
+        def shared_findings(probe):
+            probe.open(one)
+            probe.settle()
+            probe.open(two)
+            probe.settle()
+            note(len(probe.list_of(lib) or []) == 1,
+                 f"one finding, said once, though two programs report it: {probe.list_of(lib)}")
+            probe.edit(two, "fn main() -> Int { return 0 }\n")
+            probe.settle()
+            note(len(probe.list_of(lib) or []) == 1, f"`one` still reads it, so the error stays: {probe.list_of(lib)}")
+            probe.edit(one, "fn main() -> Int { return 0 }\n")
+            probe.settle()
+            note(probe.list_of(lib) == [], f"no program reads it: {probe.list_of(lib)}")
+
+        write()
+        lib.write_text("public fn shared(a: Int) -> Int { return missing }\n")
+        scenario("shared diagnostics", None, shared_findings)
+
+    return lsp_report("lsp_programs", problems,
+                      "lsp_programs: rename and references over every program, diagnostics shared between them")
+
+
+def lsp_recording_shim(directory):
+    """A compiler stand-in that notes every run, and can be made to wait by a file in `directory`."""
+    d = directory
+    return lsp_shim(d, "record.sh", "\n".join([
+        f'echo "$*" >> "{d}/runs"',
+        'case "$1" in',
+        'check)',
+        '    case "$*" in',
+        f'    *--complete*) echo $$ >> "{d}/completing"; while [ -e "{d}/hold-completion" ]; do sleep 0.05; done;;',
+        f'    *) echo $$ >> "{d}/checking"; [ -e "{d}/slow" ] && sleep "$(cat "{d}/slow")"',
+        f'       while [ -e "{d}/hold-check" ]; do sleep 0.05; done;;',
+        '    esac;;',
+        f'library-modules) [ -e "{d}/fail-once" ] && rm "{d}/fail-once" && exit 1;;',
+        'esac']))
+
+
+@harness_test("lsp_schedule", suite="tooling", resources={"cpu": 2, "mem": 500})
+def run_lsp_schedule_test():
+    """What the server runs and when: a completion beside the other requests, which cancel, a time limit
+    and `shutdown` stop; diagnostics while typing without pause; no check for a save or a change that
+    changed nothing; the client's capabilities; refresh requests; and compiler answers asked once."""
+    print(f"\n{BLUE}--- Running lsp_schedule ---{RESET}")
+    if sys.platform == "win32":
+        print("  (compiler stand-ins are shell scripts: not run on Windows)")
+        return True
+    sys.path.insert(0, str(TEST_DIR))
+    problems, note = lsp_problems()
+
+    util = "public fn twice(x: Int) -> Int { return x * 2 }\n"
+    text = "import util\n\nfn main() -> Int {\n    return twice(2)\n}\n"
+    typing = "import util\n\nfn main() -> Int {\n    return twi\n}\n"
+    at_word = {"line": 3, "character": 14}
+    at_call = {"line": 3, "character": 13}
+    watching = {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True},
+                              "inlayHint": {"refreshSupport": True},
+                              "semanticTokens": {"refreshSupport": True}}}
+
+    def scenario(name, run, capabilities=None, limit=None):
+        with tempfile.TemporaryDirectory(prefix="prismio-lsps-") as tmp:
+            root = Path(tmp).resolve()
+            (root / "build.ums").write_text(lsp_manifest_text([("p", "main.psm")]))
+            (root / "util.psm").write_text(util)
+            (root / "main.psm").write_text(text)
+            env = {"PRISMIO_LSP_CHECK": str(lsp_recording_shim(root))}
+            if limit:
+                env["PRISMIO_LSP_CHECK_TIMEOUT_MS"] = str(limit)
+            probe = None
+            try:
+                probe = LspProbe(root, env, capabilities)
+                run(probe, root)
+            except Exception as error:
+                said = probe.client.stderr_text[:300] if probe else b""
+                problems.append(f"{name}: {error!r}; server said: {said!r}")
+            finally:
+                for held in ("hold-check", "hold-completion"):
+                    (root / held).unlink(missing_ok=True)
+                if probe:
+                    probe.close()
+
+    def runs(root, what):
+        log = root / "runs"
+        lines = log.read_text().splitlines() if log.exists() else []
+        if what == "check":
+            return sum(1 for line in lines if line.startswith("check ") and "--partial" in line
+                       and "--complete " not in line)
+        return sum(1 for line in lines if line.split()[0] == what)
+
+    def started(root, name, count=1):
+        """The process ids in `name`, once there are `count` of them."""
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            found = (root / name).read_text().split() if (root / name).exists() else []
+            if len(found) >= count:
+                return [int(pid) for pid in found]
+            time.sleep(0.02)
+        raise TimeoutError(f"no {name}")
+
+    def ended(pid):
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            time.sleep(0.02)
+        return False
+
+    def labels(reply):
+        return {item["label"] for item in (reply.get("result") or {}).get("items", [])}
+
+    def cancelled(reply):
+        return reply.get("error", {}).get("code") == -32800
+
+    # --- completion runs beside the rest ---
+    def beside(probe, root):
+        main = root / "main.psm"
+        probe.open(main)
+        probe.settle()
+        probe.edit(main, typing)
+        probe.settle()
+        probe.edit(main, text)
+        probe.settle()
+        (root / "hold-completion").write_text("")
+        probe.edit(main, typing)
+        first = probe.send_request("textDocument/completion", main, position=at_word)
+        pid = started(root, "completing")[-1]
+        probe.ask("textDocument/hover", main, 5, position={"line": 2, "character": 4})
+        probe.client.notify("$/cancelRequest", {"id": first})
+        note(cancelled(probe.reply(first, 5)), "a cancelled completion answers as cancelled")
+        note(ended(pid), "and its compiler is killed")
+
+        second = probe.send_request("textDocument/completion", main, position=at_word)
+        pid = started(root, "completing", 2)[-1]
+        third = probe.send_request("textDocument/completion", main, position=at_word)
+        note(cancelled(probe.reply(second, 5)), "a newer completion replaces the running one")
+        note(ended(pid), "whose compiler is killed")
+        (root / "hold-completion").unlink()
+        note("twice" in labels(probe.reply(third, 15)), "and the newer one is answered")
+
+    scenario("completion beside", beside)
+
+    def overdue(probe, root):
+        main = root / "main.psm"
+        (root / "hold-completion").write_text("")
+        probe.open(main, typing)
+        probe.settle()
+        asked = probe.send_request("textDocument/completion", main, position=at_word)
+        pid = started(root, "completing")[-1]
+        reply = probe.reply(asked, 6)
+        note("return" in labels(reply), f"a completion past its limit answers with the keywords: {reply}")
+        note(ended(pid), "and its compiler is killed")
+
+    scenario("completion past its limit", overdue, limit=3000)
+
+    def both(probe, root):
+        main = root / "main.psm"
+        (root / "hold-check").write_text("")
+        (root / "hold-completion").write_text("")
+        probe.open(main, typing)
+        check = started(root, "checking")[-1]
+        waiting = probe.send_request("textDocument/hover", main, position={"line": 2, "character": 4})
+        asked = probe.send_request("textDocument/completion", main, position=at_word)
+        completion = started(root, "completing")[-1]
+        probe.client.send({"jsonrpc": "2.0", "id": 900, "method": "shutdown"})
+        got = {}
+        probe.client.wait_for(lambda m: got.__setitem__(m.get("id"), m) or m.get("id") == 900, 5)
+        note(cancelled(got.get(waiting, {})) and cancelled(got.get(asked, {})),
+             f"shutdown answers what waits as cancelled: {got}")
+        note(ended(check) and ended(completion), "shutdown kills both compilers")
+        probe.client.notify("exit")
+        probe.client.process.wait(timeout=5)
+
+    scenario("shutdown", both)
+
+    def idle(probe, root):
+        main = root / "main.psm"
+        probe.open(main)
+        probe.settle()
+        probe.edit(main, text + "\n")
+        probe.client.send({"jsonrpc": "2.0", "id": 901, "method": "shutdown"})
+        probe.client.wait_for(lambda m: m.get("id") == 901, 5)
+
+        def spent():
+            said = subprocess.check_output(["ps", "-o", "time=", "-p", str(probe.client.process.pid)])
+            seconds = 0.0
+            for part in said.decode().strip().split(":"):
+                seconds = seconds * 60 + float(part)
+            return seconds
+
+        time.sleep(0.5)
+        before = spent()
+        time.sleep(3)
+        burnt = spent() - before
+        note(burnt < 0.15, f"a server told to shut down with a change pending waits quietly: {burnt:.2f} s of CPU")
+
+    scenario("idle after shutdown", idle)
+
+    # --- typing without pause ---
+    def typist(probe, root):
+        main = root / "main.psm"
+        bad = "fn main() -> Int {\n    return missing\n}\n"
+        (root / "slow").write_text("1")
+        probe.open(main, bad)
+        probe.settle(quiet=3)
+        before = len(probe.lists)
+        lines = 0
+        deadline = time.time() + 6
+        while time.time() < deadline:
+            lines += 1
+            probe.edit(main, "\n" * lines + bad)
+            probe.drain(0.3)
+        during = [p for p in probe.lists[before:] if p["uri"] == main.as_uri()]
+        note(len(during) >= 2, f"diagnostics while typing without pause: {len(during)}")
+        begun = runs(root, "check")
+        last = probe.versions[main]
+        probe.settle(quiet=3)
+        for published in probe.lists[before:]:
+            if published["diagnostics"]:
+                line = published["diagnostics"][0]["range"]["start"]["line"]
+                note(line == published["version"], f"version {published['version']} has its error on line {line}")
+        note(probe.lists[-1].get("version") == last, f"the last edit's result arrives: {probe.lists[-1]}, {last}")
+        after = runs(root, "check") - begun
+        note(after <= 1, f"with at most one more check after the one running: {after}")
+
+    scenario("typing", typist)
+
+    # A check let finish holds changes back; a request about another program does not wait for it.
+    def elsewhere(probe, root):
+        main, other = root / "main.psm", root / "other.psm"
+        (root / "build.ums").write_text(lsp_manifest_text([("p", "main.psm"), ("q", "other.psm")]))
+        other.write_text(text.replace("import util\n", "").replace("twice(2)", "2") + "fn unused() {}\n")
+        probe.open(main)
+        probe.open(other)
+        probe.settle()
+        (root / "hold-check").write_text("")
+        begun = len((root / "checking").read_text().split())
+        for lines in (1, 2):
+            probe.edit(main, text + "\n" * lines)
+            started(root, "checking", begun + lines)
+        probe.edit(main, text + "\n" * 3)
+        there = probe.send_request("textDocument/documentSymbol", other)
+        note(bool(probe.reply(there, 5).get("result")), "a request about another program is answered")
+        here = probe.send_request("textDocument/documentSymbol", main)
+        try:
+            probe.reply(here, 1)
+            note(False, "a request about the edited program was answered from older text")
+        except TimeoutError:
+            pass
+        (root / "hold-check").unlink()
+        note(bool(probe.reply(here, 15).get("result")), "and is answered once that is checked")
+
+    scenario("another program while one is checked", elsewhere)
+
+    # A file two programs read is checked from its own first, whatever order the manifest has them in.
+    def own_first(probe, root):
+        (root / "lib").mkdir()
+        (root / "build.ums").write_text(lsp_manifest_text([("far", "main.psm"), ("near", "lib/a.psm")]))
+        shared, near, far = root / "lib" / "shared.psm", root / "lib" / "a.psm", root / "main.psm"
+        shared.write_text("public fn twice(x: Int) -> Int { return x * 2 }\n")
+        near.write_text("import shared\n\nfn main() -> Int { return twice(1) }\n")
+        far.write_text("import lib.shared\n\nfn main() -> Int { return twice(2) }\n")
+        probe.open(far)
+        probe.open(shared)
+        probe.settle()
+        probe.edit(far, far.read_text() + "\n")
+        probe.settle()
+        before = len((root / "runs").read_text().splitlines())
+        probe.edit(shared, shared.read_text() + "\n")
+        probe.settle()
+        entries = [line.split()[1] for line in (root / "runs").read_text().splitlines()[before:]
+                   if line.startswith("check ") and "--partial" in line]
+        note(entries == [str(near), str(far)], f"the document's own program first: {entries}")
+
+    scenario("own program first", own_first)
+
+    # --- saves and disk changes ---
+    def disk(probe, root):
+        main, helper, manifest = root / "main.psm", root / "util.psm", root / "build.ums"
+
+        def count(action):
+            before = runs(root, "check")
+            action()
+            probe.settle()
+            return runs(root, "check") - before
+
+        def watched(path, kind):
+            probe.client.notify("workspace/didChangeWatchedFiles",
+                                {"changes": [{"uri": path.as_uri(), "type": kind}]})
+
+        probe.open(main)
+        probe.settle()
+        saved = {"textDocument": {"uri": main.as_uri()}}
+        note(count(lambda: probe.client.notify("textDocument/didSave", saved)) == 0, "a save of an open document")
+        note(count(lambda: watched(main, 2)) == 0, "a change of an open document")
+        note(count(lambda: watched(main, 1)) == 0, "an open document saved by renaming over it")
+        note(count(lambda: watched(main, 3)) == 0, "and reported as deleted while it is there")
+        note(count(lambda: watched(helper, 2)) == 0, "a change that changed nothing")
+        helper.write_text(util + "public fn thrice(x: Int) -> Int { return x * 3 }\n")
+        note(count(lambda: watched(helper, 2)) == 1, "a closed file that changed")
+        extra = root / "extra.psm"
+        extra.write_text(util)
+        note(count(lambda: watched(extra, 1)) == 1, "a created file")
+        extra.unlink()
+        note(count(lambda: watched(extra, 3)) == 1, "a deleted file")
+        saved = {"textDocument": {"uri": manifest.as_uri()}}
+        note(count(lambda: probe.client.notify("textDocument/didSave", saved)) >= 1, "a saved manifest")
+
+    scenario("disk", disk)
+
+    # --- the client's capabilities ---
+    def registers(expected):
+        def run(probe, root):
+            probe.drain(1.5)
+            asked = [m["method"] for m in probe.asked]
+            note(("client/registerCapability" in asked) == expected,
+                 f"watchers registered when the client can: expected {expected}, got {asked}")
+        return run
+
+    scenario("no registration", registers(False))
+    scenario("registration", registers(True), watching)
+
+    def refreshes(probe):
+        methods = [m["method"] for m in probe.asked if m["method"].endswith("/refresh")]
+        note(all("params" not in m for m in probe.asked if m["method"].endswith("/refresh")),
+             "refresh has no parameters")
+        probe.asked.clear()
+        return sorted(methods)
+
+    both_refreshed = ["workspace/inlayHint/refresh", "workspace/semanticTokens/refresh"]
+
+    def refreshing(expected):
+        def run(probe, root):
+            main, helper = root / "main.psm", root / "util.psm"
+            probe.open(main)
+            probe.settle()
+            refreshes(probe)
+            probe.edit(main, text + "\n")
+            probe.settle()
+            note(refreshes(probe) == [], "no refresh when no other document is open")
+            # A change on disk reaches the one document that is open.
+            helper.write_text(util + "public fn thrice(x: Int) -> Int { return x * 3 }\n")
+            probe.client.notify("workspace/didChangeWatchedFiles",
+                                {"changes": [{"uri": helper.as_uri(), "type": 2}]})
+            probe.settle()
+            got = refreshes(probe)
+            note(got == (both_refreshed if expected else []), f"after a disk change: {got}")
+            probe.open(helper)
+            probe.settle()
+            refreshes(probe)
+            probe.edit(helper, util + "\n")
+            probe.settle()
+            asked = [m for m in probe.asked if m["method"].endswith("/refresh")]
+            got = refreshes(probe)
+            note(got == (both_refreshed if expected else []), f"after an edit beside another document: {got}")
+            before = runs(root, "check")
+            for request in asked:
+                probe.client.send({"jsonrpc": "2.0", "id": request["id"], "result": None})
+            probe.ask("textDocument/semanticTokens/full", main)
+            probe.ask("textDocument/inlayHint", main,
+                      range={"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}})
+            probe.settle()
+            note(runs(root, "check") == before and refreshes(probe) == [], "asking again starts no check")
+        return run
+
+    scenario("refresh", refreshing(True), watching)
+    scenario("no refresh", refreshing(False))
+
+    # --- compiler answers that cannot change are asked once ---
+    def once(probe, root):
+        main = root / "main.psm"
+        (root / "fail-once").write_text("")
+        probe.open(main, typing)
+        probe.settle()
+        for _ in range(3):
+            probe.ask("textDocument/completion", main, position=at_word)
+        asked = runs(root, "library-modules")
+        note(asked == 2, f"library-modules is asked again only after a failed run: {asked}")
+        probe.edit(main, "@\n" + text)
+        for _ in range(2):
+            tags = labels(probe.ask("textDocument/completion", main, position={"line": 0, "character": 1}))
+            note("test" in tags, f"the built-in tags: {sorted(tags)[:5]}")
+        note(runs(root, "dump-tags") == 1, f"dump-tags is asked once: {runs(root, 'dump-tags')}")
+
+    scenario("asked once", once)
+
+    # --- an unsaved manifest is reported against its own text ---
+    def unsaved(probe, root):
+        manifest = root / "build.ums"
+        probe.open(manifest)
+        probe.settle()
+        line = '"é" .'
+        edited = manifest.read_text() + line + "\n"
+        probe.edit(manifest, edited)
+        probe.settle()
+        found = [d["range"]["start"] for d in probe.list_of(manifest) or []]
+        want = {"line": len(edited.splitlines()) - 1, "character": line.index(".")}
+        note(want in found, f"the column in an unsaved manifest: {found}, wanted {want}")
+
+    scenario("unsaved manifest", unsaved)
+
+    return lsp_report("lsp_schedule", problems,
+                      "lsp_schedule: completion beside other work, checks while typing and only when something changed")
+
+
+@harness_test("lsp_reliability", suite="tooling", resources={"cpu": 2, "mem": 500})
+def run_lsp_reliability_test():
+    """Every request is answered: after an edit to the manifest alone, and when the compiler cannot be
+    started, crashes or hangs. A manifest that does not validate still names its programs, and one that
+    names no target is shown instead of a file's false errors. Completion empties only its own document's
+    lines. A scratch directory left by a killed server is removed."""
+    print(f"\n{BLUE}--- Running lsp_reliability ---{RESET}")
+    sys.path.insert(0, str(TEST_DIR))
+    problems, note = lsp_problems()
+
+    text = "fn add(a: Int, b: Int) -> Int { return a + b }\nfn main() -> Int {\n    return add(1, 2)\n}\n"
+
+    def hover(probe, path, source=text, timeout=10):
+        return probe.ask("textDocument/hover", path, timeout, position=lsp_where(source, "add(1"))["result"]
+
+    def scenario(name, root, env, run):
+        probe = None
+        try:
+            probe = LspProbe(root, env)
+            run(probe)
+            note(probe.client.request("shutdown", timeout=10).get("result") is None, f"{name}: shutdown")
+            probe.client.notify("exit")
+            probe.client.process.wait(timeout=10)
+        except Exception as error:
+            said = probe.client.stderr_text[:300] if probe else b""
+            problems.append(f"{name}: {error!r}; server said: {said!r}")
+        finally:
+            if probe:
+                probe.close()
+
+    with tempfile.TemporaryDirectory(prefix="prismio-lspr-") as tmp:
+        root = Path(tmp).resolve()
+        (root / "build.ums").write_text(lsp_manifest_text([("p", "main.psm")]))
+        main = root / "main.psm"
+        main.write_text(text)
+
+        def manifest_edit(probe):
+            manifest = root / "build.ums"
+            probe.open(main)
+            probe.open(manifest)
+            probe.settle()
+            probe.edit(manifest, manifest.read_text() + "\n")
+            note(hover(probe, main) is not None, "a request after an edit to the manifest alone is answered")
+
+        scenario("manifest edit", root, None, manifest_edit)
+
+        checks = root / "checks.log"
+
+        def unanswerable(probe):
+            probe.open(main)
+            note(hover(probe, main) is None, "a request about a program that could not be checked is empty")
+            made = checks.read_text().count("check") if checks.exists() else 0
+            note(hover(probe, main) is None, "and so is the next")
+            time.sleep(1)
+            again = checks.read_text().count("check") if checks.exists() else 0
+            note(again == made and made <= 1, f"without another check: {made} then {again}")
+
+        scenario("a compiler that is not there", root, {"PRISMIO_LSP_CHECK": str(root / "missing")}, unanswerable)
+
+        if sys.platform == "win32":
+            print("  (compiler stand-ins are shell scripts: crashes, hangs and interrupted checks are not run on Windows)")
+        else:
+            crash = lsp_shim(root, "crash.sh", f'[ "$1" = check ] && echo check >> "{checks}"; kill -9 $$')
+            scenario("a compiler that crashes", root, {"PRISMIO_LSP_CHECK": str(crash)}, unanswerable)
+
+            def hung(probe):
+                probe.open(main)
+                note(hover(probe, main, timeout=15) is None, "a check past its limit is given up on")
+
+            hang = lsp_shim(root, "hang.sh", '[ "$1" = check ] && exec sleep 600')
+            scenario("a compiler that hangs", root,
+                     {"PRISMIO_LSP_CHECK": str(hang), "PRISMIO_LSP_CHECK_TIMEOUT_MS": "1500"}, hung)
+
+            # A good index exists, the check of the next text dies, then the one after works.
+            flag = root / "die-now"
+            sometimes = lsp_shim(root, "sometimes.sh", f'[ "$1" = check ] && [ -e "{flag}" ] && kill -9 $$')
+
+            def after_good(probe):
+                probe.open(main)
+                note(hover(probe, main) is not None, "a first check")
+                flag.write_text("")
+                moved = "\n" + text
+                probe.edit(main, moved)
+                note(hover(probe, main, moved) is None, "no answer from an index of older text")
+                flag.unlink()
+                probe.edit(main, text)
+                note(hover(probe, main) is not None, "the next change is checked again")
+
+            scenario("a crash after a good check", root, {"PRISMIO_LSP_CHECK": str(sometimes)}, after_good)
+
+            (root / "two").mkdir()
+            (root / "two" / "build.ums").write_text(lsp_manifest_text([("q", "main.psm")]))
+            other = root / "two" / "main.psm"
+            other.write_text(text)
+
+            def both_crash(probe):
+                probe.open(main)
+                probe.open(other)
+                first = probe.client.next_id
+                for offset, path in enumerate((main, other)):
+                    probe.client.send({"jsonrpc": "2.0", "id": first + offset, "method": "textDocument/hover",
+                                       "params": {"textDocument": {"uri": path.as_uri()},
+                                                  "position": lsp_where(text, "add(1")}})
+                probe.client.next_id += 2
+                for _ in range(2):
+                    probe.client.wait_for(lambda m: m.get("id") in (first, first + 1), 10)
+
+            scenario("two programs that crash", root, {"PRISMIO_LSP_CHECK": str(crash)}, both_crash)
+
+            # An edit in one program while another is being checked does not lose that check.
+            slow = lsp_shim(root, "slow.sh", '[ "$1" = check ] && sleep 1')
+
+            def interrupted(probe):
+                main.write_text("fn main() -> Int { return missing }\n")
+                probe.open(main)
+                time.sleep(0.6)
+                probe.open(other)
+                probe.settle(quiet=3)
+                note(len(probe.list_of(main) or []) == 1, f"the interrupted check still ran: {probe.published}")
+                main.write_text(text)
+
+            scenario("an edit during another program's check", root, {"PRISMIO_LSP_CHECK": str(slow)}, interrupted)
+
+            # --- completion empties only its own lines ---
+            log = root / "buffers.log"
+            blank = root / "other.psm"
+            blank.write_text("\n")
+            # Every completion check reports a syntax error on line 2 of another file and reaches nothing.
+            diagnostic = ('{"kind":"diagnostic","severity":"error","code":"P3201",'
+                          f'"file":"{blank}","line":2,"column":1,"length":1,"message":"x"}}')
+            fake = lsp_shim(root, "fake.sh", "\n".join([
+                'case "$*" in',
+                '*--complete*)',
+                f'    for a in "$@"; do case "$a" in *complete-buffer-*) echo "== buffer" >> "{log}"; '
+                f'cat "$a" >> "{log}";; esac; done',
+                f"    echo '{diagnostic}' >&2",
+                """    echo '{"kind":"summary","errors":1,"warnings":0}' >&2""",
+                '    exit 1;;',
+                'esac',
+                '[ "$1" = library-modules ] && exit 0']))
+
+            def own_lines(probe):
+                source = "fn main() -> Int {\n    let precious = 41\n    return preci\n}\n"
+                probe.open(main, source)
+                probe.settle()
+                probe.ask("textDocument/completion", main, position={"line": 2, "character": 16})
+                buffers = log.read_text().split("== buffer\n")[1:]
+                note(bool(buffers) and all("let precious = 41" in b for b in buffers),
+                     f"another file's error emptied a line of this one: {buffers}")
+
+            scenario("completion", root, {"PRISMIO_LSP_CHECK": str(fake)}, own_lines)
+
+        # --- a manifest that does not validate still says where its programs start ---
+        project = root / "project"
+        (project / "src" / "sub").mkdir(parents=True)
+        manifest = project / "build.ums"
+        manifest.write_text(lsp_manifest_text(
+            [("p", "src/main.psm")], extra='        link {\n            responseFile("absent.rsp")\n        }\n'))
+        # `writer` uses a type it does not import, which the program's merge gives it, and no program imports
+        # `writer` itself: only the manifest's target says where it is checked from.
+        (project / "src" / "main.psm").write_text(
+            "import helper\nimport sub.middle\n\nfn main() -> Int { return through() }\n")
+        (project / "src" / "sub" / "middle.psm").write_text(
+            "import sub.writer\n\npublic fn through() -> Int { return emit() }\n")
+        (project / "src" / "helper.psm").write_text("public struct Named { public n: Int }\n")
+        writer = project / "src" / "sub" / "writer.psm"
+        writer.write_text("public fn emit() -> Int {\n    let named = Named { n: 1 }\n    return named.n\n}\n")
+
+        def invalid(probe):
+            probe.open(writer)
+            probe.settle()
+            note(probe.list_of(writer) == [], f"checked through the manifest's target: {probe.published}")
+
+        scenario("a manifest that does not validate", root, None, invalid)
+
+        # --- one with no readable target is shown, and a file's program is unknown ---
+        good = lsp_manifest_text([("p", "src/main.psm")])
+        manifest.write_text(good.replace("targets {", "targetz {"))
+
+        # Nothing imports this one, so without targets it can only be guessed at.
+        orphan = project / "src" / "sub" / "orphan.psm"
+        orphan.write_text("public fn lost() -> Int {\n    let s: String = 5\n    return 0\n}\n")
+
+        def unparsed(probe):
+            probe.open(writer)
+            probe.settle()
+            note(bool(probe.list_of(manifest)), f"the closed manifest's error is shown: {probe.published}")
+            probe.open(orphan)
+            probe.settle()
+            note(probe.list_of(orphan) == [], f"no errors the guess caused: {probe.list_of(orphan)}")
+            probe.edit(orphan, "public fn lost( -> Int { return 5 }\n")
+            probe.settle()
+            said = [d["code"] for d in probe.list_of(orphan) or []]
+            note(bool(said) and all(c[:2] in ("P2", "P3") for c in said), f"syntax errors are still shown: {said}")
+            manifest.write_text(good)
+            probe.disk_changed(manifest)
+            probe.settle()
+            note(probe.list_of(manifest) == [], f"cleared once fixed: {probe.list_of(manifest)}")
+            note(probe.list_of(writer) == [], f"and the file is checked through its program: {probe.published}")
+
+        scenario("a manifest with no readable target", root, None, unparsed)
+
+        # --- scratch directories left by a killed server ---
+        scratch = root / "scratch"
+        scratch.mkdir()
+        ended = subprocess.Popen([sys.executable, "-c", "pass"])
+        ended.wait()
+        left = scratch / f"prismio-lsp-{ended.pid}"
+        (left / "stdlib" / "std").mkdir(parents=True)
+        (left / "stdlib" / "std" / "io.psm").write_text("x")
+        (left / "doc-1.psm").write_text("x")
+        running = scratch / f"prismio-lsp-{os.getpid()}"
+        running.mkdir()
+        unrelated = scratch / "prismio-lsp-notes"
+        unrelated.mkdir()
+
+        def swept(probe):
+            probe.ask("textDocument/documentSymbol", main)
+            note(not left.exists(), "the killed server's directory is removed")
+            note(running.exists() and unrelated.exists(), "a running process's and another name's are kept")
+
+        scenario("scratch", root, {"TMPDIR": str(scratch), "TEMP": str(scratch), "TMP": str(scratch)}, swept)
+        note(sorted(p.name for p in scratch.iterdir()) == sorted([running.name, unrelated.name]),
+             f"the server removes its own on exit: {[p.name for p in scratch.iterdir()]}")
+
+    return lsp_report("lsp_reliability", problems,
+                      "lsp_reliability: every request answered, broken manifests, scratch directories")
 
 
 @contextlib.contextmanager

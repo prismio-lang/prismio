@@ -201,22 +201,6 @@ public fn featureTypeDefinition(q: FeatureQuery, docs: Documents, loc: Locator) 
     return out.finish()
 }
 
-public fn featureReferences(q: FeatureQuery, docs: Documents, loc: Locator, includeDeclaration: Bool) -> String {
-    let decl = featureDeclAt(q)
-    let out = JsonWriter()
-    out.beginArray()
-    if (decl.found) {
-        if (includeDeclaration and loc.openable(decl.file)) { out.raw(featureDeclLocation(decl, docs, loc)) }
-        for ref in indexRefsTo(q.index, decl.id) {
-            if (loc.openable(ref.file)) {
-                out.raw(loc.location(docs, ref.file, ref.line, ref.col, ref.line, ref.col + ref.len))
-            }
-        }
-    }
-    out.endArray()
-    return out.finish()
-}
-
 public fn featureDocumentHighlight(q: FeatureQuery, docs: Documents, loc: Locator) -> String {
     let decl = featureDeclAt(q)
     let out = JsonWriter()

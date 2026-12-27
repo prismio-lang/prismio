@@ -47,7 +47,7 @@ targets {
         // needs no installed toolchain, and a runtime/ edit reaches the server with the next build.
         runtime = none
         native {
-            source("runtime/lang_runtime.c", "runtime/program_support.c")
+            source("runtime/lang_runtime.c", "runtime/program_support.c", "lsp/native/scratch.c")
             include("runtime")
         }
     }

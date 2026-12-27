@@ -1,0 +1,161 @@
+// Every program the server has checked or is about to: which are waiting to be checked, which could not
+// be, and which files each one read.
+//
+// A program is found by its entry and keeps its place (its "slot") for the server's life; its index and
+// its report are files in the scratch directory named after the slot. **The queue is a rank on each
+// program, not a list**: a check that is killed because the text changed keeps its rank and so is run
+// again, and no program can be dropped by being taken off a list before its run has ended.
+//
+// Text kept here lives in `Vec` elements, which release what they replace (a struct field reached through
+// `self` does not).
+
+import index
+import projects
+import std.fs
+import std.string
+
+public struct Programs {
+    public entries: Vec<String>,
+    // The name for `--module`, "" for a program.
+    public modules: Vec<String>,
+    // The files the last check read, one per line with a line break at each end; "" for none.
+    files: Vec<String>,
+    // 0 for a program not waiting; otherwise the lowest rank is checked first.
+    ranks: Vec<Int>,
+    failed: Vec<Bool>,
+    // Whether the last run of the program was killed by an edit; the next is let finish.
+    interrupted: Vec<Bool>,
+    indexed: Vec<Bool>,
+    // Whether the program is a guess made because the project's manifest names no target.
+    public guessed: Vec<Bool>,
+    front: Int,
+    back: Int,
+    public directory: String
+}
+
+public fn programs(directory: String) -> Programs {
+    return Programs { entries: [], modules: [], files: [], ranks: [], failed: [], interrupted: [], indexed: [], guessed: [],
+                      front: 0, back: 0, directory: directory.clone() }
+}
+
+impl Programs {
+    public fn count(self) -> Int {
+        return self.entries.length
+    }
+
+    // The slot of `program`, adding it the first time.
+    public fn slot(self, program: Program) -> Int {
+        for i in 0..<self.entries.length {
+            if (self.entries[i].equals(program.entry)) {
+                self.modules[i] = program.module.clone()
+                self.guessed[i] = program.guessed
+                return i
+            }
+        }
+        self.entries.push(program.entry.clone())
+        self.modules.push(program.module.clone())
+        self.files.push("".clone())
+        self.ranks.push(0)
+        self.failed.push(false)
+        self.interrupted.push(false)
+        self.indexed.push(false)
+        self.guessed.push(program.guessed)
+        return self.entries.length - 1
+    }
+
+    // The last good index of the program, where a run in progress writes the next, and what it last said.
+    public fn indexFile(self, slot: Int) -> String {
+        return joinPath(self.directory, "index-".concat(slot.toString(), ".jsonl"))
+    }
+
+    public fn indexTemp(self, slot: Int) -> String {
+        return joinPath(self.directory, "index-".concat(slot.toString(), ".tmp"))
+    }
+
+    public fn reportFile(self, slot: Int) -> String {
+        return joinPath(self.directory, "report-".concat(slot.toString(), ".txt"))
+    }
+
+    // Ahead of everything waiting.
+    public fn queueFirst(self, slot: Int) {
+        self.front = self.front - 1
+        self.ranks[slot] = self.front
+    }
+
+    // Behind everything waiting; a program already waiting keeps its place.
+    public fn queueLast(self, slot: Int) {
+        if (self.ranks[slot] != 0) { return }
+        self.back = self.back + 1
+        self.ranks[slot] = self.back
+    }
+
+    public fn queued(self, slot: Int) -> Bool {
+        return self.ranks[slot] != 0
+    }
+
+    // The next program to check, or -1.
+    public fn next(self) -> Int {
+        let mut best = 0 - 1
+        for i in 0..<self.ranks.length {
+            if (self.ranks[i] == 0) { continue }
+            if (best < 0 or self.ranks[i] < self.ranks[best]) { best = i }
+        }
+        return best
+    }
+
+    // A check of the program ended: `ok` when it produced a result. A failed one is not run again until
+    // something changes (`forgetFailures`).
+    public fn settle(self, slot: Int, ok: Bool) {
+        self.ranks[slot] = 0
+        self.failed[slot] = ok == false
+        self.interrupted[slot] = false
+        if (ok) { self.indexed[slot] = true }
+    }
+
+    public fn wasInterrupted(self, slot: Int) -> Bool {
+        return self.interrupted[slot]
+    }
+
+    public fn interrupt(self, slot: Int) {
+        self.interrupted[slot] = true
+    }
+
+    public fn hasFailed(self, slot: Int) -> Bool {
+        return self.failed[slot]
+    }
+
+    public fn hasIndex(self, slot: Int) -> Bool {
+        return self.indexed[slot]
+    }
+
+    public fn forgetFailures(self) {
+        for i in 0..<self.failed.length { self.failed[i] = false }
+    }
+
+    public fn setFiles(self, slot: Int, read: Vec<String>) {
+        let mut text = "\n".clone()
+        for path in read { text = text.concat(indexNormal(path), "\n") }
+        self.files[slot] = text
+    }
+
+    public fn contains(self, slot: Int, path: String) -> Bool {
+        return self.files[slot].contains("\n".concat(indexNormal(path), "\n"))
+    }
+
+    // Whether the program has been checked, and so may have said something about a file.
+    public fn checked(self, slot: Int) -> Bool {
+        return self.files[slot].length > 0
+    }
+
+    // It is no longer a program: it contains nothing and has nothing to answer from.
+    public fn retire(self, slot: Int) {
+        self.files[slot] = "".clone()
+        self.ranks[slot] = 0
+        self.failed[slot] = false
+        self.interrupted[slot] = false
+        self.indexed[slot] = false
+        deleteFile(self.indexFile(slot))
+        deleteFile(self.indexTemp(slot))
+        deleteFile(self.reportFile(slot))
+    }
+}

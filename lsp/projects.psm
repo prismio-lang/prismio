@@ -13,6 +13,8 @@
 //      first (a module is found by its entry's directory);
 //   4. otherwise the file alone.
 
+import index
+import stamps
 import uri
 import std.fs
 import std.core.option
@@ -25,7 +27,9 @@ public struct Program {
     // The file to hand `check`.
     public entry: String,
     // The name for `--module`, or "" when `entry` is a program.
-    public module: String
+    public module: String,
+    // Whether this is the file alone only because its project's manifest names no target.
+    public guessed: Bool
 }
 
 // Whether `path` is below `directory`, as a path and not as a prefix of a longer name.
@@ -90,13 +94,6 @@ fn projectFindManifest(directory: String) -> String {
         if (parent.equals(current) or parent.equals("")) { return "".clone() }
         current = parent
     }
-}
-
-fn projectStamp(path: String) -> String {
-    let found = metadata(path)
-    if (found == none) { return "".clone() }
-    let m = expect(found)
-    return m.size.toString().concat(":", m.modified.asMillis.toString())
 }
 
 // `parse.stmt` for `<dir>/parse/stmt.psm`: the name `file` is imported by from `dir`.
@@ -176,17 +173,23 @@ impl ProgramCache {
 
     // The entries `manifest` declares, as it is now.
     fn entriesOf(self, manifest: String) -> String {
-        let stamp = projectStamp(manifest)
+        let stamp = fileStamp(manifest)
         let mut at = self.manifests.length - 1
         while (at >= 0) {
             if (self.manifests[at].equals(manifest) and self.stamps[at].equals(stamp)) { return self.entries[at].clone() }
             at = at - 1
         }
         let workspace = umsLoadText(readFile(manifest), manifest, directoryOf(manifest), "debug")
+        // The entry as written, not the planned `sourcePath`: a manifest that parses but does not validate (a
+        // missing response file, say) has no build plan and still says where its programs start.
         let mut declared = "".clone()
         for target in workspace.project.targets {
-            if (target.sourcePath.equals("")) { continue }
-            declared = declared.concat(pathCanonical(target.sourcePath), "\n")
+            if (target.entry.equals("")) { continue }
+            // A target for another platform is not built here, so it is not checked; `-` marks it, since it
+            // still shows the manifest was read.
+            if (umsTargetMatchesHost(target) == false) { declared = declared.concat("-") }
+            // Without `./` and doubled slashes, so that the entry and its directory are compared as written paths.
+            declared = declared.concat(pathCanonical(indexNormal(joinPath(directoryOf(manifest), target.entry))), "\n")
         }
         self.manifests.push(manifest.clone())
         self.stamps.push(stamp.clone())
@@ -205,7 +208,8 @@ impl ProgramCache {
         let mut bestDirectory = "".clone()
         let declared = self.entriesOf(manifest)
         for entry in declared.split("\n") {
-            if (entry.equals("")) { continue }
+            // Asked for now, not when the manifest was read: a source may be created or removed since.
+            if (entry.equals("") or entry.startsWith("-") or fileExists(entry) == false) { continue }
             if (entry.equals(path)) {
                 best = entry.clone()
                 break
@@ -218,7 +222,7 @@ impl ProgramCache {
         }
         if (best.equals("") == false) { found.push(best.concat("\t")) }
         for entry in declared.split("\n") {
-            if (entry.equals("") or entry.equals(best)) { continue }
+            if (entry.equals("") or entry.startsWith("-") or entry.equals(best) or fileExists(entry) == false) { continue }
             found.push(entry.concat("\t"))
         }
         return found
@@ -247,13 +251,35 @@ impl ProgramCache {
         return found
     }
 
+    // The manifest above `path` when no target can be read from it, else "".
+    public fn manifestWithoutTargets(self, path: String) -> String {
+        let manifest = projectFindManifest(directoryOf(path))
+        if (manifest.equals("")) { return "".clone() }
+        for entry in self.entriesOf(manifest).split("\n") {
+            if (entry.startsWith("-") or fileExists(entry)) { return "".clone() }
+        }
+        return manifest
+    }
+
+    // The programs of the manifest above `path`, one per target entry.
+    public fn targetsOf(self, path: String) -> Vec<Program> {
+        let mut found: Vec<Program> = []
+        for candidate in self.manifestCandidates(path) {
+            let parts = candidate.split("\t")
+            found.push(Program { entry: parts[0].clone(), module: parts[1].clone(), guessed: false })
+        }
+        return found
+    }
+
     // The program to check `path` through on its `attempt`th try (0 is the most likely).
     public fn programFor(self, path: String, text: String, attempt: Int) -> Program {
         let list = self.candidates(path, text, attempt)
         let mut at = attempt
         if (at >= list.length) { at = list.length - 1 }
         let parts = list[at].split("\t")
-        return Program { entry: parts[0].clone(), module: parts[1].clone() }
+        let alone = parts[0].equals(path) and parts[1].equals("") and projectDeclaresMain(text) == false
+        return Program { entry: parts[0].clone(), module: parts[1].clone(),
+                         guessed: alone and self.manifestWithoutTargets(path).equals("") == false }
     }
 
     // How many programs there are to try for `path`: a document whose program does not read it moves on to

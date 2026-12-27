@@ -88,48 +88,6 @@ fn diagQuoteName(name: String) -> String {
     return "`".concat(name, "`")
 }
 
-fn editsTextEdit(out: JsonWriter, range: String, newText: String) {
-    out.beginObject()
-    out.key("range")
-    out.raw(range)
-    out.key("newText")
-    out.string(newText)
-    out.endObject()
-}
-
-public fn featureRename(q: FeatureQuery, docs: Documents, loc: Locator, newName: String) -> String {
-    let decl = editsTarget(q)
-    let out = JsonWriter()
-    out.beginObject()
-    out.key("changes")
-    out.beginObject()
-    if (decl.found) {
-        let refs = indexRefsTo(q.index, decl.id)
-        for file in indexFiles(q.index) {
-            if (file.user == false) { continue }
-            let mut any = decl.file == file.id
-            for ref in refs {
-                if (ref.file == file.id) { any = true }
-            }
-            if (any == false or loc.openable(file.id) == false) { continue }
-            out.key(loc.uriOf(file.id))
-            out.beginArray()
-            if (decl.file == file.id) {
-                editsTextEdit(out, loc.range(docs, file.id, decl.line, decl.col, decl.line, decl.col + decl.len), newName)
-            }
-            for ref in refs {
-                if (ref.file == file.id) {
-                    editsTextEdit(out, loc.range(docs, file.id, ref.line, ref.col, ref.line, ref.col + ref.len), newName)
-                }
-            }
-            out.endArray()
-        }
-    }
-    out.endObject()
-    out.endObject()
-    return out.finish()
-}
-
 // A quick fix for each diagnostic that carries `addImport`: the import goes after the file's last one.
 public fn featureCodeActions(q: FeatureQuery, docs: Documents, loc: Locator, context: JsonDocument, contextNode: Int) -> String {
     let out = JsonWriter()

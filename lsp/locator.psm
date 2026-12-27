@@ -76,6 +76,14 @@ impl Locator {
         return pathToUri(self.pathOf(file))
     }
 
+    // Whether the file is the program's own, which a rename may rewrite.
+    public fn userFile(self, id: Int) -> Bool {
+        for file in self.files {
+            if (file.id == id) { return file.user }
+        }
+        return false
+    }
+
     public fn toolchainFile(self, id: Int) -> Bool {
         for file in self.files {
             if (file.id == id) { return file.user == false and file.module.startsWith("std.") }

@@ -1,0 +1,64 @@
+// The server's scratch directory: where it is, how it is removed, and the ones servers that were killed
+// left behind.
+
+import std.fs
+import std.core.option
+import std.process
+import std.string
+
+private extern fn lsp_scratch_own(path: String borrow) -> Int
+private extern fn lsp_process_running(pid: Int) -> Int
+
+let SCRATCH_PREFIX = "prismio-lsp-"
+
+// The system's temporary directory.
+fn scratchBase() -> String {
+    let mut base = process.env("TMPDIR").unwrapOr("")
+    if (base.equals("")) { base = process.env("TEMP").unwrapOr("") }
+    if (base.equals("")) { base = process.env("TMP").unwrapOr("") }
+    if (base.equals("")) { base = "/tmp" }
+    return base
+}
+
+// This server's directory, named for the process so that two servers do not meet.
+public fn scratchDirectoryPath() -> String {
+    return joinPath(scratchBase(), SCRATCH_PREFIX.concat(process.pid.toString()))
+}
+
+// Removes a scratch directory with everything in it, if it is this user's: what is inside was made by a
+// server, which makes no links.
+public fn scratchRemove(directory: String) {
+    if (lsp_scratch_own(directory) != 1) { return }
+    for name in listDirectory(directory) {
+        let child = joinPath(directory, name)
+        let found = metadata(child)
+        if (found != none and expect(found).isDirectory) {
+            scratchRemove(child)
+        } else {
+            deleteFile(child)
+        }
+    }
+    removeDirectory(directory)
+}
+
+// The process a scratch directory's name carries, or 0 for a name that is not one.
+fn scratchOwner(name: String) -> Int {
+    if (name.startsWith(SCRATCH_PREFIX) == false) { return 0 }
+    let digits = name.slice(SCRATCH_PREFIX.length, name.length)
+    if (digits.length == 0 or digits.length > 9) { return 0 }
+    for i in 0..<digits.length {
+        if (digits.byteAt(i) < 48 or digits.byteAt(i) > 57) { return 0 }
+    }
+    return digits.parseInt().unwrapOr(0)
+}
+
+// Removes the scratch directories whose server is no longer running.
+public fn scratchSweep() {
+    let base = scratchBase()
+    for name in listDirectory(base) {
+        let pid = scratchOwner(name)
+        if (pid == 0 or pid == process.pid) { continue }
+        let path = joinPath(base, name)
+        if (lsp_process_running(pid) == 0) { scratchRemove(path) }
+    }
+}
