@@ -270,7 +270,7 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             PirLowOp.CALL => {
                 // A constructor made in the block its arm takes apart (irArmReuseConstructor).
                 // Set only here: its fields' steps have run, and the null variant leaves it.
-                let reuses = node.kind == NodeKind.STRUCT_LITERAL_EXPR and node.i3 == 2
+                let reuses = node.kind == NodeKind.STRUCT_LITERAL_EXPR and node.i3 == irReuseMark()
                 if (reuses) { irReuseValue = e.subjects[e.subjects.length - 1] }
                 value = generateExpression(node)
                 if (reuses) { irReuseValue = "" }

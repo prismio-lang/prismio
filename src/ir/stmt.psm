@@ -129,6 +129,10 @@ private fn reusableArmConstructor(arm: ASTNode, structName: String) -> Ptr {
     return ret.child1
 }
 
+// What `i3` holds on a struct literal made in another's block. A literal sema rewrote from a
+// call keeps the call's `i3`, so the value is one nothing else writes.
+public fn irReuseMark() -> Int { return 0 - 7 }
+
 // The constructor `arm` of the `match` `stmt`, in the function `decl`, makes in the block of
 // the one it takes apart, or null. Asked by both emitters.
 public fn irArmReuseConstructor(decl: Ptr, stmt: ASTNode, arm: ASTNode) -> Ptr {
@@ -149,7 +153,7 @@ private fn beginArmReuse(stmt: ASTNode, arm: ASTNode) {
     irReuseValue = ""
     let constructorPtr = irArmReuseConstructor(irFunctionDecl, stmt, arm)
     if (nodeIsNull(constructorPtr)) { return }
-    ptr_to_node(constructorPtr).i3 = 2
+    ptr_to_node(constructorPtr).i3 = irReuseMark()
     irReuseValue = stmt.s1
 }
 
