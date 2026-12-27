@@ -6,6 +6,8 @@
 
 import completion
 import documents
+import findings
+import report
 import projects
 import toolchain
 import std.fs
@@ -51,6 +53,30 @@ public fn idleCompletion() -> CompletionRun {
 impl CompletionRun {
     public fn id(self) -> String {
         return self.cells[0].clone()
+    }
+
+    public fn document(self) -> String {
+        return self.cells[1].clone()
+    }
+
+    // The entry of the program being asked.
+    public fn entry(self) -> String {
+        return self.cells[6].clone()
+    }
+
+    // Whether the program that was just run never read the document, so it could say nothing about the caret.
+    public fn missed(self) -> Bool {
+        return findingsSaysOutside(parseReport(self.cells[5]), self.cells[1])
+    }
+
+    // Asks again through `program`, once a run has `missed`; false if the compiler could not be started. The
+    // buffer stays as prepared: of the program, only its module name shaped it, and a file that has one has a
+    // single program to try.
+    public fn retarget(self, program: Program, tools: Toolchain, docs: Documents, nowMs: Int) -> Bool {
+        self.release()
+        self.cells[6] = program.entry.clone()
+        self.cells[7] = program.module.clone()
+        return self.attempt(tools, docs, nowMs)
     }
 
     public fn descriptor(self) -> Int {
@@ -99,16 +125,7 @@ impl CompletionRun {
         writeFile(buffer, self.cells[3])
         appendFile(buffer, self.cells[4])
         deleteFile(self.indexPath())
-        let mut arguments: Vec<String> = []
-        arguments.push("check")
-        arguments.push(self.cells[6].clone())
-        arguments.push("--partial")
-        if (self.cells[7].equals("") == false) {
-            arguments.push("--module")
-            arguments.push(self.cells[7].clone())
-            // Only a checkout's std/ file has a module name (projects.psm).
-            arguments.push("--std-source")
-        }
+        let mut arguments = checkArguments(self.cells[6], self.cells[7])
         for i in 0..<docs.count() {
             if (docs.files[i].equals("") or docs.paths[i].endsWith(".ums")) { continue }
             arguments.push("--overlay")
@@ -126,7 +143,6 @@ impl CompletionRun {
         arguments.push(self.cells[1].clone())
         arguments.push((self.line0 + 1 + self.added).toString())
         arguments.push((self.start - completionLineStart(self.cells[2], self.start) + 1).toString())
-        arguments.push("--diagnostic-format=json")
 
         let process = Process()
         process.program = tools.compiler.clone()

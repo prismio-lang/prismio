@@ -21,6 +21,23 @@ public fn toolchain(compiler: String) -> Toolchain {
                        tagsLoaded: false, keywords: [], keywordsLoaded: false }
 }
 
+// `check` over the program rooted at `entry`, as the server always runs it: going on past what does not
+// check, and saying what it finds as records. `module` is the name a checkout's std/ file has, else ""
+// (projects.psm). The caller adds its overlays and what it wants written.
+public fn checkArguments(entry: String, module: String) -> Vec<String> {
+    let mut arguments: Vec<String> = []
+    arguments.push("check")
+    arguments.push(entry.clone())
+    arguments.push("--partial")
+    arguments.push("--diagnostic-format=json")
+    if (module.equals("") == false) {
+        arguments.push("--module")
+        arguments.push(module.clone())
+        arguments.push("--std-source")
+    }
+    return arguments
+}
+
 fn toolchainAsk(compiler: String, command: String, limitMs: Int) -> Captured {
     let mut arguments: Vec<String> = []
     arguments.push(command.clone())

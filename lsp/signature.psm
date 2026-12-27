@@ -1,0 +1,60 @@
+// The parameters of a signature as the compiler wrote it (`fn push(self, value: T)`): where each one is.
+//
+// Signature help marks them in the label and completion takes their names from them. The label is all
+// there is to read for what the compiler provides itself, and for an index from another compiler.
+
+// One parameter: the bytes `from..<to` of the signature, without the blanks around it.
+public struct ParameterSpan {
+    public from: Int,
+    public to: Int
+}
+
+// The parameters of the list that opens with the first `(` outside any `<...>` at or after byte `at`, in order.
+// Brackets and generics within a parameter are stepped over, and the `>` of a `->` closes nothing.
+public fn parameterSpans(signature: String, at: Int) -> Vec<ParameterSpan> {
+    let mut spans: Vec<ParameterSpan> = []
+    let n = signature.length
+    let mut depth = 0
+    let mut i = at
+    while (i < n and (signature.byteAt(i) != 40 or depth > 0)) {
+        let b = signature.byteAt(i)
+        if (b == 60) { depth = depth + 1 }
+        if (b == 62 and depth > 0 and signature.byteAt(i - 1) != 45) { depth = depth - 1 }
+        i = i + 1
+    }
+    i = i + 1
+    depth = 0
+    let mut start = i
+    let mut closed = false
+    while (i <= n and closed == false) {
+        let mut edge = i == n
+        if (edge == false) {
+            let b = signature.byteAt(i)
+            if (b == 40 or b == 91 or b == 123 or b == 60) {
+                depth = depth + 1
+            } else if (b == 41 or b == 93 or b == 125 or (b == 62 and depth > 0 and signature.byteAt(i - 1) != 45)) {
+                if (depth == 0) {
+                    closed = true
+                } else {
+                    depth = depth - 1
+                }
+            } else if (b == 44 and depth == 0) {
+                edge = true
+            }
+        }
+        if (edge or closed) {
+            let mut from = start
+            let mut to = i
+            while (from < to and signatureIsBlank(signature.byteAt(from))) { from = from + 1 }
+            while (to > from and signatureIsBlank(signature.byteAt(to - 1))) { to = to - 1 }
+            if (to > from) { spans.push(ParameterSpan { from: from, to: to }) }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return spans
+}
+
+fn signatureIsBlank(b: Int) -> Bool {
+    return b == 32 or b == 10
+}

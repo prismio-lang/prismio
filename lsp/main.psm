@@ -2,7 +2,7 @@
 //
 // It is not part of the compiler binary, and that is a decision about memory. The ownership
 // analysis is whole-program, and it shares one allocation site per library function: the
-// compiler stores `substring` and `concat` results in containers all over its 85,000 lines, so
+// compiler stores `substring` and `concat` results in containers all over it, so
 // linked into it every string this server read from a message was treated as escaping and never
 // released -- a 99 KiB document leaked several copies of itself on every keystroke. Built alone
 // the same code releases everything (the allocation ledger reads 2 blocks and 0 bytes live per

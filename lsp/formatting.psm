@@ -28,15 +28,8 @@ fn formatCommonTail(a: String, b: String, head: Int) -> Int {
     return n
 }
 
-// The 0-based line holding `offset`, and where it starts.
-fn formatLineOf(index: LineIndex, offset: Int) -> Int {
-    let mut line = 0
-    while (line + 1 < index.lineCount() and index.lineStart(line + 1) <= offset) { line = line + 1 }
-    return line
-}
-
 fn formatPosition(index: LineIndex, offset: Int, utf16: Bool) -> Position {
-    let line = formatLineOf(index, offset)
+    let line = index.lineOf(offset)
     return index.position(line + 1, offset - index.lineStart(line) + 1, utf16)
 }
 
@@ -57,7 +50,7 @@ public fn formattingEdits(compiler: String, docFile: String, text: String, utf16
     let index = lineIndex(text)
     let mut head = formatCommonHead(text, formatted)
     // Widen to whole lines: back to where the line containing the first difference starts.
-    let headLine = formatLineOf(index, head)
+    let headLine = index.lineOf(head)
     head = index.lineStart(headLine)
     let tail = formatCommonTail(text, formatted, head)
     let mut oldEnd = text.length - tail
@@ -74,22 +67,7 @@ public fn formattingEdits(compiler: String, docFile: String, text: String, utf16
     out.beginArray()
     out.beginObject()
     out.key("range")
-    out.beginObject()
-    out.key("start")
-    out.beginObject()
-    out.key("line")
-    out.int(start.line)
-    out.key("character")
-    out.int(start.character)
-    out.endObject()
-    out.key("end")
-    out.beginObject()
-    out.key("line")
-    out.int(end.line)
-    out.key("character")
-    out.int(end.character)
-    out.endObject()
-    out.endObject()
+    out.raw(rangeJson(start, end))
     out.key("newText")
     out.string(formatted.substring(head, newEnd - head))
     out.endObject()

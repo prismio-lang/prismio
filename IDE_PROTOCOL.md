@@ -348,9 +348,11 @@ there are. A function or method is inserted as a snippet with a placeholder for 
 without the receiver, and bare when parentheses already follow the word; a field of a literal is inserted with its colon.
 The documentation is the comment's first paragraph (a heading drawn with `-----` lines is dropped and a long one is cut),
 the rest being what hover shows. Library names from a module the document does not import are ranked after the others (3 is
-added to `rank`) and carry the import. The machine-level modules (`std.raw`, `std.asm`, `std.port`, `std.syscall`) are offered
+added to `rank`) and carry the import. The machine-level modules (`std.sys` and those under it, such as `std.sys.raw`) are offered
 only to a document that imports them: they take a `String` or an integer first and would otherwise be members of every
-value.
+value. An import the server adds, here or as a quick fix, goes among the document's imports in sorted order (before
+the first that sorts after it, else after the last) and moves none of them; a document with no imports takes it on the
+first line, or after its `module` header.
 
 ## Token tables
 

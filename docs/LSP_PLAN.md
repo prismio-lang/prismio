@@ -7,46 +7,26 @@ compiler or the server.** How the server works, its memory rules and measured la
 compiler, the semantic index included, is [IDE_PROTOCOL.md](../IDE_PROTOCOL.md). Plugin work is
 [INTELLIJ_PLAN.md](INTELLIJ_PLAN.md); hints, gray-out and quick fixes are [LINT_PLAN.md](LINT_PLAN.md).
 
-The groups below come from an audit on 2026-12-27 (compiler built 26 Dec, Apple M5, machine under other load, so
-wall times are approximate and instruction counts are the ones to compare). Groups 1 (the bugs), 2 (responsiveness)
-and 3 (the compiler's part of the time) are done; group 4 is left. **Delete an item when it is done.**
+**Delete an item when it is done.**
 
-## Group 4: simplify
+## Memory: what still leaks
 
-No behaviour changes except 4.6.
+Measured on 2026-12-27 with small programs, 3,000 rounds of a 131 KB string:
 
-| # | Change | Why |
-|---|---|---|
-| 4.1 | Delete `indexParameters`, `indexField` (`index.psm`), `runCapturedAnyStatus` (`runner.psm`), `INVALID_PARAMS`, `INTERNAL_ERROR` (`protocol.psm`), `CheckReport.errors` and `.warnings` | never used |
-| 4.2 | Replace the merge sorts in `tokens.psm` with `sort` and `sortBy` | `std` has them |
-| 4.3 | One loop behind `runCaptured` and `runCapturedErrors` | they differ in the stream |
-| 4.4 | One function that builds the `check` arguments | written in `analysis.psm` and `completionrun.psm` |
-| 4.5 | One offset-to-line function in `positions.psm`, by binary search; one writer for a range; one word-byte test | 4, 3 and 5 copies |
-| 4.6 | One rule for where a new import goes: sorted | the quick fix adds it last, completion sorts it |
-| 4.7 | Have the index carry a function's parameters | `featureSignatureEntry` and `completionParameterNames` parse the signature the compiler just printed |
-| 4.8 | Correct stale text: `tests/test_runner.py` in `manifest.psm`; the reference to `uri.psm` and the claim about `Vec` stores in `documents.psm`; the machine-level module names in `IDE_PROTOCOL.md` (`std.raw` is `std.sys` now); `var` in `completionDeclaresName`; "85,000 lines" | wrong today |
+| Doing this | Peak |
+|---|---|
+| storing into a struct field through `self` | 425 MB |
+| `push` then `removeAt` on a `Vec<String>` | 426 MB |
 
-**Keep, on purpose:** a child process for each check (the frontend has about 380 module-level mutable variables and calls
-`exit`), and the scratch file for each document (it is the overlay the compiler reads).
+So text that changes is kept in `Vec` elements, which release what they replace. The manifest loader still leaks on
+every load, so the server never loads one on a request path (`KNOWN_ISSUES.md`). `lsp_features_memory` holds the
+server to its limit; run it after any change to what the server keeps.
 
-## Memory: which rules still hold
-
-Checked on 2026-12-27 with small programs, 3,000 rounds of a 131 KB string:
-
-| Doing this | Peak | |
-|---|---|---|
-| storing into a struct field through `self` | 425 MB | leaks |
-| `push` then `removeAt` on a `Vec<String>` | 426 MB | leaks |
-| storing into a `Vec<String>` element | 2 MB | does not leak any more |
-| a local `substring` | 2 MB | does not leak here; not re-tested inside the server |
-
-The manifest loader still leaks on every load, so the server never loads one on a request path (`KNOWN_ISSUES.md`).
-`lsp_features_memory` holds the server to its limit; run it after any change to what the server keeps.
-
-## After the groups
+## Left to do
 
 | Item | State | To finish it |
 |---|---|---|
+| **Signature help offsets** | A parameter's place in the label is sent in bytes, and a client counts UTF-16 code units, so a signature with a non-ASCII name before a parameter is marked a few characters late. | Convert the offsets of `parameterSpans` (`lsp/signature.psm`) in `featureSignatureEntry` when the client counts UTF-16. |
 | **Code lens** | VS Code (`manifest.ts`) and JetBrains (`UmsManifest.java`) each parse `build.ums` to offer Run and Debug. | Serve lenses from the manifest the server already reads, then delete both. |
 | **Workspaces** | Only `rootUri` is read: no `workspaceFolders`, `workspace/didChangeConfiguration` or per-folder settings. | Read `workspaceFolders`; the importer search's stop directory depends on it. |
 | **Text sync** | Every change sends the whole document. | Incremental sync, if a large file shows the cost. |

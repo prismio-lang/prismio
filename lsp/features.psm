@@ -8,6 +8,7 @@ import documents
 import index
 import locator
 import positions
+import signature
 import std.fs
 import std.json
 import std.core.option
@@ -129,7 +130,7 @@ fn featureImportDefinition(q: FeatureQuery, docs: Documents, loc: Locator) -> St
     let mut from = 7
     while (from < row.length and row.byteAt(from) == 32) { from = from + 1 }
     let mut stop = from
-    while (stop < row.length and (featureIsWordByte(row.byteAt(stop)) or row.byteAt(stop) == 46)) { stop = stop + 1 }
+    while (stop < row.length and (isWordByte(row.byteAt(stop)) or row.byteAt(stop) == 46)) { stop = stop + 1 }
     if (q.col - 1 < from or q.col - 1 > stop) { return "[]".clone() }
     let module = row.slice(from, stop)
     // For std, use the public index even when the private source happens to
@@ -146,7 +147,7 @@ fn featureImportDefinition(q: FeatureQuery, docs: Documents, loc: Locator) -> St
         out.key("uri")
         out.string(pathToUri(path))
         out.key("range")
-        out.raw("{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}")
+        out.raw(rangeJson(Position { line: 0, character: 0 }, Position { line: 0, character: 0 }))
         out.endObject()
     }
     out.endArray()
@@ -407,13 +408,9 @@ fn featureCommasBetween(text: String, open: Int, offset: Int) -> Int {
     return commas
 }
 
-fn featureIsWordByte(b: Int) -> Bool {
-    return (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or (b >= 48 and b <= 57) or b >= 128
-}
-
 // One signature as the protocol has it: the label, its comment, and where each parameter sits in the label.
-// The parameters are read from the label itself (what stands between its parentheses, up to each top-level
-// comma), so a library function, which the index records no parameters for, has them too. Returns how many.
+// The parameters are read from the label itself, so a library function, which the index records no
+// parameters for, has them too. Returns how many.
 fn featureSignatureEntry(out: JsonWriter, label: String, doc: String) -> Int {
     out.beginObject()
     out.key("label")
@@ -429,65 +426,19 @@ fn featureSignatureEntry(out: JsonWriter, label: String, doc: String) -> Int {
     }
     out.key("parameters")
     out.beginArray()
-    // The opening parenthesis of the parameter list: the first one outside any `<...>`.
-    let mut open = 0 - 1
-    let mut angle = 0
-    let mut at = 0
-    while (at < label.length) {
-        let b = label.byteAt(at)
-        if (b == 60) { angle = angle + 1 }
-        if (b == 62 and angle > 0) { angle = angle - 1 }
-        if (b == 40 and angle == 0) {
-            open = at
-            break
-        }
-        at = at + 1
-    }
-    let mut count = 0
-    if (open >= 0) {
-        let mut start = open + 1
-        let mut depth = 0
-        let mut i = open + 1
-        let mut done = false
-        while (i <= label.length and done == false) {
-            let mut edge = i == label.length
-            if (edge == false) {
-                let b = label.byteAt(i)
-                if (b == 40 or b == 91 or b == 60) { depth = depth + 1 }
-                if (b == 93 or (b == 62 and depth > 0)) { depth = depth - 1 }
-                if (b == 41) {
-                    if (depth == 0) {
-                        edge = true
-                        done = true
-                    } else {
-                        depth = depth - 1
-                    }
-                }
-                if (b == 44 and depth == 0) { edge = true }
-            }
-            if (edge) {
-                let mut from = start
-                let mut to = i
-                while (from < to and label.byteAt(from) == 32) { from = from + 1 }
-                while (to > from and label.byteAt(to - 1) == 32) { to = to - 1 }
-                if (to > from) {
-                    out.beginObject()
-                    out.key("label")
-                    out.beginArray()
-                    out.int(from)
-                    out.int(to)
-                    out.endArray()
-                    out.endObject()
-                    count = count + 1
-                }
-                start = i + 1
-            }
-            i = i + 1
-        }
+    let spans = parameterSpans(label, 0)
+    for span in spans {
+        out.beginObject()
+        out.key("label")
+        out.beginArray()
+        out.int(span.from)
+        out.int(span.to)
+        out.endArray()
+        out.endObject()
     }
     out.endArray()
     out.endObject()
-    return count
+    return spans.length
 }
 
 public fn featureSignatureHelp(q: FeatureQuery, docs: Documents, loc: Locator, offset: Int) -> String {
@@ -497,13 +448,12 @@ public fn featureSignatureHelp(q: FeatureQuery, docs: Documents, loc: Locator, o
     let mut end = open
     while (end > 0 and (q.text.byteAt(end - 1) == 32 or q.text.byteAt(end - 1) == 9)) { end = end - 1 }
     let mut start = end
-    while (start > 0 and featureIsWordByte(q.text.byteAt(start - 1))) { start = start - 1 }
+    while (start > 0 and isWordByte(q.text.byteAt(start - 1))) { start = start - 1 }
     if (start == end) { return "null".clone() }
     let calledAfterDot = start > 0 and q.text.byteAt(start - 1) == 46
     // Its place, as the compiler counts.
     let index = lineIndex(q.text)
-    let mut line0 = 0
-    while (line0 + 1 < index.lineCount() and index.lineStart(line0 + 1) <= start) { line0 = line0 + 1 }
+    let line0 = index.lineOf(start)
     let col1 = start - index.lineStart(line0) + 1
     let ref = indexRefAt(q.index, q.file, line0 + 1, col1)
     let out = JsonWriter()
@@ -538,10 +488,9 @@ public fn featureSignatureHelp(q: FeatureQuery, docs: Documents, loc: Locator, o
         while (wordEnd > 0 and (q.text.byteAt(wordEnd - 1) == 32 or q.text.byteAt(wordEnd - 1) == 9)) { wordEnd = wordEnd - 1 }
         if (wordEnd > 0 and q.text.byteAt(wordEnd - 1) == 62) { methodCall = false }
         let mut wordStart = wordEnd
-        while (wordStart > 0 and featureIsWordByte(q.text.byteAt(wordStart - 1))) { wordStart = wordStart - 1 }
+        while (wordStart > 0 and isWordByte(q.text.byteAt(wordStart - 1))) { wordStart = wordStart - 1 }
         if (wordStart < wordEnd) {
-            let mut wordLine = 0
-            while (wordLine + 1 < index.lineCount() and index.lineStart(wordLine + 1) <= wordStart) { wordLine = wordLine + 1 }
+            let wordLine = index.lineOf(wordStart)
             let qualifier = indexRefAt(q.index, q.file, wordLine + 1, wordStart - index.lineStart(wordLine) + 1)
             if (qualifier.role.equals("module") or qualifier.role.equals("type")) { methodCall = false }
         }

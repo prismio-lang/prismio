@@ -3,7 +3,7 @@
 // Its diagnostics are the compiler's (`prismio check build.ums`, in a child like every other check: the
 // manifest language is Prismio code, and loading it here, in a process that lives for hours, kept every
 // token of every edit). What the compiler cannot tell an editor is what a manifest *could* say at the
-// cursor; that is a table (`manifestEntries`), and `tests/test_runner.py` (`lsp_manifest`) holds it to what
+// cursor; that is a table (`manifestEntries`), and `tests/harness/tooling.py` (`lsp_manifest`) holds it to what
 // the lowering accepts, so a key it offers is never one `ums` rejects.
 
 import positions
@@ -17,8 +17,9 @@ public fn manifestIsPath(path: String) -> Bool {
 // ---------------------------------------------------------------------------------------------
 // Completion
 
+// A key of the manifest is ASCII.
 fn manifestIsWordByte(b: Int) -> Bool {
-    return (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or (b >= 48 and b <= 57)
+    return b < 128 and isWordByte(b)
 }
 
 // The kind of block a name opens, as the table below names it.

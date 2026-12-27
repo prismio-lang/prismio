@@ -3002,6 +3002,81 @@ def run_lsp_features_completion_test():
                       "the server completes members, scope names, keywords and imports")
 
 
+@harness_test("lsp_features_first_completion", suite="tooling", resources={"cpu": 2, "mem": 500})
+def run_lsp_features_first_completion_test():
+    """A completion asked as soon as a file is opened, before any check has found the program that reads it:
+    the manifest's target does not, so the next candidate is asked."""
+    print(f"\n{BLUE}--- Running lsp_features_first_completion ---{RESET}")
+    sys.path.insert(0, str(TEST_DIR))
+    from lsp_client import LspClient
+    problems, note = lsp_problems()
+    with tempfile.TemporaryDirectory(prefix="prismio-lspc-") as tmp:
+        root = Path(tmp).resolve()
+        (root / "main.psm").write_text("fn main() -> Int {\n    return 0\n}\n")
+        (root / "build.ums").write_text(lsp_manifest_text([("demo", "main.psm")]))
+        text = "fn helper() -> Int {\n    let localValue = 3\n    return loc\n}\n"
+        tool = root / "tool.psm"
+        tool.write_text(text)
+        client = LspClient([str(PRISMIO_EXE), "lsp"], env={"PRISMIO_INTERNAL_HOSTED": "1"})
+        try:
+            client.initialize(root.as_uri(), {})
+            client.notify("textDocument/didOpen", {"textDocument": {"uri": tool.as_uri(), "languageId": "prismio",
+                                                                     "version": 1, "text": text}})
+            reply = client.request("textDocument/completion", {"textDocument": {"uri": tool.as_uri()},
+                                                               "position": {"line": 2, "character": 14}}, 60)
+            labels = [item["label"] for item in (reply.get("result") or {}).get("items", [])]
+            note("localValue" in labels, f"the first completion knows the file's names: {labels[:8]}")
+            client.shutdown()
+        except Exception as error:
+            problems.append(f"the session failed: {type(error).__name__}: {error}")
+            client.close()
+    return lsp_report("lsp_features_first_completion", problems, "a completion before the first check answers")
+
+
+@harness_test("lsp_features_completion_race", suite="tooling", resources={"cpu": 2, "mem": 500})
+def run_lsp_features_completion_race_test():
+    """A first completion that is answered after the check has already moved the document on to the next
+    program asks that one, and does not move the document on again."""
+    print(f"\n{BLUE}--- Running lsp_features_completion_race ---{RESET}")
+    if sys.platform == "win32":
+        print("skipped: the stand-in compiler is a shell script")
+        return True
+    sys.path.insert(0, str(TEST_DIR))
+    from lsp_client import LspClient
+    problems, note = lsp_problems()
+    with tempfile.TemporaryDirectory(prefix="prismio-lspc-") as tmp:
+        root = Path(tmp).resolve()
+        # `second` reads tool.psm only through middle.psm, so no search for an importer would find it.
+        (root / "main.psm").write_text("fn main() -> Int {\n    return 0\n}\n")
+        (root / "second.psm").write_text("import middle\n\nfn main() -> Int {\n    return through()\n}\n")
+        (root / "middle.psm").write_text("import tool\n\npublic fn through() -> Int {\n    return helper()\n}\n")
+        (root / "build.ums").write_text(lsp_manifest_text([("first", "main.psm"), ("second", "second.psm")]))
+        text = "public fn helper() -> Int {\n    let localValue = 3\n    return loc\n}\n"
+        tool = root / "tool.psm"
+        tool.write_text(text)
+        asked = root / "asked.log"
+        slow = lsp_shim(root, "slow.sh", f'echo "$*" >> "{asked}"; case "$*" in *--complete*) sleep 3;; esac')
+        client = LspClient([str(PRISMIO_EXE), "lsp"],
+                           env={"PRISMIO_INTERNAL_HOSTED": "1", "PRISMIO_LSP_CHECK": str(slow)})
+        try:
+            client.initialize(root.as_uri(), {})
+            client.notify("textDocument/didOpen", {"textDocument": {"uri": tool.as_uri(), "languageId": "prismio",
+                                                                     "version": 1, "text": text}})
+            document = {"textDocument": {"uri": tool.as_uri()}}
+            reply = client.request("textDocument/completion", {**document, "position": {"line": 2, "character": 14}}, 60)
+            labels = [item["label"] for item in (reply.get("result") or {}).get("items", [])]
+            note("localValue" in labels, f"the completion knows the file's names: {labels[:8]}")
+            entries = [line.split()[1] for line in asked.read_text().splitlines() if line.startswith("check ")]
+            names = [Path(entry).name for entry in entries]
+            note("second.psm" in names and "tool.psm" not in names,
+                 f"the file stayed with the program that reads it, and no further one was tried: {names}")
+            client.shutdown()
+        except Exception as error:
+            problems.append(f"the session failed: {type(error).__name__}: {error}")
+            client.close()
+    return lsp_report("lsp_features_completion_race", problems, "a late completion does not skip a program")
+
+
 @harness_test("lsp_features_requests", suite="tooling", resources={"cpu": 2, "mem": 500})
 def run_lsp_features_requests_test():
     """A request made while a check is pending waits for it and sees the edit, a waiting request
@@ -3049,7 +3124,27 @@ def run_lsp_features_requests_test():
                           context={"diagnostics": fixable})
             edit = actions[0]["edit"]["changes"][fixme.as_uri()][0] if actions else None
             note(actions and actions[0]["title"] == "Add `import std.fs`" and edit["newText"] == "import std.fs\n"
-                 and edit["range"]["start"] == {"line": 2, "character": 0}, f"the quick fix: {actions}")
+                 and edit["range"]["start"] == {"line": 1, "character": 0}, f"the quick fix, among the sorted imports: {actions}")
+
+        # Where the fix puts an import, for a diagnostic written here: the rule is the one completion follows,
+        # and no line that is there is moved.
+        for label, body, expected in (
+                ("unsorted imports", "import std.string\nimport std.io\n", (0, 0, "import std.fs\n")),
+                ("after the last", "import std.cell\nimport std.core.option\n", (2, 0, "import std.fs\n")),
+                ("a leading comment, no imports", "// What this is.\n\nfn f() {}\n", (0, 0, "import std.fs\n")),
+                ("a module header, no imports", "// c\nmodule freestanding\n\nfn f() {}\n", (2, 0, "import std.fs\n")),
+                ("no final line break", "import std.cell", (0, 15, "\nimport std.fs"))):
+            placed = root / "placed.psm"
+            client.notify("textDocument/didOpen", {"textDocument": {"uri": placed.as_uri(), "languageId": "prismio",
+                                                                     "version": 1, "text": body}})
+            at = {"line": 0, "character": 0}
+            actions = ask("textDocument/codeAction", uri=placed.as_uri(), range={"start": at, "end": at},
+                          context={"diagnostics": [{"range": {"start": at, "end": at}, "message": "m",
+                                                    "data": {"addImport": "std.fs"}}]})
+            edit = actions[0]["edit"]["changes"][placed.as_uri()][0] if actions else None
+            got = edit and (edit["range"]["start"]["line"], edit["range"]["start"]["character"], edit["newText"])
+            note(got == expected, f"an import with {label}: {got}, not {expected}")
+            client.notify("textDocument/didClose", {"textDocument": {"uri": placed.as_uri()}})
 
         # A library function no import brings in: the compiler names the module from the library, so the fix is
         # offered though nothing in the program reads std.io.

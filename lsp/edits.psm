@@ -2,8 +2,10 @@
 
 import documents
 import features
+import importlines
 import index
 import locator
+import positions
 import std.json
 import std.string
 
@@ -58,8 +60,7 @@ fn editsIsIdentifier(name: String) -> Bool {
     let mut i = 0
     while (i < name.length) {
         let b = name.byteAt(i)
-        let letter = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b >= 128
-        if (letter == false and (i == 0 or b < 48 or b > 57)) { return false }
+        if (isWordByte(b) == false or (i == 0 and b >= 48 and b <= 57)) { return false }
         i = i + 1
     }
     return true
@@ -88,7 +89,7 @@ fn diagQuoteName(name: String) -> String {
     return "`".concat(name, "`")
 }
 
-// A quick fix for each diagnostic that carries `addImport`: the import goes after the file's last one.
+// A quick fix for each diagnostic that carries `addImport`, the import placed where a completion places one.
 public fn featureCodeActions(q: FeatureQuery, docs: Documents, loc: Locator, context: JsonDocument, contextNode: Int) -> String {
     let out = JsonWriter()
     out.beginArray()
@@ -104,7 +105,6 @@ public fn featureCodeActions(q: FeatureQuery, docs: Documents, loc: Locator, con
             }
             if (seen) { continue }
             offered.push(module.clone())
-            let line = indexImportInsertLine(q.index, q.file) - 1
             out.beginObject()
             out.key("title")
             out.string("Add `import ".concat(module, "`"))
@@ -120,13 +120,7 @@ public fn featureCodeActions(q: FeatureQuery, docs: Documents, loc: Locator, con
             out.beginObject()
             out.key(loc.uriOf(q.file))
             out.beginArray()
-            out.beginObject()
-            out.key("range")
-            out.raw("{\"start\":{\"line\":".concat(line.toString(), ",\"character\":0},\"end\":{\"line\":", line.toString(),
-                                                   ",\"character\":0}}"))
-            out.key("newText")
-            out.string("import ".concat(module, "\n"))
-            out.endObject()
+            out.raw(documentImports(q.text).edit(module))
             out.endArray()
             out.endObject()
             out.endObject()

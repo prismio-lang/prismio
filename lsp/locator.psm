@@ -154,9 +154,7 @@ impl Locator {
     public fn range(self, docs: Documents, file: Int, line1: Int, col1: Int, line2: Int, col2: Int) -> String {
         let start = self.position(docs, file, line1, col1)
         let end = self.position(docs, file, line2, col2)
-        return "{\"start\":{\"line\":".concat(start.line.toString(), ",\"character\":", start.character.toString(),
-                                              "},\"end\":{\"line\":", end.line.toString(), ",\"character\":",
-                                              end.character.toString(), "}}")
+        return rangeJson(start, end)
     }
 
     // A `Location` JSON object.

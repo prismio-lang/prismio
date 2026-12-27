@@ -30,6 +30,18 @@ public fn lineIndex(text: String) -> LineIndex {
     return LineIndex { text: text.clone(), starts: starts }
 }
 
+// A byte of a name: a letter, a digit, `_`, or any byte of a character beyond ASCII.
+public fn isWordByte(b: Int) -> Bool {
+    return (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or (b >= 48 and b <= 57) or b >= 128
+}
+
+// A range as the protocol writes it.
+public fn rangeJson(start: Position, end: Position) -> String {
+    return "{\"start\":{\"line\":".concat(start.line.toString(), ",\"character\":", start.character.toString(),
+                                          "},\"end\":{\"line\":", end.line.toString(), ",\"character\":",
+                                          end.character.toString(), "}}")
+}
+
 // How many UTF-16 code units a scalar whose first byte is `lead` takes: four-byte UTF-8
 // (U+10000 and up) is a surrogate pair.
 fn positionUtf16Units(lead: Int) -> Int {
@@ -42,8 +54,19 @@ fn positionIsContinuation(byte: Int) -> Bool {
 }
 
 impl LineIndex {
-    public fn lineCount(self) -> Int {
-        return self.starts.length
+    // The 0-based line holding byte `offset`: the last one that starts at or before it.
+    public fn lineOf(self, offset: Int) -> Int {
+        let mut low = 0
+        let mut high = self.starts.length - 1
+        while (low < high) {
+            let middle = (low + high + 1) / 2
+            if (self.starts[middle] <= offset) {
+                low = middle
+            } else {
+                high = middle - 1
+            }
+        }
+        return low
     }
 
     // The byte offset where the 0-based `line` starts, clamped to the document.

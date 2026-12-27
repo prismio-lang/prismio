@@ -276,6 +276,13 @@ impl Server {
     fn pumpCompletion(self) {
         if (self.completion.pump() == false) { return }
         let id = self.completion.id()
+        // Asked before any check had found the document's program: the next it could belong to is tried.
+        if (self.completion.missed() and self.movedOn(self.completion.document(), self.completion.entry())) {
+            let program = self.programOf(self.completion.document())
+            if (self.completion.retarget(program, self.tools, self.docs, self.nowMs())) { return }
+            self.send(rpcResult(id, self.completion.giveUp(self.tools)))
+            return
+        }
         let result = self.completion.finish(self.tools, self.docs, self.nowMs())
         if (result.equals("") == false) { self.send(rpcResult(id, result)) }
     }
@@ -789,11 +796,27 @@ impl Server {
             // Every open document is overlaid on every run, so a run reports the ones that belong to other programs
             // too; only a document that was checked through this program and not read by it moves on.
             if (self.programs.programFor(path, text, self.docs.attempts[i]).entry.equals(entry) == false) { continue }
-            if (self.docs.attempts[i] + 1 < self.programs.programCount(path, text)) {
-                self.docs.attempts[i] = self.docs.attempts[i] + 1
-                self.table.queueLast(self.table.slot(self.programOf(path)))
-            }
+            self.tryNextProgram(path)
         }
+    }
+
+    // Whether there is another program than the one at `entry` to ask about `path`: the one a check has
+    // already moved the document on to, else the next. Moving on twice from one program would skip one untried.
+    fn movedOn(self, path: String, entry: String) -> Bool {
+        if (self.programOf(path).entry.equals(entry) == false) { return true }
+        return self.tryNextProgram(path)
+    }
+
+    // Moves the open document at `path` on to the next program it could belong to and queues that program's
+    // check; false when the last one has been tried.
+    fn tryNextProgram(self, path: String) -> Bool {
+        let at = self.docs.indexOfPath(path)
+        if (at == none) { return false }
+        let i = expect(at)
+        if (self.docs.attempts[i] + 1 >= self.programs.programCount(path, self.textOf(path))) { return false }
+        self.docs.attempts[i] = self.docs.attempts[i] + 1
+        self.table.queueLast(self.table.slot(self.programOf(path)))
+        return true
     }
 
     // --- diagnostics --------------------------------------------------------

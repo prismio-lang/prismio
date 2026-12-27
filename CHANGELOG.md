@@ -223,6 +223,13 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   one of those programs cannot be checked, or has a syntax error or an unreadable import where a use of
   the name could be.
 
+- **Language server: the import quick fix sorts.** It adds the `import` where completion does, among the
+  imports in sorted order, not after the last one. Neither puts one above a `module` header any more, which
+  was `P3021`, or joins it to a last line that has no line break.
+
+- **Language server: the first completion in a file knows its names.** Asked before the file had been
+  checked, a file the manifest's program does not read was offered keywords only.
+
 - **Language server: it stays responsive.** Completion no longer blocks hover and the other requests, and
   can be cancelled. Diagnostics keep arriving while you type without pause. Saving an unchanged file starts
   no check. Other open files get their inlay hints and colours refreshed. File watching is registered only

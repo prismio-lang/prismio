@@ -1,0 +1,68 @@
+// Where a new `import` goes in a document: one rule, for the quick fix and for a completion that needs one.
+//
+// Among the document's imports in sorted order (before the first that sorts after it, else after the last);
+// none is moved. A document with no imports takes it on the first line, or after its `module` header,
+// which must stay the first item (P3021).
+
+import positions
+import std.json
+import std.string
+
+// The module a line `import <module>` names, or "" for any other line.
+fn importedBy(line: String) -> String {
+    if (line.length <= 7 or line.startsWith("import ") == false) { return "".clone() }
+    let mut from = 7
+    while (from < line.length and line.byteAt(from) == 32) { from = from + 1 }
+    let mut stop = from
+    while (stop < line.length and (isWordByte(line.byteAt(stop)) or line.byteAt(stop) == 46)) { stop = stop + 1 }
+    return line.slice(from, stop).clone()
+}
+
+// What a document imports and where, read once and asked for each import that may be added.
+public struct Imports {
+    // The modules, as written after `import` (`std.string`), and the line of each.
+    public modules: Vec<String>,
+    lines: Vec<Int>,
+    // The line after the `module` header, or 0.
+    header: Int,
+    // How many lines there are, and how long the last one is.
+    count: Int,
+    last: Int
+}
+
+public fn documentImports(text: String) -> Imports {
+    let mut modules: Vec<String> = []
+    let mut lines: Vec<Int> = []
+    let mut header = 0
+    let rows = text.split("\n")
+    for i in 0..<rows.length {
+        if (rows[i].startsWith("module ")) { header = i + 1 }
+        let module = importedBy(rows[i])
+        if (module.equals("")) { continue }
+        modules.push(module)
+        lines.push(i)
+    }
+    return Imports { modules: modules, lines: lines, header: header, count: rows.length, last: rows[rows.length - 1].length }
+}
+
+impl Imports {
+    // The text edit that adds `import <module>` to the document.
+    public fn edit(self, module: String) -> String {
+        let mut line = self.header
+        if (self.lines.length > 0) { line = self.lines[self.lines.length - 1] + 1 }
+        for i in 0..<self.modules.length {
+            if (self.modules[i].compare(module) > 0) {
+                line = self.lines[i]
+                break
+            }
+        }
+        let mut added = "import ".concat(module, "\n")
+        let mut at = Position { line: line, character: 0 }
+        // After a last line that has no line break of its own. A character past the end of a line is its end.
+        if (line >= self.count) {
+            at = Position { line: self.count - 1, character: self.last }
+            added = "\nimport ".concat(module)
+        }
+        return "{\"range\":".concat(rangeJson(at, at), ",\"newText\":", jsonQuote(added), "}")
+    }
+}

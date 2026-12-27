@@ -4,37 +4,47 @@
 // answers the user is waiting for, so they are runs the server does wait for, with a limit: a compiler
 // that has not answered in `limitMs` is killed and the request answered with nothing.
 
-import std.core.option
 import std.task.poll
 import std.process
 import std.string
 import std.time
 
-// Runs `program` with `arguments`, discarding its standard input and error, and returns what it wrote to
-// standard output; "" if it could not be started, did not finish within `limitMs`, or exited non-zero.
-// `ok` is set to whether it ran to a zero exit.
+// What a run wrote to the one stream that was read. `status` is what it exited with.
 public struct Captured {
     public ok: Bool,
+    public status: Int,
     public output: String
 }
 
-public fn runCaptured(program: String, sink arguments: Vec<String>, limitMs: Int) -> Captured {
+// Starts `program` with `arguments`, no input, and a pipe on standard error (`errors`) or standard output; the
+// other stream is discarded.
+fn runnerSpawn(program: String, sink arguments: Vec<String>, errors: Bool) -> Child {
     let process = Process()
     process.program = program.clone()
     process.arguments = arguments
     process.stdin = StreamMode.Discard
-    process.stdout = StreamMode.Pipe
+    process.stdout = StreamMode.Discard
     process.stderr = StreamMode.Discard
-    let child = process.spawn()
-    if (child.handle < 0) { return Captured { ok: false, output: "".clone() } }
+    if (errors) {
+        process.stderr = StreamMode.Pipe
+    } else {
+        process.stdout = StreamMode.Pipe
+    }
+    return process.spawn()
+}
+
+// Reads `stream` of `child` to its end and waits for it, killing it after `limitMs`. `ok` is whether it
+// ended in time.
+fn runnerRead(child: Child, stream: Stream, limitMs: Int) -> Captured {
+    if (child.handle < 0) { return Captured { ok: false, status: 0 - 1, output: "".clone() } }
     let started = Instant.now()
     let mut output = "".clone()
     let mut finished = false
     while (finished == false) {
         let elapsed = started.elapsed().asMillis as Int
         if (elapsed > limitMs) { break }
-        if (waitReadable(child.stdout.descriptor, 50)) {
-            let piece = child.stdout.readSome(65536)
+        if (waitReadable(stream.descriptor, 50)) {
+            let piece = stream.readSome(65536)
             if (piece.equals("")) {
                 finished = true
             } else {
@@ -43,65 +53,25 @@ public fn runCaptured(program: String, sink arguments: Vec<String>, limitMs: Int
         }
     }
     if (finished == false) { child.kill() }
-    child.stdout.close()
+    stream.close()
     let status = child.wait()
-    if (finished == false or status != 0) { return Captured { ok: false, output: "".clone() } }
-    return Captured { ok: true, output: output }
+    if (finished == false) { return Captured { ok: false, status: status, output: "".clone() } }
+    return Captured { ok: true, status: status, output: output }
+}
+
+// Runs `program` and returns what it wrote to standard output; `ok` is false, and the output "", if it could
+// not be started, did not finish within `limitMs`, or exited non-zero.
+public fn runCaptured(program: String, sink arguments: Vec<String>, limitMs: Int) -> Captured {
+    let child = runnerSpawn(program, arguments, false)
+    let result = runnerRead(child, child.stdout, limitMs)
+    if (result.status != 0) { return Captured { ok: false, status: result.status, output: "".clone() } }
+    return result
 }
 
 // Runs `program` and returns what it wrote to standard *error*, whatever it exits with: the diagnostics of
 // a `check`, which exits 1 when it has found something. `ok` is false if it could not be started or
 // did not finish within `limitMs`.
 public fn runCapturedErrors(program: String, sink arguments: Vec<String>, limitMs: Int) -> Captured {
-    let process = Process()
-    process.program = program.clone()
-    process.arguments = arguments
-    process.stdin = StreamMode.Discard
-    process.stdout = StreamMode.Discard
-    process.stderr = StreamMode.Pipe
-    let child = process.spawn()
-    if (child.handle < 0) { return Captured { ok: false, output: "".clone() } }
-    let started = Instant.now()
-    let mut output = "".clone()
-    let mut finished = false
-    while (finished == false) {
-        let elapsed = started.elapsed().asMillis as Int
-        if (elapsed > limitMs) { break }
-        if (waitReadable(child.stderr.descriptor, 50)) {
-            let piece = child.stderr.readSome(65536)
-            if (piece.equals("")) {
-                finished = true
-            } else {
-                output = output.concat(piece)
-            }
-        }
-    }
-    if (finished == false) { child.kill() }
-    child.stderr.close()
-    child.wait()
-    if (finished == false) { return Captured { ok: false, output: "".clone() } }
-    return Captured { ok: true, output: output }
-}
-
-// Runs `program` and waits for it to finish within `limitMs`, whatever it exits with; false if it could
-// not be started or had to be killed. Its output is not read.
-public fn runCapturedAnyStatus(program: String, sink arguments: Vec<String>, limitMs: Int) -> Bool {
-    let process = Process()
-    process.program = program.clone()
-    process.arguments = arguments
-    process.stdin = StreamMode.Discard
-    process.stdout = StreamMode.Discard
-    process.stderr = StreamMode.Discard
-    let child = process.spawn()
-    if (child.handle < 0) { return false }
-    let started = Instant.now()
-    loop {
-        let status = child.tryWait()
-        if (status != none) { return true }
-        if (started.elapsed().asMillis as Int > limitMs) { break }
-        sleep(Duration.fromMillis(5 as I64))
-    }
-    child.kill()
-    child.wait()
-    return false
+    let child = runnerSpawn(program, arguments, true)
+    return runnerRead(child, child.stderr, limitMs)
 }

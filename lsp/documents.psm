@@ -4,10 +4,7 @@
 // instead (`check --overlay`), because the editor's buffer is the source of truth for a file it
 // has open. **The text is not held in memory.** Each open document has a file of its own in the
 // server's scratch directory, rewritten on every change, and that file is the overlay handed to
-// the compiler as it is. Holding the text in a `Vec<String>` instead was the one thing that grew
-// without bound: the ownership analysis parks a value a Vec element store displaces until the Vec
-// dies, so every keystroke kept the whole previous text (100 KiB a keystroke in a large file).
-// A local `String` is released the moment it is replaced, and a file is simply overwritten.
+// the compiler as it is: the compiler reads files, so this is the one copy there is to keep.
 //
 // Parallel columns, as elsewhere: a handful of open documents makes a linear search the right
 // structure, and nothing here is a hot path.
@@ -87,7 +84,6 @@ impl Documents {
             documentsWrite(file, text)
         }
         self.uris.push(uri.clone())
-        // Pushed as copies: see lsp/uri.psm on why a library result is not stored as it is.
         self.paths.push(path.clone())
         self.versions.push(version)
         self.files.push(file.clone())

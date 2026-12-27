@@ -26,8 +26,6 @@ public struct CompilerDiagnostic {
 public struct CheckReport {
     // Whether the summary line arrived.
     public complete: Bool,
-    public errors: Int,
-    public warnings: Int,
     public diagnostics: Vec<CompilerDiagnostic>
 }
 
@@ -36,7 +34,7 @@ public struct CheckReport {
 // diagnostic being built is held in locals until the next one starts: `let mut` bindings release
 // what they replace, and a field of a struct inside a Vec does not.
 public fn parseReport(stderr: String) -> CheckReport {
-    let mut report = CheckReport { complete: false, errors: 0, warnings: 0, diagnostics: [] }
+    let mut report = CheckReport { complete: false, diagnostics: [] }
     let mut open = false
     let mut path = "".clone()
     let mut line = 0
@@ -69,8 +67,6 @@ public fn parseReport(stderr: String) -> CheckReport {
         }
         if (kind.equals("summary")) {
             report.complete = true
-            report.errors = doc.int(doc.member(doc.root, "errors").unwrapOr(0 - 1))
-            report.warnings = doc.int(doc.member(doc.root, "warnings").unwrapOr(0 - 1))
             continue
         }
         if (kind.equals("diagnostic") == false) { continue }

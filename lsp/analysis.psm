@@ -4,8 +4,7 @@
 // and is not garbage collected; a long-lived server that called it in process would leak with
 // every keystroke and could be ended by any input. A child is crash isolated, cancelled by
 // killing it, and leaves nothing behind. It costs a process start per run (a `check` of a
-// small program is tens of milliseconds); docs/LSP_PLAN.md is where that is weighed against an
-// in-process analysis.
+// small program is tens of milliseconds); docs/LSP_PLAN.md lists what would make a check cheaper.
 //
 // The run is not waited for. `descriptor` is the child's stderr, for the server to wait on
 // beside everything else; `pump` reads what has arrived; the run is over when it answers true.
@@ -13,6 +12,7 @@
 import documents
 import projects
 import report
+import toolchain
 import std.fs
 import std.core.option
 import std.process
@@ -62,22 +62,12 @@ impl Analysis {
     // Starts `compiler check` over `program` with every open document's text overlaid, as `read` holds it. False if the process could not be
     // started.
     public fn start(self, compiler: String, program: Program, read: Snapshot, indexOut: String, nowMs: Int, slot: Int) -> Bool {
-        let mut arguments: Vec<String> = []
-        arguments.push("check")
-        arguments.push(program.entry.clone())
-        arguments.push("--diagnostic-format=json")
-        arguments.push("--partial")
+        let mut arguments = checkArguments(program.entry, program.module)
         arguments.push("--expect-headers")
         // The index of the program, for the features that read it. A run that is killed leaves a file
         // nobody takes; one that finishes is moved to where the server looks.
         arguments.push("--emit-index")
         arguments.push(indexOut.clone())
-        if (program.module.equals("") == false) {
-            arguments.push("--module")
-            arguments.push(program.module.clone())
-            // Only a checkout's std/ file has a module name (projects.psm).
-            arguments.push("--std-source")
-        }
 
         for i in 0..<read.count {
             arguments.push("--overlay")

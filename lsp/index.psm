@@ -59,12 +59,7 @@ public struct IndexDecl {
     public sig: String,
     public type: String,
     public owner: String,
-    public recv: String,
     public doc: String
-}
-
-fn indexField(doc: JsonDocument, name: String) -> Int {
-    return doc.member(doc.root, name).unwrapOr(0 - 1)
 }
 
 fn indexInt(doc: JsonDocument, name: String, fallback: Int) -> Int {
@@ -89,7 +84,7 @@ fn indexNoDecl() -> IndexDecl {
     return IndexDecl { found: false, id: 0 - 1, kind: "".clone(), name: "".clone(), container: 0 - 1, file: 0 - 1,
                        line: 0, col: 0, len: 0, startLine: 0, startCol: 0, endLine: 0, endCol: 0, user: false,
                        inferred: false, vis: "".clone(), sig: "".clone(), type: "".clone(), owner: "".clone(),
-                       recv: "".clone(), doc: "".clone() }
+                       doc: "".clone() }
 }
 
 fn indexParseDecl(line: String) -> IndexDecl {
@@ -115,7 +110,6 @@ fn indexParseDecl(line: String) -> IndexDecl {
         sig: indexText(doc, "sig"),
         type: indexText(doc, "ty"),
         owner: indexText(doc, "owner"),
-        recv: indexText(doc, "recv"),
         doc: indexText(doc, "doc")
     }
 }
@@ -277,20 +271,6 @@ public fn indexNamed(index: String, name: String, kinds: String) -> Vec<IndexDec
     return found
 }
 
-// The parameters of a function, in order (they were declared in order).
-public fn indexParameters(index: String, function: Int) -> Vec<IndexDecl> {
-    let mut found: Vec<IndexDecl> = []
-    let needle = ",\"kind\":\"param\",".concat("")
-    let container = ",\"container\":".concat(function.toString(), ",")
-    for text in readLines(index) {
-        if (text.startsWith("{\"k\":\"decl\"") == false or text.contains(needle) == false or text.contains(container) == false) {
-            continue
-        }
-        found.push(indexParseDecl(text))
-    }
-    return found
-}
-
 // Every reference to declaration `id`, in the order they were written.
 public fn indexRefsTo(index: String, id: Int) -> Vec<IndexRef> {
     let mut found: Vec<IndexRef> = []
@@ -381,15 +361,6 @@ public fn indexCompletions(index: String) -> Vec<IndexCompletion> {
                                      rank: indexInt(doc, "rank", 2), module: indexText(doc, "module") })
     }
     return found
-}
-
-// The 1-based line after the last `import` of a file, or 1 when it has none: where a new import goes.
-public fn indexImportInsertLine(index: String, file: Int) -> Int {
-    let mut after = 1
-    for decl in indexDeclsOfFile(index, file) {
-        if (decl.kind.equals("import") and decl.line + 1 > after) { after = decl.line + 1 }
-    }
-    return after
 }
 
 // The id at the start of a declaration line, `{"k":"decl","id":12,...`, without parsing the line.

@@ -29,6 +29,7 @@ import ast.nodes
 import sema.tags
 import ast.types
 import sema.enum_discriminants
+import sema.generics
 import sema.stored_borrows
 import common.text
 import common.diagnostics
@@ -259,6 +260,8 @@ public fn enumDesugarModule(module: ASTNode) {
         p = following
     }
     module.child1 = kept.head
+    // A variant enum was replaced by its struct: the cached tail may be a node no longer on the chain.
+    monoForgetTail()
 }
 
 // ---------------------------------------------------------

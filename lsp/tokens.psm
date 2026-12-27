@@ -53,7 +53,9 @@ struct TokenRow {
     col: Int,
     len: Int,
     type: Int,
-    modifiers: Int
+    modifiers: Int,
+    // The order the row was made in, which decides between two at one place: the first is written.
+    seq: Int
 }
 
 // The kind of every declaration a reference in this file points at, by id. The ids in an index are
@@ -68,7 +70,7 @@ fn tokensKindsFor(index: String, refs: Vec<IndexRef>) -> TokenKinds {
     for ref in refs {
         if (ref.to >= 0) { wanted.push(ref.to) }
     }
-    tokensSortInts(wanted)
+    wanted.sort()
     let decls = indexDeclsByIds(index, wanted)
     let mut ids: Vec<Int> = []
     for decl in decls { ids.push(decl.id) }
@@ -86,68 +88,11 @@ fn tokensFind(kinds: TokenKinds, id: Int) -> Int {
     return 0 - 1
 }
 
-// Merge sort of integers.
-fn tokensSortInts(inout values: Vec<Int>) {
-    if (values.length < 2) { return }
-    let mut scratch: Vec<Int> = []
-    for value in values { scratch.push(value) }
-    tokensMergeInts(values, scratch, 0, values.length)
-}
-
-fn tokensMergeInts(inout values: Vec<Int>, inout scratch: Vec<Int>, from: Int, to: Int) {
-    if (to - from < 2) { return }
-    let middle = (from + to) / 2
-    tokensMergeInts(values, scratch, from, middle)
-    tokensMergeInts(values, scratch, middle, to)
-    let mut left = from
-    let mut right = middle
-    let mut at = from
-    while (at < to) {
-        if (left < middle and (right >= to or values[left] <= values[right])) {
-            scratch[at] = values[left]
-            left = left + 1
-        } else {
-            scratch[at] = values[right]
-            right = right + 1
-        }
-        at = at + 1
-    }
-    at = from
-    while (at < to) {
-        values[at] = scratch[at]
-        at = at + 1
-    }
-}
-
-// Whether row `a` reads before row `b`.
-fn tokensBefore(rows: Vec<TokenRow>, a: Int, b: Int) -> Bool {
-    if (rows[a].line != rows[b].line) { return rows[a].line < rows[b].line }
-    return rows[a].col < rows[b].col
-}
-
-fn tokensSortRows(rows: Vec<TokenRow>, inout order: Vec<Int>, inout scratch: Vec<Int>, from: Int, to: Int) {
-    if (to - from < 2) { return }
-    let middle = (from + to) / 2
-    tokensSortRows(rows, order, scratch, from, middle)
-    tokensSortRows(rows, order, scratch, middle, to)
-    let mut left = from
-    let mut right = middle
-    let mut at = from
-    while (at < to) {
-        if (left < middle and (right >= to or tokensBefore(rows, order[right], order[left]) == false)) {
-            scratch[at] = order[left]
-            left = left + 1
-        } else {
-            scratch[at] = order[right]
-            right = right + 1
-        }
-        at = at + 1
-    }
-    at = from
-    while (at < to) {
-        order[at] = scratch[at]
-        at = at + 1
-    }
+// Reading order. The sort is not stable, so the order of making breaks a tie.
+fn tokensOrder(a: TokenRow, b: TokenRow) -> Int {
+    if (a.line != b.line) { return a.line - b.line }
+    if (a.col != b.col) { return a.col - b.col }
+    return a.seq - b.seq
 }
 
 public fn tokensFull(index: String, file: Int, docs: Documents, loc: Locator) -> String {
@@ -159,7 +104,7 @@ public fn tokensFull(index: String, file: Int, docs: Documents, loc: Locator) ->
         let type = tokensTypeOf(decl.kind)
         if (type < 0) { continue }
         rows.push(TokenRow { line: decl.line, col: decl.col, len: decl.len, type: type,
-                             modifiers: tokensModifiersOf(decl, true) })
+                             modifiers: tokensModifiersOf(decl, true), seq: rows.length })
     }
     for ref in refs {
         if (ref.to == 0 - 1) {
@@ -173,7 +118,7 @@ public fn tokensFull(index: String, file: Int, docs: Documents, loc: Locator) ->
             }
             if (ref.builtin.equals("module")) { type = 0 }
             if (ref.role.equals("call") and type < 0) { type = 10 }
-            if (type >= 0) { rows.push(TokenRow { line: ref.line, col: ref.col, len: ref.len, type: type, modifiers: 4 }) }
+            if (type >= 0) { rows.push(TokenRow { line: ref.line, col: ref.col, len: ref.len, type: type, modifiers: 4, seq: rows.length }) }
             continue
         }
         let at = tokensFind(kinds, ref.to)
@@ -182,17 +127,9 @@ public fn tokensFull(index: String, file: Int, docs: Documents, loc: Locator) ->
         let type = tokensTypeOf(target.kind)
         if (type < 0) { continue }
         rows.push(TokenRow { line: ref.line, col: ref.col, len: ref.len, type: type,
-                             modifiers: tokensModifiersOf(target, false) })
+                             modifiers: tokensModifiersOf(target, false), seq: rows.length })
     }
-    let mut order: Vec<Int> = []
-    let mut scratch: Vec<Int> = []
-    let mut i = 0
-    while (i < rows.length) {
-        order.push(i)
-        scratch.push(i)
-        i = i + 1
-    }
-    tokensSortRows(rows, order, scratch, 0, rows.length)
+    sortBy(rows, |a: TokenRow, b: TokenRow| tokensOrder(a, b))
 
     let out = JsonWriter()
     out.beginObject()
@@ -200,8 +137,7 @@ public fn tokensFull(index: String, file: Int, docs: Documents, loc: Locator) ->
     out.beginArray()
     let mut previousLine = 0
     let mut previousChar = 0
-    for slot in order {
-        let row = rows[slot]
+    for row in rows {
         let start = loc.position(docs, file, row.line, row.col)
         let end = loc.position(docs, file, row.line, row.col + row.len)
         let length = end.character - start.character
