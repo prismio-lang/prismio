@@ -517,8 +517,10 @@ private fn pirIsSlotOnly(program: PirProgram, l: PirLowering, valueType: Int) ->
     if (pirIsPlain(program.types, valueType)) { return true }
     if (l.borrowers.contains("$borrow") == false) { return false }
     let kind = program.types.kind[valueType]
+    // Nor does a slice, which only views: an array of no stated length is one.
+    if (pirIsUnsizedArray(program.types, valueType)) { return true }
     return kind == PirTypeKind.PTR or pirIsNullablePtr(program.types, valueType)
-        or kind == PirTypeKind.NONE
+        or kind == PirTypeKind.NONE or kind == PirTypeKind.SLICE
 }
 
 private fn pirBindsNumber(program: PirProgram, l: PirLowering, node: ASTNode) -> Bool {

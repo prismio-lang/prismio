@@ -860,6 +860,14 @@ public fn pirLowerArrayZero(program: PirProgram, f: PirFunc, l: PirLowering, nod
         pirRefuse(l, "a zeroed array of another form")
         return
     }
+    // A slice with no value yet, as a value `if`'s temporary is, has no storage to zero: its
+    // declaration is a write like any other.
+    let declared = f.valType[pirResultAt(f, node, 0)]
+    if (l.borrowers.contains("$borrow")
+            and (program.types.kind[declared] == PirTypeKind.SLICE or pirIsUnsizedArray(program.types, declared))) {
+        pirName(l, pirResultAt(f, node, 0), pirEmitStep(l, PirLowOp.STATEMENT, f.nodeAst[node], 0, 0))
+        return
+    }
     let annotation = ptr_to_node(written.child1)
     if (annotation.i1 != 1 or nodeIsNull(annotation.child2)) {
         pirRefuse(l, "a zeroed array of no stated length")

@@ -444,7 +444,8 @@ private fn pirLoadMerged(program: PirProgram, f: PirFunc, l: PirLowering, branch
             pirLoadName(f, l, value)
             continue
         }
-        if (nodeIsNull(l.typed[value]) or pirHolds(program, f, value, PirHeldAs.MERGED) == false) {
+        let view = l.borrowers.contains("$borrow") and pirIsUnsizedArray(program.types, f.valType[value])
+        if (nodeIsNull(l.typed[value]) or (view == false and pirHolds(program, f, value, PirHeldAs.MERGED) == false)) {
             pirRefuseHeld(program, f, l, value, PirHeldAs.MERGED)
             return
         }

@@ -59,6 +59,12 @@ public fn pirIsNumberCollection(types: PirTypes, valueType: Int) -> Bool {
         and types.child[valueType] >= 0 and pirIsNumber(types, types.child[valueType])
 }
 
+// `[T]` of numbers: a view that says no length.
+public fn pirIsUnsizedArray(types: PirTypes, valueType: Int) -> Bool {
+    return types.kind[valueType] == PirTypeKind.ARRAY and types.count[valueType] == 0
+        and pirIsNumberArray(types, valueType)
+}
+
 // An array or a slice of numbers, which owns nothing.
 public fn pirIsNumberArray(types: PirTypes, valueType: Int) -> Bool {
     let kind = types.kind[valueType]

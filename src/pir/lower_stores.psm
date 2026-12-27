@@ -54,6 +54,13 @@ private fn pirStoredOperand(program: PirProgram, f: PirFunc, l: PirLowering, sta
             return pirOperandOf(program, f, l, value)
         }
     }
+    // A field of a local or a global is read by the statement itself, from the source. One a
+    // step moved out is that step's, which emptied the field, so it is handed over.
+    if (l.borrowers.contains("$borrow") and written.kind == NodeKind.MEMBER_ACCESS_EXPR
+            and f.valDef[value] >= 0 and pirIsQuietRead(l, source)) {
+        if (f.op[f.valDef[value]] == PirOp.TAKE) { return pirOperandOf(program, f, l, value) }
+        if (f.op[f.valDef[value]] == PirOp.FIELD) { return -1 }
+    }
     let temporary = pirIsTemporary(l, value)
     if (temporary == false and pirReadsBorrow(f, value, source) == false
             and pirReadsVersion(f, l, value, source) == false) {
