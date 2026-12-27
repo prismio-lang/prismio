@@ -216,6 +216,8 @@ public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: I
         if (position >= f.opCount[node]
                 or (pirIsPlain(program.types, f.valType[pirOperandAt(f, node, position)]) == false
                     and pirIsWrittenInPlace(l, ptr_to_node(field).child1) == false
+                    // An element the walk reads once it has the slot (pir.lower_owned).
+                    and pirIsElementPart(l, ptr_to_node(field).child1) == false
                     and pirIsMadeString(program, f, l, pirOperandAt(f, node, position), ptr_to_node(field).child1) == false)
                 or pirReadsALength(ptr_to_node(field).child1)) {
             return false
@@ -315,7 +317,8 @@ public fn pirLowerPushedFields(program: PirProgram, f: PirFunc, l: PirLowering, 
                 pirPartsHanded(program, f, l, f.valDef[pirOperandAt(f, node, position)], values, operands)
                 if (l.ok == false) { return }
             } else if (ptr_to_node(source).kind != NodeKind.LITERAL_EXPR
-                    and ptr_to_node(source).kind != NodeKind.NONE_LITERAL_EXPR) {
+                    and ptr_to_node(source).kind != NodeKind.NONE_LITERAL_EXPR
+                    and pirIsElementPart(l, source) == false) {
                 operands.push(pirOperandOf(program, f, l, pirOperandAt(f, node, position)))
                 values.push(source)
                 if (l.ok == false) { return }
