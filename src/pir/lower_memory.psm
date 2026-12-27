@@ -11,6 +11,7 @@ import pir.graph
 import pir.builder
 import pir.plan
 import pir.lower_state
+import pir.lower_structs
 import pir.lower_owned
 import ir.expr
 import ir.pir_owned
@@ -211,7 +212,8 @@ public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     while (nodeExists(field)) {
         if (position >= f.opCount[node]
                 or (pirIsPlain(program.types, f.valType[pirOperandAt(f, node, position)]) == false
-                    and pirIsWrittenInPlace(l, ptr_to_node(field).child1) == false)
+                    and (pirIsWrittenInPlace(l, ptr_to_node(field).child1) == false
+                        or pirLaterWritesNothing(program, field) == false))
                 or pirReadsALength(ptr_to_node(field).child1)) {
             return false
         }
@@ -219,6 +221,16 @@ public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: I
         field = ptr_to_node(field).next
     }
     return position == f.opCount[node]
+}
+
+// The push reads a nested literal after every step before it, so no later field may write.
+private fn pirLaterWritesNothing(program: PirProgram, field: Ptr) -> Bool {
+    let mut later = ptr_to_node(field).next
+    while (nodeExists(later)) {
+        if (pirWritesNothing(program, ptr_to_node(later).child1, 0) == false) { return false }
+        later = ptr_to_node(later).next
+    }
+    return true
 }
 
 // A struct or array literal inside a pushed one, every part of it something the walk reads for

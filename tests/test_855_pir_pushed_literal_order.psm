@@ -1,0 +1,64 @@
+// A literal built in place in a Vec reads what is nested in it where the source writes it,
+// before a later field's call changes it.
+import std.io
+
+struct P { x: Int, y: Int }
+struct R { p: P, tag: Int }
+struct Cells { c: Array<Int, 2>, tag: Int }
+
+let mut g: Int = 1
+
+fn bump() -> Int {
+    g = g + 100
+    return 1
+}
+
+fn bumpField(inout s: P) -> Int {
+    s.x = s.x + 100
+    return 1
+}
+
+fn pushed() -> Int {
+    g = 1
+    let mut rows: Vec<R> = []
+    rows.push(R { p: P { x: g, y: 2 }, tag: bump() })
+    return rows[0].p.x
+}
+
+fn pushedCells() -> Int {
+    g = 1
+    let mut rows: Vec<Cells> = []
+    rows.push(Cells { c: [g, 2], tag: bump() })
+    return rows[0].c[0]
+}
+
+fn stored() -> Int {
+    g = 1
+    let mut rows: Vec<R> = []
+    rows.push(R { p: P { x: 0, y: 0 }, tag: 0 })
+    rows[0] = R { p: P { x: g, y: 2 }, tag: bump() }
+    return rows[0].p.x
+}
+
+fn field(inout s: P) -> Int {
+    let mut rows: Vec<R> = []
+    rows.push(R { p: P { x: s.x, y: 2 }, tag: bumpField(s) })
+    return rows[0].p.x
+}
+
+fn last() -> Int {
+    g = 1
+    let mut rows: Vec<R> = []
+    rows.push(R { tag: bump(), p: P { x: g, y: 2 } })
+    return rows[0].p.x
+}
+
+@test
+fn order() {
+    assert(pushed() == 1, "a global in a nested literal")
+    assert(pushedCells() == 1, "a global in a nested array")
+    assert(stored() == 1, "a global in a stored literal")
+    let mut s = P { x: 7, y: 0 }
+    assert(field(s) == 7, "a field in a nested literal")
+    assert(last() == 101, "a nested literal after the call")
+}

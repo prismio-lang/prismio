@@ -2043,7 +2043,7 @@ compiler, by `pir_emit_compare.py --why`'s lines without its cut.
 | 5 | a `let` of something else where names are kept | data views, a bare `none`, `&` results |
 | 4 | a borrowed argument that is no parameter or field | a reassigned `[T]` or String parameter, a sized array |
 | 4 + 2 | counted elements and views with a real write between | `HOLD` (§20.8 B): test_744's `v[next()]` shapes, `let p = held[0..<2][1].pos` |
-| about 10 | a computed value or argument of a type not held | optional numbers, `DataView`, a struct literal pushed inline |
+| about 8 | a computed value or argument of a type not held | optional numbers, `DataView`, a pushed literal whose nested part a later field writes (test_855) or that reads an element |
 | 4 | slices | a slice of an element, a self re-slice with a computed bound, a temporary's slice |
 | 3 + 2 | tasks and optionals | `join` of a handle no slot holds, `expect` / `== none` of a local no slot holds |
 | 2 + 1 | builtins and copies | `soa`, a variadic extern |
@@ -2054,6 +2054,9 @@ compiler, by `pir_emit_compare.py --why`'s lines without its cut.
 (`beginArmReuse`) as a PIR step; loop decisions from PIR facts (L4) or the AST range passes kept; stride tiling
 split into a plan (L2's last part); and the walk's expression emitters stay, since PIR hands values to them.
 Stride tiling split and L4 were not started here.
+
+**Then:** a struct or number-array literal nested in a pushed one is written by the push, where no later field writes
+(the first cut did not ask that, and read a global after a later call had changed it). 65 refusals, plus 4 in test_855.
 
 #### Order
 
