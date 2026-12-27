@@ -88,6 +88,14 @@ public fn pirBoundAs(l: PirLowering, value: Int, name: String) -> Bool {
     return i >= 0 and l.boundName[i].equals(name)
 }
 
+// Whether the binding `name` reads now is `value`'s: a second `let` binds a value again, under
+// a name `pirBoundAs` does not look at.
+public fn pirSecondHolds(l: PirLowering, value: Int, name: String) -> Bool {
+    let mut i = l.boundName.length - 1
+    while (i >= 0 and l.boundName[i].equals(name) == false) { i = i - 1 }
+    return i >= 0 and l.boundValue[i] >= 0 and pirSameAs(l, l.boundValue[i]) == pirSameAs(l, value)
+}
+
 // Whether `value` is an owned result still waiting for what releases or takes it.
 public fn pirIsTemporary(l: PirLowering, value: Int) -> Bool {
     return pirHas(l.pending, pirSameAs(l, value))
