@@ -652,6 +652,14 @@ private fn pirScanKept(l: PirLowering, stmt: ASTNode) {
     }
 }
 
+// Whether reading `at` twice would run a call twice. An element read is one sema wrote.
+private fn pirRunsSomething(at: Ptr) -> Bool {
+    if (nodeIsNull(at)) { return false }
+    let n = ptr_to_node(at)
+    if (n.kind == NodeKind.CALL_EXPR and pirIsElementRead(n) == false) { return true }
+    return pirRunsSomething(n.child1) or pirRunsSomething(n.child2) or pirRunsSomething(n.child3)
+}
+
 private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     let stmt = ptr_to_node(at)
     if (stmt.kind == NodeKind.VARIABLE_DECL) {
@@ -1148,7 +1156,7 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
     // that a call in it runs once.
     if (stmt.kind == NodeKind.VARIABLE_DECL and nodeExists(stmt.child2) and pirBindsElement(stmt) and value >= 0) {
         let index = pirElementIndex(ptr_to_node(stmt.child2))
-        if (nodeExists(index) and pirIsQuietRead(l, index) == false) {
+        if (nodeExists(index) and pirRunsSomething(index)) {
             let read = f.valDef[value]
             if (read < 0 or f.opCount[read] != 2 or f.nodeAst[read] != stmt.child2) {
                 pirRefuse(l, "an element a `let` reads again")
