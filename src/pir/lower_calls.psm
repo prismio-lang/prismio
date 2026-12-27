@@ -291,7 +291,10 @@ public fn pirLowerPresence(program: PirProgram, f: PirFunc, l: PirLowering, node
 // message would be built in that block, and is an owned String besides.
 public fn pirLowerAssert(program: PirProgram, f: PirFunc, l: PirLowering, branch: Int) {
     let written = ptr_to_node(f.nodeAst[branch])
-    if (nodeIsNull(written.child2) or f.resCount[branch] != 0) {
+    // The arms only carry locals through: what failed ends the program, so each result is
+    // the value that entered.
+    let carries = l.named and l.borrowers.contains("$borrow") and f.opCount[branch] == f.resCount[branch] + 1
+    if (nodeIsNull(written.child2) or (f.resCount[branch] != 0 and carries == false)) {
         pirRefuse(l, "an `assert` of another form")
         return
     }
@@ -304,4 +307,7 @@ public fn pirLowerAssert(program: PirProgram, f: PirFunc, l: PirLowering, branch
     if (l.ok == false) { return }
     pirEmitStep(l, PirLowOp.ARG, written.child2, condition, 0)
     pirEmitStep(l, PirLowOp.CALL, f.nodeAst[branch], 0, 0)
+    for k in 0..<f.resCount[branch] {
+        pirPassOn(f, l, pirOperandAt(f, branch, k + 1), pirResultAt(f, branch, k))
+    }
 }
