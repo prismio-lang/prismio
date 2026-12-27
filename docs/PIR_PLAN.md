@@ -2057,6 +2057,7 @@ Stride tiling split and L4 were not started here.
 
 **Then:** a struct or number-array literal nested in a pushed one is written by the push, where no later field writes
 (the first cut did not ask that, and read a global after a later call had changed it). 65 refusals, plus 4 in test_855.
+Then a second `let`'s name reads the value it binds, and a local array of numbers is passed by its name: 59, plus those 4.
 
 #### Order
 
