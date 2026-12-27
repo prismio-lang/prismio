@@ -98,6 +98,12 @@ public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node
     if (pirReadsElementLet(f, l, operand, argPtr) or pirLeftToReader(f, l, operand)) { return }
     // So is what a `for` walks, under the name the loop's emitter holds it by.
     if (l.named and ptr_to_node(argPtr).kind == NodeKind.IDENTIFIER_EXPR and ptr_to_node(argPtr).s1.startsWith("$for_")) { return }
+    // A local array of numbers owns nothing and lives in its slot, so the walk reads the name.
+    if (l.named and l.borrowers.contains("$borrow") and ptr_to_node(argPtr).kind == NodeKind.IDENTIFIER_EXPR
+            and l.nameWrite.contains(ptr_to_node(argPtr).s1)
+            and pirIsNumberArray(program.types, f.valType[operand])) {
+        return
+    }
     if (pirHolds(program, f, operand, PirHeldAs.ARGUMENT) == false) {
         pirRefuseHeld(program, f, l, operand, PirHeldAs.ARGUMENT)
         return
