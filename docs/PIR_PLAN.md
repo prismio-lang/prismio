@@ -2145,9 +2145,22 @@ loaded the base after the call, so a call that replaced it was read through.
 the walk's own statements record where the view came from. Probing it found a crash both emitters had: a copy of
 that temporary re-fetched through a null handle when the other arm had run (`ir/views.psm`; test_860).
 
-**The walk is not ready to delete on this count alone.** `std` compiled from source, the harness's inline sources
-and the fixtures that do not build alone are still uncounted. L4 is a shadow only, which does not block the
-deletion (§20.7), so the syntax passes still decide every loop guard.
+**The rest, counted (2026-12-28). The total is not zero.** A compiler that logs every refusal ran the whole suite
+(1224 tests), built the library, and built the corpus under each build flag.
+
+| Built | Refused |
+|---|---:|
+| the corpus with `--debug`, with or without `-g` | 47: 34 an owned call result no `let` binds, 8 a merged `Vec<Node>`, 3 a `let` no step binds, 2 others |
+| `src/main.psm` with `--debug` | 0 |
+| `std.sys.port`, on any x86 build of it | 6: the port I/O builtins |
+| a harness inline source (`pir_settle`, `counted_holder`, `--debug`) | 1: a computed `Point` |
+| the corpus with `std` compiled from source, `-O0`, `--verify`, `--overflow-checks`, `--contract-checks` | 0 |
+| `data_placement_probe`, `module_asm_probe`, AArch64 and x86-64 | 0 |
+
+The earlier counts never passed `--debug`, so their zeros hold for the other builds only. The fixtures that do not
+build alone are compiled by the suite as parts of their programs, and logged nothing beyond the rows above.
+`--debug` and the port builtins are what stand between here and deleting the walk. L4 is a shadow only, which does
+not block it (§20.7).
 
 #### Order
 
