@@ -212,8 +212,7 @@ public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     while (nodeExists(field)) {
         if (position >= f.opCount[node]
                 or (pirIsPlain(program.types, f.valType[pirOperandAt(f, node, position)]) == false
-                    and (pirIsWrittenInPlace(l, ptr_to_node(field).child1) == false
-                        or pirLaterWritesNothing(program, field) == false))
+                    and pirIsWrittenInPlace(l, ptr_to_node(field).child1) == false)
                 or pirReadsALength(ptr_to_node(field).child1)) {
             return false
         }
@@ -223,14 +222,32 @@ public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     return position == f.opCount[node]
 }
 
-// The push reads a nested literal after every step before it, so no later field may write.
-private fn pirLaterWritesNothing(program: PirProgram, field: Ptr) -> Bool {
-    let mut later = ptr_to_node(field).next
-    while (nodeExists(later)) {
-        if (pirWritesNothing(program, ptr_to_node(later).child1, 0) == false) { return false }
-        later = ptr_to_node(later).next
+// Lists the non-constant parts of the nested literal `node` makes, to be handed over: the
+// push would read them itself, after what a later field writes.
+private fn pirPartsHanded(program: PirProgram, f: PirFunc, l: PirLowering, node: Int,
+                          inout values: Vec<Ptr>, inout operands: Vec<Int>) {
+    let written = ptr_to_node(f.nodeAst[node])
+    let isStruct = written.kind == NodeKind.STRUCT_LITERAL_EXPR
+    let mut part = written.child1
+    let mut position = 0
+    while (nodeExists(part) and l.ok) {
+        let mut source = part
+        if (isStruct) { source = ptr_to_node(part).child1 }
+        let kind = ptr_to_node(source).kind
+        if (position >= f.opCount[node]) {
+            pirRefuse(l, "a literal whose fields are not its operands")
+            return
+        }
+        let value = pirOperandAt(f, node, position)
+        if (kind == NodeKind.STRUCT_LITERAL_EXPR or kind == NodeKind.ARRAY_LITERAL_EXPR) {
+            pirPartsHanded(program, f, l, f.valDef[value], values, operands)
+        } else if (kind != NodeKind.LITERAL_EXPR and kind != NodeKind.NONE_LITERAL_EXPR) {
+            operands.push(pirOperandOf(program, f, l, value))
+            values.push(source)
+        }
+        position = position + 1
+        part = ptr_to_node(part).next
     }
-    return true
 }
 
 // A struct or array literal inside a pushed one, every part of it something the walk reads for
@@ -284,9 +301,11 @@ public fn pirLowerPushedFields(program: PirProgram, f: PirFunc, l: PirLowering, 
         while (nodeExists(field)) {
             let source = ptr_to_node(field).child1
             // The walk writes a literal's own constants.
-            if (ptr_to_node(source).kind != NodeKind.LITERAL_EXPR
-                    and ptr_to_node(source).kind != NodeKind.NONE_LITERAL_EXPR
-                    and pirIsWrittenInPlace(l, source) == false) {
+            if (pirIsWrittenInPlace(l, source)) {
+                pirPartsHanded(program, f, l, f.valDef[pirOperandAt(f, node, position)], values, operands)
+                if (l.ok == false) { return }
+            } else if (ptr_to_node(source).kind != NodeKind.LITERAL_EXPR
+                    and ptr_to_node(source).kind != NodeKind.NONE_LITERAL_EXPR) {
                 operands.push(pirOperandOf(program, f, l, pirOperandAt(f, node, position)))
                 values.push(source)
                 if (l.ok == false) { return }
