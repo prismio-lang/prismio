@@ -198,6 +198,10 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             pirRefuse(l, "a temporary field of a frame struct")
             return
         }
+        if (pirIsElementPart(l, source)) {
+            pirHandIndex(program, f, l, value, source, values, operands)
+            if (l.ok == false) { return }
+        }
         // One a step staged is the literal's already (pir.lower_owned).
         if (constant == false and kind != NodeKind.STRUCT_LITERAL_EXPR and pirStageMark(l, source) == 0
                 and pirIsElementPart(l, source) == false) {

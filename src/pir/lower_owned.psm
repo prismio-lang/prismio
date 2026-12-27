@@ -240,12 +240,22 @@ private fn pirMarkReaderElements(program: PirProgram, l: PirLowering, head: Ptr)
             while (nodeExists(arg)) {
                 let mut later = ptr_to_node(arg).next
                 while (nodeExists(later) and pirWritesNothing(program, later, 0)) { later = ptr_to_node(later).next }
-                if (nodeIsNull(later) and pirMarkReaderElement(l, arg)) { marked = true }
+                if (nodeIsNull(later) and (pirMarkReaderElement(l, arg) or pirMarkIndexedElement(l, arg))) {
+                    marked = true
+                }
                 arg = ptr_to_node(arg).next
             }
         } else if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)
                 and ptr_to_node(n.child1).kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(n.child2)) {
             if (pirMarkReaderElement(l, n.child2)) { marked = true }
+        } else if (n.kind == NodeKind.STRUCT_LITERAL_EXPR) {
+            let mut field = n.child1
+            while (nodeExists(field)) {
+                let mut later = ptr_to_node(field).next
+                while (nodeExists(later) and pirWritesNothing(program, ptr_to_node(later).child1, 0)) { later = ptr_to_node(later).next }
+                if (nodeIsNull(later) and pirMarkIndexedElement(l, ptr_to_node(field).child1)) { marked = true }
+                field = ptr_to_node(field).next
+            }
         }
         if (pirMarkReaderElements(program, l, n.child1)) { marked = true }
         if (pirMarkReaderElements(program, l, n.child2)) { marked = true }
@@ -286,6 +296,16 @@ private fn pirMarkSlicedCall(l: PirLowering, at: Ptr) -> Bool {
     }
     l.filled.set(addressOf(at) as U64, PIR_ELEMENT_PART)
     l.assigned.insert(addressOf(slice.child1) as U64, 1)
+    return true
+}
+
+// `follow(v, v[next()])`: an element of a local whose index runs something. A step computes
+// the index and the call is handed it, so it runs once (pir.lower_calls).
+private fn pirMarkIndexedElement(l: PirLowering, at: Ptr) -> Bool {
+    let n = ptr_to_node(at)
+    if (pirIsElementRead(n) == false or pirRunsSomething(pirElementIndex(n)) == false) { return false }
+    if (ptr_to_node(pirElementBase(n)).kind != NodeKind.IDENTIFIER_EXPR) { return false }
+    l.filled.set(addressOf(at) as U64, PIR_ELEMENT_PART)
     return true
 }
 
@@ -723,7 +743,7 @@ private fn pirScanKept(l: PirLowering, stmt: ASTNode) {
 }
 
 // Whether reading `at` twice would run a call twice. An element read is one sema wrote.
-private fn pirRunsSomething(at: Ptr) -> Bool {
+public fn pirRunsSomething(at: Ptr) -> Bool {
     if (nodeIsNull(at)) { return false }
     let n = ptr_to_node(at)
     if (n.kind == NodeKind.CALL_EXPR and pirIsElementRead(n) == false) { return true }
@@ -1282,9 +1302,8 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
                 pirRefuse(l, "an element a `let` reads again")
                 return
             }
-            let operand = pirOperandOf(program, f, l, pirOperandAt(f, read, 1))
+            pirHandSubscript(program, f, l, read, f.nodeAst[read])
             if (l.ok == false) { return }
-            pirEmitStep(l, PirLowOp.ARG, index, operand, 0)
         }
     }
     let declared = pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)

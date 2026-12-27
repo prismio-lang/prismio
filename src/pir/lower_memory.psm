@@ -547,6 +547,22 @@ public fn pirElementsNeedNames(program: PirProgram, f: PirFunc, l: PirLowering) 
     return false
 }
 
+// A subscript a step ran is handed to the walk's reader, and so is a global it indexes, as
+// loaded before the subscript ran: the walk loads the base first, and a call in the subscript
+// may give the global another value.
+public fn pirHandSubscript(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, at: Ptr) {
+    let written = ptr_to_node(at)
+    let held = pirOperandAt(f, node, 0)
+    let from = f.valDef[held]
+    let mut base = -1
+    if (from >= 0 and f.op[from] == PirOp.GLOBAL) { base = pirOperandOf(program, f, l, held) }
+    if (l.ok == false) { return }
+    let index = pirOperandOf(program, f, l, pirOperandAt(f, node, 1))
+    if (l.ok == false) { return }
+    if (base >= 0) { pirEmitStep(l, PirLowOp.ARG, pirElementBase(written), base, 0) }
+    pirEmitStep(l, PirLowOp.ARG, pirElementIndex(written), index, 0)
+}
+
 public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
     let basePtr = pirElementBase(written)
@@ -583,9 +599,8 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
             // A subscript a call made is computed already: the reader's emitter finds it
             // handed over, so the call runs once.
             if (pirIsQuietRead(l, indexPtr) == false) {
-                let index = pirOperandOf(program, f, l, pirOperandAt(f, node, 1))
+                pirHandSubscript(program, f, l, node, f.nodeAst[node])
                 if (l.ok == false) { return }
-                pirEmitStep(l, PirLowOp.ARG, indexPtr, index, 0)
             }
             pirName(l, value, pirEmitStep(l, PirLowOp.NOTHING, f.nodeAst[node], 0, 0))
         } else {

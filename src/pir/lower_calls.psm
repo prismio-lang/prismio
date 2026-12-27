@@ -86,13 +86,38 @@ public fn pirLowerHanded(f: PirFunc, l: PirLowering, node: Int, args: Vec<Ptr>, 
     }
 }
 
+// The index of `element`, read by the walk at `at`, where a step had to run it.
+public fn pirHandIndex(program: PirProgram, f: PirFunc, l: PirLowering, element: Int, at: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
+    let read = ptr_to_node(at)
+    if (pirIsElementRead(read) == false or pirRunsSomething(pirElementIndex(read)) == false) { return }
+    let node = f.valDef[element]
+    if (node < 0 or f.op[node] != PirOp.ELEM or f.opCount[node] != 2) {
+        pirRefuse(l, "a counted element the walk reads again")
+        return
+    }
+    let held = pirOperandAt(f, node, 0)
+    let from = f.valDef[held]
+    if (from >= 0 and f.op[from] == PirOp.GLOBAL) {
+        let base = pirOperandOf(program, f, l, held)
+        if (l.ok == false) { return }
+        args.push(pirElementBase(read))
+        operands.push(base)
+    }
+    let operand = pirOperandOf(program, f, l, pirOperandAt(f, node, 1))
+    args.push(pirElementIndex(read))
+    operands.push(operand)
+}
+
 // The argument `argPtr`, operand `position` of `node`: computed and listed to be handed
 // over, unless it is a literal String.
 public fn pirLowerArgument(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, position: Int, argPtr: Ptr, inout args: Vec<Ptr>, inout operands: Vec<Int>) {
     // Nor is `none`, which the walk builds from the parameter's type.
     if (pirIsStringLiteral(argPtr) or ptr_to_node(argPtr).kind == NodeKind.NONE_LITERAL_EXPR) { return }
     // A part of a counted element the walk reads whole, from the source.
-    if (pirIsElementPart(l, argPtr)) { return }
+    if (pirIsElementPart(l, argPtr)) {
+        pirHandIndex(program, f, l, pirOperandAt(f, node, position), argPtr, args, operands)
+        return
+    }
     let operand = pirOperandAt(f, node, position)
     // A local bound to an element is read by the walk, by its name.
     if (pirReadsElementLet(f, l, operand, argPtr) or pirLeftToReader(f, l, operand)) { return }
