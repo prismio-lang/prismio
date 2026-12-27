@@ -466,14 +466,28 @@ internal fn pirElementIndex(node: ASTNode) -> Ptr {
 
 // `let v = xs[a..<b]`: the walk's declaration takes the view, reading the source, so it has
 // to be a `let` over names and arithmetic it can read there, and nothing is emitted here.
+// Whether the walk can read the base or a bound of a slice with nothing run twice.
+private fn pirIsQuietSlicePart(l: PirLowering, at: Ptr) -> Bool {
+    if (pirIsQuietRead(l, at)) { return true }
+    if (nodeIsNull(at) or l.borrowers.contains("$borrow") == false) { return false }
+    let n = ptr_to_node(at)
+    if (pirIsElementRead(n)) { return pirIsQuietElement(l, n) }
+    if (n.kind == NodeKind.BINARY_EXPR) {
+        return pirIsQuietSlicePart(l, n.child1) and pirIsQuietSlicePart(l, n.child2)
+    }
+    // A collection's length.
+    return n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1) and ptr_to_node(n.child1).s1.equals("slice_len")
+        and pirIsQuietRead(l, n.child2)
+}
+
 public fn pirLowerSlice(f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
     if (f.resCount[node] != 1 or written.kind != NodeKind.SLICE_EXPR
             or (f.valBinding[pirResultAt(f, node, 0)].equals("")
                 and pirReaderTakes(f, node, pirResultAt(f, node, 0)) == false)
             or (l.named == false and f.valBinding[pirResultAt(f, node, 0)].equals("") == false)
-            or pirIsQuietRead(l, written.child1) == false or pirIsQuietRead(l, written.child2) == false
-            or pirIsQuietRead(l, written.child3) == false) {
+            or pirIsQuietSlicePart(l, written.child1) == false or pirIsQuietSlicePart(l, written.child2) == false
+            or pirIsQuietSlicePart(l, written.child3) == false) {
         pirRefuse(l, "a view no `let` takes from names")
         return
     }

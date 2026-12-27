@@ -1190,15 +1190,17 @@ private fn pirOwnedAssign(program: PirProgram, f: PirFunc, l: PirLowering, write
     let name = ptr_to_node(stmt.child1).s1
     let value = f.writes.value[write]
     if (l.borrowers.contains(name)) {
+        // A slice owns nothing: the walk's statement takes it from the names.
+        let slice = ptr_to_node(stmt.child2).kind == NodeKind.SLICE_EXPR
         if (value < 0 or (ptr_to_node(stmt.child2).kind != NodeKind.IDENTIFIER_EXPR
-                and pirIsElementPart(l, stmt.child2) == false)) {
+                and pirIsElementPart(l, stmt.child2) == false and slice == false)) {
             pirRefuse(l, "a borrowed value of another form")
             return
         }
         pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
         // Another local's value, read by name, stays that local's: a later read of either
         // name is the walk's.
-        if (l.known[value] == false) {
+        if (l.known[value] == false or slice) {
             l.typed[value] = stmt.child1
             pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
         }
