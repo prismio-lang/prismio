@@ -166,7 +166,11 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         }
     } else {
         let declIndex = program.declBySymbol.getOr(written.s2.clone(), -1)
-        if (declIndex < 0 or (pirIsBuiltinName(name) and pirOwnedBuiltin(name) == false
+        // A function this file writes under a builtin's prefix is its own, called as any other.
+        let own = declIndex >= 0 and l.borrowers.contains("$borrow")
+            and nodeExists(ptr_to_node(program.declNodes[declIndex]).child2)
+            and ptr_to_node(program.declNodes[declIndex]).file == ptr_to_node(written.child1).file
+        if (declIndex < 0 or (own == false and pirIsBuiltinName(name) and pirOwnedBuiltin(name) == false
                 and name.equals("list_swap") == false and name.equals("list_truncate") == false
                 and name.equals("list_reserve") == false and name.equals("list_capacity") == false
                 and name.equals("list_remove_at") == false and name.equals("list_shrink_to_fit") == false
