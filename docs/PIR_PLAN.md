@@ -2091,41 +2091,39 @@ check.
 step; **L4, which is not started** (the loop decisions read declared types and slots, so the AST range passes stay);
 and the walk's expression emitters stay, since PIR hands values to them.
 
-#### 2026-12-27, later: 30 to 7, and the compiler to 0
+#### 2026-12-27, later: 30 to 1, the compiler to 0, and in-place reuse
 
 | | Refused |
 |---|---:|
 | `src/main.psm` (7 before) | 0 |
-| `tests/`, the hosted benchmarks and the probes, with and without `-g` and for `x86_64-unknown-linux-gnu` | 7 |
+| `tests/`, the hosted benchmarks and the probes, with and without `-g` and for `x86_64-unknown-linux-gnu` | 1 |
 | the subdirectory fixtures that build alone (37 of 47) | 0 |
 | freestanding and the two probes, AArch64 (16 of 20 build) | 0 |
 
 Not counted: `std` compiled from source, the sources written inline in the harness, and the files above that
 do not build alone.
 
-What lifted them, all in the retry attempt: a name the walk releases nothing under is its slot (a `let` of a view
-later given a call's result, or any name given a borrow); `??` and address sources a write leaves to the walk;
-pointer and `none` locals and unsized array views as slots; a field store into a returned struct; a sliced
-temporary whose call is a step; a subscript a step ran, handed to the reader with the base it indexes; a `match`
-binder under `-g`; an outer `while let`'s temporary; element scrutinees and nested element chains; an optional
-element's `let`; the exclusive element store.
+**In-place reuse is built.** Both emitters ask `irArmReuseConstructor`. PIR marks the literal while lowering
+and hands it the arm's block at its own step, after its fields' steps have run (test_859). Before this, a
+function PIR lowered with such a constructor allocated a new block where the walk reused one.
+
+What lifted the rest, all in the retry attempt: a name the walk releases nothing under is its slot; `??` and
+address sources a write leaves to the walk; pointer and `none` locals and unsized array views as slots; a field
+store into a returned struct; a sliced temporary whose call is a step; a subscript a step ran, handed to the
+reader with the base it indexes; a `match` binder under `-g`, or named like a local; an outer `while let`'s
+temporary; element scrutinees and nested element chains; an optional or future element's `let`; the exclusive
+element store; a nested literal keeping the pointer a call answered; a `Vec` of futures; an element field of a
+pushed literal.
 
 Two orderings were wrong in the default emitter and are fixed (test_858): `held[next()]` and `box.items[next()]`
 loaded the base after the call, so a call that replaced it was read through.
 
-**Still refused. None was shown unsound; they are not built.**
+**Still refused: a value `if` of a struct with an element arm (`test_411`).** The walk's binding follows the
+element when a later `push` moves the Vec. A plain merge of the two arms would keep a pointer the push moves, so
+PIR needs that view binding, which is not built.
 
-| Shape | Where |
-|---|---|
-| a struct copied into a nested literal (2) | `test_dsl_ref` |
-| a value `if` of a struct with an element arm | `test_411` |
-| a literal holding an element, pushed | `test_413` |
-| a binder named like a local | `test_169` |
-| `Vec<Future<Int>>()` | `test_289` |
-| a field computed after a copied struct, in `mapAdd` | `test_74`: needs the reuse step |
-
-**The walk cannot be deleted yet.** Besides these, in-place constructor reuse (`beginArmReuse`) is not a PIR
-step, and L4 is not started, so the AST range passes still decide every loop guard.
+**The walk cannot be deleted yet.** Besides this one, L4 is not started, so the AST range passes still decide
+every loop guard.
 
 #### Order
 
