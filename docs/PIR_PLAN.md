@@ -2091,6 +2091,46 @@ check.
 step; **L4, which is not started** (the loop decisions read declared types and slots, so the AST range passes stay);
 and the walk's expression emitters stay, since PIR hands values to them.
 
+#### 2026-12-27, later: 30 to 13, and the compiler to 0
+
+| | Refused |
+|---|---:|
+| `src/main.psm` (7 before) | 0 |
+| `tests/`, the hosted benchmarks and the probes | 13 |
+| the same, `-g` | 15 |
+| the same, `x86_64-unknown-linux-gnu` | 13 |
+| the subdirectory fixtures that build alone (37 of 47) | 0 |
+| freestanding and the two probes, AArch64 (16 of 20 build) | 0 |
+
+Not counted: `std` compiled from source and the sources written inline in the harness.
+
+What lifted them, all in the retry attempt: a name the walk releases nothing under is its slot (a `let` of a view
+later given a call's result, or any name given a borrow); `??` and address sources a write leaves to the walk;
+pointer and `none` locals and unsized array views as slots; a field store into a returned struct; a sliced
+temporary whose call is a step; a subscript a step ran, handed to the reader with the base it indexes.
+
+Two orderings were wrong in the default emitter and are fixed (test_858): `held[next()]` and `box.items[next()]`
+loaded the base after the call, so a call that replaced it was read through.
+
+**Still refused. None was shown unsound; they are not built.**
+
+| Shape | Where |
+|---|---|
+| a struct copied into a nested literal (2) | `test_dsl_ref` |
+| a counted element the walk reads again, `held[0..<2][1].pos` | `test_541` |
+| a borrowed name given `g[0][0]` | `test_837` |
+| a payload `match` of an element | `test_562` |
+| a value `if` of a struct; `Holder { r: lent[0] }` pushed | `test_411`, `test_413` |
+| a binder named like a local | `test_169` |
+| `Vec<Future<Int>>()` | `test_289` |
+| `while let` inside `while let` | `test_390` |
+| a `let` no step binds | `test_546` |
+| `items.replace(0, …)` | `test_83` |
+| a field computed after a copied struct, in `mapAdd` | `test_74`: needs the reuse step below |
+| an operator on a local no slot holds, `-g` only (2) | `stdin_input_probe` |
+
+In-place constructor reuse (`beginArmReuse`) is not a PIR step yet, and L4 is not started.
+
 #### Order
 
 1 (a predicate and a builder flag; most refusals per line), then 2, then `HOLD`, then `STAGE`. Each: walk IR
