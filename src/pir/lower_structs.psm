@@ -177,6 +177,8 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         let kind = ptr_to_node(source).kind
         // The walk writes a literal's own constants. A named slice it reads from its slot.
         let constant = kind == NodeKind.LITERAL_EXPR or kind == NodeKind.NONE_LITERAL_EXPR
+            // So is one sema wraps into a `T?` field.
+            or (kind == NodeKind.CAST_EXPR and ptr_to_node(ptr_to_node(source).child1).kind == NodeKind.LITERAL_EXPR)
             or (l.named and l.borrowers.contains("$borrow") and kind == NodeKind.IDENTIFIER_EXPR
                 and program.types.kind[f.valType[value]] == PirTypeKind.SLICE)
         if (constant == false and pirIsStoredField(program, f, value) == false) {
