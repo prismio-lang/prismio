@@ -2078,7 +2078,7 @@ A bug found on the way, present in the default PIR emission before this work: `l
 twice (test_856).
 
 Then a number optional stored in a literal's field, a String made for a pushed literal's field, and a collection
-indexed under a second `let`'s name: 31 refusals. The table above was taken at 36.
+indexed under a second `let`'s name: 31 refusals. The table above was taken at 36. Then a C variadic's extra arguments: 30.
 
 **What L4 needs, read from the code (2026-12-27).** `pir.facts_ranges` proves an access in range *statically*
 (`pirFactsInRange`), and the emitter already asks it. What `ir.ranges` and `ir.relations` decide is different: a
