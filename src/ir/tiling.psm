@@ -40,26 +40,26 @@ import common.native
 const TILE_RECORDS = 4096
 let mut irTileCounter = 0
 
-struct StrideNest {
-    found: Bool,
+internal struct StrideNest {
+    internal found: Bool,
     // The outer loop's condition.
-    cond: Ptr,
+    internal cond: Ptr,
     // The `list_set` the inner loop is, and its list.
-    store: Ptr,
-    list: Ptr,
+    internal store: Ptr,
+    internal list: Ptr,
     // The guard's `list_get(v, r)` and its `r`, or null.
-    guardRead: Ptr,
-    guardIndex: Ptr,
+    internal guardRead: Ptr,
+    internal guardIndex: Ptr,
     // E0, N (and whether `<=`), S and K.
-    init: Ptr,
-    bound: Ptr,
-    inclusive: Bool,
-    step: Ptr,
-    value: Ptr,
+    internal init: Ptr,
+    internal bound: Ptr,
+    internal inclusive: Bool,
+    internal step: Ptr,
+    internal value: Ptr,
     // The outer loop's scalar updates, as a statement chain.
-    updates: Ptr,
-    elemKey: String,
-    stride: Int
+    internal updates: Ptr,
+    internal elemKey: String,
+    internal stride: Int
 }
 
 // What emission carries between its helpers.
@@ -283,9 +283,18 @@ private fn tileBindsAny(scope: Ptr, expr: Ptr) -> Bool {
 // is flat and spans at least two windows, and leaves the builder where the loop as
 // written begins, for the copy not entered. Answers the label the copy falls back
 // to, where the caller puts a plain copy of the loop, or -1 when there is no copy.
-internal fn generateStrideTiling(stmt: ASTNode, endLabel: Int) -> Int {
-    if (compiler_is_freestanding() == 1 or ir_overflow_checks() == 1 or irFunctionPinsLocals) { return 0 - 1 }
-    let nest = strideNestOf(stmt)
+// Whether the `while` `stmt` is such a nest and the build takes the copy, decided before
+// anything is emitted.
+internal fn irPlanStrideTiling(stmt: ASTNode) -> StrideNest {
+    if (compiler_is_freestanding() == 1 or ir_overflow_checks() == 1 or irFunctionPinsLocals) {
+        return strideNestNone()
+    }
+    return strideNestOf(stmt)
+}
+
+// Emits the tiled copy of the planned nest ahead of the loop, and answers the label it hands
+// over to midway, or -1 where nothing was planned.
+internal fn irEmitStrideTiling(nest: StrideNest, stmt: ASTNode, endLabel: Int) -> Int {
     if (nest.found == false) { return 0 - 1 }
     let id = irTileCounter
     irTileCounter = irTileCounter + 1
