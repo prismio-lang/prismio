@@ -2033,34 +2033,53 @@ in-place reuse (`beginArmReuse`), which PIR does not do: staging `Tree.Node(mapA
 
 **Then 74 to 67:** a field read or written through a pointer local is read by its name (retry only).
 
-#### What is left (2026-12-27, 67 refusals, 46 kinds; 16,281 functions lowered)
+#### What is left (2026-12-27, 36 refusals, 28 kinds; 16,332 functions lowered)
 
-None of these was shown unsound to lower. They are not built. Counted over `tests/`, the hosted benchmarks and the
-compiler, by `pir_emit_compare.py --why`'s lines without its cut.
+**None of these was shown unsound to lower. They are not built.** Most are one function in one test, each with its own
+ownership question. Counted over `tests/`, the hosted benchmarks and the compiler.
 
-| Refusals | Shape | What it needs |
+| Refusals | Shape | Where |
 |---|---|---|
-| 5 | a `let` of something else where names are kept | data views, a bare `none`, `&` results |
-| 4 | a borrowed argument that is no parameter or field | a reassigned `[T]` or String parameter, a sized array |
-| 4 + 2 | counted elements and views with a real write between | `HOLD` (§20.8 B): test_744's `v[next()]` shapes, `let p = held[0..<2][1].pos` |
-| about 8 | a computed value or argument of a type not held | optional numbers, `DataView`, a pushed literal whose nested part a later field writes (test_855) or that reads an element |
-| 4 | slices | a slice of an element, a self re-slice with a computed bound, a temporary's slice |
-| 3 + 2 | tasks and optionals | `join` of a handle no slot holds, `expect` / `== none` of a local no slot holds |
-| 2 + 1 | builtins and copies | `soa`, a variadic extern |
-| 2 + 1 | literals | a copy into a nested literal (closures), `Tree.Node(mapAdd(..), ..)` under a `sink` |
-| the rest | one each | see `refusals` output |
+| 2 | a computed value of type Int? | `input.plib` readIntResult; `test_554_closure_capture_reads.psm` aCapturedStructAndOptionalAreRead |
+| 2 | kept names with a `let` no call or literal initialises that is no number | `test_404_references.psm` optional; `test_68_optional_returns.psm` bare_none_binding_still_matches |
+| 2 | a borrowed argument that is no parameter or field | `test_45_aif_affine_collections.psm` reassigned_from_borrow; `test_72_reassigned_ownership.psm` borrow_reassign |
+| 2 | an owned call result no `let` binds | `test_522_slice_lifetimes.psm` rootedInAParameter; `test_544_counted_field_stored.psm` keep |
+| 2 | a stored value that is neither a temporary nor lent | `test_52_aif_cycle_collector.psm` build_cycle; `test_820_pir_return_paths.psm` toGlobal |
+| 2 | a counted element the walk reads again | `test_541_element_parts_follow.psm` sliceElement; `test_744_pir_element_reread.psm` literal |
+| 2 | an element view the walk reads again | `test_744_pir_element_reread.psm` passView; `test_744_pir_element_reread.psm` passOther |
+| 2 | a struct copied into a nested literal | `test_dsl_ref.psm` callback; `test_dsl_ref.psm` ownedCallbacks |
+| 1 | a `??` of another form | `coalesce_probe.psm` main |
+| 1 | a computed value of type Float? | `input.plib` readFloatResult |
+| 1 | a binder named like a local | `test_169_loop_range_proofs.psm` binderShadow |
+| 1 | an operator on an optional | `test_245_checked_conversions.psm` main |
+| 1 | a call's result of type Vec<Future<Int>> | `test_289_async_await.psm` vec_of_futures |
+| 1 | a call whose arguments are not its operands | `test_376_variadic_externs.psm` main |
+| 1 | an owned value no `let` binds | `test_390_let_forms.psm` nested |
+| 1 | the node wrap | `test_399_move_at_last_use.psm` maybeLeaf |
+| 1 | an assignment to something but an owned local | `test_411_element_views.psm` main |
+| 1 | a computed value of type Holder | `test_413_element_view_self_push.psm` checks |
+| 1 | a zeroed array of no stated length | `test_531_array_views.psm` picked |
+| 1 | kept names with a statement that assigns or declares what is no number | `test_531_array_views.psm` rebinding |
+| 1 | a `let` no step binds | `test_546_optional_element_held.psm` aHolderKeepsTheElementItTook |
+| 1 | a `??` of a local no slot holds | `test_558_borrowed_text_into_global.psm` throughACoalesceSet |
+| 1 | a payload `match` of a computed value | `test_562_element_field_kept.psm` payload |
+| 1 | a computed value of type Named | `test_603_store_through_slice_parameter.psm` putNamed |
+| 1 | a collection that is no borrowed one | `test_626_task_drops.psm` inside |
+| 1 | a field computed after a struct that is copied | `test_74_reinit_assignment.psm` mapAdd |
+| 1 | a borrowed value of another form | `test_837_kept_views.psm` nested |
+| 1 | an element write of another form | `test_83_list_set_exclusive.psm` main |
 
-**Deleting the walk (step 3 of the order above) still needs:** zero refusals; the walk's in-place constructor reuse
-(`beginArmReuse`) as a PIR step; loop decisions from PIR facts (L4) or the AST range passes kept; stride tiling
-split into a plan (L2's last part); and the walk's expression emitters stay, since PIR hands values to them.
-Stride tiling split and L4 were not started here.
+Built on 2026-12-27 after the design above, in the retry attempt only: borrowing names, temporaries, `STAGE`, second
+names, void `let`s, zeroed loop arrays, nested literals in pushes, data views (`soa`, `aos`, rows), slice results,
+fields and rebinding, codeset patterns, `assert` with a passed local, stores of a left element. Stride tiling now
+decides before it emits (L2's last part).
 
-**Then:** a struct or number-array literal nested in a pushed one is written by the push, where no later field writes
-(the first cut did not ask that, and read a global after a later call had changed it). 65 refusals, plus 4 in test_855.
-Then a second `let`'s name reads the value it binds, and a local array of numbers is passed by its name: 59, plus those 4.
-Then `let _ =` of a `Void` call, a zeroed array declared in a loop's function, and a nullable pointer field: 53, plus 4.
-`HOLD` is not built. Of the shapes it was for, `v[next()]` handed to a store or a call has no write between: what it
-needs is the index handed to the element's reader, not a held element.
+A bug found on the way, present in the default PIR emission before this work: `let x = v[next()]` called `next()`
+twice (test_856).
+
+**Deleting the walk still needs:** zero refusals; the walk's in-place constructor reuse (`beginArmReuse`) as a PIR
+step; **L4, which is not started** (the loop decisions read declared types and slots, so the AST range passes stay);
+and the walk's expression emitters stay, since PIR hands values to them.
 
 #### Order
 
