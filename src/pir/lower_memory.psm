@@ -131,7 +131,7 @@ public fn pirIsQuietElement(l: PirLowering, read: ASTNode) -> Bool {
 // call's argument or what a push or an element store takes, reached with only field reads,
 // and other elements left to the same reader, between, so the walk's emitter can read it
 // from the source there, and it is read once.
-private fn pirReaderTakesElement(f: PirFunc, node: Int, value: Int) -> Bool {
+private fn pirReaderTakesElement(f: PirFunc, node: Int, value: Int, stores: Bool) -> Bool {
     if (pirReaderCount(f, value) != 1) { return false }
     let mut next = f.nodeNext[node]
     while (next >= 0) {
@@ -140,6 +140,9 @@ private fn pirReaderTakesElement(f: PirFunc, node: Int, value: Int) -> Bool {
             if (f.op[next] == PirOp.CALL) { return true }
             if (f.op[next] == PirOp.PUSH) { return i == 1 }
             if (f.op[next] == PirOp.ELEM_SET) { return i == 2 }
+            // A field's or a global's store, and a literal's field, evaluate it once too.
+            if (stores and f.op[next] == PirOp.FIELD_SET) { return i == 1 }
+            if (stores and (f.op[next] == PirOp.GLOBAL_SET or f.op[next] == PirOp.STRUCT)) { return true }
             return f.op[next] == PirOp.EXIT and f.nodePort[next] == PirPort.RETURN as Int and i == 0
         }
         if (f.op[next] != PirOp.FIELD and pirIsLeftElement(f, next) == false) { return false }
@@ -165,7 +168,7 @@ private fn pirReaderFollows(f: PirFunc, node: Int, value: Int) -> Bool {
 
 private fn pirIsLeftElement(f: PirFunc, node: Int) -> Bool {
     return f.op[node] == PirOp.ELEM and f.resCount[node] == 1 and irPirRereadsElement(f.nodeAst[node])
-        and pirReaderTakesElement(f, node, pirResultAt(f, node, 0))
+        and pirReaderTakesElement(f, node, pirResultAt(f, node, 0), false)
 }
 
 // Whether `at` reads a length, which after a push has taken its slot counts the element
@@ -517,7 +520,7 @@ public fn pirElementsNeedNames(program: PirProgram, f: PirFunc, l: PirLowering) 
         if (nodeIsNull(indexPtr)) { continue }
         if (f.valBinding[value].equals("") == false or pirIsQuietRead(l, basePtr) == false
                 or (pirIsQuietRead(l, indexPtr) == false and pirReaderFollows(f, node, value) == false)
-                or pirReaderTakesElement(f, node, value) == false) {
+                or pirReaderTakesElement(f, node, value, false) == false) {
             return true
         }
     }
@@ -555,7 +558,7 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
         return
     }
     if (irPirRereadsElement(f.nodeAst[node]) and pirIsOnlyReadThrough(program, f, value) == false) {
-        if (pirIsQuietRead(l, basePtr) and pirReaderTakesElement(f, node, value)
+        if (pirIsQuietRead(l, basePtr) and pirReaderTakesElement(f, node, value, l.borrowers.contains("$borrow"))
                 and (pirIsQuietRead(l, indexPtr) or pirReaderFollows(f, node, value))) {
             // A subscript a call made is computed already: the reader's emitter finds it
             // handed over, so the call runs once.
