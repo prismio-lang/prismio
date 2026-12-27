@@ -655,6 +655,11 @@ private fn pirScanKept(l: PirLowering, stmt: ASTNode) {
 private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     let stmt = ptr_to_node(at)
     if (stmt.kind == NodeKind.VARIABLE_DECL) {
+        // `let _ = f()` of a `Void` call binds nothing: only the call is emitted.
+        if (l.borrowers.contains("$borrow") and nodeExists(stmt.child2) and nodeHasType(ptr_to_node(stmt.child2))
+                and nodeGetType(ptr_to_node(stmt.child2)).kind == TypeKind.VOID) {
+            return
+        }
         // A binding the walk declares where the call or literal that initialises it is emitted.
         if (pirBindsNumber(program, stmt) or pirBindsElement(stmt) or nodeIsNull(stmt.child2)
                 or pirDeclaresEmpty(program, stmt)) {
@@ -1362,8 +1367,16 @@ private fn pirBind(l: PirLowering, decl: Int, value: Int, made: Int) {
 // of it.
 private fn pirNameNode(f: PirFunc, l: PirLowering, name: String) -> Ptr {
     let write = l.nameWrite.getOr(name, -1)
-    if (write < 0) { return ptr_null() }
-    return f.writes.ast[write]
+    if (write >= 0) { return f.writes.ast[write] }
+    // A zeroed array is declared by a node, not a write. One of that name alone is it.
+    let mut found = ptr_null()
+    if (l.borrowers.contains("$borrow") == false) { return found }
+    for node in 0..<f.op.length {
+        if (f.op[node] != PirOp.ARRAY_ZERO or ptr_to_node(f.nodeAst[node]).s1.equals(name) == false) { continue }
+        if (nodeExists(found)) { return ptr_null() }
+        found = f.nodeAst[node]
+    }
+    return found
 }
 
 // Whether `value` is a local that owns nothing, under its own name, so its slot is where it is kept.
