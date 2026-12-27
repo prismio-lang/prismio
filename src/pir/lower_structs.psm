@@ -175,8 +175,10 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         let value = pirOperandAt(f, node, position)
         let source = ptr_to_node(field).child1
         let kind = ptr_to_node(source).kind
-        // The walk writes a literal's own constants.
+        // The walk writes a literal's own constants. A named slice it reads from its slot.
         let constant = kind == NodeKind.LITERAL_EXPR or kind == NodeKind.NONE_LITERAL_EXPR
+            or (l.named and l.borrowers.contains("$borrow") and kind == NodeKind.IDENTIFIER_EXPR
+                and program.types.kind[f.valType[value]] == PirTypeKind.SLICE)
         if (constant == false and pirIsStoredField(program, f, value) == false) {
             pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
             return

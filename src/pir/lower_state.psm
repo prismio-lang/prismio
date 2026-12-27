@@ -134,6 +134,11 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
     if ((heldAs == PirHeldAs.RETURNED or heldAs == PirHeldAs.CALL_RESULT) and pirIsNumberArray(program.types, valueType)) {
         return true
     }
+    // A slice owns nothing, whatever it views, so one is returned as it stands.
+    if ((heldAs == PirHeldAs.RETURNED or heldAs == PirHeldAs.CALL_RESULT)
+            and program.types.kind[valueType] == PirTypeKind.SLICE) {
+        return true
+    }
     let owned = pirIsOwnedType(program.types, valueType)
     let borrowed = owned or program.types.kind[valueType] == PirTypeKind.DYN
         or program.types.kind[valueType] == PirTypeKind.DATAVIEW
