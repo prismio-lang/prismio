@@ -218,7 +218,15 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
                     and pirKeepsPointer(at, field) == false
             if (copied or (pirIsNumberArray(program.types, f.valType[value])
                     and ptr_to_node(source).kind != NodeKind.ARRAY_LITERAL_EXPR)) {
-                if (inside) {
+                // A pointer field keeps what a call answered, which no later write can change.
+                let mut later = ptr_to_node(field).next
+                while (nodeExists(later) and pirWritesNothing(program, ptr_to_node(later).child1, 0)) {
+                    later = ptr_to_node(later).next
+                }
+                let kept = nodeIsNull(later) and irPirFieldIsInline(at, ptr_to_node(field).s1) == false
+                    and ptr_to_node(source).kind == NodeKind.CALL_EXPR
+                    and irArgumentViewsCounted(ptr_to_node(source)) == false
+                if (inside and kept == false) {
                     pirRefuse(l, "a struct copied into a nested literal")
                     return
                 }
