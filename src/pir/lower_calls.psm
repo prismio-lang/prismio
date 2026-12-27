@@ -198,6 +198,11 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
         return
     }
 
+    let mut variadic = false
+    if (declared) {
+        let callee = ptr_to_node(program.declNodes[program.declBySymbol.getOr(written.s2.clone(), -1)])
+        variadic = callee.kind == NodeKind.EXTERN_FUNCTION and callee.i1 == 1
+    }
     let mut operands: Vec<Int> = []
     let mut args: Vec<Ptr> = []
     // The locals `inout` arguments give back: each result, the operand it was, and the name.
@@ -207,11 +212,13 @@ public fn pirLowerCall(program: PirProgram, f: PirFunc, l: PirLowering, node: In
     let mut position = 0
     let mut argPtr = written.child2
     while (nodeExists(argPtr)) {
-        if (position >= f.opCount[node] or (declared and nodeIsNull(paramPtr))) {
+        // Past the named parameters of a C `...` there is none to match.
+        let extra = declared and nodeIsNull(paramPtr) and l.borrowers.contains("$borrow") and variadic
+        if (position >= f.opCount[node] or (declared and nodeIsNull(paramPtr) and extra == false)) {
             pirRefuse(l, "a call whose arguments are not its operands")
             return
         }
-        if (declared) {
+        if (declared and extra == false) {
             let param = ptr_to_node(paramPtr)
             if (nodeExists(param.child1) and ptr_to_node(param.child1).s2.equals("consume")) {
                 pirRefuse(l, "a `consume` argument")
