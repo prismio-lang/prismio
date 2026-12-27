@@ -520,8 +520,8 @@ private fn pirLowerShort(program: PirProgram, f: PirFunc, l: PirLowering, branch
 
 // Whether the walk binds this arm's names as it would in its own `match`: a read of a local
 // or a parameter, taking nothing out of it and reusing none of it.
-private fn pirCheckPattern(l: PirLowering, scrutinee: ASTNode, arm: ASTNode) {
-    if (scrutinee.kind != NodeKind.IDENTIFIER_EXPR) {
+private fn pirCheckPattern(l: PirLowering, at: Ptr, arm: ASTNode) {
+    if (ptr_to_node(at).kind != NodeKind.IDENTIFIER_EXPR and pirIsElementPart(l, at) == false) {
         pirRefuse(l, "a payload `match` of a computed value")
         return
     }
@@ -561,7 +561,7 @@ private fn pirLowerMatch(program: PirProgram, f: PirFunc, l: PirLowering, branch
         }
         if (arm.s2.equals("") == false) {
             payload = true
-            pirCheckPattern(l, ptr_to_node(written.child1), arm)
+            pirCheckPattern(l, written.child1, arm)
             if (l.ok == false) { return }
         }
         if (arm.s1.equals("_")) { wildcard = true }

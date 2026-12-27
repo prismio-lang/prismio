@@ -316,6 +316,18 @@ private fn pirMarkIndexedElement(l: PirLowering, at: Ptr) -> Bool {
     return true
 }
 
+// `match shapes[0]`: the walk reads the scrutinee from the source, with its hold, so naming it
+// must run nothing.
+private fn pirMarkScrutinee(l: PirLowering, at: Ptr) {
+    let root = pirPartRoot(at)
+    if (l.borrowers.contains("$borrow") == false or pirIsElementRead(ptr_to_node(root)) == false
+            or pirNamesElementQuietly(l, root) == false) {
+        return
+    }
+    let _ = pirMarkReaderElement(l, at)
+    l.named = true
+}
+
 // Whether `at` is a local, or a field, element or slice of one, named with nothing run.
 private fn pirNamesElementQuietly(l: PirLowering, at: Ptr) -> Bool {
     let n = ptr_to_node(at)
@@ -588,7 +600,12 @@ private fn pirScanBorrowed(l: PirLowering, at: Ptr) {
     }
     l.named = named
     if (quiet == false) {
-        pirMarkElementPart(l, stmt.child2)
+        // `g[0][0]`: every step of it is the walk's to name.
+        if (pirIsElementRead(read) and pirNamesElementQuietly(l, root)) {
+            let _ = pirMarkReaderElement(l, stmt.child2)
+        } else {
+            pirMarkElementPart(l, stmt.child2)
+        }
         return
     }
     let mut part = stmt.child2
@@ -686,8 +703,12 @@ private fn pirPartRoot(at: Ptr) -> Ptr {
 // element runs nothing.
 private fn pirMarkElementPart(l: PirLowering, init: Ptr) {
     let root = irPirElementPartRoot(init)
-    if (nodeIsNull(root) or pirIsElementRead(ptr_to_node(root)) == false
-            or pirIsQuietElement(l, ptr_to_node(root)) == false) {
+    if (nodeIsNull(root) or pirIsElementRead(ptr_to_node(root)) == false) { return }
+    if (pirIsQuietElement(l, ptr_to_node(root)) == false) {
+        // An element of an element, or of a slice: every step of it is the walk's to name.
+        if (l.borrowers.contains("$borrow") and pirNamesElementQuietly(l, root)) {
+            let _ = pirMarkReaderElement(l, init)
+        }
         return
     }
     let mut at = init
@@ -840,6 +861,7 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
         pirScanKept(l, stmt)
         pirScanBlock(program, l, stmt.child1)
     } else if (stmt.kind == NodeKind.MATCH_STATEMENT) {
+        pirMarkScrutinee(l, stmt.child1)
         let mut arm = stmt.child2
         while (nodeExists(arm)) {
             pirScanBlock(program, l, ptr_to_node(arm).child2)
