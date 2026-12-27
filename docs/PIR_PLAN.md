@@ -2077,6 +2077,16 @@ decides before it emits (L2's last part).
 A bug found on the way, present in the default PIR emission before this work: `let x = v[next()]` called `next()`
 twice (test_856).
 
+Then a number optional stored in a literal's field, a String made for a pushed literal's field, and a collection
+indexed under a second `let`'s name: 30 refusals. The table above was taken at 36.
+
+**What L4 needs, read from the code (2026-12-27).** `pir.facts_ranges` proves an access in range *statically*
+(`pirFactsInRange`), and the emitter already asks it. What `ir.ranges` and `ir.relations` decide is different: a
+*runtime* guard, a hypothesis computed in the preheader that chooses between two copies of the loop. PIR has nothing
+that derives such a hypothesis. L4 is therefore a second prover over PIR (the two AST files are about 3,000 lines),
+to be run beside the first and compared before it decides anything, since a proof it gets wrong removes a bounds
+check.
+
 **Deleting the walk still needs:** zero refusals; the walk's in-place constructor reuse (`beginArmReuse`) as a PIR
 step; **L4, which is not started** (the loop decisions read declared types and slots, so the AST range passes stay);
 and the walk's expression emitters stay, since PIR hands values to them.
