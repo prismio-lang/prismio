@@ -368,7 +368,9 @@ public fn pirLowerField(program: PirProgram, f: PirFunc, l: PirLowering, node: I
         return
     }
     let value = pirResultAt(f, node, 0)
-    if (pirHolds(program, f, value, PirHeldAs.LENT) == false) {
+    // A nullable pointer owns nothing, so reading one out of a field needs no keeping.
+    if (pirHolds(program, f, value, PirHeldAs.LENT) == false
+            and (l.borrowers.contains("$borrow") == false or pirIsNullablePtr(program.types, f.valType[value]) == false)) {
         pirRefuseHeld(program, f, l, value, PirHeldAs.LENT)
         return
     }
