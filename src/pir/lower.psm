@@ -444,7 +444,8 @@ private fn pirLoadMerged(program: PirProgram, f: PirFunc, l: PirLowering, branch
             pirLoadName(f, l, value)
             continue
         }
-        if (nodeIsNull(l.typed[value]) or pirHolds(program, f, value, PirHeldAs.MERGED) == false) {
+        let view = l.borrowers.contains("$borrow") and pirIsUnsizedArray(program.types, f.valType[value])
+        if (nodeIsNull(l.typed[value]) or (view == false and pirHolds(program, f, value, PirHeldAs.MERGED) == false)) {
             pirRefuseHeld(program, f, l, value, PirHeldAs.MERGED)
             return
         }
@@ -519,8 +520,8 @@ private fn pirLowerShort(program: PirProgram, f: PirFunc, l: PirLowering, branch
 
 // Whether the walk binds this arm's names as it would in its own `match`: a read of a local
 // or a parameter, taking nothing out of it and reusing none of it.
-private fn pirCheckPattern(l: PirLowering, scrutinee: ASTNode, arm: ASTNode) {
-    if (scrutinee.kind != NodeKind.IDENTIFIER_EXPR) {
+private fn pirCheckPattern(l: PirLowering, at: Ptr, arm: ASTNode) {
+    if (ptr_to_node(at).kind != NodeKind.IDENTIFIER_EXPR and pirIsElementPart(l, at) == false) {
         pirRefuse(l, "a payload `match` of a computed value")
         return
     }
@@ -528,7 +529,7 @@ private fn pirCheckPattern(l: PirLowering, scrutinee: ASTNode, arm: ASTNode) {
     if (pattern.kind != NodeKind.CALL_EXPR) { return }
     let mut binder = pattern.child2
     while (nodeExists(binder)) {
-        if (l.nameWrite.contains(ptr_to_node(binder).s1)) {
+        if (l.borrowers.contains("$borrow") == false and l.nameWrite.contains(ptr_to_node(binder).s1)) {
             pirRefuse(l, "a binder named like a local")
             return
         }
@@ -560,7 +561,7 @@ private fn pirLowerMatch(program: PirProgram, f: PirFunc, l: PirLowering, branch
         }
         if (arm.s2.equals("") == false) {
             payload = true
-            pirCheckPattern(l, ptr_to_node(written.child1), arm)
+            pirCheckPattern(l, written.child1, arm)
             if (l.ok == false) { return }
         }
         if (arm.s1.equals("_")) { wildcard = true }
@@ -764,6 +765,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
             // The walk's `return` makes it.
         } else if (pirOwnedIsSame(program, f, l, node)) {
             // Nothing is made.
+        } else if (pirOwnedLeftWrap(f, l, node)) {
+            // The walk's statement makes what it wraps, and wraps it.
         } else if (pirOwnedDrop(f, l, node)) {
             // The walk's scope releases it.
         } else if (l.named and f.op[node] == PirOp.COPY and f.resCount[node] == 1) {

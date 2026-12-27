@@ -1,0 +1,104 @@
+// A constructor returned from the `match` arm that takes apart a `sink` value of its type is
+// made in that value's block, by both emitters (irArmReuseConstructor). PIR runs the fields'
+// calls first, so this pins what each one answers: callers of a reused block, payloads that
+// swap places, a nested constructor of the same type, and the arms that must not reuse.
+
+enum Tree { Leaf, Node(Tree, Int, Tree) }
+struct Box { t: Tree }
+struct P { x: Int, y: Int }
+enum E { Zero, Two(String, String), Pts(P, P), Other(Int), One(String) }
+fn build(d: Int, seed: Int) -> Tree {
+    if (d == 0) { return Tree.Leaf }
+    return Tree.Node(build(d - 1, seed * 2), seed, build(d - 1, seed * 2 + 1))
+}
+fn bump(sink t: Tree, k: Int) -> Tree {
+    match (t) {
+        Tree.Leaf => { return Tree.Leaf }
+        Tree.Node(l, v, r) => { return Tree.Node(l, v + k, r) }
+    }
+}
+fn mirror(sink t: Tree) -> Tree {
+    match (t) {
+        Tree.Leaf => { return Tree.Leaf }
+        Tree.Node(l, v, r) => { return Tree.Node(mirror(r), v, mirror(l)) }
+    }
+}
+fn choose(sink t: Tree, k: Int) -> Tree {
+    match (t) {
+        Tree.Leaf => { return Tree.Leaf }
+        Tree.Node(l, v, r) => {
+            return Tree.Node(l, if (k > 0) { v + k } else { v }, Tree.Node(Tree.Leaf, v, r))
+        }
+    }
+}
+fn late(sink t: Tree) -> Tree {
+    match (t) {
+        Tree.Leaf => { return Tree.Leaf }
+        Tree.Node(l, v, r) => {
+            let w = v * 2
+            return Tree.Node(l, w, r)
+        }
+    }
+}
+fn dropsOne(sink t: Tree) -> Tree {
+    match (t) {
+        Tree.Leaf => { return Tree.Leaf }
+        Tree.Node(l, v, r) => { return Tree.Node(l, v, Tree.Leaf) }
+    }
+}
+fn swapped(sink e: E) -> E {
+    match (e) {
+        E.Two(a, b) => { return E.Two(b, a) }
+        E.Pts(a, b) => { return E.Pts(b, a) }
+        E.One(s) => { return E.One(s) }
+        E.Other(n) => { return E.Zero }
+        E.Zero => { return E.Other(1) }
+    }
+}
+fn sum(t: Tree) -> Int {
+    match (t) {
+        Tree.Leaf => { return 0 }
+        Tree.Node(l, v, r) => { return sum(l) * 2 + v + sum(r) }
+    }
+}
+fn text(k: Int) -> String { return "a text long enough for the heap ".concat(k.toString()) }
+
+@test
+fn callers_of_a_reused_block() {
+    let mut t = build(4, 1)
+    for i in 0..<3 { t = bump(t, i) }
+    assert(sum(t) == 335)
+    let u = bump(t, 1)
+    assert(sum(u) == 336)
+    let w = bump(bump(u, 2), 3)
+    assert(sum(w) == 341)
+    let mut h = Box { t: w }
+    h.t = mirror(h.t)
+    assert(sum(h.t) == 414)
+    let mut all: Vec<Tree> = []
+    all.push(bump(build(3, 1), 5))
+    assert(sum(all[0]) == 58)
+}
+
+@test
+fn arms_of_other_shapes() {
+    assert(sum(choose(build(3, 2), 4)) == 102)
+    assert(sum(late(build(3, 3))) == 142)
+    assert(sum(dropsOne(build(3, 4))) == 118)
+}
+
+@test
+fn payloads_that_swap_places() {
+    match (swapped(E.Two(text(1), text(2)))) {
+        E.Two(a, b) => { assert(a.equals(text(2)) and b.equals(text(1))) }
+        _ => { assert(false) }
+    }
+    match (swapped(E.Pts(P { x: 1, y: 2 }, P { x: 3, y: 4 }))) {
+        E.Pts(a, b) => { assert(a.x == 3 and a.y == 4 and b.x == 1 and b.y == 2) }
+        _ => { assert(false) }
+    }
+    match (swapped(E.One(text(3)))) {
+        E.One(s) => { assert(s.equals(text(3))) }
+        _ => { assert(false) }
+    }
+}

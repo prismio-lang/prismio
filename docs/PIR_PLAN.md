@@ -1831,6 +1831,29 @@ in. Moving them to lowering means deciding from PIR's facts, which is L4.
 zero fill and copy (`BulkPlan`) and the range guard (`RangeDecision`, its instructions recorded by `ir.range_ops`)
 decide first and emit from what they decided. Stride tiling is not split. L4 is not started.
 
+**L4, first slice (2026-12-27): a shadow that changes nothing.** `pir/facts_guards.psm` asks the graph, for a
+range `for` in which no call, push, spawn, join or inner loop can change a length, which accesses `v[i]` (`i` the
+counter, `v` the same value every turn) one preheader guard would prove. `--pir-coverage` prints it. Set beside
+`ir/ranges.psm`'s decisions over `tests/` and the hosted benchmarks, by loop:
+
+| | Loops |
+|---|---:|
+| Both prove every access | 139 |
+| Same number proved, different total | 6 |
+| The graph proves fewer | 11 |
+| The graph proves more | 0 |
+| Only the graph reports (the syntax pass does not version the loop, or does not report it) | 50 |
+| The graph proves nothing | 287 |
+| Only the syntax pass proves (`while` loops, other indexes, loops that call) | 117 |
+
+**No decision has moved.** The syntax passes still make every one. What is left for L4, in order: emit the guard
+from the graph's answer for this class (the same `RangeDecision` as `irDecideForRange`); indexes beside the
+counter; calls that cannot resize; `while` loops and relations; then the push, flat and bulk guards, and tiling.
+
+**L4 does not gate deleting the walk.** The guards are asked by the loop pieces both emitters share
+(`irForOpen`, `irWhileOpen`), and read syntax, not the walk. They outlive it as they are. `ir/nowrap.psm` outlives
+it too, whatever L4 does: `ir/param_ranges.psm` uses it for the ranges that seed the graph's own facts.
+
 **Two things this plan does not solve, which block deleting the walk (§20.6, "what a claim here has to respect"):**
 
 1. *Every refused function is emitted by the walk.* The compiler has 18. Across `tests/`, the hosted benchmarks and
@@ -2090,6 +2113,41 @@ check.
 **Deleting the walk still needs:** zero refusals; the walk's in-place constructor reuse (`beginArmReuse`) as a PIR
 step; **L4, which is not started** (the loop decisions read declared types and slots, so the AST range passes stay);
 and the walk's expression emitters stay, since PIR hands values to them.
+
+#### 2026-12-27, later: 30 to 0, the compiler to 0, and in-place reuse
+
+| | Refused |
+|---|---:|
+| `src/main.psm` (7 before) | 0 |
+| `tests/`, the hosted benchmarks and the probes, with and without `-g` and for `x86_64-unknown-linux-gnu` | 0 |
+| the subdirectory fixtures that build alone (37 of 47) | 0 |
+| freestanding and the two probes, AArch64 (16 of 20 build) | 0 |
+
+Not counted: `std` compiled from source, the sources written inline in the harness, and the files above that
+do not build alone.
+
+**In-place reuse is built.** Both emitters ask `irArmReuseConstructor`. PIR marks the literal while lowering
+and hands it the arm's block at its own step, after its fields' steps have run (test_859). Before this, a
+function PIR lowered with such a constructor allocated a new block where the walk reused one.
+
+What lifted the rest, all in the retry attempt: a name the walk releases nothing under is its slot; `??` and
+address sources a write leaves to the walk; pointer and `none` locals and unsized array views as slots; a field
+store into a returned struct; a sliced temporary whose call is a step; a subscript a step ran, handed to the
+reader with the base it indexes; a `match` binder under `-g`, or named like a local; an outer `while let`'s
+temporary; element scrutinees and nested element chains; an optional or future element's `let`; the exclusive
+element store; a nested literal keeping the pointer a call answered; a `Vec` of futures; an element field of a
+pushed literal.
+
+Two orderings were wrong in the default emitter and are fixed (test_858): `held[next()]` and `box.items[next()]`
+loaded the base after the call, so a call that replaced it was read through.
+
+**The last one was a value `if` with an element arm (`test_411`).** Its temporary is a name that is its slot, so
+the walk's own statements record where the view came from. Probing it found a crash both emitters had: a copy of
+that temporary re-fetched through a null handle when the other arm had run (`ir/views.psm`; test_860).
+
+**The walk is not ready to delete on this count alone.** `std` compiled from source, the harness's inline sources
+and the fixtures that do not build alone are still uncounted. L4 is a shadow only, which does not block the
+deletion (§20.7), so the syntax passes still decide every loop guard.
 
 #### Order
 

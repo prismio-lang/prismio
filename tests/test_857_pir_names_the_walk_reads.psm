@@ -1,0 +1,139 @@
+// Locals whose slot the walk reads after a later assignment, and the shapes beside them:
+// each lowers from PIR and releases what the walk does.
+struct Node { s1: String, n: Int }
+
+fn marked(op: String) -> String { return "not ".concat(op) }
+
+// A `let` of an element, later given what a call made, with a `return` in an arm after it.
+fn narrowed(ops: Vec<String>, holds: Bool, k: Int) -> Int {
+    let mut op: String = ops[0]
+    if (holds == false) { op = marked(op) }
+    if (k == 0) { return 0 }
+    return op.length
+}
+
+fn pick(k: Int) -> String? {
+    if (k > 0) { return "a value of some length".clone() }
+    return none
+}
+
+fn coalesced(k: Int) -> Int {
+    let mut home = pick(k) ?? ""
+    if (home.length == 0) { home = pick(k - 1) ?? "" }
+    return home.length
+}
+
+// A local one arm gives a parameter and another a new value.
+fn either(path: String, k: Int) -> Int {
+    let mut out = ""
+    if (path.length > 3) { out = path } else { out = marked(path) }
+    return out.length + k
+}
+
+// A field store into the struct a call made.
+fn fresh(k: Int) -> Node { return Node { s1: "made".clone(), n: k } }
+
+fn stored(k: Int, s: String) {
+    fresh(k).s1 = s.concat("!")
+}
+
+let mut seen: Vec<String>
+
+// A value `if` passed to a call, and a loop after it that only carries its temporary.
+fn known(name: String, wanted: Bool) -> Bool {
+    let key = name.concat(if (wanted) { "|s" } else { "|v" })
+    for i in 0..<seen.length {
+        if (seen[i].equals(key)) { return true }
+    }
+    seen.push(key)
+    return false
+}
+
+@test
+fn a_view_name_given_a_call() {
+    let mut ops = Vec<String>()
+    ops.push("at least".clone())
+    assert(narrowed(ops, true, 1) == 8)
+    assert(narrowed(ops, false, 1) == 12)
+    assert(narrowed(ops, false, 0) == 0)
+}
+
+@test
+fn a_name_given_a_coalesce_again() {
+    assert(coalesced(1) == 22)
+    assert(coalesced(0) == 0)
+}
+
+@test
+fn a_local_given_a_parameter_in_one_arm() {
+    assert(either("abcd", 1) == 5)
+    assert(either("ab", 0) == 6)
+}
+
+@test
+fn a_field_store_into_a_returned_struct() {
+    stored(1, "x")
+}
+
+@test
+fn a_loop_after_a_value_if() {
+    seen = Vec<String>()
+    assert(known("x", true) == false)
+    assert(known("x", true))
+    assert(known("x", false) == false)
+}
+
+// A view name returned from an arm, and two locals of one name in sibling blocks.
+struct Held { name: String }
+
+fn early(v: Vec<String>, k: Int) -> Int {
+    let mut op: String = v[0]
+    op = marked(op)
+    if (k == 0) { return op.length }
+    return 0
+}
+
+fn twice(h: Held, k: Int) -> Int {
+    let mut total = 0
+    if (k > 0) {
+        let mut s = marked("a")
+        for i in 0..<3 { s = s.concat("x") }
+        total = total + s.length
+    }
+    if (k > 1) {
+        let mut s = marked("b")
+        s = h.name
+        total = total + s.length
+    }
+    return total
+}
+
+@test
+fn a_view_name_with_an_early_return() {
+    let mut ops = Vec<String>()
+    ops.push("at least".clone())
+    assert(early(ops, 0) == 12)
+    assert(early(ops, 1) == 0)
+}
+
+@test
+fn two_names_in_sibling_blocks() {
+    let h = Held { name: "held".clone() }
+    assert(twice(h, 2) == 12)
+}
+
+// Returned while it may still hold the borrow.
+fn kept(v: Vec<String>, c: Bool) -> String {
+    let mut op: String = v[0]
+    if (c) { op = marked(op) }
+    return op
+}
+
+@test
+fn a_view_name_returned() {
+    let mut ops = Vec<String>()
+    ops.push("a text long enough for the heap".clone())
+    assert(kept(ops, false).length == 31)
+    assert(kept(ops, true).length == 35)
+    assert(ops[0].length == 31)
+}

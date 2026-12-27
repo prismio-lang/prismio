@@ -31,14 +31,30 @@ public fn pirSlotHolds(program: PirProgram, f: PirFunc, l: PirLowering, value: I
     // write, so its slot holds what the name reads, whether or not the value bears the name.
     // No call writes it (an `inout` is never a number), so only a statement can change it.
     return pirBoundAs(l, value, n.s1) or pirSecondHolds(l, value, n.s1)
-        or pirHasPlainSlot(program, f, l, value, n.s1)
+        or pirHasPlainSlot(program, f, l, value, n.s1) or pirViewSlot(l, n.s1)
+        or (l.borrowers.contains("$borrow") and pirBinderHolds(l, value))
+}
+
+// Whether `name` is declared only by a `let` of an element where it lies and never assigned,
+// so its slot holds that element.
+private fn pirViewSlot(l: PirLowering, name: String) -> Bool {
+    if (l.borrowers.contains("$borrow") == false) { return false }
+    let read = name.clone()
+    let other = name.clone()
+    return chainAssignsName(l.body, name) == false
+        and astAnyChain(l.body, |n: ASTNode| n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(read) and pirBindsElement(n))
+        and astAnyChain(l.body, |n: ASTNode| n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(other) and pirBindsElement(n) == false) == false
 }
 
 // An operator on a `T?`: the walk's emitter looks at each side's syntax to tell a `none`
 // apart, so it emits the whole expression over the sides handed to it.
 public fn pirLowerOptionalOperator(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
-    if (written.kind != NodeKind.BINARY_EXPR or f.opCount[node] != 2 or f.resCount[node] != 1) {
+    // A conversion of a `T?` is one too, of its single side.
+    let converts = written.kind == NodeKind.CAST_EXPR and f.opCount[node] == 1
+        and l.borrowers.contains("$borrow")
+    if ((converts == false and (written.kind != NodeKind.BINARY_EXPR or f.opCount[node] != 2))
+            or f.resCount[node] != 1) {
         pirRefuse(l, "an operator on an optional")
         return
     }
@@ -46,7 +62,7 @@ public fn pirLowerOptionalOperator(program: PirProgram, f: PirFunc, l: PirLoweri
     if (l.known[value]) { return }
     let mut args: Vec<Ptr> = []
     let mut operands: Vec<Int> = []
-    for k in 0..<2 {
+    for k in 0..<f.opCount[node] {
         let mut side = written.child1
         if (k == 1) { side = written.child2 }
         let kind = ptr_to_node(side).kind
@@ -94,7 +110,7 @@ private fn pirWalkMakes(program: PirProgram, f: PirFunc, l: PirLowering, at: Ptr
             or (f.returnTypes.length > 0 and program.types.kind[f.returnTypes[0]] == PirTypeKind.OPTIONAL)
     }
     if (l.named == false) { return false }
-    if (l.letOf.contains(addressOf(at) as U64)) { return true }
+    if (l.letOf.contains(addressOf(at) as U64) or l.deferred.contains(addressOf(at) as U64)) { return true }
     for write in f.writes.ast {
         if (ptr_to_node(write).child2 == at) { return true }
     }

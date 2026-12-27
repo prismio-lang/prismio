@@ -18,7 +18,9 @@ A deliberate divergence between the two is fine and should be recorded at the
 site in both files. An accidental one fails this script.
 """
 import argparse
+import concurrent.futures
 import re
+import shutil
 import subprocess
 import os
 import sys
@@ -123,12 +125,37 @@ def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, cwd=REPO, **kw)
 
 
-def compare(compiler, source, owned, dumps):
+def dump_ast(compiler, source, path):
+    """`source`'s AST dump, written to `path`. Returns what went wrong, or None."""
+    # Straight to the file: the compiler's own dump is tens of megabytes.
+    with open(path, "wb") as out:
+        d = subprocess.run([compiler, "dump-ast", str(source)], stdout=out,
+                           stderr=subprocess.PIPE, cwd=REPO)
+    if d.returncode != 0:
+        return f"dump-ast failed on {source}: {d.stderr.decode('utf-8', 'replace').strip()[:200]}"
+    return None
+
+
+def mode_flags(owned):
     # Both implementations default to owned collections as of 2026-08-08, which
     # is what `prismio build` analyses with. The second arm has to *ask* for the
     # pre-Level-4 model now; passing nothing would run the same analysis twice
     # and the pass would agree by construction.
-    flags = [] if owned else ["--copyable-collections"]
+    return [] if owned else ["--copyable-collections"]
+
+
+def oracle_python():
+    """The interpreter the oracle runs on. It is the slow half of this check, and 3.14 runs
+    it about a quarter faster than 3.9; where there is no 3.14, the one running this script."""
+    if sys.version_info >= (3, 14):
+        return sys.executable
+    return shutil.which("python3.14") or sys.executable
+
+
+ORACLE_PYTHON = oracle_python()
+
+
+def run_engine(compiler, source, owned):
     # Both sides run over PIR's moves at last use: the compiler makes the plan, and the
     # oracle reads which reads it took from the dump.
 
@@ -136,23 +163,20 @@ def compare(compiler, source, owned, dumps):
     # no layout in it and can only count fields. Comparing in fields mode keeps
     # the test aimed at the inference, which is the part that can be silently
     # wrong -- the byte threshold is a documented, deliberate divergence.
-    got = run([compiler, "aif", str(source), "--summary", "--theta-fields"] + flags)
+    return run([compiler, "aif", str(source), "--summary", "--theta-fields"] + mode_flags(owned))
+
+
+def run_oracle(dump, owned):
+    return run([ORACLE_PYTHON, str(PROTOTYPE), str(dump)] + mode_flags(owned))
+
+
+def compare(source, owned, got, dumped, want):
+    """What is wrong with one (source, mode) pair, or None. `want` is None when
+    there was no dump to give the oracle."""
     if got.returncode != 0:
         return f"compiler failed on {source}: {got.stderr.strip()[:200]}"
-
-    # The oracle reads a dump from a path, so each source is dumped once and the
-    # file kept for the second (owned-collections) pass.
-    if source not in dumps:
-        d = run([compiler, "dump-ast", str(source)] )
-        if d.returncode != 0:
-            return f"dump-ast failed on {source}: {d.stderr.strip()[:200]}"
-        tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False,
-                                          encoding="utf-8")
-        tmp.write(d.stdout)
-        tmp.close()
-        dumps[source] = tmp.name
-
-    want = run([sys.executable, str(PROTOTYPE), dumps[source]] + flags)
+    if dumped:
+        return dumped
     if want.returncode != 0:
         return f"oracle failed on {source}: {want.stderr.strip()[:200]}"
 
@@ -164,6 +188,40 @@ def compare(compiler, source, owned, dumps):
         detail = ", ".join(f"{k}: compiler={a.get(k)} oracle={b.get(k)}" for k in bad)
         return f"{source} (owned={owned}): {detail}"
     return None
+
+
+def differential(compiler, sources, jobs):
+    """Every (source, mode) pair's verdict, in the order the pairs are listed.
+
+    The runs are independent but for one edge: an oracle run reads its source's
+    dump. So a source's oracle runs are submitted when its dump lands, and no
+    worker ever waits on another."""
+    modes = (False, True)
+    engine, oracle, dumped = {}, {}, {}
+    # One dump per source, read by both of its oracle runs.
+    with tempfile.TemporaryDirectory(prefix="aif-differential-") as scratch, \
+            concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        dumps = {}
+        # Listed order is submission order, so src/main.psm -- the long pole --
+        # starts first.
+        for i, source in enumerate(sources):
+            path = Path(scratch) / f"{i:02d}-{source.stem}.json"
+            dumps[pool.submit(dump_ast, compiler, source, path)] = (source, path)
+        for source in sources:
+            for owned in modes:
+                engine[source, owned] = pool.submit(run_engine, compiler, source, owned)
+        for done in concurrent.futures.as_completed(dumps):
+            source, path = dumps[done]
+            dumped[source] = done.result()
+            if not dumped[source]:
+                for owned in modes:
+                    oracle[source, owned] = pool.submit(run_oracle, path, owned)
+        # Collected inside the block: the dumps have to outlive the oracle runs.
+        for source in sources:
+            for owned in modes:
+                want = oracle.get((source, owned))
+                yield source, owned, compare(source, owned, engine[source, owned].result(),
+                                             dumped[source], want and want.result())
 
 
 
@@ -195,6 +253,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--compiler", default="build/aif2.exe")
     ap.add_argument("--plan", action="store_true", help="no effect: the plan is the default")
+    ap.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1),
+                    help="runs at once")
     ap.add_argument("sources", nargs="*")
     args = ap.parse_args()
 
@@ -297,18 +357,15 @@ def main():
         # A payload binder is a view of its scrutinee: storing it counts the payload.
         sources.append(Path("tests/test_415_payload_stored_twice.psm"))
 
-    dumps = {}
     failures = []
-    print(f"AIF differential test -- {args.compiler} vs tools/aif_oracle/aif.py\n")
-    for src in sources:
-        for owned in (False, True):
-            problem = compare(args.compiler, src, owned, dumps)
-            tag = "owned" if owned else "as-is"
-            if problem:
-                failures.append(problem)
-                print(f"  DIFFER  {src} [{tag}]")
-            else:
-                print(f"  agree   {src} [{tag}]")
+    print(f"AIF differential test -- {args.compiler} vs tools/aif_oracle/aif.py ({ORACLE_PYTHON})\n")
+    for src, owned, problem in differential(args.compiler, sources, max(1, args.jobs)):
+        tag = "owned" if owned else "as-is"
+        if problem:
+            failures.append(problem)
+            print(f"  DIFFER  {src} [{tag}]")
+        else:
+            print(f"  agree   {src} [{tag}]")
 
     if compiler_copy:
         os.remove(compiler_copy)

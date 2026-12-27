@@ -349,9 +349,19 @@ internal fn viewsDeclare(name: String, slot: String, init: Ptr) -> String {
     }
     let shifted = viewsNameShifted(name)
     if (kind == VIEW_EITHER or (shifted and viewsNameAssigned(name))) { kind = VIEW_EITHER }
-    let at = viewsTrack(slot, kind, isView == false, shifted)
+    // One that is assigned, or copies a binding that may hold a plain value, may hold one too.
+    let mixed = isView == false or viewsNameAssigned(name)
+        or (nodeExists(init) and viewsCopiesMixed(ptr_to_node(init)))
+    let at = viewsTrack(slot, kind, mixed, shifted)
     viewsStoreOrigin(at, origin)
     return origin.address.clone()
+}
+
+// Whether `value` names a tracked binding whose handle may be null, which its copy's is too.
+private fn viewsCopiesMixed(value: ASTNode) -> Bool {
+    if (value.kind != NodeKind.IDENTIFIER_EXPR) { return false }
+    let at = viewsSlotOf(value.s1)
+    return at >= 0 and viewMixed[at]
 }
 
 // Makes the parameter in `slot` a tracked binding of a boxed element, from the Vec and
@@ -407,7 +417,7 @@ internal fn viewsAssign(name: String, value: ASTNode) -> String {
     // One binding reads its element one way. A view of the other kind is stored as a plain
     // value, which keeps the address it has.
     let followed = kind != VIEW_NONE and (kind == viewKinds[at] or viewKinds[at] == VIEW_EITHER)
-    if (followed == false) { viewMixed.set(at, true) }
+    if (followed == false or viewsCopiesMixed(value)) { viewMixed.set(at, true) }
     let mut origin = viewsGenerate(value)
     if (followed == false) {
         origin = ViewOrigin { handle: "null".clone(), index: "0".clone(), offset: "0".clone(),

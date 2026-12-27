@@ -1,0 +1,68 @@
+// A value `if` with an element arm: the binding follows the element while its Vec grows, and
+// holds a plain value when the other arm ran. A read of the copy used to re-fetch through a
+// null handle there.
+
+struct P { x: Int, y: Int }
+struct N { name: String, x: Int }
+fn text(k: Int) -> String { return "a text long enough for the heap ".concat(k.toString()) }
+fn points(n: Int) -> Vec<P> {
+    let mut v: Vec<P> = []
+    for i in 0..<n { v.push(P { x: 60 + i, y: i }) }
+    return v
+}
+fn names(n: Int) -> Vec<N> {
+    let mut v: Vec<N> = []
+    for i in 0..<n { v.push(N { name: text(i), x: i }) }
+    return v
+}
+fn grow(inout v: Vec<P>) { for i in 0..<4096 { v.push(P { x: i, y: i }) } }
+fn chosenP(n: Int) -> Int {
+    let mut v = points(n)
+    let either = if (v.length > 0) { v[0] } else { P { x: 7, y: 0 } }
+    grow(v)
+    v[0] = P { x: 61, y: 0 }
+    return either.x
+}
+fn chosenN(n: Int) -> Int {
+    let mut v = names(n)
+    let either = if (v.length > 0) { v[0] } else { N { name: text(99), x: 5 } }
+    for i in 0..<300 { v.push(N { name: text(i), x: i }) }
+    return either.x * 1000 + either.name.length
+}
+fn swappedArms(n: Int) -> Int {
+    let mut v = points(n)
+    let either = if (n == 0) { P { x: 8, y: 1 } } else { v[n - 1] }
+    grow(v)
+    return either.x * 10 + either.y
+}
+fn twoElements(n: Int, c: Bool) -> Int {
+    let mut v = points(n)
+    let either = if (c) { v[0] } else { v[1] }
+    grow(v)
+    return either.x
+}
+fn inLoop(n: Int) -> Int {
+    let mut v = points(2)
+    let mut total = 0
+    for i in 0..<n {
+        let either = if (i > 1) { v[1] } else { P { x: i, y: i } }
+        v.push(P { x: i, y: i })
+        total = total + either.x
+    }
+    return total
+}
+@test
+fn the_element_is_followed() {
+    assert(chosenP(3) == 61)
+    assert(chosenN(3) == 33)
+    assert(swappedArms(3) == 622)
+    assert(twoElements(3, true) == 60)
+    assert(twoElements(3, false) == 61)
+}
+
+@test
+fn the_plain_value_stays() {
+    assert(chosenP(0) == 7)
+    assert(swappedArms(0) == 81)
+    assert(inLoop(200) == 12079)
+}

@@ -14,6 +14,7 @@ import pir.plan
 import pir.lower_state
 import pir.lower_memory
 import pir.lower_owned
+import pir.lower_optionals
 
 // Hands `value`, what `statement` stores, to it, or refuses the function. What the walk makes
 // itself is not handed over: a literal, and a call or a literal whose arguments were
@@ -25,6 +26,8 @@ private fn pirStoredOperand(program: PirProgram, f: PirFunc, l: PirLowering, sta
         pirRefuse(l, "a replaced value released when its block ends")
         return -1
     }
+    // A `??` the statement makes for itself (pir.lower_owned).
+    if (l.deferred.contains(addressOf(source) as U64) and pirIsCoalesce(source)) { return -1 }
     if (pirHolds(program, f, value, PirHeldAs.COMPUTED)) { return pirOperandOf(program, f, l, value) }
     if (pirHolds(program, f, value, PirHeldAs.LENT) == false) {
         pirRefuseHeld(program, f, l, value, PirHeldAs.COMPUTED)
@@ -38,6 +41,26 @@ private fn pirStoredOperand(program: PirProgram, f: PirFunc, l: PirLowering, sta
     // A local is read by its name, and whether the store moves it out is the walk's to say:
     // an exit releases what the walk's drop list still holds.
     if (l.named and written.kind == NodeKind.IDENTIFIER_EXPR and pirIsBound(l, value)) { return -1 }
+    // What an extern lent is held by no name: the store is handed it.
+    if (l.borrowers.contains("$borrow") and l.known[value] and f.valDef[value] >= 0) {
+        // A wrapping into `T?` is the value it wraps.
+        let mut made = value
+        if (f.op[f.valDef[made]] == PirOp.WRAP and f.opCount[f.valDef[made]] == 1) {
+            made = pirOperandAt(f, f.valDef[made], 0)
+        }
+        let at = f.valDef[made]
+        if (at >= 0 and f.nodeAst[at] == source
+                and pirIsLentStruct(program, f, made)) {
+            return pirOperandOf(program, f, l, value)
+        }
+    }
+    // A field of a local or a global is read by the statement itself, from the source. One a
+    // step moved out is that step's, which emptied the field, so it is handed over.
+    if (l.borrowers.contains("$borrow") and written.kind == NodeKind.MEMBER_ACCESS_EXPR
+            and f.valDef[value] >= 0 and pirIsQuietRead(l, source)) {
+        if (f.op[f.valDef[value]] == PirOp.TAKE) { return pirOperandOf(program, f, l, value) }
+        if (f.op[f.valDef[value]] == PirOp.FIELD) { return -1 }
+    }
     let temporary = pirIsTemporary(l, value)
     if (temporary == false and pirReadsBorrow(f, value, source) == false
             and pirReadsVersion(f, l, value, source) == false) {
@@ -86,6 +109,10 @@ public fn pirLowerFieldSet(program: PirProgram, f: PirFunc, l: PirLowering, node
         return
     }
     let handed = pirHandObject(program, f, l, node, target.child1)
+    // The store is the last thing done with a struct a call returned (PIR_STORED_INTO).
+    if (l.ok and l.lentAt.getOr(addressOf(target.child1) as U64, 0) == PIR_STORED_INTO) {
+        pirDispose(l, pirOperandAt(f, node, 0))
+    }
     let operand = pirStoredOperand(program, f, l, written, value)
     if (l.ok == false) { return }
     if (handed >= 0) { pirEmitStep(l, PirLowOp.ARG, target.child1, handed, 0) }

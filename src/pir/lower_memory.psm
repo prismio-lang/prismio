@@ -216,6 +216,8 @@ public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: I
         if (position >= f.opCount[node]
                 or (pirIsPlain(program.types, f.valType[pirOperandAt(f, node, position)]) == false
                     and pirIsWrittenInPlace(l, ptr_to_node(field).child1) == false
+                    // An element the walk reads once it has the slot (pir.lower_owned).
+                    and pirIsElementPart(l, ptr_to_node(field).child1) == false
                     and pirIsMadeString(program, f, l, pirOperandAt(f, node, position), ptr_to_node(field).child1) == false)
                 or pirReadsALength(ptr_to_node(field).child1)) {
             return false
@@ -315,7 +317,8 @@ public fn pirLowerPushedFields(program: PirProgram, f: PirFunc, l: PirLowering, 
                 pirPartsHanded(program, f, l, f.valDef[pirOperandAt(f, node, position)], values, operands)
                 if (l.ok == false) { return }
             } else if (ptr_to_node(source).kind != NodeKind.LITERAL_EXPR
-                    and ptr_to_node(source).kind != NodeKind.NONE_LITERAL_EXPR) {
+                    and ptr_to_node(source).kind != NodeKind.NONE_LITERAL_EXPR
+                    and pirIsElementPart(l, source) == false) {
                 operands.push(pirOperandOf(program, f, l, pirOperandAt(f, node, position)))
                 values.push(source)
                 if (l.ok == false) { return }
@@ -547,6 +550,27 @@ public fn pirElementsNeedNames(program: PirProgram, f: PirFunc, l: PirLowering) 
     return false
 }
 
+// Whether a call may give what `value` was read from another value: a global, or a field.
+public fn pirMayBeReplaced(f: PirFunc, value: Int) -> Bool {
+    let from = f.valDef[value]
+    return from >= 0 and (f.op[from] == PirOp.GLOBAL or f.op[from] == PirOp.FIELD)
+}
+
+// A subscript a step ran is handed to the walk's reader, and so is a global or a field it
+// indexes, as loaded before the subscript ran: the walk loads the base first, and a call in
+// the subscript may give it another value.
+public fn pirHandSubscript(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, at: Ptr) {
+    let written = ptr_to_node(at)
+    let held = pirOperandAt(f, node, 0)
+    let mut base = -1
+    if (pirMayBeReplaced(f, held)) { base = pirOperandOf(program, f, l, held) }
+    if (l.ok == false) { return }
+    let index = pirOperandOf(program, f, l, pirOperandAt(f, node, 1))
+    if (l.ok == false) { return }
+    if (base >= 0) { pirEmitStep(l, PirLowOp.ARG, pirElementBase(written), base, 0) }
+    pirEmitStep(l, PirLowOp.ARG, pirElementIndex(written), index, 0)
+}
+
 public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
     let basePtr = pirElementBase(written)
@@ -583,9 +607,8 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
             // A subscript a call made is computed already: the reader's emitter finds it
             // handed over, so the call runs once.
             if (pirIsQuietRead(l, indexPtr) == false) {
-                let index = pirOperandOf(program, f, l, pirOperandAt(f, node, 1))
+                pirHandSubscript(program, f, l, node, f.nodeAst[node])
                 if (l.ok == false) { return }
-                pirEmitStep(l, PirLowOp.ARG, indexPtr, index, 0)
             }
             pirName(l, value, pirEmitStep(l, PirLowOp.NOTHING, f.nodeAst[node], 0, 0))
         } else {
@@ -609,7 +632,9 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
 // copies and releases itself.
 private fn pirIsTakenOver(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, listPtr: Ptr) -> Bool {
     if (pirIsTemporary(l, value) == false) { return false }
-    if (program.types.kind[f.valType[value]] == PirTypeKind.STRING) { return true }
+    let written = program.types.kind[f.valType[value]]
+    // A future's handle is the collection's once stored.
+    if (written == PirTypeKind.STRING or written == PirTypeKind.TASK) { return true }
     let list = ptr_to_node(listPtr)
     let mut kind = program.types.kind[f.valType[value]]
     if (kind == PirTypeKind.OPTIONAL and program.types.child[f.valType[value]] >= 0) {
@@ -665,7 +690,8 @@ public fn pirLowerElementSet(program: PirProgram, f: PirFunc, l: PirLowering, no
             indexPtr = written.child2
             valuePtr = ptr_to_node(statement).child2
         }
-    } else if (pirIsElementCall(written, "list_set", 3) or pirIsElementCall(written, "slice_set", 3)) {
+    } else if (pirIsElementCall(written, "list_set", 3) or pirIsElementCall(written, "slice_set", 3)
+            or (l.borrowers.contains("$borrow") and pirIsElementCall(written, "list_set_exclusive", 3))) {
         basePtr = written.child2
         indexPtr = ptr_to_node(basePtr).next
         valuePtr = ptr_to_node(indexPtr).next
@@ -838,6 +864,14 @@ public fn pirLowerArrayZero(program: PirProgram, f: PirFunc, l: PirLowering, nod
     if (written.kind != NodeKind.VARIABLE_DECL or nodeIsNull(written.child1) or f.resCount[node] != 1
             or pirIsNumberCollection(program.types, f.valType[pirResultAt(f, node, 0)]) == false) {
         pirRefuse(l, "a zeroed array of another form")
+        return
+    }
+    // A slice with no value yet, as a value `if`'s temporary is, has no storage to zero: its
+    // declaration is a write like any other.
+    let declared = f.valType[pirResultAt(f, node, 0)]
+    if (l.borrowers.contains("$borrow")
+            and (program.types.kind[declared] == PirTypeKind.SLICE or pirIsUnsizedArray(program.types, declared))) {
+        pirName(l, pirResultAt(f, node, 0), pirEmitStep(l, PirLowOp.STATEMENT, f.nodeAst[node], 0, 0))
         return
     }
     let annotation = ptr_to_node(written.child1)

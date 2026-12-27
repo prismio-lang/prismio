@@ -212,6 +212,22 @@ allocated (`aif_trace_print` in `../runtime/lang_runtime.c`; symbolise with `ato
 <exe> -l 0x100000000`, or build with `--verify -g`). **Probe with strings longer than
 twelve bytes**: a shorter one is stored inline, never reaches the ledger, and reads clean.
 
+### The plain arm of a view `if` is never released
+
+`let e = if (c) { v[0] } else { N { name: text(99), x: 5 } }` follows the element of `v` while `v` grows,
+and the walk releases nothing under `e`. When the literal arm ran, a `String` it owns leaks (both emitters).
+
+### A struct a call returned, only stored into, is never released
+
+Run 2026-12-27, `--verify`, both emitters alike. `fresh(k).s1 = value`, where `fresh` builds a struct: nothing names
+the struct, so neither it nor what it holds is released (`pir.lower_owned`, `PIR_STORED_INTO`, follows the walk).
+
+### A name that is given a borrow releases nothing it was ever given
+
+Run 2026-12-27, `--verify`, both emitters alike. `let mut s = text(1)` then `s = h.name`, or
+`let mut op: String = v[0]` then `op = negated(op)`: one assignment of what the name does not own takes every release
+under it away, so the Strings it did own leak.
+
 ### A `String` handed back by a call is not always released
 
 Run 2026-12-08, `--verify`. A `String` element of a local that is returned through a call that hands it back

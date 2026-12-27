@@ -1,0 +1,121 @@
+// The first slice of L4 (docs/PIR_PLAN.md §20.7): which accesses of a loop a preheader guard
+// could prove, asked of the graph. Nothing reads the answer yet: `--pir-coverage` prints it,
+// to be set beside what ir.ranges decides from the syntax.
+//
+// One class of loop is answered: a range `for` over its own counter, in which nothing can
+// change a collection's length, that is, no call, push, spawn, join or inner loop. There an
+// access `v[i]` with `i` the counter and `v` the same value every turn is within one guard.
+
+import std.io
+import std.string
+import ast.nodes
+import common.source_files
+import pir.graph
+
+// Whether `region` is `loop` or lies in it with no other loop between.
+private fn pirGuardInside(f: PirFunc, home: Int, body: Int) -> Bool {
+    let mut at = home
+    while (at >= 0) {
+        if (at == body) { return true }
+        if (f.regKind[at] == PirRegionKind.LOOP) { return false }
+        at = f.regParent[at]
+    }
+    return false
+}
+
+// What `value` was before the branches of `loop` passed it on: the value defined outside them,
+// or -1 where their arms disagree.
+private fn pirGuardRoot(f: PirFunc, value: Int, body: Int, depth: Int) -> Int {
+    if (depth > 32) { return -1 }
+    let node = f.valDef[value]
+    let home = f.valRegion[value]
+    // An arm's port is its branch's operand, after the selector.
+    if (node < 0 and home >= 0 and home != body and f.regKind[home] == PirRegionKind.ARM) {
+        let branch = f.regNode[home]
+        for k in 0..<f.regPortCount[home] {
+            if (pirPortAt(f, home, k) == value and k + 1 < f.opCount[branch]) {
+                return pirGuardRoot(f, pirOperandAt(f, branch, k + 1), body, depth + 1)
+            }
+        }
+        return -1
+    }
+    if (node < 0 or f.op[node] != PirOp.BRANCH) { return value }
+    let mut result = -1
+    for k in 0..<f.resCount[node] {
+        if (pirResultAt(f, node, k) == value) { result = k }
+    }
+    let mut found = -1
+    for exit in 0..<f.op.length {
+        if (f.op[exit] != PirOp.EXIT or f.nodeTarget[exit] != f.nodeTarget[node]
+                or f.nodePort[exit] != PirPort.MERGE as Int) { continue }
+        if (result < 0 or result >= f.opCount[exit]) { return -1 }
+        let root = pirGuardRoot(f, pirOperandAt(f, exit, result), body, depth + 1)
+        if (found >= 0 and root != found) { return -1 }
+        found = root
+    }
+    return found
+}
+
+// Whether `value`, used inside `loop`, is the same value on every turn.
+private fn pirGuardInvariant(f: PirFunc, value: Int, body: Int) -> Bool {
+    let root = pirGuardRoot(f, value, body, 0)
+    if (root < 0) { return false }
+    let home = f.valRegion[root]
+    if (f.valDef[root] >= 0) { return home < 0 or pirGuardInside(f, home, body) == false }
+    if (home != body) { return true }
+    // A head port: every `next` must pass it on.
+    for k in 0..<f.regPortCount[body] {
+        if (pirPortAt(f, body, k) != root) { continue }
+        for exit in 0..<f.op.length {
+            if (f.op[exit] != PirOp.EXIT or f.nodeTarget[exit] != body
+                    or f.nodePort[exit] != PirPort.NEXT as Int) { continue }
+            if (k >= f.opCount[exit] or pirGuardRoot(f, pirOperandAt(f, exit, k), body, 0) != root) { return false }
+        }
+        return true
+    }
+    return false
+}
+
+private fn pirGuardResizes(op: PirOp) -> Bool {
+    return op == PirOp.CALL or op == PirOp.PUSH or op == PirOp.SPAWN or op == PirOp.JOIN or op == PirOp.LOOP
+}
+
+// The counter port of the range `for` that `node` is, or -1.
+private fn pirGuardCounter(f: PirFunc, node: Int) -> Int {
+    let at = f.nodeAst[node]
+    if (nodeIsNull(at)) { return -1 }
+    let written = ptr_to_node(at)
+    if (written.kind != NodeKind.FOR_STATEMENT or nodeIsNull(written.child2)) { return -1 }
+    let body = f.nodeTarget[node]
+    for k in 0..<f.regPortCount[body] {
+        let port = pirPortAt(f, body, k)
+        if (f.valName[port].equals("$k")) { return port }
+    }
+    return -1
+}
+
+public fn pirPrintGuards(f: PirFunc) {
+    for node in 0..<f.op.length {
+        if (f.op[node] != PirOp.LOOP) { continue }
+        let counter = pirGuardCounter(f, node)
+        if (counter < 0) { continue }
+        let body = f.nodeTarget[node]
+        let mut resizes = false
+        let mut accesses = 0
+        let mut proved = 0
+        for at in 0..<f.op.length {
+            if (f.nodeRegion[at] < 0 or pirGuardInside(f, f.nodeRegion[at], body) == false) { continue }
+            if (pirGuardResizes(f.op[at])) { resizes = true }
+            if (f.op[at] != PirOp.ELEM and f.op[at] != PirOp.ELEM_SET) { continue }
+            accesses = accesses + 1
+            if (pirOperandAt(f, at, 1) == counter and pirGuardInvariant(f, pirOperandAt(f, at, 0), body)) {
+                proved = proved + 1
+            }
+        }
+        if (accesses == 0) { continue }
+        if (resizes) { proved = 0 }
+        let line = ptr_to_node(f.nodeAst[node]).line
+        println("    pir guard: line ".concat(line.toString(), " proved ", proved.toString(),
+            " of ").concat(accesses.toString()))
+    }
+}

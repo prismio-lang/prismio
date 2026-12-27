@@ -268,7 +268,12 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             PirLowOp.ARG => { irPirArgument(e, pirPlanStepAst(step), pirStepValue(e, left)) }
             // The walk's own call emitter, over the arguments handed to it.
             PirLowOp.CALL => {
+                // A constructor made in the block its arm takes apart (irArmReuseConstructor).
+                // Set only here: its fields' steps have run, and the null variant leaves it.
+                let reuses = node.kind == NodeKind.STRUCT_LITERAL_EXPR and node.i3 == irReuseMark()
+                if (reuses) { irReuseValue = e.subjects[e.subjects.length - 1] }
                 value = generateExpression(node)
+                if (reuses) { irReuseValue = "" }
                 irHandedClear()
                 if (irIsRootedChain(node)) {
                     irHandedKeepRoot(pirPlanStepAst(step), irMemberRootValue)

@@ -27,6 +27,7 @@ import pir.signatures
 import pir.settle
 import pir.parts
 import pir.delegate
+import pir.facts_guards
 
 // `emit` is "" for no dump, "-" for standard output, and otherwise the file to write.
 // False when the dump could not be written or the verifier found something, with the
@@ -195,6 +196,11 @@ private fn pirReportProgram(program: PirProgram, sourcePath: String, emit: Strin
         pirPrintCoverage(program, report, sourcePath)
         pirPrintLeaks(pirEstimateLeaks(program))
         pirPrintSignatures(program)
+        println("  loop guards:")
+        for i in 0..<program.funcs.length {
+            if (program.funcs[i].library or program.funcs[i].refusal.equals("") == false) { continue }
+            pirPrintGuards(program.funcs[i])
+        }
     }
 
     pirRaiseFindings(report)

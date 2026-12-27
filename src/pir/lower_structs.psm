@@ -6,6 +6,7 @@ import std.string
 import std.sys
 import ast.nodes
 import ir.expr
+import ir.stmt
 import pir.types
 import pir.graph
 import pir.builder
@@ -198,6 +199,10 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             pirRefuse(l, "a temporary field of a frame struct")
             return
         }
+        if (pirIsElementPart(l, source)) {
+            pirHandIndex(program, f, l, value, source, values, operands)
+            if (l.ok == false) { return }
+        }
         // One a step staged is the literal's already (pir.lower_owned).
         if (constant == false and kind != NodeKind.STRUCT_LITERAL_EXPR and pirStageMark(l, source) == 0
                 and pirIsElementPart(l, source) == false) {
@@ -206,12 +211,23 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             if (l.ok == false) { return }
             // A struct a call just made is nobody else's to write to; one it hands back,
             // or an element it lends, is still where a later field's call can reach it.
-            let copied = program.types.kind[f.valType[value]] == PirTypeKind.STRUCT and irPirCallIsFresh(source) == false
+            // A constructor made in another's block stores a pointer field's value as it is.
+            let held = written.i3 == irReuseMark() and irPirFieldIsInline(at, ptr_to_node(field).s1) == false
+            let copied = held == false and program.types.kind[f.valType[value]] == PirTypeKind.STRUCT
+                    and irPirCallIsFresh(source) == false
                     and pirMakesNew(program, source) == false
                     and pirKeepsPointer(at, field) == false
             if (copied or (pirIsNumberArray(program.types, f.valType[value])
                     and ptr_to_node(source).kind != NodeKind.ARRAY_LITERAL_EXPR)) {
-                if (inside) {
+                // A pointer field keeps what a call answered, which no later write can change.
+                let mut later = ptr_to_node(field).next
+                while (nodeExists(later) and pirWritesNothing(program, ptr_to_node(later).child1, 0)) {
+                    later = ptr_to_node(later).next
+                }
+                let kept = nodeIsNull(later) and irPirFieldIsInline(at, ptr_to_node(field).s1) == false
+                    and ptr_to_node(source).kind == NodeKind.CALL_EXPR
+                    and irArgumentViewsCounted(ptr_to_node(source)) == false
+                if (inside and kept == false) {
                     pirRefuse(l, "a struct copied into a nested literal")
                     return
                 }

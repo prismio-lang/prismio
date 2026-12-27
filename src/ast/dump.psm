@@ -12,6 +12,10 @@
 // 400 deep and overflow a consumer's recursion limit.
 //
 // Used by `prismio dump-ast`. Produces no IR and touches no codegen.
+//
+// **The text is collected and written a declaration at a time.** `print` has no
+// buffer, so each call is a `write`, and a large program's dump has tens of
+// millions of tokens.
 
 import ast.nodes
 import ast.types
@@ -27,43 +31,49 @@ private fn hexDigit(v: Int) -> String {
     return "0123456789abcdef".slice(v, v + 1)
 }
 
-// Bytes, not characters: emitting one byte at a time reproduces the original
-// UTF-8 sequence unchanged, so non-ASCII in a string literal or an identifier
-// survives without needing to be decoded first.
-private fn jsonString(s: String) {
-    print("\"")
+// Bytes, not characters: everything that needs no escape is copied as the run it
+// sits in, so non-ASCII in a string literal or an identifier survives without
+// needing to be decoded first. An escape is only ever made at an ASCII byte, so
+// no run ends inside a character.
+private fn jsonString(s: String, inout out: StringBuilder) {
+    out.append("\"")
     let n = s.length
+    let mut start = 0
     for i in 0..<n {
-        let b = s.byteAt(i) as Char
-        let c = charCode(b)
-        if (c == 34) { print("\\\"") }
-        else if (c == 92) { print("\\\\") }
-        else if (c == 10) { print("\\n") }
-        else if (c == 13) { print("\\r") }
-        else if (c == 9) { print("\\t") }
-        else if (c >= 0 and c < 32) {
-            print("\\u00")
-            let hi = c / 16
-            print(hexDigit(hi))
-            print(hexDigit(c - hi * 16))
+        let c = charCode(s.byteAt(i) as Char)
+        if (c == 34 or c == 92 or (c >= 0 and c < 32)) {
+            if (i > start) { out.append(s.slice(start, i)) }
+            start = i + 1
+            if (c == 34) { out.append("\\\"") }
+            else if (c == 92) { out.append("\\\\") }
+            else if (c == 10) { out.append("\\n") }
+            else if (c == 13) { out.append("\\r") }
+            else if (c == 9) { out.append("\\t") }
+            else {
+                out.append("\\u00")
+                let hi = c / 16
+                out.append(hexDigit(hi))
+                out.append(hexDigit(c - hi * 16))
+            }
         }
-        else { print(b.toString()) }
     }
-    print("\"")
+    if (start == 0) { out.append(s) }
+    else if (n > start) { out.append(s.slice(start, n)) }
+    out.append("\"")
 }
 
-private fn jsonFieldStr(name: String, value: String) {
-    print("\"")
-    print(name)
-    print("\":")
-    jsonString(value)
+private fn jsonFieldStr(name: String, value: String, inout out: StringBuilder) {
+    out.append("\"")
+    out.append(name)
+    out.append("\":")
+    jsonString(value, out)
 }
 
-private fn jsonFieldInt(name: String, value: Int) {
-    print("\"")
-    print(name)
-    print("\":")
-    print(value.toString())
+private fn jsonFieldInt(name: String, value: Int, inout out: StringBuilder) {
+    out.append("\"")
+    out.append(name)
+    out.append("\":")
+    out.append(value.toString())
 }
 
 // Names rather than ordinals, so the consumer never depends on the declaration
@@ -134,76 +144,76 @@ private fn nodeKindName(k: NodeKind) -> String {
     return "UNKNOWN"
 }
 
-private fn dumpChain(head: Ptr) {
-    print("[")
+private fn dumpChain(head: Ptr, inout out: StringBuilder) {
+    out.append("[")
     let mut p = head
     let mut first = true
     while (nodeExists(p)) {
-        if (first == false) { print(",") }
+        if (first == false) { out.append(",") }
         first = false
         let node = ptr_to_node(p)
-        dumpNode(p)
+        dumpNode(p, out)
         p = node.next
     }
-    print("]")
+    out.append("]")
 }
 
-private fn dumpNode(ptr: Ptr) {
+private fn dumpNode(ptr: Ptr, inout out: StringBuilder) {
     let n = ptr_to_node(ptr)
 
-    print("{")
-    jsonFieldStr("k", nodeKindName(n.kind))
-    print(",")
-    jsonFieldStr("s1", n.s1)
-    print(",")
-    jsonFieldStr("s2", n.s2)
-    print(",")
-    jsonFieldInt("i1", n.i1)
-    print(",")
-    jsonFieldInt("i2", n.i2)
-    print(",")
-    jsonFieldInt("i3", n.i3)
-    print(",")
-    jsonFieldInt("ln", n.line)
-    print(",")
-    jsonFieldInt("co", n.col)
-    print(",")
-    jsonFieldInt("le", n.len)
-    print(",")
-    jsonFieldInt("fi", n.file)
+    out.append("{")
+    jsonFieldStr("k", nodeKindName(n.kind), out)
+    out.append(",")
+    jsonFieldStr("s1", n.s1, out)
+    out.append(",")
+    jsonFieldStr("s2", n.s2, out)
+    out.append(",")
+    jsonFieldInt("i1", n.i1, out)
+    out.append(",")
+    jsonFieldInt("i2", n.i2, out)
+    out.append(",")
+    jsonFieldInt("i3", n.i3, out)
+    out.append(",")
+    jsonFieldInt("ln", n.line, out)
+    out.append(",")
+    jsonFieldInt("co", n.col, out)
+    out.append(",")
+    jsonFieldInt("le", n.len, out)
+    out.append(",")
+    jsonFieldInt("fi", n.file, out)
 
     // The type sema resolved for this node, spelled as the compiler keys it
     // (typeKeyName) -- the oracle compares these against its own type names, so
     // they follow the internal name rather than the surface one. Absent on nodes
     // sema does not type (statements, declarations).
-    print(",")
+    out.append(",")
     if (nodeExists(n.typeInfo)) {
-        jsonFieldStr("ty", typeKeyName(ptr_to_type(n.typeInfo)))
+        jsonFieldStr("ty", typeKeyName(ptr_to_type(n.typeInfo)), out)
     } else {
-        jsonFieldStr("ty", "")
+        jsonFieldStr("ty", "", out)
     }
 
     // A field read or payload binder that moves its value out (pir.plan): the oracle's
     // one input from PIR. Absent everywhere else.
-    if (pirPlanIsTake(node_to_ptr(n))) { print(",\"take\":true") }
+    if (pirPlanIsTake(node_to_ptr(n))) { out.append(",\"take\":true") }
 
     // A `borrow` field is no owner of what is stored in it.
-    if (fieldDeclBorrows(n)) { print(",\"borrow\":true") }
+    if (fieldDeclBorrows(n)) { out.append(",\"borrow\":true") }
 
-    print(",\"c1\":")
-    dumpChain(n.child1)
-    print(",\"c2\":")
-    dumpChain(n.child2)
-    print(",\"c3\":")
-    dumpChain(n.child3)
-    print("}")
+    out.append(",\"c1\":")
+    dumpChain(n.child1, out)
+    out.append(",\"c2\":")
+    dumpChain(n.child2, out)
+    out.append(",\"c3\":")
+    dumpChain(n.child3, out)
+    out.append("}")
 }
 
 // Probing rather than counting: the registry has no size accessor. An
 // unregistered id reports "<unknown>" rather than an empty string, so both are
 // treated as the end. 4096 is far past any real import graph.
-private fn dumpFileTable() {
-    print("[")
+private fn dumpFileTable(inout out: StringBuilder) {
+    out.append("[")
     let mut i = 0
     let mut first = true
     while (i < 4096) {
@@ -211,31 +221,46 @@ private fn dumpFileTable() {
         if (path.equals("") or path.equals("<unknown>")) {
             i = 4096
         } else {
-            if (first == false) { print(",") }
+            if (first == false) { out.append(",") }
             first = false
-            print("{")
-            jsonFieldInt("id", i)
-            print(",")
-            jsonFieldStr("path", path)
-            print("}")
+            out.append("{")
+            jsonFieldInt("id", i, out)
+            out.append(",")
+            jsonFieldStr("path", path, out)
+            out.append("}")
             i = i + 1
         }
     }
-    print("]")
+    out.append("]")
 }
 
 public fn dumpAstJson(root: ASTNode, sourcePath: String, compilerVersion: String) {
-    print("{")
-    jsonFieldStr("format", "aif-ast")
-    print(",")
-    jsonFieldInt("version", 1)
-    print(",")
-    jsonFieldStr("source", sourcePath)
-    print(",")
-    jsonFieldStr("compiler", compilerVersion)
-    print(",\"files\":")
-    dumpFileTable()
-    print(",\"decls\":")
-    dumpChain(root.child1)
-    println("}")
+    let mut header = StringBuilder.new()
+    header.append("{")
+    jsonFieldStr("format", "aif-ast", header)
+    header.append(",")
+    jsonFieldInt("version", 1, header)
+    header.append(",")
+    jsonFieldStr("source", sourcePath, header)
+    header.append(",")
+    jsonFieldStr("compiler", compilerVersion, header)
+    header.append(",\"files\":")
+    dumpFileTable(header)
+    header.append(",\"decls\":[")
+    print(header.toString())
+
+    // `dumpChain` over the top level, with a builder per declaration so that no
+    // more than one declaration's text is held at once.
+    let mut p = root.child1
+    let mut first = true
+    while (nodeExists(p)) {
+        let mut out = StringBuilder.new()
+        if (first == false) { out.append(",") }
+        first = false
+        let node = ptr_to_node(p)
+        dumpNode(p, out)
+        print(out.toString())
+        p = node.next
+    }
+    println("]}")
 }
