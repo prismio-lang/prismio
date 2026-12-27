@@ -598,7 +598,10 @@ private fn pirLowerMatch(program: PirProgram, f: PirFunc, l: PirLowering, branch
         if (i < sources.length) { arm = sources[i] }
         let mut pattern = 0
         if (i < sources.length and f.regLabel[arms[i]].equals("$value")) {
-            if (ptr_to_node(ptr_to_node(arm).child1).kind != NodeKind.IDENTIFIER_EXPR) {
+            // A codeset's member is its number, cast to the codeset's type.
+            let written = ptr_to_node(ptr_to_node(arm).child1)
+            if (written.kind != NodeKind.IDENTIFIER_EXPR and (written.kind != NodeKind.CAST_EXPR
+                    or ptr_to_node(written.child1).kind != NodeKind.LITERAL_EXPR)) {
                 pirRefuse(l, "a computed pattern")
                 return
             }
