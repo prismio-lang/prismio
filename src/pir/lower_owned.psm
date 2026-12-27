@@ -1144,6 +1144,21 @@ public fn pirLowerWrite(program: PirProgram, f: PirFunc, l: PirLowering, write: 
             pirEmitStep(l, PirLowOp.ARG, stmt.child2, operand, 0)
         }
     }
+    // A subscript a step computed is handed to the `let` that reads the element itself, so
+    // that a call in it runs once.
+    if (stmt.kind == NodeKind.VARIABLE_DECL and nodeExists(stmt.child2) and pirBindsElement(stmt) and value >= 0) {
+        let index = pirElementIndex(ptr_to_node(stmt.child2))
+        if (nodeExists(index) and pirIsQuietRead(l, index) == false) {
+            let read = f.valDef[value]
+            if (read < 0 or f.opCount[read] != 2 or f.nodeAst[read] != stmt.child2) {
+                pirRefuse(l, "an element a `let` reads again")
+                return
+            }
+            let operand = pirOperandOf(program, f, l, pirOperandAt(f, read, 1))
+            if (l.ok == false) { return }
+            pirEmitStep(l, PirLowOp.ARG, index, operand, 0)
+        }
+    }
     let declared = pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
     // A number the statement itself made, as a `??`'s is, is read back from the local.
     if (value >= 0 and l.known[value] and l.made[value] >= 0 and l.steps[l.made[value]].op == PirLowOp.NOTHING

@@ -1,0 +1,35 @@
+// A subscript with a call in it runs once where a `let` binds the element.
+import std.io
+
+struct Row { a: Int }
+struct Node { id: Int, name: String }
+
+let mut count: Int = 0
+
+fn next() -> Int {
+    count = count + 1
+    return 0
+}
+
+fn row(view: DataView<Row>) -> Int {
+    let r = view[next()]
+    return r.a
+}
+
+fn node(v: Vec<Node>) -> Int {
+    let x = v[next()]
+    return x.id
+}
+
+@test
+fn once() {
+    let mut rs: Vec<Row> = []
+    rs.push(Row { a: 5 })
+    let view: DataView<Row> = soa(rs)
+    count = 0
+    assert(row(view) == 5 and count == 1, "a data view's row")
+    let mut ns: Vec<Node> = []
+    ns.push(Node { id: 7, name: "a name long enough for the heap".concat("!") })
+    count = 0
+    assert(node(ns) == 7 and count == 1, "a counted element")
+}
