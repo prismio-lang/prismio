@@ -637,10 +637,21 @@ private fn pirIsUnreleasedName(program: PirProgram, l: PirLowering, stmt: ASTNod
     let name = target.s1.clone()
     let other = name.clone()
     let third = name.clone()
+    // The temporary of a value `if` with an element arm follows that element, and the walk
+    // releases nothing under it.
+    let arm = name.clone()
+    if (name.startsWith("$v") and astAnyChain(l.body, |n: ASTNode| pirGivesElement(n, arm))) { return true }
     return chainAssignsName(l.body, name)
         and (irNeverReleases(l.body, third)
             or (astAnyChain(l.body, |n: ASTNode| pirDeclaresView(n, name))
                 and astAnyChain(l.body, |n: ASTNode| pirDeclaresOther(n, other)) == false))
+}
+
+private fn pirGivesElement(n: ASTNode, name: String) -> Bool {
+    if (n.kind != NodeKind.ASSIGNMENT_STATEMENT or nodeIsNull(n.child1) or nodeIsNull(n.child2)) { return false }
+    let target = ptr_to_node(n.child1)
+    return target.kind == NodeKind.IDENTIFIER_EXPR and target.s1.equals(name)
+        and pirIsElementRead(ptr_to_node(n.child2))
 }
 
 private fn pirDeclaresView(n: ASTNode, name: String) -> Bool {
@@ -1618,7 +1629,10 @@ public fn pirIsNamedLocal(program: PirProgram, f: PirFunc, l: PirLowering, value
         return false
     }
     let name = f.valName[value]
-    return name.equals("") == false and name.startsWith("$") == false and nodeExists(pirNameNode(f, l, name))
+    // A value `if`'s temporary is one only where it borrows.
+    return name.equals("") == false and (name.startsWith("$") == false
+            or (name.startsWith("$v") and l.borrowers.contains(name)))
+        and nodeExists(pirNameNode(f, l, name))
 }
 
 // Whether `name` is a local some statement writes and `value` owns nothing.

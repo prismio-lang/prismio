@@ -2114,12 +2114,12 @@ check.
 step; **L4, which is not started** (the loop decisions read declared types and slots, so the AST range passes stay);
 and the walk's expression emitters stay, since PIR hands values to them.
 
-#### 2026-12-27, later: 30 to 1, the compiler to 0, and in-place reuse
+#### 2026-12-27, later: 30 to 0, the compiler to 0, and in-place reuse
 
 | | Refused |
 |---|---:|
 | `src/main.psm` (7 before) | 0 |
-| `tests/`, the hosted benchmarks and the probes, with and without `-g` and for `x86_64-unknown-linux-gnu` | 1 |
+| `tests/`, the hosted benchmarks and the probes, with and without `-g` and for `x86_64-unknown-linux-gnu` | 0 |
 | the subdirectory fixtures that build alone (37 of 47) | 0 |
 | freestanding and the two probes, AArch64 (16 of 20 build) | 0 |
 
@@ -2141,12 +2141,13 @@ pushed literal.
 Two orderings were wrong in the default emitter and are fixed (test_858): `held[next()]` and `box.items[next()]`
 loaded the base after the call, so a call that replaced it was read through.
 
-**Still refused: a value `if` of a struct with an element arm (`test_411`).** The walk's binding follows the
-element when a later `push` moves the Vec. A plain merge of the two arms would keep a pointer the push moves, so
-PIR needs that view binding, which is not built.
+**The last one was a value `if` with an element arm (`test_411`).** Its temporary is a name that is its slot, so
+the walk's own statements record where the view came from. Probing it found a crash both emitters had: a copy of
+that temporary re-fetched through a null handle when the other arm had run (`ir/views.psm`; test_860).
 
-**The walk cannot be deleted yet.** Besides this one, L4 is not started, so the AST range passes still decide
-every loop guard.
+**The walk is not ready to delete on this count alone.** `std` compiled from source, the harness's inline sources
+and the fixtures that do not build alone are still uncounted. L4 is a shadow only, which does not block the
+deletion (§20.7), so the syntax passes still decide every loop guard.
 
 #### Order
 

@@ -212,6 +212,11 @@ allocated (`aif_trace_print` in `../runtime/lang_runtime.c`; symbolise with `ato
 <exe> -l 0x100000000`, or build with `--verify -g`). **Probe with strings longer than
 twelve bytes**: a shorter one is stored inline, never reaches the ledger, and reads clean.
 
+### The plain arm of a view `if` is never released
+
+`let e = if (c) { v[0] } else { N { name: text(99), x: 5 } }` follows the element of `v` while `v` grows,
+and the walk releases nothing under `e`. When the literal arm ran, a `String` it owns leaks (both emitters).
+
 ### A struct a call returned, only stored into, is never released
 
 Run 2026-12-27, `--verify`, both emitters alike. `fresh(k).s1 = value`, where `fresh` builds a struct: nothing names
