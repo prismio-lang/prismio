@@ -529,7 +529,7 @@ private fn pirCheckPattern(l: PirLowering, at: Ptr, arm: ASTNode) {
     if (pattern.kind != NodeKind.CALL_EXPR) { return }
     let mut binder = pattern.child2
     while (nodeExists(binder)) {
-        if (l.nameWrite.contains(ptr_to_node(binder).s1)) {
+        if (l.borrowers.contains("$borrow") == false and l.nameWrite.contains(ptr_to_node(binder).s1)) {
             pirRefuse(l, "a binder named like a local")
             return
         }
