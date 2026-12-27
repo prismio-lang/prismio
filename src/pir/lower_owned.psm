@@ -935,8 +935,11 @@ public fn pirOwnedPorts(program: PirProgram, f: PirFunc, l: PirLowering, branch:
             l.binderValues.push(port)
             continue
         }
-        // A value `if`'s temporary, read where it was made and only carried on since.
-        if (l.known[same] == false and f.valName[port].startsWith("$v")) { continue }
+        // A value `if`'s temporary, or a `while let`'s of an outer loop, read where it was made
+        // and only carried on since.
+        if (l.known[same] == false and (f.valName[port].startsWith("$v") or f.valName[port].startsWith("$q"))) {
+            continue
+        }
         if (l.known[same] == false) {
             pirRefuse(l, "an owned value no `let` binds")
             return
