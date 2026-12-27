@@ -1303,6 +1303,7 @@ public fn pirOwnedExitVoid(f: PirFunc, l: PirLowering, node: Int, branch: Int) {
 // The builtins that make, build or read a String, whose emitters only evaluate their
 // arguments, once each and in order.
 public fn pirOwnedBuiltin(name: String) -> Bool {
+    if (name.equals("soa") or name.equals("aos")) { return true }
     if (name.startsWith("chan_") or name.equals("list_hold")) { return true }
     if (name.equals("list_new") or name.equals("list_new_with_capacity") or name.equals("list_new_filled")) {
         return true

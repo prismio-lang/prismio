@@ -106,6 +106,7 @@ public fn pirIsOwnedType(types: PirTypes, valueType: Int) -> Bool {
         PirTypeKind.CHANNEL => true
         PirTypeKind.STRING => true
         PirTypeKind.STRUCT => true
+        PirTypeKind.DATAVIEW => true
         _ => false
     }
 }
@@ -135,6 +136,7 @@ public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -
     }
     let owned = pirIsOwnedType(program.types, valueType)
     let borrowed = owned or program.types.kind[valueType] == PirTypeKind.DYN
+        or program.types.kind[valueType] == PirTypeKind.DATAVIEW
         or pirIsBorrowedCollection(program.types, valueType)
     return match (heldAs) {
         PirHeldAs.PARAMETER => borrowed or pirIsNumberOptional(program.types, valueType)
