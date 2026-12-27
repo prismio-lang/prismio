@@ -86,6 +86,10 @@ public fn pirLowerFieldSet(program: PirProgram, f: PirFunc, l: PirLowering, node
         return
     }
     let handed = pirHandObject(program, f, l, node, target.child1)
+    // The store is the last thing done with a struct a call returned (PIR_STORED_INTO).
+    if (l.ok and l.lentAt.getOr(addressOf(target.child1) as U64, 0) == PIR_STORED_INTO) {
+        pirDispose(l, pirOperandAt(f, node, 0))
+    }
     let operand = pirStoredOperand(program, f, l, written, value)
     if (l.ok == false) { return }
     if (handed >= 0) { pirEmitStep(l, PirLowOp.ARG, target.child1, handed, 0) }

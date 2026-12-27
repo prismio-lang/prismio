@@ -197,7 +197,7 @@ private fn nodeAssignsName(n: ASTNode, name: String) -> Bool {
     return false
 }
 
-internal fn chainAssignsName(head: Ptr, name: String) -> Bool {
+public fn chainAssignsName(head: Ptr, name: String) -> Bool {
     return astAnyChain(head, |n: ASTNode| nodeAssignsName(n, name))
 }
 
