@@ -716,6 +716,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         } else if (f.op[node] == PirOp.CALL) {
             pirLowerCall(program, f, l, node)
             pirOwnedCall(program, f, l, node)
+        } else if (pirIsInPushed(program, f, l, node)) {
+            // Its pushed literal writes it.
         } else if (pirLeftToPush(program, f, l, node)) {
             pirLowerPushedFields(program, f, l, node)
         } else if (f.op[node] == PirOp.STRUCT) {

@@ -210,7 +210,8 @@ public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     let mut position = 0
     while (nodeExists(field)) {
         if (position >= f.opCount[node]
-                or pirIsPlain(program.types, f.valType[pirOperandAt(f, node, position)]) == false
+                or (pirIsPlain(program.types, f.valType[pirOperandAt(f, node, position)]) == false
+                    and pirIsWrittenInPlace(l, ptr_to_node(field).child1) == false)
                 or pirReadsALength(ptr_to_node(field).child1)) {
             return false
         }
@@ -218,6 +219,39 @@ public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: I
         field = ptr_to_node(field).next
     }
     return position == f.opCount[node]
+}
+
+// A struct or array literal inside a pushed one, every part of it something the walk reads for
+// itself, so that it writes the whole into the element.
+private fn pirIsWrittenInPlace(l: PirLowering, at: Ptr) -> Bool {
+    let n = ptr_to_node(at)
+    let isStruct = n.kind == NodeKind.STRUCT_LITERAL_EXPR
+    if (isStruct == false and n.kind != NodeKind.ARRAY_LITERAL_EXPR) { return false }
+    let mut part = n.child1
+    while (nodeExists(part)) {
+        let mut source = part
+        if (isStruct) { source = ptr_to_node(part).child1 }
+        if (pirIsQuietRead(l, source) == false and pirIsWrittenInPlace(l, source) == false) { return false }
+        part = ptr_to_node(part).next
+    }
+    return true
+}
+
+// Whether the literal `node` makes is such a part, so that no step makes it either.
+public fn pirIsInPushed(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) -> Bool {
+    if ((f.op[node] != PirOp.STRUCT and f.op[node] != PirOp.ARRAY) or f.resCount[node] != 1) { return false }
+    let value = pirResultAt(f, node, 0)
+    if (pirReaderCount(f, value) != 1 or pirIsWrittenInPlace(l, f.nodeAst[node]) == false) { return false }
+    let mut reader = f.nodeNext[node]
+    while (reader >= 0) {
+        for i in 0..<f.opCount[reader] {
+            if (pirOperandAt(f, reader, i) == value) {
+                return pirLeftToPush(program, f, l, reader) or pirIsInPushed(program, f, l, reader)
+            }
+        }
+        reader = f.nodeNext[reader]
+    }
+    return false
 }
 
 // The literal at `node`, left to its push: a field the walk cannot read there, one a call or
@@ -239,7 +273,8 @@ public fn pirLowerPushedFields(program: PirProgram, f: PirFunc, l: PirLowering, 
             let source = ptr_to_node(field).child1
             // The walk writes a literal's own constants.
             if (ptr_to_node(source).kind != NodeKind.LITERAL_EXPR
-                    and ptr_to_node(source).kind != NodeKind.NONE_LITERAL_EXPR) {
+                    and ptr_to_node(source).kind != NodeKind.NONE_LITERAL_EXPR
+                    and pirIsWrittenInPlace(l, source) == false) {
                 operands.push(pirOperandOf(program, f, l, pirOperandAt(f, node, position)))
                 values.push(source)
                 if (l.ok == false) { return }
