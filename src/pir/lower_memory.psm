@@ -215,7 +215,8 @@ public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     while (nodeExists(field)) {
         if (position >= f.opCount[node]
                 or (pirIsPlain(program.types, f.valType[pirOperandAt(f, node, position)]) == false
-                    and pirIsWrittenInPlace(l, ptr_to_node(field).child1) == false)
+                    and pirIsWrittenInPlace(l, ptr_to_node(field).child1) == false
+                    and pirIsMadeString(program, f, l, pirOperandAt(f, node, position), ptr_to_node(field).child1) == false)
                 or pirReadsALength(ptr_to_node(field).child1)) {
             return false
         }
@@ -251,6 +252,12 @@ private fn pirPartsHanded(program: PirProgram, f: PirFunc, l: PirLowering, node:
         position = position + 1
         part = ptr_to_node(part).next
     }
+}
+
+// A String a call made for this field alone, which the element takes over.
+private fn pirIsMadeString(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, at: Ptr) -> Bool {
+    return l.borrowers.contains("$borrow") and program.types.kind[f.valType[value]] == PirTypeKind.STRING
+        and ptr_to_node(at).kind == NodeKind.CALL_EXPR and pirIsTemporary(l, value)
 }
 
 // A struct or array literal inside a pushed one, every part of it something the walk reads for
@@ -317,6 +324,16 @@ public fn pirLowerPushedFields(program: PirProgram, f: PirFunc, l: PirLowering, 
             field = ptr_to_node(field).next
         }
         for i in 0..<operands.length { pirEmitStep(l, PirLowOp.ARG, values[i], operands[i], 0) }
+        // The element holds what was made for it.
+        field = written.child1
+        position = 0
+        while (nodeExists(field)) {
+            if (pirIsMadeString(program, f, l, pirOperandAt(f, node, position), ptr_to_node(field).child1)) {
+                pirDispose(l, pirOperandAt(f, node, position))
+            }
+            position = position + 1
+            field = ptr_to_node(field).next
+        }
     }
     pirName(l, pirResultAt(f, node, 0), pirEmitStep(l, PirLowOp.NOTHING, f.nodeAst[node], 0, 0))
 }
