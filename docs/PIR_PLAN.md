@@ -2091,23 +2091,24 @@ check.
 step; **L4, which is not started** (the loop decisions read declared types and slots, so the AST range passes stay);
 and the walk's expression emitters stay, since PIR hands values to them.
 
-#### 2026-12-27, later: 30 to 13, and the compiler to 0
+#### 2026-12-27, later: 30 to 7, and the compiler to 0
 
 | | Refused |
 |---|---:|
 | `src/main.psm` (7 before) | 0 |
-| `tests/`, the hosted benchmarks and the probes | 13 |
-| the same, `-g` | 15 |
-| the same, `x86_64-unknown-linux-gnu` | 13 |
+| `tests/`, the hosted benchmarks and the probes, with and without `-g` and for `x86_64-unknown-linux-gnu` | 7 |
 | the subdirectory fixtures that build alone (37 of 47) | 0 |
 | freestanding and the two probes, AArch64 (16 of 20 build) | 0 |
 
-Not counted: `std` compiled from source and the sources written inline in the harness.
+Not counted: `std` compiled from source, the sources written inline in the harness, and the files above that
+do not build alone.
 
 What lifted them, all in the retry attempt: a name the walk releases nothing under is its slot (a `let` of a view
 later given a call's result, or any name given a borrow); `??` and address sources a write leaves to the walk;
 pointer and `none` locals and unsized array views as slots; a field store into a returned struct; a sliced
-temporary whose call is a step; a subscript a step ran, handed to the reader with the base it indexes.
+temporary whose call is a step; a subscript a step ran, handed to the reader with the base it indexes; a `match`
+binder under `-g`; an outer `while let`'s temporary; element scrutinees and nested element chains; an optional
+element's `let`; the exclusive element store.
 
 Two orderings were wrong in the default emitter and are fixed (test_858): `held[next()]` and `box.items[next()]`
 loaded the base after the call, so a call that replaced it was read through.
@@ -2117,19 +2118,14 @@ loaded the base after the call, so a call that replaced it was read through.
 | Shape | Where |
 |---|---|
 | a struct copied into a nested literal (2) | `test_dsl_ref` |
-| a counted element the walk reads again, `held[0..<2][1].pos` | `test_541` |
-| a borrowed name given `g[0][0]` | `test_837` |
-| a payload `match` of an element | `test_562` |
-| a value `if` of a struct; `Holder { r: lent[0] }` pushed | `test_411`, `test_413` |
+| a value `if` of a struct with an element arm | `test_411` |
+| a literal holding an element, pushed | `test_413` |
 | a binder named like a local | `test_169` |
 | `Vec<Future<Int>>()` | `test_289` |
-| `while let` inside `while let` | `test_390` |
-| a `let` no step binds | `test_546` |
-| `items.replace(0, …)` | `test_83` |
-| a field computed after a copied struct, in `mapAdd` | `test_74`: needs the reuse step below |
-| an operator on a local no slot holds, `-g` only (2) | `stdin_input_probe` |
+| a field computed after a copied struct, in `mapAdd` | `test_74`: needs the reuse step |
 
-In-place constructor reuse (`beginArmReuse`) is not a PIR step yet, and L4 is not started.
+**The walk cannot be deleted yet.** Besides these, in-place constructor reuse (`beginArmReuse`) is not a PIR
+step, and L4 is not started, so the AST range passes still decide every loop guard.
 
 #### Order
 
