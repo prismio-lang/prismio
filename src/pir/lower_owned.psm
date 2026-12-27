@@ -240,7 +240,9 @@ private fn pirMarkReaderElements(program: PirProgram, l: PirLowering, head: Ptr)
             while (nodeExists(arg)) {
                 let mut later = ptr_to_node(arg).next
                 while (nodeExists(later) and pirWritesNothing(program, later, 0)) { later = ptr_to_node(later).next }
-                if (nodeIsNull(later) and (pirMarkReaderElement(l, arg) or pirMarkIndexedElement(l, arg))) {
+                // A temporary's slice reads what nothing else can reach, whatever comes later.
+                if (pirMarkSlicedCall(l, arg)
+                        or (nodeIsNull(later) and (pirMarkReaderElement(l, arg) or pirMarkIndexedElement(l, arg)))) {
                     marked = true
                 }
                 arg = ptr_to_node(arg).next
@@ -270,7 +272,6 @@ private fn pirIsListBuiltin(call: ASTNode) -> Bool {
 }
 
 private fn pirMarkReaderElement(l: PirLowering, at: Ptr) -> Bool {
-    if (pirMarkSlicedCall(l, at)) { return true }
     let root = pirPartRoot(at)
     if (pirIsElementRead(ptr_to_node(root)) == false or pirNamesElementQuietly(l, root) == false) { return false }
     let mut part = at
@@ -285,8 +286,8 @@ private fn pirMarkReaderElement(l: PirLowering, at: Ptr) -> Bool {
     return true
 }
 
-// `total(made()[0..<2])`: a slice of what a call answered, passed on. The walk reads it from the
-// source, call and all, and releases the temporary where it does.
+// `total(made()[0..<2])`: a slice of what a call answered, passed on. A step makes the call where
+// the source writes it, and the walk, handed the answer, takes the slice and releases it.
 private fn pirMarkSlicedCall(l: PirLowering, at: Ptr) -> Bool {
     let slice = ptr_to_node(at)
     if (slice.kind != NodeKind.SLICE_EXPR or ptr_to_node(slice.child1).kind != NodeKind.CALL_EXPR
@@ -295,7 +296,7 @@ private fn pirMarkSlicedCall(l: PirLowering, at: Ptr) -> Bool {
         return false
     }
     l.filled.set(addressOf(at) as U64, PIR_ELEMENT_PART)
-    l.assigned.insert(addressOf(slice.child1) as U64, 1)
+    l.lentAt.set(addressOf(slice.child1) as U64, PIR_CHAIN_ROOT)
     return true
 }
 
@@ -304,7 +305,7 @@ private fn pirMarkSlicedCall(l: PirLowering, at: Ptr) -> Bool {
 private fn pirMarkIndexedElement(l: PirLowering, at: Ptr) -> Bool {
     let n = ptr_to_node(at)
     if (pirIsElementRead(n) == false or pirRunsSomething(pirElementIndex(n)) == false) { return false }
-    if (ptr_to_node(pirElementBase(n)).kind != NodeKind.IDENTIFIER_EXPR) { return false }
+    if (pirNamesElementQuietly(l, pirElementBase(n)) == false) { return false }
     l.filled.set(addressOf(at) as U64, PIR_ELEMENT_PART)
     return true
 }
@@ -909,7 +910,8 @@ public fn pirOwnedPorts(program: PirProgram, f: PirFunc, l: PirLowering, branch:
         if (l.version[port] < 0 or f.valName[port].startsWith("$for_")) { continue }
         if (l.borrowers.contains(f.valName[port])) {
             // An arm that only goes on, as an absent `else` is, may have no block to load in.
-            if (f.op[f.regHead[arm]] != PirOp.EXIT) { pirLoadName(f, l, port) }
+            let head = f.regHead[arm]
+            if (f.op[head] != PirOp.EXIT or f.nodePort[head] != PirPort.MERGE as Int) { pirLoadName(f, l, port) }
             continue
         }
         if (pirIsOwnedValue(program, f, port) == false or j + 1 >= f.opCount[branch]) {
@@ -1168,6 +1170,8 @@ public fn pirOwnedReturn(program: PirProgram, f: PirFunc, l: PirLowering, node: 
         if (ptr_to_node(written.child1).kind == NodeKind.IDENTIFIER_EXPR) {
             unbound = pirIsParam(l, value, written.child1) == false
                 and pirNamedBinding(l, ptr_to_node(written.child1).s1, l.boundName.length) < 0
+                // A name that is its slot is read there (pirScanBorrowed).
+                and l.borrowers.contains(ptr_to_node(written.child1).s1) == false
         } else {
             // A field's value is the holder's, and the walk's return copies what must outlive it.
             unbound = l.owned and ptr_to_node(written.child1).kind != NodeKind.MEMBER_ACCESS_EXPR

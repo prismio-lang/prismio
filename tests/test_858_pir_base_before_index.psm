@@ -52,3 +52,44 @@ fn a_bound_element() {
     setup()
     assert(bound() == 1)
 }
+
+// A field is read first too, and so is a slice of a temporary: its call runs where it is
+// written, before a later argument.
+struct Shelf { items: Vec<Node> }
+
+let mut shelf: Shelf
+let mut count: Int
+
+fn restock() -> Int {
+    let mut v: Vec<Node> = []
+    v.push(node(2))
+    shelf.items = v
+    return 0
+}
+
+fn stock() {
+    let mut v: Vec<Node> = []
+    v.push(node(1))
+    shelf = Shelf { items: v }
+}
+
+fn shelved() -> Int { return idOf(shelf.items[restock()]) }
+
+fn made() -> Vec<Int> {
+    count = count + 10
+    return [1, 2]
+}
+
+fn take(s: Slice<Int>, c: Int) -> Int { return s[0] * 1000 + c }
+
+@test
+fn a_field_base() {
+    stock()
+    assert(shelved() == 1)
+}
+
+@test
+fn a_sliced_temporary() {
+    count = 0
+    assert(take(made()[0..<2], count) == 1010)
+}

@@ -547,15 +547,20 @@ public fn pirElementsNeedNames(program: PirProgram, f: PirFunc, l: PirLowering) 
     return false
 }
 
-// A subscript a step ran is handed to the walk's reader, and so is a global it indexes, as
-// loaded before the subscript ran: the walk loads the base first, and a call in the subscript
-// may give the global another value.
+// Whether a call may give what `value` was read from another value: a global, or a field.
+public fn pirMayBeReplaced(f: PirFunc, value: Int) -> Bool {
+    let from = f.valDef[value]
+    return from >= 0 and (f.op[from] == PirOp.GLOBAL or f.op[from] == PirOp.FIELD)
+}
+
+// A subscript a step ran is handed to the walk's reader, and so is a global or a field it
+// indexes, as loaded before the subscript ran: the walk loads the base first, and a call in
+// the subscript may give it another value.
 public fn pirHandSubscript(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, at: Ptr) {
     let written = ptr_to_node(at)
     let held = pirOperandAt(f, node, 0)
-    let from = f.valDef[held]
     let mut base = -1
-    if (from >= 0 and f.op[from] == PirOp.GLOBAL) { base = pirOperandOf(program, f, l, held) }
+    if (pirMayBeReplaced(f, held)) { base = pirOperandOf(program, f, l, held) }
     if (l.ok == false) { return }
     let index = pirOperandOf(program, f, l, pirOperandAt(f, node, 1))
     if (l.ok == false) { return }

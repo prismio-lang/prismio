@@ -82,3 +82,42 @@ fn a_loop_after_a_value_if() {
     assert(known("x", true))
     assert(known("x", false) == false)
 }
+
+// A view name returned from an arm, and two locals of one name in sibling blocks.
+struct Held { name: String }
+
+fn early(v: Vec<String>, k: Int) -> Int {
+    let mut op: String = v[0]
+    op = marked(op)
+    if (k == 0) { return op.length }
+    return 0
+}
+
+fn twice(h: Held, k: Int) -> Int {
+    let mut total = 0
+    if (k > 0) {
+        let mut s = marked("a")
+        for i in 0..<3 { s = s.concat("x") }
+        total = total + s.length
+    }
+    if (k > 1) {
+        let mut s = marked("b")
+        s = h.name
+        total = total + s.length
+    }
+    return total
+}
+
+@test
+fn a_view_name_with_an_early_return() {
+    let mut ops = Vec<String>()
+    ops.push("at least".clone())
+    assert(early(ops, 0) == 12)
+    assert(early(ops, 1) == 0)
+}
+
+@test
+fn two_names_in_sibling_blocks() {
+    let h = Held { name: "held".clone() }
+    assert(twice(h, 2) == 12)
+}
