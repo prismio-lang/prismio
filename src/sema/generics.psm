@@ -70,31 +70,29 @@ public fn monoCollectTemplates(module: ASTNode) {
 
     module.child1 = kept.head
     module.child2 = templates.head
+    declTemplatesChanged()
+    monoForgetTail()
 }
 
 // A generic *type* template, which may be a struct or an enum. Both spell their
 // use the same way -- `Result<Int, String>` and `Box<Int>` are one syntax -- so the
 // lookup that resolves a type annotation cannot know which it wants in advance.
 internal fn monoFindTypeTemplate(module: ASTNode, name: String) -> ASTNode {
-    let mut p = module.child2
-    while (nodeExists(p)) {
-        let stmt = ptr_to_node(p)
-        if (stmt.s1.equals(name)) {
-            if (stmt.kind == NodeKind.STRUCT_DECL or stmt.kind == NodeKind.ENUM_DECL) {
-                return stmt
-            }
-        }
-        p = stmt.next
+    let mut at = declTemplateFirst(module, name)
+    while (at >= 0) {
+        let stmt = declTemplateAt(at)
+        if (stmt.kind == NodeKind.STRUCT_DECL or stmt.kind == NodeKind.ENUM_DECL) { return stmt }
+        at = declTemplateNext(at)
     }
     return ptr_to_node(ptr_null())
 }
 
 internal fn monoFindTemplate(module: ASTNode, name: String, kind: NodeKind) -> ASTNode {
-    let mut p = module.child2
-    while (nodeExists(p)) {
-        let stmt = ptr_to_node(p)
-        if (stmt.kind == kind and stmt.s1.equals(name)) { return stmt }
-        p = stmt.next
+    let mut at = declTemplateFirst(module, name)
+    while (at >= 0) {
+        let stmt = declTemplateAt(at)
+        if (stmt.kind == kind) { return stmt }
+        at = declTemplateNext(at)
     }
     return ptr_to_node(ptr_null())
 }
@@ -113,10 +111,10 @@ internal fn monoHasTemplate(module: ASTNode, name: String, kind: NodeKind) -> Bo
 // hold templates (above), so a call that fails for a name only a template carries
 // reads as "unknown function"; this is how a diagnostic learns the name exists.
 internal fn monoHasVecTemplate(module: ASTNode, name: String) -> Bool {
-    let mut p = module.child2
-    while (nodeExists(p)) {
-        let stmt = ptr_to_node(p)
-        if (stmt.kind == NodeKind.FUNCTION and stmt.s1.equals(name) and nodeExists(stmt.child1)) {
+    let mut at = declTemplateFirst(module, name)
+    while (at >= 0) {
+        let stmt = declTemplateAt(at)
+        if (stmt.kind == NodeKind.FUNCTION and nodeExists(stmt.child1)) {
             let first = ptr_to_node(stmt.child1)
             if (nodeExists(first.child1)) {
                 let annotation = ptr_to_node(first.child1)
@@ -125,7 +123,7 @@ internal fn monoHasVecTemplate(module: ASTNode, name: String) -> Bool {
                 }
             }
         }
-        p = stmt.next
+        at = declTemplateNext(at)
     }
     return false
 }
@@ -134,41 +132,47 @@ internal fn monoHasVecTemplate(module: ASTNode, name: String) -> Bool {
 // parameters. A method's receiver is its first, so a property -- which takes
 // only its receiver -- is a template of one.
 internal fn monoHasTemplateOfArity(module: ASTNode, name: String, count: Int) -> Bool {
-    let mut p = module.child2
-    while (nodeExists(p)) {
-        let stmt = ptr_to_node(p)
-        if (stmt.kind == NodeKind.FUNCTION and stmt.s1.equals(name)
-            and chainLength(stmt.child1) == count) {
-            return true
-        }
-        p = stmt.next
+    let mut at = declTemplateFirst(module, name)
+    while (at >= 0) {
+        let stmt = declTemplateAt(at)
+        if (stmt.kind == NodeKind.FUNCTION and chainLength(stmt.child1) == count) { return true }
+        at = declTemplateNext(at)
     }
     return false
 }
 
+// The last declaration appended to `monoTailModule`, where the next walk to its end starts: a program has
+// thousands of declarations and hundreds of instances. It walks on from there, so a declaration added
+// behind its back is found; one taken off the chain is not, so whoever unlinks one forgets this first.
+private let mut monoTail: Ptr
+private let mut monoTailModule: Ptr
+private let mut monoTailKnown = false
+
+internal fn monoForgetTail() {
+    monoTailKnown = false
+}
+
 // Appends an instantiated declaration to the module chain.
-//
-// Walks to the tail rather than caching one. The cached tail in main.psm exists
-// because merging appends once per declaration of every module; this appends
-// once per *instantiation*, and a program with enough instantiations for the
-// walk to matter would be one where the instantiations themselves dominate.
-// Measure before replacing it.
 internal fn monoAppendDeclaration(module: ASTNode, decl: ASTNode) {
     decl.next = ptr_null()
     declIndexNoteAppended(decl)
     if (nodeIsNull(module.child1)) {
         module.child1 = node_to_ptr(decl)
-        return
-    }
-    let mut p = module.child1
-    loop {
-        let stmt = ptr_to_node(p)
-        if (nodeIsNull(stmt.next)) {
-            stmt.next = node_to_ptr(decl)
-            return
+    } else {
+        let mut p = module.child1
+        if (monoTailKnown and monoTailModule == node_to_ptr(module)) { p = monoTail }
+        loop {
+            let stmt = ptr_to_node(p)
+            if (nodeIsNull(stmt.next)) {
+                stmt.next = node_to_ptr(decl)
+                break
+            }
+            p = stmt.next
         }
-        p = stmt.next
     }
+    monoTail = node_to_ptr(decl)
+    monoTailModule = node_to_ptr(module)
+    monoTailKnown = true
 }
 
 // ---------------------------------------------------------
@@ -578,10 +582,20 @@ private fn monoImplApplies(module: ASTNode, implNode: ASTNode,
 }
 
 // Whether the module declares an applicable `impl <traitName> for <actual>`.
-// A walk rather than a declaration-index lookup is deliberate: impls are not
-// named declarations, and the query occurs once per generic instantiation rather
-// than once per identifier expression.
+// Over the impls alone once the declaration index is on (sema/decl_index.psm); while the merge runs, over
+// the chain.
 internal fn monoImplements(module: ASTNode, actual: TypeInfo, traitRef: ASTNode) -> Bool {
+    if (declIndexOn()) {
+        let mut i = 0
+        while (i < declIndexImplCount(module)) {
+            let stmt = ptr_to_node(declIndexImplAt(i))
+            if (stmt.s2.equals(traitRef.s1) and monoImplApplies(module, stmt, actual, traitRef)) {
+                return monoConstraintsHold(module, stmt, traitRef, actual)
+            }
+            i = i + 1
+        }
+        return false
+    }
     let mut p = module.child1
     while (nodeExists(p)) {
         let stmt = ptr_to_node(p)

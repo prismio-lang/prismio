@@ -8,28 +8,40 @@ import std.core.option
 //
 // A table beside the AST, for the reason fn_attrs.psm gives: a field on every node costs the whole
 // compiler for the sake of a few declarations. Keyed by where the declaration node sits, which is
-// unique and survives the copy a generic instantiation makes. One record per line,
-// `file:line:col|id`.
-let mut langMarkTable = ""
+// unique and survives the copy a generic instantiation makes: `file:line:col` to the id.
+//
+// Both directions are indexed as each mark is made, so neither can fall behind: the type checker asks
+// for them at every operator and coercion.
 
-private fn langMarkKey(node: ASTNode) -> String {
-    let position = node.file.toString().concat(":", node.line.toString(), ":")
-    return "\n".concat(position, node.col.toString(), "|")
+// Every marked declaration, in the order the parser met them: `langNodes[i]`, and `langLater[i]`, the
+// next one that carries the same id (-1: none). An id may be carried by several declarations (the
+// overloads of one function, a name a library spells for more than one type). A zero-filled global is
+// not an empty one, hence `langOpened`.
+let mut langNodes: Vec<Ptr>
+let mut langLater: Vec<Int>
+let mut langFirst: HashMap<String, Int>
+let mut langLast: HashMap<String, Int>
+let mut langCounts: HashMap<String, Int>
+let mut langPlaces: HashMap<String, String>
+let mut langOpened = false
+
+private fn langPlace(node: ASTNode) -> String {
+    return node.file.toString().concat(":", node.line.toString(), ":", node.col.toString())
 }
 
-// Every marked declaration, in the order the parser met them: parallel columns, `langIds[i]` is the id of
-// the declaration at `langNodes[i]`. An id may be carried by several declarations (the overloads of one
-// function, a name a library spells for more than one type). A zero-filled global `Vec` is not an empty
-// one, hence `langOpened`.
-let mut langIds: Vec<String>
-let mut langNodes: Vec<Ptr>
-let mut langOpened = false
+private fn langClear() {
+    langNodes = []
+    langLater = []
+    langFirst = HashMap<String, Int>()
+    langLast = HashMap<String, Int>()
+    langCounts = HashMap<String, Int>()
+    langPlaces = HashMap<String, String>()
+    langOpened = true
+}
 
 private fn langOpen() {
     if (langOpened) { return }
-    langIds = []
-    langNodes = []
-    langOpened = true
+    langClear()
 }
 
 let mut langRefIds: Vec<String>
@@ -39,72 +51,73 @@ let mut langRefOpened = false
 // Called before a compile parses anything. One process compiles several times -- each target of a project,
 // each section of a PLIB -- and a mark left from an earlier compile would name that compile's declaration.
 public fn langMarksReset() {
-    langMarkTable = "".clone()
-    langIds = []
-    langNodes = []
-    langOpened = true
+    langClear()
     langRefIds = []
     langRefNodes = []
     langRefOpened = true
 }
 
 public fn nodeSetLangMark(node: ASTNode, id: String) {
-    langMarkTable = langMarkTable.concat(langMarkKey(node), id)
     langOpen()
-    langIds.push(id.clone())
+    let at = langNodes.length
     langNodes.push(node_to_ptr(node))
+    langLater.push(0 - 1)
+    if (langFirst.contains(id)) {
+        langLater[langLast.getOr(id, 0)] = at
+        langCounts.set(id.clone(), langCounts.getOr(id, 0) + 1)
+    } else {
+        langFirst.set(id.clone(), at)
+        langCounts.set(id.clone(), 1)
+    }
+    langLast.set(id.clone(), at)
+    // The first mark of a place is its mark.
+    let place = langPlace(node)
+    if (langPlaces.contains(place) == false) { langPlaces.set(place, id.clone()) }
 }
 
 // How many declarations carry `id`, and the `n`th of them in source order.
 public fn langDeclarationCount(id: String) -> Int {
     langOpen()
-    let mut found = 0
-    for i in 0..<langIds.length {
-        if (langIds[i].equals(id)) { found = found + 1 }
-    }
-    return found
+    return langCounts.getOr(id, 0)
 }
 
 // Whether `name` is a declaration carrying `id`, or an instance of one (`Name$...`).
 public fn langNameDeclares(id: String, name: String) -> Bool {
     langOpen()
-    for i in 0..<langIds.length {
-        if (langIds[i].equals(id) == false) { continue }
+    let mut i = langFirst.getOr(id, 0 - 1)
+    while (i >= 0) {
         let declared = ptr_to_node(langNodes[i]).s1
-        if (name.startsWith(declared) == false) { continue }
-        if (name.length == declared.length or name.charAt(declared.length) == '$') { return true }
+        if (name.startsWith(declared)
+                and (name.length == declared.length or name.charAt(declared.length) == '$')) {
+            return true
+        }
+        i = langLater[i]
     }
     return false
 }
 
 public fn langDeclarationAt(id: String, n: Int) -> ASTNode {
     langOpen()
+    let mut i = langFirst.getOr(id, 0 - 1)
     let mut seen = 0
-    for i in 0..<langIds.length {
-        if (langIds[i].equals(id) == false) { continue }
+    while (i >= 0) {
         if (seen == n) { return ptr_to_node(langNodes[i]) }
         seen = seen + 1
+        i = langLater[i]
     }
     return createNode(NodeKind.ERROR_NODE)
 }
 
 // "" for a declaration that carries no marker.
 public fn nodeLangMark(node: ASTNode) -> String {
-    if (langMarkTable.equals("")) { return "" }
-    let key = langMarkKey(node)
-    let at = langMarkTable.indexOf(key)
-    if (at < 0) { return "" }
-    let start = at + key.length
-    let rest = langMarkTable.substring(start, langMarkTable.length - start)
-    let end = rest.indexOf("\n")
-    if (end < 0) { return rest.clone() }
-    return rest.substring(0, end)
+    if (langMarksExist() == false) { return "" }
+    return langPlaces.getOr(langPlace(node), "")
 }
 
 // Whether any declaration of this compile has been marked. A program that imports no library
 // module that carries one never pays for a search.
 public fn langMarksExist() -> Bool {
-    return langMarkTable.equals("") == false
+    return langOpened and langNodes.length > 0
 }
 
 // References the parser writes before any library is read. The parser cannot name `Result` or `Tuple2`:

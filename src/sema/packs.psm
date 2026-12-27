@@ -43,13 +43,11 @@ internal fn packHasPackParameter(fnNode: ASTNode) -> Bool {
 }
 
 private fn packTemplateNamed(module: ASTNode, name: String) -> ASTNode {
-    let mut p = module.child2
-    while (nodeExists(p)) {
-        let template = ptr_to_node(p)
-        if (template.kind == NodeKind.FUNCTION and template.s1.equals(name) and packHasPackParameter(template)) {
-            return template
-        }
-        p = template.next
+    let mut at = declTemplateFirst(module, name)
+    while (at >= 0) {
+        let template = declTemplateAt(at)
+        if (template.kind == NodeKind.FUNCTION and packHasPackParameter(template)) { return template }
+        at = declTemplateNext(at)
     }
     return ptr_to_node(ptr_null())
 }
@@ -62,13 +60,11 @@ internal fn packHasTemplate(module: ASTNode, name: String) -> Bool {
 
 private fn packTemplateCount(module: ASTNode, name: String) -> Int {
     let mut count = 0
-    let mut p = module.child2
-    while (nodeExists(p)) {
-        let template = ptr_to_node(p)
-        if (template.kind == NodeKind.FUNCTION and template.s1.equals(name) and packHasPackParameter(template)) {
-            count = count + 1
-        }
-        p = template.next
+    let mut at = declTemplateFirst(module, name)
+    while (at >= 0) {
+        let template = declTemplateAt(at)
+        if (template.kind == NodeKind.FUNCTION and packHasPackParameter(template)) { count = count + 1 }
+        at = declTemplateNext(at)
     }
     return count
 }

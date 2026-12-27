@@ -41,6 +41,10 @@ private let mut selectNames: Vec<Int>
 // explicitly imported, avoiding implicit transitive leakage across module boundaries.
 private let mut importFiles: Vec<Int>
 private let mut importModules: Vec<Int>
+// The records of one file, so that asking about an import reads that file's alone: the last recorded for
+// file id `f` is `importHead[f]`, and the one before record `i` is `importEarlier[i]` (-1: none).
+private let mut importHead: Vec<Int>
+private let mut importEarlier: Vec<Int>
 
 // `import std.io as io` binds `io` to `std.io` for one file. A second name for the module, not a
 // replacement: the alias never reaches the import table above, so the gate and every diagnostic go on
@@ -54,6 +58,11 @@ private let mut aliasModules: Vec<Int>
 // is recorded when the declaration is and filled in later if the file's module was not yet known.
 private let mut externFiles: Vec<Int>
 private let mut externNames: Vec<Int>
+// The records of one name, in the order recorded: the first and last for name id `n` are `externFirst[n]`
+// and `externLast[n]`, and `externLater[i]` follows record `i` (-1: none).
+private let mut externFirst: Vec<Int>
+private let mut externLast: Vec<Int>
+private let mut externLater: Vec<Int>
 private let mut externVisibility: Vec<Int>
 private let mut externModules: Vec<Int>
 
@@ -73,6 +82,8 @@ private fn declarationsOpen() {
     selectNames = []
     importFiles = []
     importModules = []
+    importHead = []
+    importEarlier = []
     aliasFiles = []
     aliasNames = []
     aliasModules = []
@@ -80,6 +91,9 @@ private fn declarationsOpen() {
     externNames = []
     externVisibility = []
     externModules = []
+    externFirst = []
+    externLast = []
+    externLater = []
     let packages = HashMap<Int, Int>()
     packageOf = packages
     declarationsOpened = true
@@ -177,6 +191,9 @@ public fn ir_reset_selections() {
 
 public fn ir_import_record(file: Int, module: String) {
     declarationsOpen()
+    while (importHead.length <= file) { importHead.push(0 - 1) }
+    importEarlier.push(importHead[file])
+    importHead[file] = importFiles.length
     importFiles.push(file)
     importModules.push(irNameId(module))
 }
@@ -188,8 +205,11 @@ public fn ir_file_imports_module(file: Int, module: String) -> Int {
 }
 
 private fn importsModuleId(file: Int, module: Int) -> Int {
-    for i in 0..<importFiles.length {
-        if (importFiles[i] == file and importModules[i] == module) { return 1 }
+    if (file < 0 or file >= importHead.length) { return 0 }
+    let mut i = importHead[file]
+    while (i >= 0) {
+        if (importModules[i] == module) { return 1 }
+        i = importEarlier[i]
     }
     return 0
 }
@@ -198,6 +218,8 @@ public fn ir_reset_imports() {
     declarationsOpen()
     importFiles = []
     importModules = []
+    importHead = []
+    importEarlier = []
 }
 
 // "" when this file already bound the alias, so the caller can report a duplicate against the module
@@ -254,16 +276,36 @@ public fn ir_same_package(fileA: Int, fileB: Int) -> Int {
 public fn ir_extern_decl_record(file: Int, name: String, visibility: Int) {
     declarationsOpen()
     let id = irNameId(name)
-    for i in 0..<externFiles.length {
-        if (externFiles[i] == file and externNames[i] == id) {
+    let mut i = externFirstOf(id)
+    while (i >= 0) {
+        if (externFiles[i] == file) {
             if (visibility < externVisibility[i]) { externVisibility[i] = visibility }
             return
         }
+        i = externLater[i]
     }
+    while (externFirst.length <= id) {
+        externFirst.push(0 - 1)
+        externLast.push(0 - 1)
+    }
+    let at = externFiles.length
+    if (externFirst[id] < 0) {
+        externFirst[id] = at
+    }
+    else {
+        externLater[externLast[id]] = at
+    }
+    externLast[id] = at
+    externLater.push(0 - 1)
     externFiles.push(file)
     externNames.push(id)
     externVisibility.push(visibility)
     externModules.push(moduleOfFile(file))
+}
+
+private fn externFirstOf(nameId: Int) -> Int {
+    if (nameId < 0 or nameId >= externFirst.length) { return 0 - 1 }
+    return externFirst[nameId]
 }
 
 // The module an extern was declared in, filled in now if the file's module was not known when it was
@@ -278,9 +320,10 @@ private fn externModule(at: Int) -> Int {
 public fn ir_extern_declared_by_program(name: String) -> Bool {
     declarationsOpen()
     if (externFiles.length == 0) { return false }
-    let nameId = irNameId(name)
-    for i in 0..<externFiles.length {
-        if (externNames[i] == nameId and fileFromLibraryRoot(externFiles[i]) == false) { return true }
+    let mut i = externFirstOf(irNameId(name))
+    while (i >= 0) {
+        if (fileFromLibraryRoot(externFiles[i]) == false) { return true }
+        i = externLater[i]
     }
     return false
 }
@@ -293,8 +336,10 @@ public fn ir_caller_can_access_extern(callerFile: Int, qualifier: String, name: 
     if (qualifier.length > 0) { qualifierId = irNameId(qualifier) }
     let callerPackage = packageId(moduleOfFile(callerFile))
 
-    for i in 0..<externFiles.length {
-        if (externNames[i] != nameId) { continue }
+    let mut following = externFirstOf(nameId)
+    while (following >= 0) {
+        let i = following
+        following = externLater[i]
         let declModule = externModule(i)
         if (qualifierId >= 0 and declModule != qualifierId
                 and packageDirectoryCovers(qualifier, irNameText(declModule)) == false) { continue }
@@ -334,8 +379,10 @@ public fn ir_caller_extern_hidden_level(callerFile: Int, qualifier: String, name
     let callerPackage = packageId(moduleOfFile(callerFile))
 
     let mut foundHidden = 0
-    for i in 0..<externFiles.length {
-        if (externNames[i] != nameId) { continue }
+    let mut following = externFirstOf(nameId)
+    while (following >= 0) {
+        let i = following
+        following = externLater[i]
         let declModule = externModule(i)
         if (qualifierId >= 0 and declModule != qualifierId
                 and packageDirectoryCovers(qualifier, irNameText(declModule)) == false) { continue }
@@ -358,4 +405,7 @@ public fn ir_reset_extern_decls() {
     externNames = []
     externVisibility = []
     externModules = []
+    externFirst = []
+    externLast = []
+    externLater = []
 }

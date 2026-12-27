@@ -15,6 +15,7 @@ import common.expectations
 import common.source_files
 import common.package_imports
 import sema.tags
+import sema.generics
 import std.string
 import std.core.option
 
@@ -146,6 +147,7 @@ private fn leavesProgram(node: ASTNode, testMode: Bool) -> Bool {
 }
 
 private fn strip(module: ASTNode, testMode: Bool) {
+    monoForgetTail()
     let mut previous = ptr_null()
     let mut p = module.child1
     while (nodeExists(p)) {

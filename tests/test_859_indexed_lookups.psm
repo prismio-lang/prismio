@@ -1,0 +1,75 @@
+// What the checker finds through an index rather than by walking the program: an impl that exists only as
+// an instance of a generic one, one written by `@derive`, one reached while another is being checked, and
+// templates that share a name.
+
+import std.io
+import std.string
+import std.core.option
+
+trait Weight {
+    fn weight(self) -> Int
+}
+
+struct Stone { grams: Int }
+
+impl Weight for Stone {
+    fn weight(self) -> Int { return self.grams }
+}
+
+struct Box<T> { inner: T }
+
+impl<T: Weight> Weight for Box<T> {
+    fn weight(self) -> Int { return self.inner.weight() + 1 }
+}
+
+struct Pair<T> { a: T, b: T }
+
+impl<T: Weight> Weight for Pair<T> {
+    fn weight(self) -> Int { return self.a.weight() + self.b.weight() }
+}
+
+fn weigh<T: Weight>(value: T) -> Int { return value.weight() }
+
+@derive(Eq, Display)
+struct Tag { id: Int }
+
+fn same<T: Eq>(a: T, b: T) -> Bool { return a == b }
+
+fn shown<T: Display>(value: T) -> String { return "${value}" }
+
+struct Held<T> { value: T }
+
+fn pick(value: Int) -> Int { return value + 100 }
+
+fn pick<T: Weight>(value: T) -> Int { return value.weight() }
+
+fn pick<T: Weight>(first: T, second: T) -> Int { return first.weight() * second.weight() }
+
+@test
+fn nested_instances_satisfy_the_bound() {
+    let one = Box<Stone> { inner: Stone { grams: 5 } }
+    assert(weigh(one) == 6)
+    let two = Box<Box<Stone>> { inner: Box<Stone> { inner: Stone { grams: 5 } } }
+    assert(weigh(two) == 7)
+    let deep = Pair<Box<Pair<Stone>>> {
+        a: Box<Pair<Stone>> { inner: Pair<Stone> { a: Stone { grams: 1 }, b: Stone { grams: 2 } } },
+        b: Box<Pair<Stone>> { inner: Pair<Stone> { a: Stone { grams: 3 }, b: Stone { grams: 4 } } }
+    }
+    assert(weigh(deep) == 12)
+}
+
+@test
+fn derived_impls_satisfy_bounds() {
+    assert(same(Tag { id: 1 }, Tag { id: 1 }))
+    assert(same(Tag { id: 1 }, Tag { id: 2 }) == false)
+    assert(shown(Tag { id: 3 }).contains("3"))
+}
+
+@test
+fn overloads_of_a_template_name() {
+    assert(pick(1) == 101)
+    assert(pick(Stone { grams: 9 }) == 9)
+    assert(pick(Stone { grams: 3 }, Stone { grams: 4 }) == 12)
+    let held = Held<Int> { value: 4 }
+    assert(held.value == 4)
+}

@@ -45,6 +45,9 @@ public struct IxWalk {
     public resolved: Int,
     public builtin: Int,
     public unresolved: Int,
+    // Whether completion was asked for: then only the declarations of the cursor's file are walked, since
+    // what is offered comes from what was collected and from the scopes at the cursor.
+    public completing: Bool,
     // Where completion is asked for (the placeholder's position), or file -1.
     public cursorFile: Int,
     public cursorLine: Int,
@@ -59,7 +62,7 @@ public struct IxWalk {
 public fn ixWalkCreate() -> IxWalk {
     return IxWalk { names: [], ids: [], marks: [], typeNames: [], typeIds: [], typeMarks: [], fnDecl: 0 - 1,
                     captures: ixMap(), resolved: 0, builtin: 0, unresolved: 0,
-                    cursorFile: 0 - 1, cursorLine: 0, cursorCol: 0,
+                    completing: false, cursorFile: 0 - 1, cursorLine: 0, cursorCol: 0,
                     queryFile: 0 - 1, queryLine: 0, queryCol: 0, queryType: "" }
 }
 
@@ -1347,6 +1350,7 @@ fn ixWalkChainDecls(inout ix: Ix, inout src: IxSources, inout w: IxWalk, head: P
     while (nodeExists(ptr)) {
         let node = ptr_to_node(ptr)
         ptr = node.next
+        if (w.completing and node.file != w.cursorFile) { continue }
         match (node.kind) {
             NodeKind.FUNCTION => { ixWalkFunction(ix, src, w, node) }
             NodeKind.EXTERN_FUNCTION => { ixWalkFunction(ix, src, w, node) }
@@ -1420,6 +1424,8 @@ fn ixEmitCallLabels(inout ix: Ix, inout src: IxSources, inout w: IxWalk) {
 public fn ixWalk(inout ix: Ix, inout src: IxSources, inout w: IxWalk, merged: ASTNode) {
     ixWalkChainDecls(ix, src, w, merged.child1)
     ixWalkChainDecls(ix, src, w, merged.child2)
+    // References alone, which a completion does not report.
+    if (w.completing) { return }
     ixEmitCallLabels(ix, src, w)
     ixNoteSplitPrints(ix, src, w)
 }

@@ -149,10 +149,30 @@ public fn readSource(path: String) -> String {
 
 // Every question the resolver asks the file system, noted for `--emit-deps`: an answer of "no"
 // is an input too, since the file that would change it can appear later.
+//
+// The answers are kept while the imports are being merged: the merge writes no file, and it asks about the
+// same few hundred paths tens of thousands of times.
+private let mut probeAnswers: HashMap<String, Int>
+private let mut probeKeeping = false
+
 private fn probeFile(path: String) -> Bool {
     if (path.equals("")) { return false }
+    if (probeKeeping) {
+        let known = probeAnswers.getOr(path, 0 - 1)
+        if (known == 1) { return true }
+        // Noted each time, as before: the list of inputs reads the same.
+        if (known == 0) {
+            depsNote("absent", path)
+            return false
+        }
+    }
     let found = fileExists(path)
     if (found == false) { depsNote("absent", path) }
+    if (probeKeeping) {
+        let mut answer = 0
+        if (found) { answer = 1 }
+        probeAnswers.set(path.clone(), answer)
+    }
     return found
 }
 
@@ -1261,6 +1281,14 @@ private fn mergeModuleImports(merged: ASTNode, module: ASTNode, baseDir: String,
     return seen
 }
 
+// Where this compiler is, asked once: it cannot move under a compile, and each answer resolves a path.
+private let mut knownCompilerDirectory = ""
+
+private fn compilerDirectory() -> String {
+    if (knownCompilerDirectory.equals("")) { knownCompilerDirectory = executableDirectory() }
+    return knownCompilerDirectory.clone()
+}
+
 // The library that ships with the running compiler: the `stdlib/` beside it, found as its runtime
 // bitcode is -- in the compiler's own directory (a project's profile directory, which is a
 // toolchain of its own, or a bare generation, whose directory holds a source copy), else one
@@ -1269,7 +1297,7 @@ private fn mergeModuleImports(merged: ASTNode, module: ASTNode, baseDir: String,
 // compiled with the program. There is no setting that points anywhere else: a different library
 // is a different compiler. "" when there is none.
 public fn libraryRoot() -> String {
-    let beside = executableDirectory()
+    let beside = compilerDirectory()
     let local = joinPath(beside, "stdlib")
     if (probeDirectory(local)) { return local }
     let installed = joinPath(directoryOf(beside), "stdlib")
@@ -1447,8 +1475,21 @@ private fn resolvedFromLibrary(moduleName: String, importPath: String) -> Bool {
 
 // Only the library beside this executable and its own packaging snapshot are
 // eligible origins. In particular, a symlink to a project file cannot opt in.
+// Each answer resolves both paths, and the same file is asked about for every name it declares. Only a
+// yes is kept: a path that is not inside may be one that does not exist yet.
+private let mut insideKnown: HashMap<String, Int>
+private let mut insideOpened = false
+
 private fn insideLibrary(root: String, path: String) -> Bool {
-    return compiler_path_within(root, path) == 1
+    if (insideOpened == false) {
+        insideKnown = HashMap<String, Int>()
+        insideOpened = true
+    }
+    let key = root.concat("\n", path)
+    if (insideKnown.contains(key)) { return true }
+    let inside = compiler_path_within(root, path) == 1
+    if (inside) { insideKnown.set(key, 1) }
+    return inside
 }
 
 private let mut entryLibrary = ""
@@ -1656,9 +1697,8 @@ private fn preludeNameFound(name: String, file: Int) -> Int {
 // Whether the program writes what `module` is for: a type it declares, or the syntax that asks the
 // language for one of its items (a vector or map literal, a String used as more than an argument).
 private fn preludeModuleWritten(module: String) -> Bool {
-    for need in 0..<preludeNeedCount() {
-        let name = preludeNeedName(need)
-        if (name.startsWith("lang:") == false) { continue }
+    for n in 0..<preludeLangNeedCount() {
+        let name = preludeNeedName(preludeLangNeed(n))
         // A bracket literal counts for its methods too: an array's are the vector module's.
         if (libraryLangModule(name.substring(5, name.length - 5)).equals(module)) { return true }
     }
@@ -1758,6 +1798,8 @@ public fn resolveImports(module: ASTNode, baseDir: String, entryPath: String) ->
     ir_reset_decl_index()
     // The checker's lookup index (sema/decl_index.psm) describes the finished chain, so it is off while this one is made.
     declIndexDisable()
+    probeAnswers = HashMap<String, Int>()
+    probeKeeping = true
     // Selections are recorded by the merge below and read by sema, so this is
     // the one point where the previous run's are gone and this run's are not
     // yet made.
@@ -1824,5 +1866,6 @@ public fn resolveImports(module: ASTNode, baseDir: String, entryPath: String) ->
     // payload types are still type parameters.
     enumDesugarModule(merged)
     declIndexEnable()
+    probeKeeping = false
     return merged
 }

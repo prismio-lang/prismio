@@ -1,0 +1,20 @@
+// A generic impl gives the trait to the instances whose arguments meet its bound, and to no others.
+
+trait Weight {
+    fn weight(self) -> Int
+}
+
+struct Box<T> { inner: T }
+
+impl<T: Weight> Weight for Box<T> {
+    fn weight(self) -> Int { return 1 }
+}
+
+struct Feather { n: Int }
+
+fn weigh<T: Weight>(value: T) -> Int { return value.weight() }
+
+fn main() -> Int {
+    // expect-error: Weight
+    return weigh(Box<Feather> { inner: Feather { n: 0 } })
+}

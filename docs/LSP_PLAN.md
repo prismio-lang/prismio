@@ -8,40 +8,8 @@ compiler, the semantic index included, is [IDE_PROTOCOL.md](../IDE_PROTOCOL.md).
 [INTELLIJ_PLAN.md](INTELLIJ_PLAN.md); hints, gray-out and quick fixes are [LINT_PLAN.md](LINT_PLAN.md).
 
 The groups below come from an audit on 2026-12-27 (compiler built 26 Dec, Apple M5, machine under other load, so
-wall times are approximate and instruction counts are the ones to compare). Groups 1 (the bugs) and 2 (responsiveness)
-are done. Do the rest in order. **Delete an item when it is done.**
-
-## Group 3: the compiler's part of the time
-
-What one check retires, in instructions:
-
-| Program | parse and imports | sema | index | total |
-|---|---|---|---|---|
-| `lsp/main.psm` | 1.2 G | 0.8 G | 0.8 G | 2.8 G |
-| `src/main.psm` (141,000 lines) | 9.8 G | 11.6 G | 13.2 G | 34.5 G |
-
-**Every change here must leave the generated IR byte-identical** (CLAUDE.md, *Runtime surface*).
-
-**3.1 Linear searches in the checker.** Shares are of a profile that missed the start of the run:
-- `langDeclarationCount` and `langDeclarationAt` (`src/ast/lang_marks.psm`), about 16%: compare every language item by
-  name on every question. Index them by id.
-- `monoImplements` (`src/sema/generics.psm`), about 10%, inlined into `monoCheckOneBound`: walks every declaration of the program
-  for each bound. Index `impl` declarations by trait in `src/sema/decl_index.psm`, keeping source order.
-- `packTemplateNamed` (`src/sema/packs.psm`), about 3%: the same walk for packs.
-- `importsModuleId` (`src/symbols/declarations.psm`), about 1.5%: scans every import of every file.
-
-**3.2 File probes.** `file_exists` (`runtime/`) opens and closes the file; use `stat`, and keep its answer for a directory what it is
-now. The compiler also asks for its own executable's directory and the library root over and over: ask once.
-
-**3.3 Completion writes the whole index.** About 24,300 lines to use 525 in a small program, 317,000 to use 749 in the compiler.
-With `--complete`, write only the `context` and `completion` records, and skip the work behind the rest.
-
-**3.4 The index is not grouped by file.** Every request reads all of it four or five times; one file needs 1.7 MB of the compiler's
-30 MB. Group records by file and record where each group starts, so a request reads its own part. Only worth doing if hover
-on the compiler (about 47 ms) is still above 20 ms after the rest; ordinary programs answer in 3 ms.
-
-A parse cache is **not** the first thing to build: parsing and imports are 28% of the compiler's check. It becomes interesting
-once 3.1 to 3.3 are done, since it is the largest part for an ordinary program (44%).
+wall times are approximate and instruction counts are the ones to compare). Groups 1 (the bugs), 2 (responsiveness)
+and 3 (the compiler's part of the time) are done; group 4 is left. **Delete an item when it is done.**
 
 ## Group 4: simplify
 
@@ -85,4 +53,4 @@ The manifest loader still leaks on every load, so the server never loads one on 
 | **Missing requests** | Implementation, call and type hierarchy, selection ranges, `willRenameFiles`, semantic token ranges and deltas, `completionItem/resolve`. | Add each in `lsp/features.psm` and `lsp/server.psm`. |
 | **Windows** | The suite has run on the ARM64 VM; no editor has been run on Windows, and long runs have not. A path in a spelling other than the two the server canonicalises (an 8.3 name, a directory in other case) does not match. | Run an editor on the VM; then 8.3 names and path case in `overlayKey` (`src/driver/imports.psm`). |
 | **VS Code** | Not recorded as used by hand, nor its icons seen in a window. Not on Open VSX (checked 2026-11-29). It watches files itself as well as through the server's registration, so a save may arrive twice (from reading). | A session in the Extension Development Host; drop one watcher; publish to Open VSX. |
-| **More speed** | See group 3. | A parse cache keyed by content; an item summary so that only the edited function is rechecked (`semaFunction`, `src/sema/checker.psm`); a warmed process that forks for each check, which needs no reset of the frontend but does not exist on Windows. |
+| **More speed** | A check of the compiler is about 10 G instructions, a completion 12 G. Hover on `src/sema/checker.psm` takes 17 ms, reading the whole 30 MB index; grouping the index by file is worth doing only if that grows. | A cheaper function boundary: `ir_clear_local_var_types` (`src/symbols/bindings.psm`) relinks every module-level binding and `$fn$` key for each function. A parse cache keyed by content; an item summary so that only the edited function is rechecked (`semaFunction`, `src/sema/checker.psm`); a warmed process that forks for each check, which needs no reset of the frontend but does not exist on Windows. |

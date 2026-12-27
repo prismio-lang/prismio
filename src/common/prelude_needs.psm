@@ -23,6 +23,8 @@ let mut preludeFiles: Vec<Int>
 let mut preludeLines: Vec<Int>
 let mut preludeCols: Vec<Int>
 let mut preludeSeen: HashMap<String, Int>
+// The needs that are lang items, by their index above: asked about once for every candidate module.
+let mut preludeLang: Vec<Int>
 // Every name any file looked up.
 let mut preludeAny: HashMap<String, Int>
 // A zero-filled global `Vec` is not an empty one.
@@ -38,6 +40,7 @@ public fn preludeReset() {
     preludeFiles = []
     preludeLines = []
     preludeCols = []
+    preludeLang = []
     preludeSeen = HashMap<String, Int>()
     preludeAny = HashMap<String, Int>()
     preludeOpened = true
@@ -54,6 +57,14 @@ public fn preludeNeedCount() -> Int {
     return preludeNames.length
 }
 
+public fn preludeLangNeedCount() -> Int {
+    if (preludeOpened == false) { return 0 }
+    return preludeLang.length
+}
+
+// The index, among all the needs, of the `n`th that is a lang item.
+public fn preludeLangNeed(n: Int) -> Int { return preludeLang[n] }
+
 public fn preludeNeedName(at: Int) -> String { return preludeNames[at].clone() }
 public fn preludeNeedFile(at: Int) -> Int { return preludeFiles[at] }
 public fn preludeNeedLine(at: Int) -> Int { return preludeLines[at] }
@@ -66,6 +77,7 @@ public fn preludeNote(name: String, file: Int, line: Int, col: Int) {
     if (preludeSeen.contains(key)) { return }
     preludeSeen.set(key, 1)
     preludeAny.set(name.clone(), 1)
+    if (name.startsWith("lang:")) { preludeLang.push(preludeNames.length) }
     preludeNames.push(name.clone())
     preludeFiles.push(file)
     preludeLines.push(line)

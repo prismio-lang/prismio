@@ -178,6 +178,13 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   struct-variant fields end at a comma or a line break. `enum Value { Some Int }` declared two
   variants; it is now `P3028`. Struct-variant fields, which needed commas, may use line breaks.
 
+- **Checking a program takes about half the work.** The type checker searched every declaration,
+  language item, import and template for each question, and asked the file system for the same few
+  hundred paths tens of thousands of times. `prismio check` of the compiler takes 54% fewer instructions
+  (21.3 G to 9.8 G), of the language server 52% fewer (2.36 G to 1.14 G), and completion, which now
+  writes only what it offers, 72% and 67% fewer. Diagnostics, the index and the generated code are
+  identical.
+
 - **Large programs compile with less work.** The pass that bounds integer parameters searched lists of
   names for every identifier. Compiling the compiler takes 19% fewer instructions (152.9 G to 123.4 G)
   and 18% less peak memory (2.67 GB to 2.18 GB), with identical output.

@@ -1899,10 +1899,25 @@ def lsp_recording_shim(directory):
 
 @harness_test("lsp_schedule", suite="tooling", resources={"cpu": 2, "mem": 500})
 def run_lsp_schedule_test():
-    """What the server runs and when: a completion beside the other requests, which cancel, a time limit
-    and `shutdown` stop; diagnostics while typing without pause; no check for a save or a change that
-    changed nothing; the client's capabilities; refresh requests; and compiler answers asked once."""
-    print(f"\n{BLUE}--- Running lsp_schedule ---{RESET}")
+    """What runs beside what: a completion beside the other requests, which cancel, a time limit and
+    `shutdown` stop; diagnostics while typing without pause; and a document's own program first."""
+    return lsp_scheduling("lsp_schedule", ("completion beside", "completion past its limit", "shutdown",
+                                           "idle after shutdown", "typing", "another program while one is checked",
+                                           "own program first"),
+                          "lsp_schedule: completion beside other work, and checks while typing")
+
+
+@harness_test("lsp_triggers", suite="tooling", resources={"cpu": 2, "mem": 500})
+def run_lsp_triggers_test():
+    """What starts a check: no check for a save or a change that changed nothing; the client's capabilities
+    and refresh requests; compiler answers asked once; and an unsaved manifest's own text."""
+    return lsp_scheduling("lsp_triggers", ("disk", "no registration", "registration", "refresh", "no refresh",
+                                           "asked once", "unsaved manifest"),
+                          "lsp_triggers: checks only when something changed, as the client can take them")
+
+
+def lsp_scheduling(test, wanted, passed):
+    print(f"\n{BLUE}--- Running {test} ---{RESET}")
     if sys.platform == "win32":
         print("  (compiler stand-ins are shell scripts: not run on Windows)")
         return True
@@ -1918,7 +1933,12 @@ def run_lsp_schedule_test():
                               "inlayHint": {"refreshSupport": True},
                               "semanticTokens": {"refreshSupport": True}}}
 
+    ran = []
+
     def scenario(name, run, capabilities=None, limit=None):
+        if name not in wanted:
+            return
+        ran.append(name)
         with tempfile.TemporaryDirectory(prefix="prismio-lsps-") as tmp:
             root = Path(tmp).resolve()
             (root / "build.ums").write_text(lsp_manifest_text([("p", "main.psm")]))
@@ -2261,8 +2281,8 @@ def run_lsp_schedule_test():
 
     scenario("unsaved manifest", unsaved)
 
-    return lsp_report("lsp_schedule", problems,
-                      "lsp_schedule: completion beside other work, checks while typing and only when something changed")
+    note(sorted(ran) == sorted(wanted), f"every scenario named was run: {ran}")
+    return lsp_report(test, problems, passed)
 
 
 @harness_test("lsp_reliability", suite="tooling", resources={"cpu": 2, "mem": 500})

@@ -120,6 +120,7 @@ private fn constDepthLimit() -> Int { return 200 }
 private struct ConstEval {
     module: Ptr,
     symbols: Vec<String>,
+    symbolIds: HashMap<String, Int>,
     envName: Vec<Int>,
     envType: Vec<Int>,
     envValue: Vec<I64>,
@@ -137,7 +138,7 @@ private struct ConstEval {
 }
 
 private fn newConstEval(module: ASTNode) -> ConstEval {
-    return ConstEval { module: node_to_ptr(module), symbols: [], envName: [], envType: [], envValue: [],
+    return ConstEval { module: node_to_ptr(module), symbols: [], symbolIds: HashMap<String, Int>(), envName: [], envType: [], envValue: [],
                        envFlags: [], texts: [], base: 0, steps: 0, depth: 0, failed: false, why: "", at: ptr_null(),
                        jumpLabel: "", returned: 0 as I64, returnedBool: false }
 }
@@ -179,11 +180,9 @@ impl ConstEval {
     }
 
     private fn intern(self, text: String) -> Int {
-        let mut i = 0
-        while (i < self.symbols.length) {
-            if (self.symbols[i].equals(text)) { return i }
-            i = i + 1
-        }
+        let known = self.symbolIds.getOr(text, 0 - 1)
+        if (known >= 0) { return known }
+        self.symbolIds.set(text.clone(), self.symbols.length)
         self.symbols.push(text.clone())
         return self.symbols.length - 1
     }

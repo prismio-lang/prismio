@@ -25,10 +25,20 @@ let mut declTraitNodes: Vec<Ptr>
 let mut declConstImpls: Vec<Ptr>
 // Every impl, for the conformance question.
 let mut declImpls: Vec<Ptr>
+// The generic templates (`module.child2`) by name: `declTemplateNodes[i]`, and `declTemplateLater[i]`, the
+// next of the same name (-1: none). Built for `declTemplateModule` on the first lookup. Only
+// monoCollectTemplates writes that chain, and it says so (`declTemplatesChanged`), so unlike the index
+// above this one holds while the merge is still running.
+let mut declTemplateNodes: Vec<Ptr>
+let mut declTemplateLater: Vec<Int>
+let mut declTemplateFirstOf: HashMap<String, Int>
+let mut declTemplatesBuilt = false
+let mut declTemplateModule: Ptr
 
 public fn declIndexDisable() {
     declIndexActive = false
     declIndexBuilt = false
+    declTemplatesBuilt = false
 }
 
 public fn declIndexEnable() {
@@ -99,6 +109,58 @@ public fn declIndexConstImplCount(module: ASTNode) -> Int {
 
 public fn declIndexConstImplAt(index: Int) -> Ptr {
     return declConstImpls[index]
+}
+
+// Every impl in the chain, in its order, for a question about the impls of one trait. Read the count
+// again after each: checking one impl can instantiate another, which lands at the end.
+public fn declIndexImplCount(module: ASTNode) -> Int {
+    if (declIndexBuilt == false) { declIndexBuild(module) }
+    return declImpls.length
+}
+
+public fn declIndexImplAt(index: Int) -> Ptr {
+    return declImpls[index]
+}
+
+public fn declTemplatesChanged() {
+    declTemplatesBuilt = false
+}
+
+fn declTemplatesBuild(module: ASTNode) {
+    declTemplateNodes = []
+    declTemplateLater = []
+    declTemplateFirstOf = HashMap<String, Int>()
+    let mut last = HashMap<String, Int>()
+    let mut p = module.child2
+    while (nodeExists(p)) {
+        let stmt = ptr_to_node(p)
+        let at = declTemplateNodes.length
+        declTemplateNodes.push(p)
+        declTemplateLater.push(0 - 1)
+        if (last.contains(stmt.s1)) {
+            declTemplateLater[last.getOr(stmt.s1, 0)] = at
+        } else {
+            declTemplateFirstOf.set(stmt.s1.clone(), at)
+        }
+        last.set(stmt.s1.clone(), at)
+        p = stmt.next
+    }
+    declTemplatesBuilt = true
+    declTemplateModule = node_to_ptr(module)
+}
+
+// The templates named `name`, in chain order: the first (-1: none), the next of one, and the node.
+public fn declTemplateFirst(module: ASTNode, name: String) -> Int {
+    if (declTemplatesBuilt == false or declTemplateModule != node_to_ptr(module)) { declTemplatesBuild(module) }
+    return declTemplateFirstOf.getOr(name, 0 - 1)
+}
+
+public fn declTemplateNext(cursor: Int) -> Int {
+    return declTemplateLater[cursor]
+}
+
+public fn declTemplateAt(cursor: Int) -> ASTNode {
+    return ptr_to_node(declTemplateNodes[cursor])
 }
 
 // Whether an impl in the chain gives `typeName` the trait `traitName`. Asked for every `return`, assignment and push

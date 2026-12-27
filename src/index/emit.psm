@@ -169,6 +169,17 @@ fn ixMarkOverloadsUsed(inout ix: Ix) {
     }
 }
 
+// What `--complete` answers: the context and completion records of the walk, and the last line that says the
+// run finished. A client that completes reads nothing else, and the rest is thirty times as long.
+public fn ixWriteCompletions(ix: Ix, path: String) -> Bool {
+    let mut lines: Vec<String> = []
+    for line in ix.out {
+        if (line.startsWith("{\"k\":\"c")) { lines.push(line.clone()) }
+    }
+    lines.push("{\"k\":\"stats\",\"decls\":0,\"resolved\":0,\"builtin\":0,\"unresolved\":0}")
+    return writeFile(path, lines.join("\n").concat("\n"))
+}
+
 // Writes the index to `path`: the files, then the declarations worth writing, then what the walk found.
 public fn ixWrite(inout ix: Ix, inout src: IxSources, path: String, resolved: Int, builtin: Int, unresolved: Int) -> Bool {
     let mut lines: Vec<String> = []
