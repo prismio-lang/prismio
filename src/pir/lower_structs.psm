@@ -210,7 +210,10 @@ public fn pirLowerStruct(program: PirProgram, f: PirFunc, l: PirLowering, node: 
             if (l.ok == false) { return }
             // A struct a call just made is nobody else's to write to; one it hands back,
             // or an element it lends, is still where a later field's call can reach it.
-            let copied = program.types.kind[f.valType[value]] == PirTypeKind.STRUCT and irPirCallIsFresh(source) == false
+            // A constructor made in another's block stores a pointer field's value as it is.
+            let held = written.i3 == 2 and irPirFieldIsInline(at, ptr_to_node(field).s1) == false
+            let copied = held == false and program.types.kind[f.valType[value]] == PirTypeKind.STRUCT
+                    and irPirCallIsFresh(source) == false
                     and pirMakesNew(program, source) == false
                     and pirKeepsPointer(at, field) == false
             if (copied or (pirIsNumberArray(program.types, f.valType[value])

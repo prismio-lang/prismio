@@ -23,6 +23,7 @@ import ir.loop_reuse
 import sema.references
 import ir.expr
 import ir.pir_owned
+import ir.stmt
 
 private fn pirIsOwnedValue(program: PirProgram, f: PirFunc, value: Int) -> Bool {
     return pirIsOwnedType(program.types, f.valType[value])
@@ -351,13 +352,11 @@ private fn pirNamesElementQuietly(l: PirLowering, at: Ptr) -> Bool {
 // evaluates it, and PIR has run the later field's call by then. So a step copies it where the
 // source writes it, after the node that made its value. One read by name has no node, and is
 // left refused.
-// A constructor in a function with a `sink` parameter is left too: the walk may make it in
-// the block of the one it takes apart (beginArmReuse), which no step does.
-private fn pirMarkStaged(program: PirProgram, l: PirLowering, head: Ptr, sinks: Bool) {
+private fn pirMarkStaged(program: PirProgram, l: PirLowering, head: Ptr) {
     let mut p = head
     while (nodeExists(p)) {
         let n = ptr_to_node(p)
-        if (n.kind == NodeKind.STRUCT_LITERAL_EXPR and (sinks == false or pirIsConstructor(n) == false)) {
+        if (n.kind == NodeKind.STRUCT_LITERAL_EXPR) {
             let mut field = n.child1
             while (nodeExists(field)) {
                 let source = ptr_to_node(field).child1
@@ -374,20 +373,11 @@ private fn pirMarkStaged(program: PirProgram, l: PirLowering, head: Ptr, sinks: 
                 field = ptr_to_node(field).next
             }
         }
-        pirMarkStaged(program, l, n.child1, sinks)
-        pirMarkStaged(program, l, n.child2, sinks)
-        pirMarkStaged(program, l, n.child3, sinks)
+        pirMarkStaged(program, l, n.child1)
+        pirMarkStaged(program, l, n.child2)
+        pirMarkStaged(program, l, n.child3)
         p = n.next
     }
-}
-
-private fn pirIsConstructor(literal: ASTNode) -> Bool {
-    let mut field = literal.child1
-    while (nodeExists(field)) {
-        if (ptr_to_node(field).s1.equals("$tag")) { return true }
-        field = ptr_to_node(field).next
-    }
-    return false
 }
 
 private fn pirMarkStagedField(l: PirLowering, literal: Ptr, field: Ptr, source: Ptr) {
@@ -874,6 +864,27 @@ private fn pirScanStatement(program: PirProgram, l: PirLowering, at: Ptr) {
     }
 }
 
+// Marks each constructor the walk makes in the block its `match` arm takes apart, which the
+// emitter then does too.
+private fn pirMarkReuse(decl: Ptr, head: Ptr) {
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        if (n.kind == NodeKind.MATCH_STATEMENT and matchBindsPayload(n)) {
+            let mut arm = n.child2
+            while (nodeExists(arm)) {
+                let reused = irArmReuseConstructor(decl, n, ptr_to_node(arm))
+                if (nodeExists(reused)) { ptr_to_node(reused).i3 = 2 }
+                arm = ptr_to_node(arm).next
+            }
+        }
+        pirMarkReuse(decl, n.child1)
+        pirMarkReuse(decl, n.child2)
+        pirMarkReuse(decl, n.child3)
+        p = n.next
+    }
+}
+
 public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl: ASTNode) {
     let mut param = decl.child1
     while (nodeExists(param)) {
@@ -884,17 +895,10 @@ public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl:
         if (f.op[node] == PirOp.GLOBAL_SET) { l.globalStores.insert(addressOf(f.nodeAst[node]) as U64, 1) }
     }
     pirScanUses(l, decl.child2)
+    pirMarkReuse(node_to_ptr(decl), decl.child2)
     if (l.borrowers.contains("$borrow") and pirMarkTemporaryReads(l, decl.child2, false)) { l.named = true }
     if (l.borrowers.contains("$borrow") and pirMarkReaderElements(program, l, decl.child2)) { l.named = true }
-    if (l.borrowers.contains("$borrow")) {
-        let mut sinks = false
-        let mut given = decl.child1
-        while (nodeExists(given)) {
-            if (ptr_to_node(given).s2.equals("sink")) { sinks = true }
-            given = ptr_to_node(given).next
-        }
-        pirMarkStaged(program, l, decl.child2, sinks)
-    }
+    if (l.borrowers.contains("$borrow")) { pirMarkStaged(program, l, decl.child2) }
     pirScanBlock(program, l, decl.child2)
     if (l.borrowers.keys().length > 1) { l.named = true }
     if (l.owned or semaRefsTakesAddress(decl.child2) or (l.named == false and pirElementsNeedNames(program, f, l))) {
