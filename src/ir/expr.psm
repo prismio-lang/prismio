@@ -266,6 +266,12 @@ public fn irNeverOwns(body: Ptr, name: String) -> Bool {
     return chainAssignsName(body, name) and astAnyChain(body, |n: ASTNode| nodeGivesOwned(n, name)) == false
 }
 
+// Whether some assignment to `name` gives it what it does not own, so that no scope and no
+// later assignment releases anything under the name.
+public fn irNeverReleases(body: Ptr, name: String) -> Bool {
+    return chainAssignsUnowned(body, name)
+}
+
 private fn nodeGivesOwned(n: ASTNode, name: String) -> Bool {
     if (n.kind == NodeKind.VARIABLE_DECL) {
         return n.s1.equals(name) and nodeExists(n.child2) and nodeProducesOwnedValue(n.child2)
