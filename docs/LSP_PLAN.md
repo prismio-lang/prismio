@@ -26,7 +26,6 @@ server to its limit; run it after any change to what the server keeps.
 
 | Item | State | To finish it |
 |---|---|---|
-| **Signature help offsets** | A parameter's place in the label is sent in bytes, and a client counts UTF-16 code units, so a signature with a non-ASCII name before a parameter is marked a few characters late. | Convert the offsets of `parameterSpans` (`lsp/signature.psm`) in `featureSignatureEntry` when the client counts UTF-16. |
 | **Code lens** | VS Code (`manifest.ts`) and JetBrains (`UmsManifest.java`) each parse `build.ums` to offer Run and Debug. | Serve lenses from the manifest the server already reads, then delete both. |
 | **Workspaces** | Only `rootUri` is read: no `workspaceFolders`, `workspace/didChangeConfiguration` or per-folder settings. | Read `workspaceFolders`; the importer search's stop directory depends on it. |
 | **Text sync** | Every change sends the whole document. | Incremental sync, if a large file shows the cost. |

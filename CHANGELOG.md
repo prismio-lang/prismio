@@ -227,6 +227,9 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
   imports in sorted order, not after the last one. Neither puts one above a `module` header any more, which
   was `P3021`, or joins it to a last line that has no line break.
 
+- **Language server: signature help marks the right text.** A parameter's place in the signature was sent in
+  bytes to a client that counts UTF-16 code units, so any non-ASCII character before it moved the mark.
+
 - **Language server: the first completion in a file knows its names.** Asked before the file had been
   checked, a file the manifest's program does not read was offered keywords only.
 

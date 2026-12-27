@@ -53,6 +53,22 @@ fn positionIsContinuation(byte: Int) -> Bool {
     return byte >= 128 and byte < 192
 }
 
+// How many UTF-16 code units the bytes `from..<to` of `text` are.
+fn positionUnitsBetween(text: String, from: Int, to: Int) -> Int {
+    let mut units = 0
+    for at in from..<to {
+        let byte = text.byteAt(at)
+        if (positionIsContinuation(byte) == false) { units = units + positionUtf16Units(byte) }
+    }
+    return units
+}
+
+// Byte `at` of a string the server sends, such as a signature, as the client counts it from the string's start.
+public fn clientOffset(text: String, at: Int, utf16: Bool) -> Int {
+    if (utf16 == false) { return at }
+    return positionUnitsBetween(text, 0, at)
+}
+
 impl LineIndex {
     // The 0-based line holding byte `offset`: the last one that starts at or before it.
     public fn lineOf(self, offset: Int) -> Int {
@@ -93,13 +109,9 @@ impl LineIndex {
         let start = self.lineStart(zeroLine)
         let stop = start + positionZeroBased(byteColumn)
         let limit = self.lineEnd(zeroLine)
-        let mut units = 0
-        let mut at = start
-        while (at < stop and at < limit) {
-            let byte = self.text.byteAt(at)
-            if (positionIsContinuation(byte) == false) { units = units + positionUtf16Units(byte) }
-            at = at + 1
-        }
+        let mut end = stop
+        if (end > limit) { end = limit }
+        let mut units = positionUnitsBetween(self.text, start, end)
         // A column past the end of the line counts the characters it would have had.
         if (stop > limit) { units = units + (stop - limit) }
         return Position { line: zeroLine, character: units }

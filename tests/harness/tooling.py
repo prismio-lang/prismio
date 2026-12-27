@@ -3077,6 +3077,45 @@ def run_lsp_features_completion_race_test():
     return lsp_report("lsp_features_completion_race", problems, "a late completion does not skip a program")
 
 
+@harness_test("lsp_features_signature_offsets", suite="tooling", resources={"cpu": 2, "mem": 500})
+def run_lsp_features_signature_offsets_test():
+    """Where signature help marks each parameter is counted as the client counts: UTF-16 code units, or
+    bytes under `utf-8`, with letters of two, three and four bytes before and inside the parameters."""
+    print(f"\n{BLUE}--- Running lsp_features_signature_offsets ---{RESET}")
+    sys.path.insert(0, str(TEST_DIR))
+    from lsp_client import LspClient
+    problems, note = lsp_problems()
+    # U+00E9 is two bytes and one unit, U+5024 three and one, U+2000B four and two (a surrogate pair).
+    wide = "\u00e9\u5024\U0002000b"
+    parameters = [f"a{wide}: Int", f"{wide}: Int", "plain: Int"]
+    signature = f"fn f{wide}({', '.join(parameters)}) -> Int"
+    call = f"    return f{wide}(1, 2, 3)"
+    text = f"{signature} {{ return plain }}\n\nfn main() -> Int {{\n{call}\n}}\n"
+    for encoding, codec, width in (("utf-16", "utf-16-le", 2), ("utf-8", "utf-8", 1)):
+        with tempfile.TemporaryDirectory(prefix="prismio-lspo-") as tmp:
+            file = Path(tmp).resolve() / "main.psm"
+            file.write_text(text, encoding="utf-8")
+            client = LspClient([str(PRISMIO_EXE), "lsp"], env={"PRISMIO_INTERNAL_HOSTED": "1"})
+            try:
+                client.initialize(None, {"general": {"positionEncodings": [encoding]}})
+                client.notify("textDocument/didOpen", {"textDocument": {"uri": file.as_uri(), "languageId": "prismio",
+                                                                         "version": 1, "text": text}})
+                column = len(call[:call.index("1")].encode(codec)) // width
+                reply = client.request("textDocument/signatureHelp",
+                                       {"textDocument": {"uri": file.as_uri()},
+                                        "position": {"line": 3, "character": column}}, 60)
+                first = ((reply.get("result") or {}).get("signatures") or [{}])[0]
+                encoded = first.get("label", "").encode(codec)
+                marked = [encoded[a * width:b * width].decode(codec, "replace")
+                          for a, b in (p["label"] for p in first.get("parameters", []))]
+                note(marked == parameters, f"{encoding}: the parameters marked are {marked}, not {parameters}")
+                client.shutdown()
+            except Exception as error:
+                problems.append(f"{encoding}: the session failed: {type(error).__name__}: {error}")
+                client.close()
+    return lsp_report("lsp_features_signature_offsets", problems, "signature help counts as the client does")
+
+
 @harness_test("lsp_features_requests", suite="tooling", resources={"cpu": 2, "mem": 500})
 def run_lsp_features_requests_test():
     """A request made while a check is pending waits for it and sees the edit, a waiting request

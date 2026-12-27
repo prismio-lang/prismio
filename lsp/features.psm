@@ -410,8 +410,8 @@ fn featureCommasBetween(text: String, open: Int, offset: Int) -> Int {
 
 // One signature as the protocol has it: the label, its comment, and where each parameter sits in the label.
 // The parameters are read from the label itself, so a library function, which the index records no
-// parameters for, has them too. Returns how many.
-fn featureSignatureEntry(out: JsonWriter, label: String, doc: String) -> Int {
+// parameters for, has them too; their places in it are counted as the client counts. Returns how many.
+fn featureSignatureEntry(out: JsonWriter, label: String, doc: String, utf16: Bool) -> Int {
     out.beginObject()
     out.key("label")
     out.string(label)
@@ -431,8 +431,8 @@ fn featureSignatureEntry(out: JsonWriter, label: String, doc: String) -> Int {
         out.beginObject()
         out.key("label")
         out.beginArray()
-        out.int(span.from)
-        out.int(span.to)
+        out.int(clientOffset(label, span.from, utf16))
+        out.int(clientOffset(label, span.to, utf16))
         out.endArray()
         out.endObject()
     }
@@ -464,19 +464,19 @@ public fn featureSignatureHelp(q: FeatureQuery, docs: Documents, loc: Locator, o
     if (ref.to < 0) {
         // Something the compiler provides and no source declares (`v.push(`): the reference carries its signature.
         if (ref.sig.equals("")) { return "null".clone() }
-        parameters = featureSignatureEntry(out, ref.sig, ref.doc)
+        parameters = featureSignatureEntry(out, ref.sig, ref.doc, q.utf16)
     } else {
         let decl = indexDecl(q.index, ref.to)
         if (decl.found == false or decl.sig.equals("") or (decl.kind.equals("fn") == false and decl.kind.equals("method") == false
                 and decl.kind.equals("extern") == false)) {
             return "null".clone()
         }
-        parameters = featureSignatureEntry(out, decl.sig, decl.doc)
+        parameters = featureSignatureEntry(out, decl.sig, decl.doc, q.utf16)
         // The other overloads: what shares its name and container (a library function and a method are
         // overloaded by their parameters), so the popup offers every way the call could be written.
         for other in indexNamed(q.index, decl.name, "fn method extern") {
             if (other.id == decl.id or other.container != decl.container or other.user != decl.user or other.sig.equals("")) { continue }
-            featureSignatureEntry(out, other.sig, other.doc)
+            featureSignatureEntry(out, other.sig, other.doc, q.utf16)
         }
     }
     out.endArray()
