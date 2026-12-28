@@ -1,7 +1,7 @@
 // A workload's `setup` and `measure` are one scope: what `setup` binds, `measure` reads.
 // The build ran out with `internal backend error: load from unknown local`.
 // The profile pass runs the workload while this file is built, so building it is the test.
-import std.io
+// `measure` prints nothing: the build's output is compared with the interpreter's.
 import std.string
 
 struct Cell { value: Int, name: String }
@@ -26,7 +26,8 @@ workload setup_read_by_measure {
     }
     measure {
         turns = turns + 1
-        println(tag.concat(" ", total(cells).toString(), " ", turns.toString()))
+        assert(tag.concat(turns.toString()).length == 4)
+        assert(total(cells) == 190)
     }
     repeat 3
 }

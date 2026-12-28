@@ -39,11 +39,8 @@ private let mut markData: Vec<Int>
 // The access-facts pass that proved this `+`/`-` cannot wrap, or 0. Kept apart from `markProof`: that
 // fact holds in every copy of the loop, and a copy re-marking the node for its own proof must not
 // erase it.
-private let mut markNowrap: Vec<Int>
 // The same pass's answer for a `%` by a literal: which conditional add or subtract replaces the
 // remainder (REM_* in src/ir/residues.psm), and the pass that gave it.
-private let mut markRemPass: Vec<Int>
-private let mut markRemForm: Vec<Int>
 // The reductions pass (ir/reductions.psm) that found this `+`/`-` to update a loop reduction, or 0.
 private let mut markReassoc: Vec<Int>
 
@@ -58,7 +55,6 @@ private let mut lastProof = 0
 private let mut factsOpened = false
 
 // Measurement switches, read once: 0 until asked, then 1 for off and 2 for on.
-private let mut nowrapSwitch = 0
 private let mut proofSwitch = 0
 private let mut traceSwitch = 0
 
@@ -71,9 +67,6 @@ private fn factsOpen() {
     markSlots = slots
     markProof = []
     markData = []
-    markNowrap = []
-    markRemPass = []
-    markRemForm = []
     markReassoc = []
     let rows = HashMap<Int, Int>()
     rangeRows = rows
@@ -189,9 +182,6 @@ private fn markIndexOrNew(node: Ptr) -> Int {
     markSlots.set(addressOf(node), slot)
     markProof.push(0)
     markData.push(0)
-    markNowrap.push(0)
-    markRemPass.push(0)
-    markRemForm.push(0)
     markReassoc.push(0)
     return slot
 }
@@ -202,34 +192,11 @@ public fn ir_range_proof_mark(node: Ptr, proof: Int, data: String) {
     markData[slot] = irNameId(data)
 }
 
-// `pass` is an `ir_range_proof_new` number, never reused, for the reason a proof's is.
-public fn ir_nowrap_mark(node: Ptr, pass: Int) {
-    let slot = markIndexOrNew(node)
-    markNowrap[slot] = pass
-}
-
-// The mark itself, which the analysis reads back while it walks.
-public fn ir_nowrap_marked(node: Ptr) -> Int {
-    let slot = markIndex(node)
-    if (slot < 0) { return 0 }
-    return markNowrap[slot]
-}
-
-// Whether a measurement switch is set to "0". `PRISMIO_NOWRAP=0` and `PRISMIO_RANGE_PROOFS=0` are
-// measurement switches, not modes: the facts are still computed and the loops still versioned, but
-// codegen is never told an op cannot wrap, or an access proved. They separate what the marks buy from
-// what the guards do, which a comparison against an older compiler cannot: that one differs in both.
+// Whether a measurement switch is set to "0". `PRISMIO_RANGE_PROOFS=0` is a measurement
+// switch, not a mode: the loops are still versioned, but codegen is never told an access
+// is proved. It separates what the marks buy from what the guards do.
 private fn switchIsOff(name: String) -> Bool {
     return (process.env(name) ?? "").equals("0")
-}
-
-public fn ir_nowrap_of(node: Ptr) -> Int {
-    if (nowrapSwitch == 0) {
-        nowrapSwitch = 2
-        if (switchIsOff("PRISMIO_NOWRAP")) { nowrapSwitch = 1 }
-    }
-    if (nowrapSwitch == 1) { return 0 }
-    return ir_nowrap_marked(node)
 }
 
 public fn ir_reassoc_mark(node: Ptr, pass: Int) {
@@ -243,25 +210,6 @@ public fn ir_reassoc_of(node: Ptr) -> Int {
     let slot = markIndex(node)
     if (slot < 0) { return 0 }
     return markReassoc[slot]
-}
-
-public fn ir_rem_form_mark(node: Ptr, pass: Int, form: Int) {
-    let slot = markIndexOrNew(node)
-    markRemPass[slot] = pass
-    markRemForm[slot] = form
-}
-
-// The form `pass` gave this `%`, or 0 (keep the remainder). `PRISMIO_NOWRAP=0` answers 0 here too: the
-// forms come from the same facts as the `nsw` marks.
-public fn ir_rem_form_of(node: Ptr, pass: Int) -> Int {
-    if (nowrapSwitch == 0) {
-        nowrapSwitch = 2
-        if (switchIsOff("PRISMIO_NOWRAP")) { nowrapSwitch = 1 }
-    }
-    if (nowrapSwitch == 1) { return 0 }
-    let slot = markIndex(node)
-    if (slot >= 0 and markRemPass[slot] == pass) { return markRemForm[slot] }
-    return 0
 }
 
 // The mark itself, whatever the measurement switch says: what the analysis asks when a second tier

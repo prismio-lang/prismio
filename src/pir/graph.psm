@@ -363,7 +363,7 @@ public fn pirPortNew(f: PirFunc, reg: Int, valueType: Int, mode: PirMode, name: 
 
 private let mut pirSitesKept = false
 
-// `--pir-emit` emits from the graph, so each place the source writes an operator stays a
+// Codegen emits from the graph, so each place the source writes an operator stays a
 // node of its own: what codegen reads off the syntax (no-wrap marks, a trap's line)
 // belongs to that place, and it runs where it is written whether or not it is read.
 public fn pirKeepSites(keep: Bool) { pirSitesKept = keep }

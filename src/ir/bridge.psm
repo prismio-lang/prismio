@@ -393,9 +393,6 @@ public extern fn ir_list_flat_zero_append(listValue: String, countValue: String,
 // Loop range proofs (ir/ranges.psm): a fresh proof number per analysed loop copy,
 // which of this loop's access nodes it covers, and the receiver's element base the
 // preheader loaded for each. The node is our own AST; the base is interned.
-// Access facts (ir/nowrap.psm): the pass that proved a `+`/`-` node cannot wrap.
-// `_of` is what codegen asks, which PRISMIO_NOWRAP=0 answers 0; `_marked` is the mark.
-// The same pass's form for a `%` by a literal (ir/residues.psm), 0 to keep it.
 public extern fn ir_array_alloca(elemType: String, count: Int) -> Int
 public extern fn ir_array_alloca_zeroed(elemType: String, count: Int) -> Int
 public extern fn ir_array_copy(elemType: String, count: Int, src: String) -> Int

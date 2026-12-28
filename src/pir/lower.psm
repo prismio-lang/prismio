@@ -1,5 +1,5 @@
-// The first slices of PIR-L (docs/PIR_PLAN.md §12, P9): a function as the instructions
-// codegen emits in place of its statements. Off unless the build asks (`--pir-emit`).
+// PIR-L (docs/PIR_PLAN.md §12, P9): a function as the instructions codegen emits it from.
+// Every function body is emitted from these; one this cannot lower is a compiler error.
 
 import common.source_files
 import std.io

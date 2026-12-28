@@ -36,6 +36,27 @@ def test_jobs():
         return granted
 
 
+# What the statements' walk answered for the programs below, recorded before it was removed
+# (2026-12-28): what PIR is held to. A new case is recorded by hand, from a run that is right
+# for reasons of its own.
+WALK_ANSWERS = TEST_DIR / "walk_answers.json"
+
+
+def walk_answer(key):
+    return json.loads(WALK_ANSWERS.read_text(encoding="utf-8"))[key]
+
+
+def as_recorded(value):
+    """`value` as the recorded answers hold it: JSON's types, and no path of this machine."""
+    return json.loads(json.dumps(value).replace(str(PROJECT_ROOT), "."))
+
+
+def check_walk_answer(key, value, problems):
+    got, want = as_recorded(value), walk_answer(key)
+    if got != want:
+        problems.append(f"{key}: expected {want}, got {got}")
+
+
 def run_command(cmd, capture=True):
     if capture:
         return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -217,6 +238,9 @@ __all__ = [
     "RED",
     "RESET",
     "TEST_DIR",
+    "as_recorded",
+    "check_walk_answer",
+    "walk_answer",
     "YELLOW",
     "_LLVM_LAYOUT_BITS",
     "_di_composite",

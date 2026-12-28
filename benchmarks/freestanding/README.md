@@ -78,7 +78,7 @@ compare narrowed by `NarrowWidenedCompare`, 11.08M left checked, see KNOWN_ISSUE
 sized array is versioned on `w >= 0` (5.69M to 3.14M, C 5.12M); and edit distance's rows are local
 arrays whose elements stay in `[0, 360600]`, so `min(a + 1, b + 1)` becomes `min(a, b) + 1` (5.90M to
 5.54M, C 5.60M); it had lost that bound to its own `min`, which the analysis now judges by its body.
-`PRISMIO_NOWRAP=0` and `PRISMIO_RANGE_PROOFS=0` switch the mechanisms' marks off, to separate them.
+`PRISMIO_RANGE_PROOFS=0` switches the range proofs' marks off, to separate them from the guards.
 The suite keeps C's default because that is what C is.
 
 **Branch merging is a compiler setting, not a difference in the programs.** LLVM 23's AArch64

@@ -411,43 +411,6 @@ public fn ir_loop_label(name: String) {
     loopRegion[loopDepth - 1] = ir_loop_region_depth()
 }
 
-// The innermost open loop with this label, or -1. Sema has already refused a label no enclosing
-// loop carries, so -1 here means codegen is out of step.
-private fn loopNamed(name: String) -> Int {
-    if (name.length == 0) { return -1 }
-    let id = irNameId(name)
-    let mut i = loopDepth - 1
-    while (i >= 0) {
-        if (loopName[i] == id) { return i }
-        i = i - 1
-    }
-    return -1
-}
-
-public fn ir_loop_break_label_named(name: String) -> Int {
-    let at = loopNamed(name)
-    if (at >= 0) { return loopBreak[at] }
-    return -1
-}
-
-public fn ir_loop_continue_label_named(name: String) -> Int {
-    let at = loopNamed(name)
-    if (at >= 0) { return loopContinue[at] }
-    return -1
-}
-
-public fn ir_loop_drop_floor_named(name: String) -> Int {
-    let at = loopNamed(name)
-    if (at >= 0) { return loopFloor[at] }
-    return 0
-}
-
-public fn ir_loop_region_depth_named(name: String) -> Int {
-    let at = loopNamed(name)
-    if (at >= 0) { return loopRegion[at] }
-    return 0
-}
-
 public fn ir_drop_count(floor: Int) -> Int {
     let mut from = floor
     if (from < 0) { from = 0 }

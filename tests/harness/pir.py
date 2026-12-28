@@ -381,11 +381,10 @@ def run_pir_coverage_test():
 @harness_test(suite="pir", reads=["tests/pir_emit_leaves.psm", "tests/pir_emit_branches.psm",
                   "tests/pir_emit_loops.psm",
                   "tests/pir_emit_calls.psm",
-                  "tests/pir_emit_forms.psm"])
+                  "tests/pir_emit_forms.psm", "tests/walk_answers.json"])
 def run_pir_emit_test():
-    """`--pir-emit` (PIR_PLAN, P9): the number functions come from PIR and behave as before.
-
-    With and without overflow checks, both builds print the same and end on the same trap.
+    """PIR_PLAN, P9: the number functions are lowered, and print and trap as recorded, with
+    and without overflow checks.
     """
     print(f"\n{BLUE}--- Running pir_emit ---{RESET}")
     exe_suffix = ".exe" if platform.system() == "Windows" else ""
@@ -396,33 +395,29 @@ def run_pir_emit_test():
                           ("pir_emit_forms.psm", 8)):
         source = str(TEST_DIR / name)
         for checks in ([], ["--overflow-checks"]):
-            outputs = []
-            for emit in (["--no-pir-emit"], ["--pir-emit", "--pir-coverage"]):
-                exe = scratch() / ("pir_emit" + exe_suffix)
-                built = run_command([str(PRISMIO_EXE), "build", source, *checks, *emit, "-o", str(exe)])
-                if built.returncode != 0:
-                    problems.append(f"{name} {checks + emit} did not build: "
-                                    f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
-                    break
-                # The library's functions that qualify are counted with the program's.
-                found = re.search(r"pir emit: (\d+) function", built.stdout or "")
-                if "--pir-emit" in emit and (not found or int(found.group(1)) < lowered):
-                    problems.append(f"{name} {checks + emit} did not lower {lowered} functions: "
-                                    f"{elide_middle(built.stdout or '')}")
-                ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8",
-                                     errors="replace")
-                outputs.append((ran.returncode, ran.stdout, ran.stderr))
-                cleanup_files(exe)
-            if len(outputs) == 2 and outputs[0] != outputs[1]:
-                problems.append(f"{name} {checks}: {outputs[0]} became {outputs[1]}")
-            if outputs and "division by zero" not in outputs[0][2]:
-                problems.append(f"{name} {checks}: the last call did not trap: {outputs[0]}")
+            exe = scratch() / ("pir_emit" + exe_suffix)
+            built = run_command([str(PRISMIO_EXE), "build", source, *checks, "--pir-coverage", "-o", str(exe)])
+            if built.returncode != 0:
+                problems.append(f"{name} {checks} did not build: "
+                                f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                continue
+            # The library's functions are counted with the program's.
+            found = re.search(r"pir emit: (\d+) function", built.stdout or "")
+            if not found or int(found.group(1)) < lowered:
+                problems.append(f"{name} {checks} did not lower {lowered} functions: "
+                                f"{elide_middle(built.stdout or '')}")
+            ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace")
+            check_walk_answer(f"emit {name} {checks}", (ran.returncode, ran.stdout, ran.stderr), problems)
+            if "division by zero" not in ran.stderr:
+                problems.append(f"{name} {checks}: the last call did not trap")
+            cleanup_files(exe)
     if problems:
         print(f"{RED}[FAIL] pir_emit{RESET}")
         for problem in problems:
             print(f"  {problem}")
         return False
-    print(f"{GREEN}[PASS] the lowered functions behave as the statements' walk does{RESET}")
+    print(f"{GREEN}[PASS] the lowered functions answer as recorded{RESET}")
     return True
 
 
@@ -485,11 +480,11 @@ _PIR_MEMORY_FIXTURES = {
 }
 
 
-@harness_test(suite="pir", reads=["tests/" + name for name in _PIR_MEMORY_FIXTURES])
+@harness_test(suite="pir", reads=["tests/" + name for name in _PIR_MEMORY_FIXTURES] + ["tests/walk_answers.json"])
 def run_pir_emit_memory_test():
-    """`--pir-emit` over functions that release nothing: externs, `Void`, builtins and reads and
-    writes through borrowed values. Each named function is lowered, and both builds print the
-    same and end the same way, with and without overflow checks.
+    """Functions that release nothing: externs, `Void`, builtins and reads and writes through
+    borrowed values. Each named function is lowered, and each run prints and ends as recorded,
+    with and without overflow checks.
     """
     print(f"\n{BLUE}--- Running pir_emit_memory ---{RESET}")
     exe_suffix = ".exe" if platform.system() == "Windows" else ""
@@ -497,36 +492,29 @@ def run_pir_emit_memory_test():
     for name, (functions, cases) in _PIR_MEMORY_FIXTURES.items():
         source = str(TEST_DIR / name)
         for checks in ([], ["--overflow-checks"]):
-            runs = []
-            for emit in (["--no-pir-emit"], ["--pir-emit", "--pir-coverage"]):
-                exe = scratch() / ("pir_memory" + exe_suffix)
-                built = run_command([str(PRISMIO_EXE), "build", source, *checks, *emit, "-o", str(exe)])
-                if built.returncode != 0:
-                    problems.append(f"{name} {checks + emit} did not build: "
-                                    f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
-                    break
-                if "--pir-emit" in emit:
-                    said = set((built.stdout or "").splitlines())
-                    for function in functions:
-                        if f"pir lowered: {function}" not in said:
-                            problems.append(f"{name} {checks}: {function} was not lowered")
-                outputs = []
-                for args in cases:
-                    ran = subprocess.run([str(exe), *args], capture_output=True, text=True,
-                                         encoding="utf-8", errors="replace")
-                    outputs.append((ran.returncode, ran.stdout, ran.stderr))
-                runs.append(outputs)
-                cleanup_files(exe)
-            if len(runs) == 2:
-                for args, walked, lowered in zip(cases, runs[0], runs[1]):
-                    if walked != lowered:
-                        problems.append(f"{name} {checks} {args}: {walked} became {lowered}")
+            exe = scratch() / ("pir_memory" + exe_suffix)
+            built = run_command([str(PRISMIO_EXE), "build", source, *checks, "--pir-coverage", "-o", str(exe)])
+            if built.returncode != 0:
+                problems.append(f"{name} {checks} did not build: "
+                                f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                continue
+            said = set((built.stdout or "").splitlines())
+            for function in functions:
+                if f"pir lowered: {function}" not in said:
+                    problems.append(f"{name} {checks}: {function} was not lowered")
+            outputs = []
+            for args in cases:
+                ran = subprocess.run([str(exe), *args], capture_output=True, text=True,
+                                     encoding="utf-8", errors="replace")
+                outputs.append((ran.returncode, ran.stdout, ran.stderr))
+            check_walk_answer(f"memory {name} {checks}", outputs, problems)
+            cleanup_files(exe)
     if problems:
         print(f"{RED}[FAIL] pir_emit_memory{RESET}")
         for problem in problems:
             print(f"  {problem}")
         return False
-    print(f"{GREEN}[PASS] the lowered functions behave as the statements' walk does{RESET}")
+    print(f"{GREEN}[PASS] the lowered functions answer as recorded{RESET}")
     return True
 
 @harness_test(suite="pir")
@@ -599,41 +587,33 @@ def run_pir_emit_owned_test():
     for name, lowered in fixtures:
         source = str(TEST_DIR / name)
         for checks in ([], ["--verify"]):
-            outputs = []
-            ledgers = []
-            for emit in (["--no-pir-emit"], ["--pir-emit", "--pir-coverage"]):
-                built = run_command([str(PRISMIO_EXE), "build", source, *checks, *emit, "-o", str(exe)])
-                if built.returncode != 0:
-                    problems.append(f"{name} {checks + emit} did not build: "
-                                    f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
-                    break
-                said = (built.stdout or "").splitlines()
-                for function in lowered if "--pir-emit" in emit else ():
-                    if f"pir lowered: {function}" not in said:
-                        why = [line for line in said if line.startswith(f"pir refused: {function}:")]
-                        problems.append(f"{name}: {function} was not lowered {why}")
-                ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8",
-                                     errors="replace")
-                text = (ran.stdout or "") + (ran.stderr or "")
-                outputs.append((ran.returncode, ran.stdout))
-                if checks:
-                    counted = re.search(r"(\d+) allocated, (\d+) released", text)
-                    ledgers.append(counted.groups() if counted else None)
-                if ran.returncode != 0:
-                    problems.append(f"{name} {checks + emit} exited {ran.returncode}: {elide_middle(text)}")
-                elif checks and (" 0 leaked," not in text or " 0 violation(s)" not in text):
-                    problems.append(f"{name} {emit} is not clean under the ledger: {elide_middle(text)}")
-                cleanup_files(exe)
-            if checks and (len(set(ledgers)) != 1 or ledgers[0] is None or ledgers[0][0] == "0"):
-                problems.append(f"{name}: the ledgers differ or counted nothing: {ledgers}")
-            if len(outputs) == 2 and outputs[0] != outputs[1]:
-                problems.append(f"{name} {checks}: {outputs[0]} became {outputs[1]}")
+            built = run_command([str(PRISMIO_EXE), "build", source, *checks, "--pir-coverage", "-o", str(exe)])
+            if built.returncode != 0:
+                problems.append(f"{name} {checks} did not build: "
+                                f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
+                continue
+            said = (built.stdout or "").splitlines()
+            for function in lowered:
+                if f"pir lowered: {function}" not in said:
+                    why = [line for line in said if line.startswith(f"pir refused: {function}:")]
+                    problems.append(f"{name}: {function} was not lowered {why}")
+            ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace")
+            text = (ran.stdout or "") + (ran.stderr or "")
+            counted = re.search(r"(\d+) allocated, (\d+) released", text)
+            ledger = counted.groups() if checks and counted else None
+            check_walk_answer(f"owned {name} {checks}", (ran.returncode, ran.stdout, ledger), problems)
+            if ran.returncode != 0:
+                problems.append(f"{name} {checks} exited {ran.returncode}: {elide_middle(text)}")
+            elif checks and (" 0 leaked," not in text or " 0 violation(s)" not in text or ledger[0] == "0"):
+                problems.append(f"{name} is not clean under the ledger: {elide_middle(text)}")
+            cleanup_files(exe)
     if problems:
         print(f"{RED}[FAIL] pir_emit_owned{RESET}")
         for problem in problems:
             print(f"  {problem}")
         return False
-    print(f"{GREEN}[PASS] owned functions lowered from PIR release what the walk releases{RESET}")
+    print(f"{GREEN}[PASS] owned functions release all they own{RESET}")
     return True
 
 
@@ -648,8 +628,7 @@ def run_pir_emit_facts_named_test():
     source = TEST_DIR / "test_784_pir_facts_named.psm"
     ir = scratch() / "facts_named.ll"
     exe = scratch() / ("facts_named" + (".exe" if platform.system() == "Windows" else ""))
-    built = run_command([str(PRISMIO_EXE), "build", str(source), "--pir-emit", "--pir-coverage",
-                         "-o", str(ir)])
+    built = run_command([str(PRISMIO_EXE), "build", str(source), "--pir-coverage", "-o", str(ir)])
     text = (built.stdout or "") + (built.stderr or "")
     if built.returncode != 0:
         print(f"{RED}[FAIL] pir_emit_facts_named: {elide_middle(text)}{RESET}")
@@ -664,18 +643,13 @@ def run_pir_emit_facts_named_test():
         elif any(bool(mark) != (constant in bounded) for mark in found):
             expected = "no `nsw`" if constant not in bounded else "`nsw`"
             problems.append(f"the addition of {constant} should carry {expected}")
-    outputs = []
-    for emit in (["--no-pir-emit"], ["--pir-emit"]):
-        built = run_command([str(PRISMIO_EXE), "build", str(source), *emit, "-o", str(exe)])
-        if built.returncode != 0:
-            problems.append(f"{emit} did not build: {elide_middle((built.stderr or ''))}")
-            continue
-        ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8",
-                             errors="replace")
-        outputs.append((ran.returncode, ran.stdout))
+    built = run_command([str(PRISMIO_EXE), "build", str(source), "-o", str(exe)])
+    if built.returncode != 0:
+        problems.append(f"did not build: {elide_middle((built.stderr or ''))}")
+    else:
+        ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        check_walk_answer("facts named", (ran.returncode, ran.stdout), problems)
         cleanup_files(exe)
-    if len(outputs) == 2 and outputs[0] != outputs[1]:
-        problems.append(f"{outputs[0]} became {outputs[1]}")
     if problems:
         print(f"{RED}[FAIL] pir_emit_facts_named{RESET}")
         for problem in problems:
@@ -687,11 +661,11 @@ def run_pir_emit_facts_named_test():
 
 @harness_test(suite="pir")
 def run_pir_emit_versions_test():
-    """`--pir-emit` over loops that read and write collections (PIR_PLAN, P9).
+    """Loops that read and write collections (PIR_PLAN, P9).
 
-    The walk emits each such loop with its guards and versions and takes the body from PIR.
-    Each named function comes from PIR, output and exit match the walk's, with and without
-    overflow checks, up to and including a subscript out of range, and the ledgers agree.
+    Codegen builds each with its guards and versions and takes the body from PIR's steps.
+    Each named function is lowered, and output, exit and ledger are as recorded, with and
+    without overflow checks, up to and including a subscript out of range.
     """
     print(f"\n{BLUE}--- Running pir_emit_versions ---{RESET}")
     exe = scratch() / ("pir_versions" + (".exe" if platform.system() == "Windows" else ""))
@@ -702,40 +676,32 @@ def run_pir_emit_versions_test():
                "scaled__List_Int_Int", "sieve__List_Int", "digest__List_Int", "find__List_Int_Int")
     problems = []
     for checks in ([], ["--overflow-checks"], ["--verify"]):
-        runs = []
-        for emit in (["--no-pir-emit"], ["--pir-emit", "--pir-coverage"]):
-            built = run_command([str(PRISMIO_EXE), "build", source, *checks, *emit, "-o", str(exe)])
-            if built.returncode != 0:
-                problems.append(f"{checks + emit} did not build: "
-                                f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
-                break
-            said = (built.stdout or "").splitlines()
-            for function in lowered if "--pir-emit" in emit else ():
-                if f"pir lowered: {function}" not in said:
-                    why = [line for line in said if line.startswith(f"pir refused: {function}:")]
-                    problems.append(f"{function} was not lowered {why}")
-            outputs = []
-            for args in ([], ["40"], ["41"]):
-                ran = subprocess.run([str(exe), *args], capture_output=True, text=True,
-                                     encoding="utf-8", errors="replace")
-                ledger = re.search(r"aif-verify: (\d+ allocated.*)", ran.stderr or "")
-                outputs.append((ran.returncode, ran.stdout, ledger.group(1) if ledger else None))
-            runs.append(outputs)
-            cleanup_files(exe)
+        built = run_command([str(PRISMIO_EXE), "build", source, *checks, "--pir-coverage", "-o", str(exe)])
+        if built.returncode != 0:
+            problems.append(f"{checks} did not build: "
+                            f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
+            continue
+        said = (built.stdout or "").splitlines()
+        for function in lowered:
+            if f"pir lowered: {function}" not in said:
+                why = [line for line in said if line.startswith(f"pir refused: {function}:")]
+                problems.append(f"{function} was not lowered {why}")
+        outputs = []
+        for args in ([], ["40"], ["41"]):
+            ran = subprocess.run([str(exe), *args], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace")
+            ledger = re.search(r"aif-verify: (\d+ allocated.*)", ran.stderr or "")
+            outputs.append((ran.returncode, ran.stdout, ledger.group(1) if ledger else None))
+        cleanup_files(exe)
+        check_walk_answer(f"versions {checks}", outputs, problems)
         # Only a `limit` past the end may fail: the plain run reaches its `return`.
-        for outputs in runs:
-            if outputs[0][0] != 0:
-                problems.append(f"{checks}: the run without arguments failed with {outputs[0][0]}")
+        if outputs[0][0] != 0:
+            problems.append(f"{checks}: the run without arguments failed with {outputs[0][0]}")
         # `held` makes a string an iteration, up to its `break`, and releases each one.
         if checks == ["--verify"]:
-            for outputs in runs:
-                counted = re.match(r"(\d+) allocated", outputs[0][2] or "")
-                if counted is None or int(counted.group(1)) < 16 or " 0 leaked, 0 violation" not in outputs[0][2]:
-                    problems.append(f"the ledger does not count the loop's strings: {outputs[0][2]}")
-        if len(runs) == 2 and runs[0] != runs[1]:
-            for args, walked, from_pir in zip(([], ["40"], ["41"]), runs[0], runs[1]):
-                if walked != from_pir:
-                    problems.append(f"{checks} {args}: {walked} became {from_pir}")
+            counted = re.match(r"(\d+) allocated", outputs[0][2] or "")
+            if counted is None or int(counted.group(1)) < 16 or " 0 leaked, 0 violation" not in outputs[0][2]:
+                problems.append(f"the ledger does not count the loop's strings: {outputs[0][2]}")
     if problems:
         print(f"{RED}[FAIL] pir_emit_versions{RESET}")
         for problem in problems:
@@ -750,12 +716,12 @@ def run_pir_emit_covered_match_test():
     """A `match` that covers its enum has no way past its arms (PIR_PLAN, P9).
 
     The result's slot is stored only in the arms, so a fall-through edge would read it unset.
-    Under `--pir-emit` that edge is `unreachable`.
+    That edge is `unreachable`.
     """
     print(f"\n{BLUE}--- Running pir_emit_covered_match ---{RESET}")
     out = scratch() / "pir_covered_match.ll"
     source = str(TEST_DIR / "test_170_match_switch.psm")
-    built = run_command([str(PRISMIO_EXE), "build", source, "--pir-emit", "--pir-coverage", "-o", str(out)])
+    built = run_command([str(PRISMIO_EXE), "build", source, "--pir-coverage", "-o", str(out)])
     problems = []
     if built.returncode != 0:
         problems.append(f"did not build: {elide_middle((built.stdout or '') + (built.stderr or ''))}")
@@ -802,29 +768,24 @@ def run_pir_facts_rules_test():
 
 
 @harness_test(suite="pir")
-def run_walk_leak_fixtures_test():
-    """The fixtures for two leaks of the statements' walk end with nothing live, with and
-    without `--pir-emit`.
+def run_leak_fixtures_test():
+    """The fixtures for two leaks the statements' walk had end with nothing live.
     """
-    print(f"\n{BLUE}--- Running walk_leak_fixtures ---{RESET}")
+    print(f"\n{BLUE}--- Running leak_fixtures ---{RESET}")
     exe = scratch() / ("walk_leak" + (".exe" if platform.system() == "Windows" else ""))
     problems = []
     for name in ("test_643_return_lends_temporary.psm", "test_647_return_views_local.psm"):
-        for emit in (["--no-pir-emit"], ["--pir-emit"]):
-            built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / name), "--verify", *emit,
-                                 "-o", str(exe)])
-            if built.returncode != 0:
-                problems.append(f"{name} {emit} did not build: "
-                                f"{elide_middle((built.stdout or '') + (built.stderr or ''))}")
-                continue
-            ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8",
-                                 errors="replace")
-            text = (ran.stdout or "") + (ran.stderr or "")
-            if ran.returncode != 0 or " 0 leaked," not in text or " 0 violation(s)" not in text:
-                problems.append(f"{name} {emit} exited {ran.returncode}: {elide_middle(text)}")
-            cleanup_files(exe)
+        built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / name), "--verify", "-o", str(exe)])
+        if built.returncode != 0:
+            problems.append(f"{name} did not build: {elide_middle((built.stdout or '') + (built.stderr or ''))}")
+            continue
+        ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        text = (ran.stdout or "") + (ran.stderr or "")
+        if ran.returncode != 0 or " 0 leaked," not in text or " 0 violation(s)" not in text:
+            problems.append(f"{name} exited {ran.returncode}: {elide_middle(text)}")
+        cleanup_files(exe)
     if problems:
-        print(f"{RED}[FAIL] walk_leak_fixtures{RESET}")
+        print(f"{RED}[FAIL] leak_fixtures{RESET}")
         for problem in problems:
             print(f"  {problem}")
         return False
@@ -859,14 +820,14 @@ def _debug_metadata(ir: str, names):
             for v in re.findall(r"#dbg_declare\([^,]+, (![0-9]+)", body))
         lines = {field(n, "line") for n in re.findall(r"^  [^\n]*!dbg (![0-9]+)", body, re.M)
                  if nodes.get(n, "").startswith("!DILocation")}
-        found[name] = (variables, lines)
+        found[name] = (variables, sorted(lines))
     return found
 
 
-@harness_test(suite="pir", reads=["tests/test_800_pir_debug.psm"])
+@harness_test(suite="pir", reads=["tests/test_800_pir_debug.psm", "tests/walk_answers.json"])
 def run_pir_debug_test():
-    """A debug build under `--pir-emit`: the same answers as the walk's, and for every
-    function of the fixture the walk's variables, scopes and lines."""
+    """A debug build: the fixture's answers, and for every function of it the recorded
+    variables, scopes and lines."""
     print(f"\n{BLUE}--- Running pir_debug ---{RESET}")
     names = {"pick", "classify", "shadow", "owned", "early", "sum", "main", "check"}
     source = str(TEST_DIR / "test_800_pir_debug.psm")
@@ -874,8 +835,7 @@ def run_pir_debug_test():
     exe_suffix = ".exe" if platform.system() == "Windows" else ""
     with tempfile.TemporaryDirectory(prefix="prismio-pir-debug-") as tmp:
         exe = Path(tmp) / ("debug" + exe_suffix)
-        for flags in (["--pir-emit"], ["-g", "--pir-emit"], ["--debug", "--pir-emit"],
-                      ["--debug", "-g", "--pir-emit"]):
+        for flags in ([], ["-g"], ["--debug"], ["--debug", "-g"]):
             built = run_command([str(PRISMIO_EXE), "build", source, *flags, "-o", str(exe)])
             if built.returncode != 0:
                 problems.append(f"{flags} did not build: "
@@ -884,43 +844,34 @@ def run_pir_debug_test():
             ran = subprocess.run([str(exe)], capture_output=True, text=True, encoding="utf-8", errors="replace")
             if ran.returncode != 0 or "PASS: debug under pir-emit" not in (ran.stdout or ""):
                 problems.append(f"{flags} exited {ran.returncode}: {elide_middle(ran.stdout or '')}")
-        metadata = {}
-        for tag, flags in (("walk", ["-g", "--no-pir-emit"]), ("pir", ["-g", "--pir-emit", "--pir-coverage"])):
-            out = Path(tmp) / f"{tag}.ll"
-            built = run_command([str(PRISMIO_EXE), "build", source, *flags, "-o", str(out)])
-            if built.returncode != 0:
-                problems.append(f"{tag} did not build: {elide_middle(built.stderr or '')}")
-                continue
-            metadata[tag] = _debug_metadata(out.read_text(encoding="utf-8"), names)
-            if tag == "pir":
-                lowered = set(re.findall(r"^pir lowered: (\w+?)__", built.stdout or "", re.M))
-                lowered |= set(re.findall(r"^pir lowered: (main)$", built.stdout or "", re.M))
-                missing = names - lowered
-                if missing:
-                    problems.append(f"-g no longer lowers {sorted(missing)}, so nothing was compared")
-        if len(metadata) == 2:
+        out = Path(tmp) / "debug.ll"
+        built = run_command([str(PRISMIO_EXE), "build", source, "-g", "-o", str(out)])
+        if built.returncode != 0:
+            problems.append(f"-g did not build: {elide_middle(built.stderr or '')}")
+        else:
+            metadata = as_recorded(_debug_metadata(out.read_text(encoding="utf-8"), names))
+            recorded = walk_answer("debug metadata")
             for name in sorted(names):
-                walk, pir = metadata["walk"].get(name), metadata["pir"].get(name)
-                if walk is None or pir is None:
+                got, want = metadata.get(name), recorded.get(name)
+                if got is None or want is None:
                     problems.append(f"{name} has no debug metadata")
-                elif walk[0] != pir[0]:
-                    problems.append(f"{name}: variables differ: {walk[0]} against {pir[0]}")
-                elif walk[1] != pir[1]:
-                    problems.append(f"{name}: lines differ: {sorted(walk[1] ^ pir[1])}")
+                elif got[0] != want[0]:
+                    problems.append(f"{name}: variables differ: {want[0]} became {got[0]}")
+                elif set(got[1]) != set(want[1]):
+                    problems.append(f"{name}: lines differ: {sorted(set(want[1]) ^ set(got[1]))}")
     if problems:
         print(f"{RED}[FAIL] pir debug{RESET}")
         for problem in problems:
             print(f"  {problem}")
         return False
-    print(f"{GREEN}[PASS] pir debug: variables, scopes and lines as the walk's{RESET}")
+    print(f"{GREEN}[PASS] pir debug: variables, scopes and lines as recorded{RESET}")
     return True
 
 
-@harness_test(suite="pir", reads=["tests/test_800_pir_debug.psm", "tests/test_801_pir_modes.psm"])
+@harness_test(suite="pir", reads=["tests/test_801_pir_modes.psm", "tests/walk_answers.json"])
 def run_pir_modes_test():
-    """`--pir-emit` in the other build modes: the walk's output and traps at each
-    optimisation level and with the checks on, the same test run, and a precompiled library
-    emitted from PIR."""
+    """The other build modes: the recorded output and traps at each optimisation level and
+    with the checks on, the recorded test run, and a precompiled library emitted from PIR."""
     print(f"\n{BLUE}--- Running pir_modes ---{RESET}")
     problems = []
     exe_suffix = ".exe" if platform.system() == "Windows" else ""
@@ -937,26 +888,20 @@ def run_pir_modes_test():
                       ["--overflow-checks", "--contract-checks", "-g"],
                       ["--overflow-checks", "--contract-checks", "--debug"],
                       ["--strict-float", "--verify"]):
-            outcomes = []
-            for emit in (["--no-pir-emit"], ["--pir-emit"]):
-                built = run_command([str(PRISMIO_EXE), "build", modes, *flags, *emit, "-o", str(exe)])
-                if built.returncode != 0:
-                    problems.append(f"{flags + emit} did not build: {elide_middle(built.stderr or '')}")
-                    break
-                results = [ran(["x"] * traps) for traps in range(5)]
-                if "--verify" in flags:
-                    # The ledger counts bytes, and a trap prints no ledger.
-                    results = [(code, out, "0 violation(s)" in err) for code, out, err in results]
-                outcomes.append(results)
-            if len(outcomes) == 2 and outcomes[0] != outcomes[1]:
-                problems.append(f"{flags} behaves differently: {outcomes[0]} against {outcomes[1]}")
+            built = run_command([str(PRISMIO_EXE), "build", modes, *flags, "-o", str(exe)])
+            if built.returncode != 0:
+                problems.append(f"{flags} did not build: {elide_middle(built.stderr or '')}")
+                continue
+            results = [ran(["x"] * traps) for traps in range(5)]
+            if "--verify" in flags:
+                # The ledger counts bytes, and a trap prints no ledger.
+                results = [(code, out, "0 violation(s)" in err) for code, out, err in results]
+            check_walk_answer(f"modes {flags}", results, problems)
 
-        tests = [run_command([str(PRISMIO_EXE), "test", modes, *emit]) for emit in (["--no-pir-emit"], ["--pir-emit"])]
-        for done in tests:
-            if done.returncode != 0 or "1 passed, 0 failed" not in done.stdout:
-                problems.append(f"prismio test: {elide_middle((done.stdout or '') + (done.stderr or ''))}")
-        if tests[0].stdout != tests[1].stdout:
-            problems.append(f"prismio test printed {tests[1].stdout!r} under --pir-emit")
+        done = run_command([str(PRISMIO_EXE), "test", modes])
+        if done.returncode != 0 or "1 passed, 0 failed" not in done.stdout:
+            problems.append(f"prismio test: {elide_middle((done.stdout or '') + (done.stderr or ''))}")
+        check_walk_answer("modes test", done.stdout, problems)
 
         library = Path(tmp) / "shapes.psm"
         library.write_text(
@@ -967,7 +912,7 @@ def run_pir_modes_test():
             "    return s\n}\n", encoding="utf-8")
         plib = Path(tmp) / "shapes.plib"
         emitted = run_command([str(PRISMIO_EXE), "build", str(library), "--emit", "plib", "--module",
-                               "shapes", "--pir-emit", "--pir-coverage", "-o", str(plib)])
+                               "shapes", "--pir-coverage", "-o", str(plib)])
         if (emitted.returncode != 0 or not plib.exists()
                 or not re.search(r"pir lowered: area", emitted.stdout or "")):
             problems.append(f"the library was not emitted from PIR: "
@@ -977,70 +922,67 @@ def run_pir_modes_test():
         for problem in problems:
             print(f"  {problem}")
         return False
-    print(f"{GREEN}[PASS] pir modes: levels, checks and test builds as the walk's{RESET}")
+    print(f"{GREEN}[PASS] pir modes: levels, checks and test builds as recorded{RESET}")
     return True
 
 
 @harness_test(suite="pir", reads=["tests/test_820_pir_return_paths.psm",
-                                  "tests/test_821_pir_remainder_forms.psm"])
+                                  "tests/test_821_pir_remainder_forms.psm", "tests/walk_answers.json"])
 def run_pir_remainder_forms_test():
-    """Under `--pir-emit` a `%` takes a form at least as cheap as the walk gives it, and the
-    return paths of an owned value leave the walk's ledger."""
+    """A `%` takes a form at least as cheap as the one recorded, and the return paths of an
+    owned value leave the recorded ledger."""
     print(f"\n{BLUE}--- Running pir_remainder_forms ---{RESET}")
     problems = []
-    counts = []
-    ledgers = []
     exe = scratch() / ("returns" + (".exe" if platform.system() == "Windows" else ""))
-    for emit in (["--no-pir-emit"], ["--pir-emit"]):
-        ir = scratch() / "forms.ll"
-        built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / "test_821_pir_remainder_forms.psm"),
-                             *emit, "-o", str(ir)])
-        returns = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / "test_820_pir_return_paths.psm"),
-                               "--verify", *emit, "-o", str(exe)])
-        if built.returncode != 0 or returns.returncode != 0:
-            problems.append(f"{emit} did not build: "
-                            f"{elide_middle((built.stderr or '') + (returns.stderr or ''))}")
-            break
+    ir = scratch() / "forms.ll"
+    built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / "test_821_pir_remainder_forms.psm"),
+                         "-o", str(ir)])
+    returns = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / "test_820_pir_return_paths.psm"),
+                           "--verify", "-o", str(exe)])
+    if built.returncode != 0 or returns.returncode != 0:
+        problems.append(f"did not build: {elide_middle((built.stderr or '') + (returns.stderr or ''))}")
+    else:
         text = ir.read_text(encoding="utf-8")
         forms = []
         for name in ("summed", "evaluated"):
             body = re.search(rf"^define [^\n]*@{name}__Int\(.*?^}}", text, re.M | re.S).group(0)
             forms.append((body.count(" srem "), body.count(" sub "), body.count("-1000000007")))
-        counts.append(forms)
+        # A form may differ, but costs no more: divisions, subtractions, two-sided steps.
+        ceiling = walk_answer("remainder forms")
+        if any(now > was for counted, limit in zip(forms, ceiling) for now, was in zip(counted, limit)):
+            problems.append(f"remainders cost more: {forms} against {ceiling}")
         ran = run_command([str(exe)])
         found = re.search(r"(\d+) allocated, (\d+) released, (\d+) leaked, (\d+) violation",
                           (ran.stdout or "") + (ran.stderr or ""))
-        ledgers.append(found.groups() if found else None)
-    # A form of PIR's may differ, but costs no more: divisions, subtractions, two-sided steps.
-    if len(counts) == 2 and any(p > w for walk, pir in zip(*counts) for w, p in zip(walk, pir)):
-        problems.append(f"remainders cost more: {counts[1]} against the walk's {counts[0]}")
-    if len(ledgers) == 2 and (ledgers[0] is None or ledgers[0] != ledgers[1] or ledgers[0][3] != "0"):
-        problems.append(f"the ledgers differ: {ledgers[0]} against {ledgers[1]}")
+        ledger = found.groups() if found else None
+        check_walk_answer("return paths ledger", ledger, problems)
+        if ledger is None or ledger[3] != "0":
+            problems.append(f"the ledger has violations: {ledger}")
     if problems:
         print(f"{RED}[FAIL] pir remainder forms{RESET}")
         for problem in problems:
             print(f"  {problem}")
         return False
-    print(f"{GREEN}[PASS] pir remainder forms: as cheap as the walk's{RESET}")
+    print(f"{GREEN}[PASS] pir remainder forms: as cheap as recorded{RESET}")
     return True
 
 
 @harness_test(suite="pir", reads=["tests/test_822_pir_contents.psm", "tests/test_822_pir_contents.out",
                                   "tests/test_823_pir_index_bounds.psm"])
 def run_pir_contents_test():
-    """Under `--pir-emit`, what the facts claim of a list's elements and of an index leaves
-    the answers and the failures what they are."""
+    """What the facts claim of a list's elements and of an index leaves the answers and the
+    failures what they are."""
     print(f"\n{BLUE}--- Running pir_contents ---{RESET}")
     problems = []
     exe = scratch() / ("facts" + (".exe" if platform.system() == "Windows" else ""))
     built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / "test_822_pir_contents.psm"),
-                         "--pir-emit", "-o", str(exe)])
+                         "-o", str(exe)])
     ran = run_command([str(exe)]) if built.returncode == 0 else built
     wanted = (TEST_DIR / "test_822_pir_contents.out").read_text(encoding="utf-8")
     if built.returncode != 0 or ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != wanted:
         problems.append(f"contents: {elide_middle((ran.stdout or '') + (ran.stderr or ''))}")
     bounds = TEST_DIR / "test_823_pir_index_bounds.psm"
-    built = run_command([str(PRISMIO_EXE), "build", str(bounds), "--pir-emit", "-o", str(exe)])
+    built = run_command([str(PRISMIO_EXE), "build", str(bounds), "-o", str(exe)])
     if built.returncode != 0:
         problems.append(f"bounds did not build: {elide_middle(built.stderr or '')}")
     else:
@@ -1057,27 +999,26 @@ def run_pir_contents_test():
     return True
 
 
-@harness_test(suite="pir", reads=["tests/test_824_pir_stored_values.psm",
+@harness_test(suite="pir", reads=["tests/walk_answers.json", "tests/test_824_pir_stored_values.psm",
                                   "tests/test_825_pir_nullable_pointers.psm",
                                   "tests/test_826_pir_copied_struct.psm",
                                   "tests/test_827_pir_optional_questions.psm"])
 def run_pir_stored_values_test():
-    """Under `--pir-emit` a stored literal or moved local leaves the answers and the ledger
-    what they are."""
+    """A stored literal or moved local leaves the recorded answers and ledger."""
     print(f"\n{BLUE}--- Running pir_stored_values ---{RESET}")
     exe = scratch() / ("stored" + (".exe" if platform.system() == "Windows" else ""))
     for name in ("test_824_pir_stored_values.psm", "test_825_pir_nullable_pointers.psm",
                  "test_826_pir_copied_struct.psm", "test_827_pir_optional_questions.psm"):
-        said = []
-        for emit in (["--no-pir-emit"], ["--pir-emit"]):
-            built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / name), "--verify", *emit, "-o", str(exe)])
-            ran = run_command([str(exe)]) if built.returncode == 0 else built
-            ledger = re.search(r"(\d+) allocated, (\d+) released, (\d+) leaked, (\d+) violation",
-                               (ran.stdout or "") + (ran.stderr or ""))
-            said.append((ran.returncode, [x for x in (ran.stdout or "").splitlines() if not x.startswith("aif-")],
-                         ledger.groups() if ledger else None))
-        if said[0] != said[1] or said[0][2] is None or said[0][2][3] != "0":
-            print(f"{RED}[FAIL] pir stored values: {name}: {said[0]} against {said[1]}{RESET}")
+        built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / name), "--verify", "-o", str(exe)])
+        ran = run_command([str(exe)]) if built.returncode == 0 else built
+        ledger = re.search(r"(\d+) allocated, (\d+) released, (\d+) leaked, (\d+) violation",
+                           (ran.stdout or "") + (ran.stderr or ""))
+        said = (ran.returncode, [x for x in (ran.stdout or "").splitlines() if not x.startswith("aif-")],
+                ledger.groups() if ledger else None)
+        problems = []
+        check_walk_answer(f"stored {name}", said, problems)
+        if problems or said[2] is None or said[2][3] != "0":
+            print(f"{RED}[FAIL] pir stored values: {said} {problems}{RESET}")
             return False
     print(f"{GREEN}[PASS] pir stored values: answers and ledger unchanged{RESET}")
     return True

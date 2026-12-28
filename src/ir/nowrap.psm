@@ -1,38 +1,14 @@
-// No-wrap facts that an unchecked array access implies.
+// Intervals of a function's integer names, read from its tree: what an access, a
+// condition, a counted loop (ir/counters.psm) and a local array's contents
+// (ir/contents.psm) say of them.
 //
-// An element of an `Array<T, N>` or of a `[T]` view is addressed without a check
-// (generateIndex; the store in stmt.psm), and the language requires every index
-// to lie in range (specification/behavior.md). So an access that ran had its index
-// in [0, len), and every length fits `Int`: the index was in [0, Int.MAX - 1]. The
-// fact holds until the name is assigned or bound again. A scalar cannot be passed
-// `inout` and a closure captures by value, so nothing but an assignment in this
-// function changes one of its `Int` locals.
+// What the walk records is what seeds PIR's facts: the arguments each call passes and
+// the results functions answer (ir/param_ranges.psm), and the elements an integer array
+// holds. An access that ran had its index in range, since the language requires every
+// index to lie in it (specification/behavior.md).
 //
-// Two kinds of `+`/`-` become `nsw` (generateBinary):
-//
-// - One whose operands the facts bound and whose exact result lies inside `Int`.
-//   It cannot wrap, so the mark is a fact, not an assumption. Quicksort's scan
-//   `while (a[i] < p) { i = i + 1 }` adds 1 to an `i` the access left at most
-//   Int.MAX - 1.
-// - One that *is* an unchecked subscript, with its left operand (either operand of
-//   a `+`) known non-negative. Such a sum can only wrap upwards, to a negative
-//   value, so a wrapped result is out of range, and the access that is its only use
-//   is undefined anyway. Knapsack's `best[c - w]`, after `best[c]` put `c` at 0 or
-//   more.
-//
-// Measured on the freestanding suite (aarch64, instructions executed): quicksort
-// 11.30M -> 9.99M, against C's 10.10M; knapsack 5.69M -> 5.12M, C's count.
-//
-// **A counter's update is marked only when its loop's subscripts are.** `nsw` on
-// `c = c - 1` lets IndVarSimplify widen `c` to 64 bits, and a subscript computed
-// from it with a plain `-` then costs a truncation and an extension per access:
-// knapsack with `c - 1` marked and `c - w` not measured 6.26M, worse than neither.
-// The first walk records every counter some subscript in a loop combines without a
-// mark; the second marks, and leaves those counters' updates in those loops plain.
-//
-// Two more sources feed the same facts: a counted loop bounds its counter
-// (ir/counters.psm), and a local array whose stores the walk can see keeps a bound on its
-// elements (ir/contents.psm), which edit distance's `min(a + 1, b + 1)` needs.
+// `nowrapImplied`, `nowrapIndexInRange` and `nowrapRemainderForm` are what codegen asks
+// of the facts of the instructions it is emitting (pir/facts_ranges.psm).
 
 import symbols.bindings
 import symbols.declarations
@@ -50,9 +26,8 @@ import pir.facts_rules
 import pir.facts_ranges
 
 const NOWRAP_RECORD = 0
-const NOWRAP_MARK = 1
-// A walk of a loop body under a guessed invariant (nowrapInvariants): it marks
-// nothing and records nothing, so a guess that fails leaves no trace.
+// A walk of a loop body under a guessed invariant (nowrapInvariants): it records
+// nothing, so a guess that fails leaves no trace.
 const NOWRAP_PROBE = 2
 
 // Probes one function may spend on loop invariants. A nest multiplies them, and past
@@ -86,7 +61,6 @@ struct NowrapFacts {
 
 struct NowrapWalk {
     mode: Int,
-    pass: Int,
     // The ordinal of every loop around the walk's point, innermost last, in the
     // first `loopDepth` slots, and how many times each one's body can run, or -1.
     // Loops are numbered in walk order, which the two walks share.
@@ -102,11 +76,6 @@ struct NowrapWalk {
     // What local `Int` arrays hold (ir/contents.psm): recorded by the first walk,
     // settled between the two, read by the second.
     contents: ArrayContents,
-    // A counter that a subscript in loop `blockedLoops[i]` combines with `+` or `-`
-    // without a mark.
-    blockedNames: Vec<String>,
-    blockedLoops: Vec<Int>,
-    // The interval the last nowrapInterval call found.
     internal lo: I64,
     internal hi: I64,
     // Loop-body probes spent so far, against NOWRAP_PROBE_BUDGET.
@@ -152,23 +121,6 @@ private let mut nowrapWatched: HashMap<String, Int>
 internal fn nowrapWatchReset() { nowrapWatched = HashMap<String, Int>() }
 
 internal fn nowrapWatch(symbol: String) { nowrapWatched.set(symbol, 1) }
-
-// The pass whose marks the function's body carries, or 0. Run before the body is
-// generated, so that every copy of every loop in it sees the same marks. `entry`
-// holds at the first statement: what every caller passes (ir/param_ranges.psm).
-internal fn nowrapAnalyse(func: ASTNode, entry: NowrapFacts) -> Int {
-    if (nodeIsNull(func.child2)) { return 0 }
-    let mut sites = nowrapCallSitesNew()
-    let w = nowrapWalkNew(func, sites)
-    nowrapBlock(w, entry.copy(), func.child2)
-    w.contents.settle()
-    w.mode = NOWRAP_MARK
-    w.pass = ir_range_proof_new()
-    w.loopCount = 0
-    w.blockCount = 0
-    nowrapBlock(w, entry.copy(), func.child2)
-    return w.pass
-}
 
 // What the walk can bound the elements of each local integer array of `func` to
 // (ir/contents.psm), for the functions PIR emits. A bound it takes from how often loops run
@@ -225,9 +177,9 @@ internal fn nowrapReturnRange(func: ASTNode, entry: NowrapFacts, out: ResidueRan
 
 private fn nowrapWalkNew(func: ASTNode, inout sites: NowrapCallSites) -> NowrapWalk {
     return NowrapWalk {
-        mode: NOWRAP_RECORD, pass: ir_range_proof_new(), loops: [], trips: [], loopDepth: 0,
+        mode: NOWRAP_RECORD, loops: [], trips: [], loopDepth: 0,
         loopCount: 0, block: 0, blockCount: 0, leaf: 0, contents: contentsCollect(func),
-        blockedNames: [], blockedLoops: [], lo: 0 as I64, hi: 0 as I64, probes: 0, calls: sites, quiet: false,
+        lo: 0 as I64, hi: 0 as I64, probes: 0, calls: sites, quiet: false,
         pinned: false,
         strides: indexStridesNew(), stride: 1 as I64, residue: 0 as I64, body: func.child2,
         divisions: divisionLetsCollect(func)
@@ -236,10 +188,8 @@ private fn nowrapWalkNew(func: ASTNode, inout sites: NowrapCallSites) -> NowrapW
 
 // Whether `expr`, a `+` or `-`, is one the active pass proved cannot wrap.
 internal fn nowrapImplied(expr: ASTNode) -> Bool {
-    // A function emitted from PIR is asked of the facts read off its instructions.
-    if (pirFactsActive()) { return pirFactsNoWrap(node_to_ptr(expr)) }
-    if (irNowrapPass == 0) { return false }
-    return ir_nowrap_of(node_to_ptr(expr)) == irNowrapPass
+    // Read off the facts of the instructions being emitted.
+    return pirFactsActive() and pirFactsNoWrap(node_to_ptr(expr))
 }
 
 // ---------------------------------------------------------------------------
@@ -548,8 +498,6 @@ private fn nowrapAssign(w: NowrapWalk, f: NowrapFacts, s: ASTNode) {
     if (target.kind == NodeKind.INDEX_EXPR and nowrapIsUnchecked(target)) {
         nowrapExpr(w, f, target.child1)
         nowrapExpr(w, f, target.child2)
-        nowrapSubscript(w, f, target)
-        nowrapMarkInRange(w, f, target)
         nowrapExpr(w, f, s.child2)
         nowrapStored(w, f, target, s.child2)
         nowrapAccessedAt(f, target.child2, nowrapLastIndex(target))
@@ -670,34 +618,7 @@ private fn nowrapUpdate(w: NowrapWalk, f: NowrapFacts, s: ASTNode) {
     let rhs = ptr_to_node(s.child2)
     nowrapExpr(w, f, rhs.child1)
     nowrapExpr(w, f, rhs.child2)
-    if (w.mode != NOWRAP_MARK or w.isBlocked(ptr_to_node(s.child1).s1)) { return }
-    nowrapArith(w, f, rhs)
 }
-
-impl NowrapWalk {
-    private fn isBlocked(self, name: String) -> Bool {
-        for i in 0..<self.blockedNames.length {
-            let known: String = self.blockedNames[i]
-            if (known.equals(name)) {
-                for k in 0..<self.loopDepth {
-                    if (self.loops[k] == self.blockedLoops[i]) { return true }
-                }
-            }
-        }
-        return false
-    }
-}
-
-
-impl NowrapWalk {
-    private fn block(self, name: String) {
-        for k in 0..<self.loopDepth {
-            self.blockedNames.push(name.clone())
-            self.blockedLoops.push(self.loops[k])
-        }
-    }
-}
-
 
 private fn nowrapIf(w: NowrapWalk, f: NowrapFacts, s: ASTNode) {
     let taken = f.copy()
@@ -895,19 +816,16 @@ private fn nowrapSettles(c: NowrapCandidates, back: NowrapFacts, round: Int, th:
 }
 
 // One walk of the condition and body from the head's facts with the guesses added,
-// returning the facts at the end of the body. Marks go to a pass of their own, and the
-// walk's counters are put back, so the real walk that follows numbers loops and
+// returning the facts at the end of the body. The walk's counters are put back, so the real walk that follows numbers loops and
 // blocks as if no probe ran.
 private fn nowrapProbe(w: NowrapWalk, f: NowrapFacts, c: NowrapCandidates, condPtr: Ptr,
                        bodyPtr: Ptr, counter: NowrapCounter) -> NowrapFacts {
     w.probes = w.probes + 1
     let mode = w.mode
-    let pass = w.pass
     let loopCount = w.loopCount
     let blockCount = w.blockCount
     let leaf = w.leaf
     w.mode = NOWRAP_PROBE
-    w.pass = ir_range_proof_new()
     let head = f.copy()
     for i in 0..<c.names.length {
         if (c.live[i]) {
@@ -919,7 +837,6 @@ private fn nowrapProbe(w: NowrapWalk, f: NowrapFacts, c: NowrapCandidates, condP
     nowrapCondition(w, head, condPtr, counter)
     nowrapBlock(w, head, bodyPtr)
     w.mode = mode
-    w.pass = pass
     w.loopCount = loopCount
     w.blockCount = blockCount
     w.leaf = leaf
@@ -1254,16 +1171,12 @@ private fn nowrapExpr(w: NowrapWalk, f: NowrapFacts, exprPtr: Ptr) {
                 return
             }
             nowrapExpr(w, f, e.child2)
-            nowrapArith(w, f, e)
-            nowrapMarkRemainder(w, f, e)
             return
         }
         NodeKind.INDEX_EXPR => {
             nowrapExpr(w, f, e.child1)
             nowrapExpr(w, f, e.child2)
             if (nowrapIsUnchecked(e)) {
-                nowrapSubscript(w, f, e)
-                nowrapMarkInRange(w, f, e)
                 nowrapAccessedAt(f, e.child2, nowrapLastIndex(e))
             }
             return
@@ -1279,11 +1192,6 @@ private fn nowrapExpr(w: NowrapWalk, f: NowrapFacts, exprPtr: Ptr) {
             nowrapExprChain(w, f, e.child2)
             nowrapRecordCall(w, f, e)
             nowrapListOp(w, f, e)
-            // A list subscript is an address too: one left unmarked keeps its
-            // counters' updates plain, as an array's does.
-            if (w.mode == NOWRAP_RECORD and rangeIsAccess(e)) {
-                w.blockUnmarked(rangeAccessIndex(e))
-            }
             return
         }
         NodeKind.UNARY_EXPR => {
@@ -1346,24 +1254,9 @@ private fn nowrapLastIndex(e: ASTNode) -> I64 {
     return (2147483647 - 1) as I64
 }
 
-// A fixed array's access whose subscript the facts already put inside it needs no
-// bounds check (generateArrayIndexCheck). Outside a loop the range prover versions
-// this is the only proof an index gets; binary_search's `table[mid]` and
-// edit_distance's rows are the cases. The mark sits on the INDEX_EXPR, which no
-// `+`/`-` mark shares.
-private fn nowrapMarkInRange(w: NowrapWalk, f: NowrapFacts, e: ASTNode) {
-    if (w.mode != NOWRAP_MARK) { return }
-    if (nodeGetType(ptr_to_node(e.child1)).length <= 0) { return }
-    if (nowrapInterval(w, f, e.child2) == false) { return }
-    if (w.lo < 0 as I64 or w.hi > nowrapLastIndex(e)) { return }
-    ir_nowrap_mark(node_to_ptr(e), w.pass)
-}
-
 // Whether the active pass proved this fixed array access in range.
 internal fn nowrapIndexInRange(access: ASTNode) -> Bool {
-    if (pirFactsActive()) { return pirFactsInRange(node_to_ptr(access)) }
-    if (irNowrapPass == 0) { return false }
-    return ir_nowrap_of(node_to_ptr(access)) == irNowrapPass
+    return pirFactsActive() and pirFactsInRange(node_to_ptr(access))
 }
 
 // What a `Vec` operation that ran says. A read or store had its index in range, or its
@@ -1375,7 +1268,6 @@ private fn nowrapListOp(w: NowrapWalk, f: NowrapFacts, e: ASTNode) {
     let list = ptr_to_node(e.child2)
     if (op == LIST_OP_READ or op == LIST_OP_STORE) {
         if (nodeExists(list.next)) {
-            nowrapMarkListInRange(w, f, e, list)
             nowrapAccessedAt(f, list.next, w.contents.lastIndexOf(list))
         }
     }
@@ -1387,15 +1279,6 @@ private fn nowrapListOp(w: NowrapWalk, f: NowrapFacts, e: ASTNode) {
     if (op == LIST_OP_STORE and nodeExists(value)) { value = ptr_to_node(value).next }
     let form = nowrapForm(w, f, value, slot)
     w.contents.store(slot, form, nowrapExecutions(w, w.contents.depth[slot]))
-}
-
-// A list access whose index the facts already put below the list's shortest length needs
-// no bounds check.
-private fn nowrapMarkListInRange(w: NowrapWalk, f: NowrapFacts, e: ASTNode, list: ASTNode) {
-    if (w.mode != NOWRAP_MARK) { return }
-    if (nowrapInterval(w, f, list.next) == false) { return }
-    if (w.lo < 0 as I64 or w.hi >= w.contents.shortestLength(list)) { return }
-    ir_nowrap_mark(node_to_ptr(e), w.pass)
 }
 
 // What an access that ran says of its subscript: a name, or a name plus or minus
@@ -1432,50 +1315,11 @@ private fn nowrapAccessedAt(f: NowrapFacts, subPtr: Ptr, last: I64) {
     }
 }
 
-// A subscript's own `+`/`-`: marked when its left operand -- either operand of a
-// `+` -- is known non-negative, since then only an upward wrap is possible and it
-// lands out of range. Any sum in the subscript left plain blocks its counters'
-// updates in every loop around it.
-private fn nowrapSubscript(w: NowrapWalk, f: NowrapFacts, e: ASTNode) {
-    let sub = ptr_to_node(e.child2)
-    if (nowrapIsSum(sub) and ir_nowrap_marked(e.child2) != w.pass) {
-        let leftSafe = nowrapInterval(w, f, sub.child1) and w.lo >= 0 as I64
-        let rightSafe = nowrapInterval(w, f, sub.child2) and w.lo >= 0 as I64
-        if (leftSafe or (sub.s1.equals("+") and rightSafe)) {
-            ir_nowrap_mark(e.child2, w.pass)
-        }
-    }
-    if (w.mode == NOWRAP_RECORD) { w.blockUnmarked(e.child2) }
-}
-
 // A signed `Int` `+` or `-`, the two this marks.
 private fn nowrapIsSum(n: ASTNode) -> Bool {
     if (n.kind != NodeKind.BINARY_EXPR) { return false }
     if (n.s1.equals("+") == false and n.s1.equals("-") == false) { return false }
     return nowrapIsIntName(n)
-}
-
-impl NowrapWalk {
-    // Blocks the names every unmarked sum in an address combines directly.
-    private fn blockUnmarked(self, nodePtr: Ptr) {
-        if (nodeIsNull(nodePtr)) { return }
-        let n = ptr_to_node(nodePtr)
-        if (n.kind != NodeKind.BINARY_EXPR) { return }
-        if (nowrapIsSum(n) and ir_nowrap_marked(nodePtr) != self.pass) {
-            let left = ptr_to_node(n.child1)
-            let right = ptr_to_node(n.child2)
-            if (left.kind == NodeKind.IDENTIFIER_EXPR) { self.block(left.s1) }
-            if (right.kind == NodeKind.IDENTIFIER_EXPR) { self.block(right.s1) }
-        }
-        self.blockUnmarked(n.child1)
-        self.blockUnmarked(n.child2)
-    }
-}
-
-// A `+`/`-` whose operands the facts bound, with an exact result inside `Int`.
-private fn nowrapArith(w: NowrapWalk, f: NowrapFacts, e: ASTNode) {
-    if (nowrapIsSum(e) == false) { return }
-    if (nowrapInterval(w, f, node_to_ptr(e))) { ir_nowrap_mark(node_to_ptr(e), w.pass) }
 }
 
 // The interval an `Int` expression takes here, into w.lo/w.hi, when the facts and
@@ -1654,27 +1498,6 @@ private fn nowrapRemainder(w: NowrapWalk, f: NowrapFacts, e: ASTNode, m: Int) ->
     return true
 }
 
-// A `%` by a literal whose dividend the facts bound tightly enough to drop the
-// remainder for a conditional add or subtract (ir/residues.psm); failing that, a `%` or
-// `/` the facts put at zero or above, whose sign needs no code.
-private fn nowrapMarkRemainder(w: NowrapWalk, f: NowrapFacts, e: ASTNode) {
-    if (w.mode != NOWRAP_MARK) { return }
-    if (e.s1.equals("%") == false and e.s1.equals("/") == false) { return }
-    if (nowrapIsSignedDivision(e) == false) { return }
-    let divisor = pirUnknown()
-    if (nowrapInterval(w, f, e.child2)) {
-        divisor.lo = w.lo
-        divisor.hi = w.hi
-    }
-    let dividend = pirUnknown()
-    if (nowrapInterval(w, f, e.child1)) {
-        dividend.lo = w.lo
-        dividend.hi = w.hi
-    }
-    let form = nowrapDivisionForm(e, dividend, divisor)
-    if (form != REM_KEEP) { ir_rem_form_mark(node_to_ptr(e), w.pass, form) }
-}
-
 // The form a signed `%` or `/` takes on operands in these intervals, either of which may
 // be unknown. A divisor at 1 or above, or at -2 or below, is neither of the two that need
 // a check; a form that says more takes that one's place.
@@ -1682,18 +1505,13 @@ private fn nowrapDivisionForm(e: ASTNode, dividend: PirInterval, divisor: PirInt
     return pirDivisionForm(dividend, divisor, remainderDivisor(e))
 }
 
-// The form the active pass gave a `%`, or REM_KEEP. A function emitted from PIR takes what
-// the instructions' facts give.
+// The form the instructions' facts give a `%`, or REM_KEEP.
 internal fn nowrapRemainderForm(expr: ASTNode) -> Int {
-    if (pirFactsActive()) {
-        if (nowrapIsSignedDivision(expr) == false) { return REM_KEEP }
-        let dividend = pirUnknown()
-        let divisor = pirUnknown()
-        if (pirFactsDivision(node_to_ptr(expr), dividend, divisor) == false) { return REM_KEEP }
-        return nowrapDivisionForm(expr, dividend, divisor)
-    }
-    if (irNowrapPass == 0) { return REM_KEEP }
-    return ir_rem_form_of(node_to_ptr(expr), irNowrapPass)
+    if (pirFactsActive() == false or nowrapIsSignedDivision(expr) == false) { return REM_KEEP }
+    let dividend = pirUnknown()
+    let divisor = pirUnknown()
+    if (pirFactsDivision(node_to_ptr(expr), dividend, divisor) == false) { return REM_KEEP }
+    return nowrapDivisionForm(expr, dividend, divisor)
 }
 
 // The form of a value stored into `slot`'s array (ir/contents.psm): an interval the

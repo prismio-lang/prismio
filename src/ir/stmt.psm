@@ -147,16 +147,6 @@ public fn irArmReuseConstructor(decl: Ptr, stmt: ASTNode, arm: ASTNode) -> Ptr {
     return reusableArmConstructor(arm, structTypeName(getExprType(scrutinee)))
 }
 
-// Arms are generated one at a time, which makes the reuse token naturally
-// frame-limited. The expression consumes irReuseValue on its first use.
-private fn beginArmReuse(stmt: ASTNode, arm: ASTNode) {
-    irReuseValue = ""
-    let constructorPtr = irArmReuseConstructor(irFunctionDecl, stmt, arm)
-    if (nodeIsNull(constructorPtr)) { return }
-    ptr_to_node(constructorPtr).i3 = irReuseMark()
-    irReuseValue = stmt.s1
-}
-
 // Binds the names a variant pattern introduced, by loading the payload fields
 // this arm's variant occupies.
 internal fn generatePayloadBinders(arm: ASTNode, structName: String, scrutVal: String) {
@@ -324,7 +314,7 @@ private fn generateStringDispatchCandidates(firstPtr: Ptr, count: Int,
             ir_cond_br_numbered(equal, bodyLabel, nextLabel)
 
             ir_label_numbered(bodyLabel)
-            generateBlock(ptr_to_node(arm.child2))
+            generateDispatchArm(ptr_to_node(arm.child2))
             if (ir_has_returned() == 0) { ir_br_numbered(defaultLabel) }
             ir_clear_returned()
             ir_label_numbered(nextLabel)
@@ -1118,41 +1108,6 @@ private fn generateExpressionStatement(stmt: ASTNode) {
     }
 }
 
-private fn generateIf(stmt: ASTNode) {
-    let thenLabel = ir_get_label()
-    let elseLabel = ir_get_label()
-    let endLabel = ir_get_label()
-
-    let mut condVal = generateExpression(ptr_to_node(stmt.child1))
-    let likelihood = tagsIfLikelihood(stmt)
-    if (likelihood >= 0) { condVal = ir_get_temp_name(ir_expect_bool(condVal, likelihood)) }
-    if (nodeExists(stmt.child3)) {
-        ir_cond_br_numbered(condVal, thenLabel, elseLabel)
-    } else {
-        ir_cond_br_numbered(condVal, thenLabel, endLabel)
-    }
-
-    ir_label_numbered(thenLabel)
-    generateBlock(ptr_to_node(stmt.child2))
-    if (ir_has_returned() == 0) { ir_br_numbered(endLabel) }
-    ir_clear_returned()
-
-    if (nodeExists(stmt.child3)) {
-        ir_label_numbered(elseLabel)
-
-        let elseNode = ptr_to_node(stmt.child3)
-        if (elseNode.kind == NodeKind.IF_STATEMENT) {
-            generateStatement(elseNode)
-        } else {
-            generateBlock(elseNode)
-        }
-        if (ir_has_returned() == 0) { ir_br_numbered(endLabel) }
-        ir_clear_returned()
-    }
-
-    ir_label_numbered(endLabel)
-}
-
 // The state the loop pieces share that a loop sets for itself and gives back.
 internal struct LoopState {
     internal guard: String,
@@ -1266,16 +1221,6 @@ internal fn irWhileOpen(stmt: ASTNode) -> LoopCopies {
 internal fn irWhileClose(loop_: LoopCopies) {
     irLoopStateRestore(loop_.saved)
     ir_label_numbered(loop_.end)
-}
-
-private fn generateWhile(stmt: ASTNode) {
-    let open = irWhileOpen(stmt)
-    for i in 0..<open.copies.length {
-        let copy = irCopyOpen(stmt, open.copies[i], open.end, "", "", false)
-        irLoopBody(stmt, stmt.child2)
-        irCopyClose(stmt, copy, "", "", false)
-    }
-    irWhileClose(open)
 }
 
 // The loop once per version its guards ask for. Behind the flat guard, every
@@ -1509,16 +1454,6 @@ internal fn irRepeatClose(stmt: ASTNode, open: OpenCopy) {
     ir_label_numbered(open.end)
 }
 
-private fn generateLoop(stmt: ASTNode) {
-    let open = irRepeatOpen(stmt)
-    irLoopBody(stmt, stmt.child1)
-    irRepeatClose(stmt, open)
-}
-
-private fn irLoopBody(stmt: ASTNode, body: Ptr) {
-    generateBlock(ptr_to_node(body))
-}
-
 // Every loop enters its body through here, so a label is recorded on the same
 // stack entry the unlabelled break and continue read: `outer@ while` and
 // `outer@ for` differ only in which labels they pass.
@@ -1648,20 +1583,6 @@ internal fn irForClose(open: ForLoop) {
     ir_scope_pop()
 }
 
-private fn generateFor(stmt: ASTNode) {
-    let open = irForOpen(stmt)
-    for pass in 0..<irForPasses(open) {
-        let copies = irForPass(stmt, open, pass)
-        let down = irForDown(open, pass)
-        for i in 0..<copies.length {
-            let copy = irCopyOpen(stmt, copies[i], open.end, open.endVal, open.stepVal, down)
-            irLoopBody(stmt, stmt.child3)
-            irCopyClose(stmt, copy, open.endVal, open.stepVal, down)
-        }
-    }
-    irForClose(open)
-}
-
 private fn irDeclareCounter(stmt: ASTNode) -> String {
     ir_set_var_type(stmt.s1, "i32")
     let slot = ir_get_var_slot(stmt.s1)
@@ -1756,37 +1677,6 @@ internal fn generateForStepCheck(stepNode: ASTNode, stepVal: String) {
     // SPEC 5.2. The arena is pushed on entry and popped on every exit; the
     // block inside is otherwise ordinary, and the escape facts that decide what
     // it serves were the same before the keyword was written.
-private fn generateRegion(stmt: ASTNode) {
-    if (stmt.i3 == 1) {
-        generateTaskScope(stmt)
-        return
-    }
-    ir_region_begin()
-    ir_region_enter()
-    generateBlock(ptr_to_node(stmt.child1))
-    // Only on fall-through -- a `return` or `break` inside already popped it
-    // on its way out, and popping twice releases the caller's arena.
-    if (ir_has_returned() == 0) { ir_region_end() }
-    ir_region_exit()
-}
-
-// `scope { ... }`. The body is an ordinary block between a `prismio_scope_new` and a
-// `prismio_scope_end`, and the end is emitted on every way out: the fall-through here,
-// and the return, break and continue that leave it (generateRegionExits).
-//
-// It takes a region level of its own -- the same counter an arena's exits are counted
-// in -- so an exit that leaves several constructs at once ends each in the order it
-// was entered, a scope and an arena interleaved included. The end joins every task that
-// was started inside, which is what lets a task outlive nothing it was given.
-//
-// **After the drops, not before them.** A task owns what it was handed (the parent's
-// binding is dead), so nothing the scope's own bindings release is reachable from a
-// running task, and the join may come last.
-private fn generateTaskScope(stmt: ASTNode) {
-    let scope = irTaskScopeBegin(stmt)
-    generateBlock(ptr_to_node(stmt.child1))
-    irTaskScopeClose(scope)
-}
 
 // What leaving a `scope` block puts back.
 public struct TaskScopeState {
@@ -1866,32 +1756,6 @@ internal fn irTaskScopeInnermost() -> String {
     // watermark is the floor. Bindings the loop inherited are above it and stay.
     // A label (`break@outer`, in `s1`) moves the floor out to the named loop's,
     // so every loop between here and there is left as well.
-private fn generateBreak(stmt: ASTNode) {
-    if (stmt.s1.equals("") == false) {
-        generateLoopJump(ir_loop_break_label_named(stmt.s1), ir_loop_drop_floor_named(stmt.s1),
-                         ir_loop_region_depth_named(stmt.s1))
-        return
-    }
-    generateLoopJump(ir_loop_break_label(), ir_loop_drop_floor(), ir_loop_region_depth())
-}
-
-private fn generateContinue(stmt: ASTNode) {
-    if (stmt.s1.equals("") == false) {
-        generateLoopJump(ir_loop_continue_label_named(stmt.s1), ir_loop_drop_floor_named(stmt.s1),
-                         ir_loop_region_depth_named(stmt.s1))
-        return
-    }
-    generateLoopJump(ir_loop_continue_label(), ir_loop_drop_floor(), ir_loop_region_depth())
-}
-
-private fn generateLoopJump(target: Int, floor: Int, regionDepth: Int) {
-    if (target >= 0) {
-        generateScopeDrops(floor, "")
-        generateRegionExits(ir_region_depth() - regionDepth)
-        ir_br_numbered(target)
-        ir_set_returned()
-    }
-}
 
 // **A `match` whose every pattern is a constant is one LLVM `switch`.**
 //
@@ -1945,147 +1809,6 @@ internal fn matchLowersToSwitch(stmt: ASTNode, scrutType: String) -> Bool {
     return cases > 0
 }
 
-// The arms in source order, each its own block; the wildcard is the default,
-// or the end when there is none. A value two arms share goes to the first, as
-// the chain would take it -- ir_switch_case_value declines the second.
-//
-// Every pattern is generated *before* the switch: a negated literal goes
-// through the builder, which folds it to a constant only while the block is
-// still open.
-private fn generateSwitchMatch(stmt: ASTNode, scrutType: String, endLabel: Int) {
-    let mut patterns: Vec<String> = []
-    let mut labels: Vec<Int> = []
-    let mut defaultLabel = endLabel
-    let mut armPtr = stmt.child2
-    while (nodeExists(armPtr)) {
-        let arm = ptr_to_node(armPtr)
-        if (arm.s1.equals("_")) {
-            defaultLabel = ir_get_label()
-        } else {
-            patterns.push(generateExpression(ptr_to_node(arm.child1)))
-            labels.push(ir_get_label())
-        }
-        armPtr = arm.next
-    }
-
-    let switchId = ir_switch_begin_typed(scrutType, stmt.s2, defaultLabel, labels.length)
-    let mut index = 0
-    while (index < labels.length) {
-        ir_switch_case_value(switchId, scrutType, patterns[index], labels[index])
-        index = index + 1
-    }
-
-    index = 0
-    armPtr = stmt.child2
-    while (nodeExists(armPtr)) {
-        let arm = ptr_to_node(armPtr)
-        if (arm.s1.equals("_")) {
-            ir_label_numbered(defaultLabel)
-        } else {
-            ir_label_numbered(labels[index])
-            index = index + 1
-        }
-        generateBlock(ptr_to_node(arm.child2))
-        irReuseValue = ""
-        if (ir_has_returned() == 0) { ir_br_numbered(endLabel) }
-        ir_clear_returned()
-        armPtr = arm.next
-    }
-}
-
-private fn generateMatch(stmt: ASTNode) {
-    // Parked on the statement so it can be read once per arm. A temp name is
-    // a String and Strings are affine, so a `let` holding it may be named
-    // exactly once, while a field read is a reborrow. The scrutinee is still
-    // generated exactly once, which is the property that matters.
-    stmt.s1 = generateExpression(ptr_to_node(stmt.child1))
-    let scrutType = getExprType(ptr_to_node(stmt.child1))
-    let endLabel = ir_get_label()
-    let mut needsFinalBr = true
-
-    // A payload enum's arms compare the tag, not the value, and bind names
-    // out of the payload fields. Sema left the tag on `i1` and the variant on
-    // `s2`, so nothing here needs to know what an enum is.
-    //
-    // The scrutinee is generated exactly once, above. That is the reason this
-    // is done in codegen rather than desugared into `let r = c.Circle$0` in
-    // the arm body: the desugaring would re-evaluate the scrutinee expression
-    // once per arm, which for anything but a bare name is wrong.
-    let payloadMatch = matchBindsPayload(stmt)
-    if (payloadMatch) {
-        stmt.s2 = ir_get_temp_name(ir_enum_tag(structTypeName(scrutType), stmt.s1))
-    } else {
-        stmt.s2 = stmt.s1
-    }
-
-    if (payloadMatch == false and matchLowersToSwitch(stmt, scrutType)) {
-        generateSwitchMatch(stmt, scrutType, endLabel)
-        ir_label_numbered(endLabel)
-        return
-    }
-
-    let mut armPtr = stmt.child2
-    while (nodeExists(armPtr)) {
-        let arm = ptr_to_node(armPtr)
-        if (payloadMatch and arm.s1.equals("_") == false) {
-            let tagKey = ir_get_struct_field_type(structTypeName(scrutType), "$tag")
-            let cmp = ir_icmp_eq(tagKey, stmt.s2, matchArmTagText(arm))
-            let armLabel = ir_get_label()
-            let nextLabel = ir_get_label()
-            ir_cond_br_numbered(ir_get_temp_name(cmp), armLabel, nextLabel)
-
-            ir_label_numbered(armLabel)
-            // The binders' own scope, as sema gives them (semaCheckPayloadArm).
-            // Bound in the enclosing scope instead, a binder named like an outer
-            // variable took over that name's slot for the rest of the enclosing
-            // block: `i = i + 1` after `Slot.At(i) => ...` in a loop over `i`
-            // stored to the binder, the condition read the loop's `i`, and the
-            // loop never ended.
-            ir_scope_push()
-            generatePayloadBinders(arm, structTypeName(scrutType), stmt.s1)
-            beginArmReuse(stmt, arm)
-            generateBlock(ptr_to_node(arm.child2))
-            ir_scope_pop()
-            irReuseValue = ""
-            if (ir_has_returned() == 0) { ir_br_numbered(endLabel) }
-            ir_clear_returned()
-
-            ir_label_numbered(nextLabel)
-            needsFinalBr = true
-            armPtr = arm.next
-        } else if (arm.s1.equals("_")) {
-            // wildcard: runs in the current fall-through block
-            if (payloadMatch) {
-                beginArmReuse(stmt, arm)
-            }
-            generateBlock(ptr_to_node(arm.child2))
-            irReuseValue = ""
-            if (ir_has_returned() == 0) { ir_br_numbered(endLabel) }
-            ir_clear_returned()
-            needsFinalBr = false
-            armPtr = arm.next
-        } else {
-            let patVal = generateExpression(ptr_to_node(arm.child1))
-            let cmp = ir_icmp_eq(scrutType, stmt.s2, patVal)
-            let armLabel = ir_get_label()
-            let nextLabel = ir_get_label()
-            ir_cond_br_numbered(ir_get_temp_name(cmp), armLabel, nextLabel)
-
-            ir_label_numbered(armLabel)
-            generateBlock(ptr_to_node(arm.child2))
-            if (ir_has_returned() == 0) { ir_br_numbered(endLabel) }
-            ir_clear_returned()
-
-            ir_label_numbered(nextLabel)
-            needsFinalBr = true
-            armPtr = arm.next
-        }
-    }
-
-    if (needsFinalBr) { ir_br_numbered(endLabel) }
-    ir_label_numbered(endLabel)
-}
-
 // What a statement sets around itself: unchecked indexing for what it marks, and for a loop
 // the lists it keeps between iterations, given back when it ends.
 internal struct StatementAround {
@@ -2126,6 +1849,9 @@ internal fn irStatementClose(around: StatementAround) {
 //
 // No `return` after a call and none needed: the kinds are mutually exclusive, so
 // the tests below a match cannot also match.
+// The statements a PIR step still writes out from the tree: a `let`, an assignment and a
+// call, whose operands the steps before have handed over (ir.handed), and the `return` that
+// is a String dispatch's arm.
 internal fn generateStatement(stmt: ASTNode) {
     // The line table, in one place. Every instruction this statement and its
     // subexpressions build inherits this location, including the calls codegen
@@ -2141,15 +1867,9 @@ internal fn generateStatement(stmt: ASTNode) {
         NodeKind.ASSIGNMENT_STATEMENT => { generateAssignment(stmt) }
         NodeKind.RETURN_STATEMENT => { generateReturn(stmt) }
         NodeKind.EXPRESSION_STATEMENT => { generateExpressionStatement(stmt) }
-        NodeKind.IF_STATEMENT => { generateIf(stmt) }
-        NodeKind.WHILE_STATEMENT => { generateWhile(stmt) }
-        NodeKind.LOOP_STATEMENT => { generateLoop(stmt) }
-        NodeKind.FOR_STATEMENT => { generateFor(stmt) }
-        NodeKind.REGION_STATEMENT => { generateRegion(stmt) }
-        NodeKind.BREAK_STATEMENT => { generateBreak(stmt) }
-        NodeKind.CONTINUE_STATEMENT => { generateContinue(stmt) }
-        NodeKind.MATCH_STATEMENT => { generateMatch(stmt) }
-        _ => { }
+        _ => {
+            pirUnbuilt("PIR handed codegen a statement it does not write")
+        }
     }
     irStatementClose(around)
 }
@@ -2379,7 +2099,8 @@ private fn generateScopeDrops(floor: Int, keep: String) {
     }
 }
 
-internal fn generateBlock(block: ASTNode) {
+// A String dispatch's arm: a block holding the one `return` (stringDispatchSubject).
+internal fn generateDispatchArm(block: ASTNode) {
     // LAYOUT 7.1. The cost model may have placed an arena here, in which case
     // the block is bracketed exactly as a `region` statement is -- same runtime,
     // same early-exit handling through ir_region_depth. The only difference is
@@ -2405,9 +2126,6 @@ internal fn generateBlock(block: ASTNode) {
         ir_region_enter()
     }
 
-    // Mirrors semaBlock: the same scopes must be pushed and popped in the same
-    // order, so that a name resolves to the same binding -- and therefore the
-    // same slot -- in both passes.
     ir_scope_push()
     debugPushScope(block)
 
@@ -2420,22 +2138,6 @@ internal fn generateBlock(block: ASTNode) {
     let mut stmtPtr = block.child1
     while (nodeExists(stmtPtr)) {
         let stmt = ptr_to_node(stmtPtr)
-        // CSDO: dispatch tables are source-level chains, before ordinary IF
-        // lowering turns them into unrelated branches. Four arms is the point
-        // where the length switch repays its setup. A narrowed automatic arena
-        // is statement-indexed, so retain the ordinary path when one is active;
-        // debug builds likewise preserve one condition per source line.
-        if (rangeFirst < 0 and ir_debug_enabled() == 0) {
-            let dispatchSubject = stringDispatchSubject(stmt)
-            if (dispatchSubject.equals("") == false) {
-                let dispatchCount = stringDispatchCount(stmtPtr, dispatchSubject)
-                if (dispatchCount >= 4) {
-                    stmtPtr = generateStringDispatch(stmtPtr, dispatchCount)
-                    stmtIndex = stmtIndex + dispatchCount
-                    continue
-                }
-            }
-        }
         if (rangeFirst == stmtIndex) {
             ir_region_begin()
             ir_region_enter()

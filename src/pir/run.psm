@@ -80,8 +80,7 @@ public fn pirMakePlan(module: ASTNode, overflowChecks: Bool, report: Bool, repla
     for i in 0..<program.funcs.length {
         let f = program.funcs[i]
         if (f.refusal.equals("")) { continue }
-        diag_error_code(DIAG_DRIVER_PIR_UNBUILT, "PIR cannot build `".concat(f.name, "` (a compiler bug): ",
-            f.refusal))
+        pirUnbuilt("PIR cannot build `".concat(f.name, "`: ", f.refusal))
         return false
     }
 

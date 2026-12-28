@@ -1,5 +1,5 @@
-// The body of a function PIR lowered (pir.lower, `--pir-emit`): its instructions in order,
-// each operator through the same emitter the statements' walk uses.
+// The body of a function PIR lowered (pir.lower): its instructions in order, each operator
+// through the emitters of ir.expr, and the statements a step leaves to ir.stmt.
 
 import std.string
 import symbols.bindings

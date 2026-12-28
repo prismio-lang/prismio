@@ -66,10 +66,6 @@ let mut irLoopRangeProof = 0
 let mut irLoopRangeProofPending = 0
 let mut irLoopRangeProofComplete = false
 
-// The access-facts pass of the function being generated, or 0 (ir/nowrap.psm). A
-// `+`/`-` node carrying it cannot wrap in any copy of any loop it is in.
-let mut irNowrapPass = 0
-
 // The reductions pass of the function being generated, or 0 (ir/reductions.psm). A `+`/`-`
 // node carrying it updates a loop reduction and is emitted `reassoc`.
 let mut irReductionPass = 0
@@ -167,9 +163,6 @@ let mut irProfilePath = ""
 let mut irWorkloadUnbuilt = ""
 
 public fn irWorkloadRefusal() -> String { return irWorkloadUnbuilt.clone() }
-
-// Whether this module is emitted from PIR.
-let mut irPirRequired = false
 
 // `prismio test`: the program's own `main` is replaced by the one that runs a test.
 let mut irTestMode = false

@@ -136,13 +136,13 @@ stored in a struct field or a `Vec` is not. A `--verify` build stops the later a
 
 ---
 
-## What PIR emission does less well than the walk
+## What the PIR emitter does less well than the deleted AST walk did
 
-- The `bytecode_interpreter` freestanding benchmark runs 1.04x the walk's instructions (2026-12-26), with the same
-  checks and `nsw` marks: LLVM makes a jump table of PIR's `if` chain over `op`, and tests the common case first in
+- The `bytecode_interpreter` freestanding benchmark ran 1.04x the walk's instructions (2026-12-26), with the same
+  checks and `nsw` marks: LLVM makes a jump table of PIR's `if` chain over `op`, and tested the common case first in
   the walk's.
 - A literal table read at a stride that is not a power of two keeps its bounds check: PIR's facts follow only a
-  power-of-two residue, the walk's any (`src/ir/strides.psm`).
+  power-of-two residue (`src/ir/strides.psm` follows any, and only seeds what calls pass and arrays hold).
 
 ## Element views
 
@@ -215,16 +215,16 @@ twelve bytes**: a shorter one is stored inline, never reaches the ledger, and re
 ### The plain arm of a view `if` is never released
 
 `let e = if (c) { v[0] } else { N { name: text(99), x: 5 } }` follows the element of `v` while `v` grows,
-and the walk releases nothing under `e`. When the literal arm ran, a `String` it owns leaks (both emitters).
+and nothing under `e` is released. When the literal arm ran, a `String` it owns leaks (run 2026-12-28).
 
 ### A struct a call returned, only stored into, is never released
 
-Run 2026-12-27, `--verify`, both emitters alike. `fresh(k).s1 = value`, where `fresh` builds a struct: nothing names
-the struct, so neither it nor what it holds is released (`pir.lower_owned`, `PIR_STORED_INTO`, follows the walk).
+Run 2026-12-28, `--verify`. `fresh(k).s1 = value`, where `fresh` builds a struct: nothing names
+the struct, so neither it nor what it holds is released (`pir.lower_owned`, `PIR_STORED_INTO`).
 
 ### A name that is given a borrow releases nothing it was ever given
 
-Run 2026-12-27, `--verify`, both emitters alike. `let mut s = text(1)` then `s = h.name`, or
+Run 2026-12-28, `--verify`. `let mut s = text(1)` then `s = h.name`, or
 `let mut op: String = v[0]` then `op = negated(op)`: one assignment of what the name does not own takes every release
 under it away, so the Strings it did own leak.
 
@@ -344,7 +344,7 @@ likewise not released (`total(made()[0..<2])`, `tests/test_522_slice_lifetimes.p
 
 A `String` built in a loop and pushed on one branch, only read on the other, is never released on the
 other: five turns of `let part = "…".concat(i.toString())` with `if i % 2 == 0 { parts.push(part) }` leak
-2 blocks. The walk and `--pir-emit` alike (run 2026-12-26,
+2 blocks (run 2026-12-26,
 `armed` in `tests/test_824_pir_stored_values.psm`).
 
 ### A view assigned to an owning local leaks the value it replaced
@@ -384,7 +384,8 @@ another function), or where the call starts a task: one struct per such call is 
 
 ### A node read out of a cycle-managed field is collected while still held
 
-**Unsound.** Measured 2026-12-26 under AddressSanitizer, with and without `--no-pir-emit`. A read takes no
+**Unsound.** Measured 2026-12-26 under AddressSanitizer; on 2026-12-28 the program below hangs, and under `--verify`
+stops with `release of a pointer that is not live`. A read takes no
 count, so the collector frees the cycle while a local still holds one of its nodes. Read out of a `Vec`
 element, the local holds the `Vec` and this does not happen (`src/sema/keep_views.psm`); a struct local
 has no such hold:
@@ -889,8 +890,8 @@ no `main` still has to assign its own.
 
 ## PIR
 
-PIR generates no code in 0.3; what it offers and refuses is the developer docs' *PIR* page. What is left to build is
-planned for 0.4 ([`PIR_PLAN.md`](PIR_PLAN.md) §20.5).
+Every function body is emitted from PIR (after 0.3); one PIR cannot lower is error P1169, a compiler bug. What PIR
+offers is the developer docs' *PIR* page, and what is left to build is in [`PIR_PLAN.md`](PIR_PLAN.md).
 
 ### The plan costs more to compile with than its budget
 
@@ -909,10 +910,9 @@ may exist, which PIR cannot disprove while AST nodes are held by raw pointer. Al
 call's result) returned under another name, and a field read off a temporary or a temporary `Vec` literal on the right
 of `and`/`or`.
 
-### PIR refuses closures called as values, trait objects, tasks, regions and functions that take an address
+### The interpreter does not run tasks, trait objects or most `extern` calls
 
-A refused function is skipped by the plan, and a program that reaches one is `pir ineligible` under `--pir-run`.
-`--pir-coverage` names each. The compiler's own build has none (5,578 of 5,578 functions, 2026-12-08).
+`--pir-run` stops such a program with `pir ineligible:` and the reason (status 125).
 
 ### The interpreter disagrees with the compiled program on `test_287_multi_statement_fill`
 
@@ -992,27 +992,6 @@ CI run 51938665678 (2026-12-26, x64 and arm64): the seed's compiler refuses ever
 
 A change to how Windows resolves a path is in (it no longer trusts the size asked with no buffer, and says
 which call failed). It has not run on Windows.
-
-### A literal pushed into a Vec reads the length after the push took its slot
-
-An element a Vec holds inline is built in place, so `length` in one of its fields counts the element
-being built. This prints 2, not 1:
-
-```prismio
-import std.io
-
-struct Way { depth: Int }
-
-fn main() -> Int {
-    let mut out: Vec<Way> = []
-    out.push(Way { depth: 1 })
-    out.push(Way { depth: out.length })
-    println(out[1].depth.toString())
-    return 0
-}
-```
-
-PIR keeps the function it is in on the walk (`a computed value of type Way`).
 
 ### A `Vec` literal heap-allocates and costs 4.3x the same literal left as an array
 

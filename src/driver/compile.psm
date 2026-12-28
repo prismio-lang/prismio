@@ -75,8 +75,6 @@ public struct CompileOptions {
     // `--pir-coverage`: report how much of the program PIR can build.
     public pirCoverage: Bool,
     // Emit what PIR can lower (pir.lower) from PIR, the rest by the statements' walk.
-    // On unless `--no-pir-emit`.
-    public pirEmit: Bool,
     // `--pir-run`: interpret the program over PIR instead of emitting it.
     public pirRun: Bool,
     // `prismio test`: keep the `@test` functions and generate the `main` that runs them.
@@ -100,7 +98,6 @@ public fn compileOptions() -> CompileOptions {
         quiet: false,
         emitPir: "".clone(),
         pirCoverage: false,
-        pirEmit: true,
         pirRun: false,
         testMode: false,
         runDirectory: "".clone()
@@ -518,8 +515,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     // The stage-A plan (docs/PIR_PLAN.md §20) is made before the analysis, which reads
     // it: a read that moves its value out is no view of what it was read from.
     // Set before PIR is built: what is emitted from it is built another way.
-    let pirEmitting = options.pirEmit
-    pirKeepSites(pirEmitting)
+    pirKeepSites(true)
     pirPlanReset()
     let mut planned: Vec<PirProgram> = []
     diag_progress("planning moves at last use")
@@ -700,11 +696,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     reductionsSetStrict(options.strictFloat)
 
     diag_progress("generating IR")
-    if (pirEmitting) {
-        generateModulePir(mergedAst, planned, options.pirCoverage)
-    } else {
-        generateModule(mergedAst)
-    }
+    generateModule(mergedAst, planned, options.pirCoverage)
     // An `@symbol` that names a function declared another way.
     if (diag_error_count() > 0) {
         diag_finish()

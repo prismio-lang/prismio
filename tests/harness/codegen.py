@@ -359,11 +359,11 @@ def run_reduction_names_test():
 @harness_test(suite="codegen", reads=["tests/test_681_pir_facts_edges.psm",
                                       "tests/test_681_pir_facts_edges.out"])
 def run_pir_facts_edges_test():
-    """The interval facts `--pir-emit` marks arithmetic from, at their edges.
+    """The interval facts arithmetic is marked from, at their edges.
 
-    test_681 is built with and without the flag, each with and without
-    `--overflow-checks`: the output is the same, and each argument that overflows
-    traps in the same words both ways. Each function has to be one PIR lowered.
+    test_681 is built with and without `--overflow-checks`: the output is the expected one,
+    and each argument that overflows traps in the words recorded from the statements' walk.
+    Each function has to be lowered.
     """
     print(f"\n{BLUE}--- Running pir_facts_edges ---{RESET}")
     functions = ["addPastGuard", "subPastGuard", "countDown", "zeroTrip", "breakEarly",
@@ -382,30 +382,25 @@ def run_pir_facts_edges_test():
 
     with tempfile.TemporaryDirectory(prefix="prismio-pir-facts-") as tmp:
         for checks in [[], ["--overflow-checks"]]:
-            seen = {}
-            for label, flags in [("walk", ["--no-pir-emit"]), ("pir", ["--pir-emit", "--pir-coverage"])]:
-                name = label + ("-checked" if checks else "")
-                program = Path(tmp) / name
-                built = run([str(PRISMIO_EXE), "build", str(source), "-o", str(program)]
-                            + flags + checks)
-                if built.returncode != 0:
-                    print(f"{RED}[FAIL] pir facts edges: {built.stdout} {built.stderr}{RESET}")
-                    return False
-                if label == "pir":
-                    for function in functions:
-                        if not re.search(rf"^pir lowered: {function}__", built.stdout, re.MULTILINE):
-                            problems.append(f"{name}: {function} was not lowered")
-                ran = run([str(program)])
-                if ran.returncode != 0 or ran.stdout != expected:
-                    problems.append(f"{name}: exit {ran.returncode}, output {ran.stdout!r}")
-                for trap in traps:
-                    trapped = run([str(program), trap])
-                    seen[(label, trap)] = (trapped.returncode, trapped.stdout, trapped.stderr)
-                    if checks and "integer overflow" not in trapped.stderr:
-                        problems.append(f"{name}: {trap} did not trap")
+            name = "pir" + ("-checked" if checks else "")
+            program = Path(tmp) / name
+            built = run([str(PRISMIO_EXE), "build", str(source), "-o", str(program), "--pir-coverage"]
+                        + checks)
+            if built.returncode != 0:
+                print(f"{RED}[FAIL] pir facts edges: {built.stdout} {built.stderr}{RESET}")
+                return False
+            for function in functions:
+                if not re.search(rf"^pir lowered: {function}__", built.stdout, re.MULTILINE):
+                    problems.append(f"{name}: {function} was not lowered")
+            ran = run([str(program)])
+            if ran.returncode != 0 or ran.stdout != expected:
+                problems.append(f"{name}: exit {ran.returncode}, output {ran.stdout!r}")
             for trap in traps:
-                if seen[("walk", trap)] != seen[("pir", trap)]:
-                    problems.append(f"{trap}{' checked' if checks else ''}: the flag changed it")
+                trapped = run([str(program), trap])
+                check_walk_answer(f"facts edges {trap} {checks}",
+                                  (trapped.returncode, trapped.stdout, trapped.stderr), problems)
+                if checks and "integer overflow" not in trapped.stderr:
+                    problems.append(f"{name}: {trap} did not trap")
     if problems:
         print(f"{RED}[FAIL] pir facts edges{RESET}")
         for problem in problems:
@@ -583,20 +578,10 @@ def run_index_strides_test():
     test_315 checks the answers and the trap; the IR is read for which checks are left:
     none in `run`, whose `a` and `b` fields are below 4; `runMutable`'s through a
     `let mut` base, which keeps no congruence; and `wideField`'s, whose field is 9.
-
-    Read from both: the walk's IR (`--no-pir-emit`) and the default's, from PIR.
     """
     print(f"\n{BLUE}--- Running index_strides ---{RESET}")
     source = TEST_DIR / "test_315_index_strides.psm"
     problems = []
-    with tempfile.TemporaryDirectory(prefix="prismio-index-strides-") as tmp:
-        ir_path = Path(tmp) / "strides.ll"
-        built = run_command([str(PRISMIO_EXE), "build", str(source), "--no-pir-emit", "-o", str(ir_path)])
-        if built.returncode != 0:
-            print(f"{RED}[FAIL] index strides IR: {built.stdout} {built.stderr}{RESET}")
-            return False
-        ir = ir_path.read_text()
-
     def checks(name):
         match = re.search(rf'^define [^\n]*@{name}__[^\n]*\n(.*?)^}}', ir, re.MULTILINE | re.DOTALL)
         if not match:
@@ -612,16 +597,14 @@ def run_index_strides_test():
         if checks("wideField") == 0:
             problems.append(f"{arm}wideField: a field of 9 lost its check")
 
-    unproved("")
-    # The default, from PIR.
     with tempfile.TemporaryDirectory(prefix="prismio-index-strides-") as tmp:
         ir_path = Path(tmp) / "strides.ll"
         built = run_command([str(PRISMIO_EXE), "build", str(source), "-o", str(ir_path)])
         if built.returncode != 0:
-            print(f"{RED}[FAIL] index strides IR from PIR: {built.stdout} {built.stderr}{RESET}")
+            print(f"{RED}[FAIL] index strides IR: {built.stdout} {built.stderr}{RESET}")
             return False
         ir = ir_path.read_text()
-    unproved("from PIR, ")
+    unproved("")
     if problems:
         print(f"{RED}[FAIL] index strides{RESET}")
         for problem in problems:
@@ -679,95 +662,46 @@ def run_overwrite_release_test():
     return True
 
 
-def nsw_sources(body):
-    """The variable each `add nsw`/`sub nsw` in a function's IR loaded its left operand
-    from, or `elem` for an array element and `other` for anything else.
-
-    Unoptimised IR names a local's slot after it (`%k.3`), so `k = k + 1` is
-    `load i32, ptr %k.3` then `add nsw i32 %N, 1`. An element is loaded through a
-    numbered `getelementptr` instead.
-    """
-    slots = dict(re.findall(r'^\s*(%\S+) = load i32, ptr %([A-Za-z_]\w*)\.\d+', body, re.MULTILINE))
-    elements = set(re.findall(r'^\s*(%\S+) = load i32, ptr %\d+', body, re.MULTILINE))
-    sources = []
-    for left in re.findall(r'= (?:add|sub) nsw i32 ([^,\s]+),', body):
-        sources.append(slots.get(left) or ("elem" if left in elements else "other"))
-    return sources
-
-
 @harness_test(suite="codegen",
-              reads=["tests/test_271_array_contents.psm"])
+              reads=["tests/test_271_array_contents.psm", "tests/walk_answers.json"])
 def run_array_contents_test():
     """A local array's elements and a counted loop's counter make `nsw` exactly where
     nothing can wrap.
 
     test_271 checks the answers, most of them from elements or counters that really
     go past `Int`; a wrongly placed `nsw` is poison that may still print the right
-    number, so the IR is read as well. The edit-distance rows, the counter's `i - 2`,
-    the array that reads only itself and the literal-initialised one are marked; in
-    the eight where the bound is gone or never held, the one `nsw` left is the step
-    of their counted loop, and in the two whose loop does not count, none.
-
-    The marks are sorted by operand in the walk's IR (`--no-pir-emit`), whose slots name
-    each one. PIR's values have no names, so its IR is read only for what must stay plain.
+    number, so the IR is read as well: how many `add`s and `sub`s of each function are
+    `nsw`, and that the three sums which do wrap are not.
     """
     print(f"\n{BLUE}--- Running array_contents ---{RESET}")
     source = TEST_DIR / "test_271_array_contents.psm"
     problems = []
     with tempfile.TemporaryDirectory(prefix="prismio-array-contents-") as tmp:
         ir_path = Path(tmp) / "contents.ll"
-        built = subprocess.run([str(PRISMIO_EXE), "build", str(source), "--no-pir-emit", "-o", str(ir_path)],
-                               cwd=PROJECT_ROOT, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace")
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "-o", str(ir_path)])
         if built.returncode != 0:
             print(f"{RED}[FAIL] array contents IR: {built.stdout} {built.stderr}{RESET}")
             return False
         ir = ir_path.read_text()
 
-    def sources(name):
+    marked = {}
+    for name in ("editRows", "independent", "literalInit", "counted", "escaped", "shadowedArrays",
+                 "continued", "doubling", "readsFailed", "movingBound", "stepThenUse", "conjunctBefore"):
         match = re.search(rf'^define [^\n]*@{name}__[^\n]*\n(.*?)^}}', ir, re.MULTILINE | re.DOTALL)
         if not match:
             problems.append(f"missing function {name}")
-            return []
-        return nsw_sources(match.group(1))
+            continue
+        marked[name] = len(re.findall(r"= (?:add|sub) nsw i32 ", match.group(1)))
+    check_walk_answer("array contents nsw", marked, problems)
 
-    for name, wanted in (("editRows", 3), ("independent", 1), ("literalInit", 1)):
-        marked = sources(name).count("elem")
-        if marked < wanted:
-            problems.append(f"{name}: {marked} element adds are nsw, expected at least {wanted}")
-    if "i" not in sources("counted"):
-        problems.append("counted: the counter's `i - 2` is not nsw")
-    # Each function's steps that its loop's condition bounds. movingBound's `n` and
-    # `i` and stepThenUse's `i` are found by the loop invariants (nowrapInvariants):
-    # `n < 20` and `i < n`, `i < 10`, hold where each is stepped. What those two are
-    # about is the large sum after the step, which must stay plain, and is read below.
-    steps = {"escaped": ("k",), "shadowedArrays": ("k",), "continued": ("k",),
-             "doubling": ("k",), "readsFailed": ("k",), "movingBound": ("n", "i"),
-             "stepThenUse": ("i",), "conjunctBefore": ("i",)}
-    for name, allowed in steps.items():
-        stray = [source for source in sources(name) if source not in allowed]
-        if stray:
-            problems.append(f"{name}: an op that can wrap is nsw ({', '.join(stray)})")
-    def wrapping(arm):
-        for name, literal in (("movingBound", 2147483640), ("stepThenUse", 2147483638)):
-            match = re.search(rf'^define [^\n]*@{name}__[^\n]*\n(.*?)^}}', ir, re.MULTILINE | re.DOTALL)
-            if match and re.search(rf'add nsw i32 %\S+, {literal}\b', match.group(1)):
-                problems.append(f"{arm}{name}: the sum with {literal}, which can wrap, is nsw")
-        # `return b[0] + 1`, the value returned.
-        match = re.search(r'^define [^\n]*@readsFailed__[^\n]*\n(.*?)^}', ir, re.MULTILINE | re.DOTALL)
-        if match and re.search(r'(%\S+) = add nsw i32 [^\n]*\n\s*ret i32 \1\b', match.group(1)):
-            problems.append(f"{arm}readsFailed: the returned sum, which wraps, is nsw")
-
-    wrapping("")
-    # The default, from PIR: its values have no names to sort the other marks by.
-    with tempfile.TemporaryDirectory(prefix="prismio-array-contents-") as tmp:
-        ir_path = Path(tmp) / "contents.ll"
-        built = run_command([str(PRISMIO_EXE), "build", str(source), "-o", str(ir_path)])
-        if built.returncode != 0:
-            print(f"{RED}[FAIL] array contents IR from PIR: {built.stdout} {built.stderr}{RESET}")
-            return False
-        ir = ir_path.read_text()
-    wrapping("from PIR, ")
+    for name, literal in (("movingBound", 2147483640), ("stepThenUse", 2147483638)):
+        match = re.search(rf'^define [^\n]*@{name}__[^\n]*\n(.*?)^}}', ir, re.MULTILINE | re.DOTALL)
+        if match and re.search(rf'add nsw i32 %\S+, {literal}\b', match.group(1)):
+            problems.append(f"{name}: the sum with {literal}, which can wrap, is nsw")
+    # `return b[0] + 1`, the value returned.
+    match = re.search(r'^define [^\n]*@readsFailed__[^\n]*\n(.*?)^}', ir, re.MULTILINE | re.DOTALL)
+    if match and re.search(r'(%\S+) = add nsw i32 [^\n]*\n\s*ret i32 \1\b', match.group(1)):
+        problems.append("readsFailed: the returned sum, which wraps, is nsw")
     if problems:
         print(f"{RED}[FAIL] array contents{RESET}")
         for problem in problems:
@@ -833,6 +767,22 @@ def run_proved_indices_test():
         return False
     print(f"{GREEN}[PASS] proved indices lose their check, and only they do{RESET}")
     return True
+
+
+def nsw_sources(body):
+    """The variable each `add nsw`/`sub nsw` in a function's IR loaded its left operand
+    from, or `elem` for an array element and `other` for anything else.
+
+    Unoptimised IR names a local's slot after it (`%k.3`), so `k = k + 1` is
+    `load i32, ptr %k.3` then `add nsw i32 %N, 1`. An element is loaded through a
+    numbered `getelementptr` instead.
+    """
+    slots = dict(re.findall(r'^\s*(%\S+) = load i32, ptr %([A-Za-z_]\w*)\.\d+', body, re.MULTILINE))
+    elements = set(re.findall(r'^\s*(%\S+) = load i32, ptr %\d+', body, re.MULTILINE))
+    sources = []
+    for left in re.findall(r'= (?:add|sub) nsw i32 ([^,\s]+),', body):
+        sources.append(slots.get(left) or ("elem" if left in elements else "other"))
+    return sources
 
 
 @harness_test(suite="codegen",
@@ -3617,7 +3567,7 @@ def run_pir_facts_values_test():
     for name, functions in programs:
         exe = scratch() / (Path(name).stem + exe_suffix)
         built = run_command([str(PRISMIO_EXE), "build", str(TEST_DIR / name),
-                             "--pir-emit", "--pir-coverage", "-o", str(exe)])
+                             "--pir-coverage", "-o", str(exe)])
         if built.returncode != 0:
             problems.append(f"{name} did not build: {elide_middle((built.stdout or '') + (built.stderr or ''))}")
             continue

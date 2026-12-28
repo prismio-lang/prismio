@@ -1,4 +1,4 @@
-// Intervals over a lowered function (docs/PIR_PLAN.md §9.1, §9.2), for `--pir-emit`: which of
+// Intervals over a lowered function (docs/PIR_PLAN.md §9.1, §9.2): which of
 // its `+` and `-` cannot wrap, and what each `/` and `%` can be over.
 //
 // The walk is over the PIR-L instructions (pir.plan), which are what is emitted, in the order

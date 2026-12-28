@@ -2166,10 +2166,25 @@ more `__aif_release_*` call than PIR (a release build, the same before this chan
 
 L4 is a shadow only, which does not block deleting the walk (§20.7).
 
-#### Order
+#### 2026-12-28: the walk is deleted
 
-1 (a predicate and a builder flag; most refusals per line), then 2, then `HOLD`, then `STAGE`. Each: walk IR
-byte-identical after the split, `audit.py` equal in both modes, AddressSanitizer on the fixtures.
+The statement walk, `--no-pir-emit` and `--pir-emit` are gone, so §20.7's two conditions on L4 and reuse no longer
+gate anything. Every function body, a workload's blocks included (`src/ir/workload.psm` makes them one function),
+is emitted from PIR's steps. One PIR cannot build or lower is error P1169 with the function and the reason: **a shape
+nothing has seen is now a compile failure for a user, where it was a slower path.**
+
+What stays of the walk, because a step hands work to it: `generateStatement` for a declaration, an assignment, a
+`return` and an expression statement; `generateDispatchArm` for a `String` dispatch's arm; the expression emitters
+and the loop pieces (`irWhileOpen`, `irForOpen`, `irCopyOpen`); `irArmReuseConstructor`. `ir/nowrap.psm` still walks
+the tree, only to seed PIR's facts (the arguments passed, the results answered, the integers arrays hold), and
+answers codegen from PIR's facts alone.
+
+The eight extra `__aif_release_*` calls the walk emitted (above) are all on paths that end in `unreachable`.
+
+Against a compiler built at `f3584675` (default, `--debug`, `-O0`, `--verify`, `--overflow-checks`, x86-64 and `-g`,
+over the corpus and `src/main.psm`): `test_862` builds only with the new one, and under `-g` `test_55` and `test_60`
+differ because a build with a workload no longer emits the profile pass's steps without debug information. The
+two-mode tests assert on one build against the walk's answers, recorded in `tests/walk_answers.json`.
 
 ## 21 · Alternatives considered and rejected
 

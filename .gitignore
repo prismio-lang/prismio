@@ -105,6 +105,8 @@ tests/*/*
 # The harness tests, one module per suite (tools/testkit), and a fixture's `expect-output`.
 !tests/harness/*.py
 !tests/*.out
+# What the deleted AST walk answered, which the PIR tests compare against.
+!tests/walk_answers.json
 # The C half of run_produce_deallocator_test's fixture: a library with its own deallocator.
 !tests/produce_deallocators/*.c
 # The wasm test's JavaScript host and its `--native` C definition.

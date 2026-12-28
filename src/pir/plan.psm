@@ -162,6 +162,12 @@ public fn pirPlanRefuse(decl: Ptr, why: String) {
     pirRefusals.set(addressOf(decl) as U64, why.clone())
 }
 
+// Every function is emitted from PIR, so what it cannot build, lower or write is a bug in the
+// compiler.
+public fn pirUnbuilt(what: String) {
+    diag_error_code(DIAG_DRIVER_PIR_UNBUILT, what.concat(" (a compiler bug)"))
+}
+
 public fn pirPlanRefusal(decl: Ptr) -> String {
     if (pirRefusalCount == 0) { return "it is not in the module's PIR".clone() }
     return pirRefusals.getOr(addressOf(decl) as U64, "it is not in the module's PIR".clone())

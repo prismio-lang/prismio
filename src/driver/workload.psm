@@ -79,7 +79,7 @@ public fn runWorkloadProfile(module: ASTNode, sourcePath: String, verifyMode: Bo
     aifRun(module, true, false, AIF_DEFAULT_ROUNDS, planned)
 
     irSetProfileMode(true, profilePath)
-    generateModulePir(module, planned, false)
+    generateModule(module, planned, false)
     irSetProfileMode(false, "")
 
     // **Every exit below goes through endWorkloadPass, and it has to.** This
