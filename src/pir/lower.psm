@@ -998,6 +998,7 @@ public fn pirLowerDecl(program: PirProgram, source: Ptr) -> String {
 // `explain`, says for each other one what stopped it.
 public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
     let mut lowered = 0
+    pirPlanStepsReset()
     let l = pirLoweringNew()
     for i in 0..<program.funcs.length {
         let decl = ptr_to_node(program.sources[i])
@@ -1006,7 +1007,10 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
             pirPlanSteps(program.sources[i], l.steps)
             lowered = lowered + 1
             if (explain) { println("pir lowered: ".concat(program.funcs[i].name)) }
-        } else if (explain) {
+        } else {
+            pirPlanRefuse(program.sources[i], why)
+        }
+        if (why.equals("") == false and explain) {
             println("pir refused: ".concat(program.funcs[i].name, ": ", why))
             if (nodeExists(l.refusedAt)) {
                 let at = ptr_to_node(l.refusedAt)

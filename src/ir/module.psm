@@ -499,6 +499,10 @@ private fn generateFunction(func: ASTNode) {
             generatePirBody(func, lowered, retSigType)
             pirFactsEnd()
         } else {
+            if (irPirRequired) {
+                diag_error_code(DIAG_DRIVER_PIR_UNBUILT, "PIR cannot lower `".concat(func.s1,
+                    "` (a compiler bug): ", pirPlanRefusal(node_to_ptr(func))))
+            }
             generateBlock(ptr_to_node(func.child2))
         }
         irNowrapPass = 0
@@ -2868,6 +2872,7 @@ public fn generateModulePir(module: ASTNode, planned: Vec<PirProgram>, explain: 
 
     // Lowering waits for the declarations: it reads the bodies as codegen will emit them,
     // with each borrowed temporary given its binding, and that choice asks what a callee is.
+    irPirRequired = planned.length > 0
     if (planned.length > 0) {
         let mut at = module.child1
         while (nodeExists(at)) {

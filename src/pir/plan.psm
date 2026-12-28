@@ -145,6 +145,27 @@ private let mut pirStepCount = 0
 private let mut pirSteps: Vec<PirLowStep>
 private let mut pirStepStart: Vec<Int>
 private let mut pirStepEnd: Vec<Int>
+private let mut pirRefusals: HashMap<U64, String>
+private let mut pirRefusalCount = 0
+
+// Forgets every function's steps. A build with a workload lowers its module twice, and
+// each pass emits from its own.
+public fn pirPlanStepsReset() {
+    pirStepCount = 0
+    pirRefusalCount = 0
+}
+
+// Why `decl` has no steps.
+public fn pirPlanRefuse(decl: Ptr, why: String) {
+    if (pirRefusalCount == 0) { pirRefusals = HashMap<U64, String>() }
+    pirRefusalCount = pirRefusalCount + 1
+    pirRefusals.set(addressOf(decl) as U64, why.clone())
+}
+
+public fn pirPlanRefusal(decl: Ptr) -> String {
+    if (pirRefusalCount == 0) { return "it is not in the module's PIR".clone() }
+    return pirRefusals.getOr(addressOf(decl) as U64, "it is not in the module's PIR".clone())
+}
 
 public fn pirPlanSteps(decl: Ptr, steps: Vec<PirLowStep>) {
     if (pirStepCount == 0) {
@@ -404,7 +425,7 @@ public fn pirPlanCovers(decl: Ptr) -> Bool {
 }
 
 public fn pirPlanReset() {
-    pirStepCount = 0
+    pirPlanStepsReset()
     pirReplaced = HashMap<String, Int>()
     pirReplacedCount = 0
     pirCovered = HashMap<U64, Int>()
