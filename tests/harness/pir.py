@@ -11,7 +11,7 @@ from harness.common import *
 
 @harness_test(suite="pir")
 def run_pir_plan_test():
-    """The PIR plan, the default build: moves at last use (PIR_PLAN §20, P2) and drops
+    """The PIR plan, the default build: moves at last use (docs/spec/PIR.md §20, P2) and drops
     on exit edges (P3).
 
     Each program is held to its leak count, 0 violations. The last one holds the shapes
@@ -74,7 +74,7 @@ def run_pir_plan_test():
 
 @harness_test(suite="pir")
 def run_pir_signatures_test():
-    """What each function does with its parameters (PIR_PLAN §10.1a, pir.signatures): one
+    """What each function does with its parameters (docs/spec/PIR.md §10.1a, pir.signatures): one
     shape per record, and the functions that must have none."""
     print(f"\n{BLUE}--- Running pir_signatures ---{RESET}")
     program = """struct N { v: Vec<Int>, name: String }
@@ -127,7 +127,7 @@ fn main() -> Int { return 0 }
 
 @harness_test(suite="pir")
 def run_pir_settle_test():
-    """Ownership settlement at pass-through calls (PIR_PLAN §7.5, §10.1a, pir.settle):
+    """Ownership settlement at pass-through calls (docs/spec/PIR.md §7.5, §10.1a, pir.settle):
     releases losing unique-heap struct arguments, declines duplicates, field-returning
     callees, and counted holders."""
     print(f"\n{BLUE}--- Running pir_settle ---{RESET}")
@@ -383,7 +383,7 @@ def run_pir_coverage_test():
                   "tests/pir_emit_calls.psm",
                   "tests/pir_emit_forms.psm", "tests/walk_answers.json"])
 def run_pir_emit_test():
-    """PIR_PLAN, P9: the number functions are lowered, and print and trap as recorded, with
+    """docs/spec/PIR.md, P9: the number functions are lowered, and print and trap as recorded, with
     and without overflow checks.
     """
     print(f"\n{BLUE}--- Running pir_emit ---{RESET}")
@@ -519,7 +519,7 @@ def run_pir_emit_memory_test():
 
 @harness_test(suite="pir")
 def run_pir_emit_owned_test():
-    """`--pir-emit` over functions that own memory (PIR_PLAN, P9, pir.lower_owned).
+    """`--pir-emit` over functions that own memory (docs/spec/PIR.md, P9, pir.lower_owned).
 
     Each named function comes from PIR, both builds print the same, and the ledger ends at
     nothing leaked and nothing released twice.
@@ -619,7 +619,7 @@ def run_pir_emit_owned_test():
 
 @harness_test(suite="pir")
 def run_pir_emit_facts_named_test():
-    """Range facts in functions that keep names (PIR_PLAN, P9, pir.facts_ranges).
+    """Range facts in functions that keep names (docs/spec/PIR.md, P9, pir.facts_ranges).
 
     Each function of test_784 adds its own constant. An addition that can wrap must carry no
     `nsw`, one the facts bound must, and both builds print the same.
@@ -661,7 +661,7 @@ def run_pir_emit_facts_named_test():
 
 @harness_test(suite="pir")
 def run_pir_emit_versions_test():
-    """Loops that read and write collections (PIR_PLAN, P9).
+    """Loops that read and write collections (docs/spec/PIR.md, P9).
 
     Codegen builds each with its guards and versions and takes the body from PIR's steps.
     Each named function is lowered, and output, exit and ledger are as recorded, with and
@@ -713,7 +713,7 @@ def run_pir_emit_versions_test():
 
 @harness_test(suite="pir")
 def run_pir_emit_covered_match_test():
-    """A `match` that covers its enum has no way past its arms (PIR_PLAN, P9).
+    """A `match` that covers its enum has no way past its arms (docs/spec/PIR.md, P9).
 
     The result's slot is stored only in the arms, so a fall-through edge would read it unset.
     That edge is `unreachable`.

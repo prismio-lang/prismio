@@ -1,4 +1,4 @@
-// The take-site rule (docs/PIR_PLAN.md §8.3): after a `take`, on every path, nothing uses
+// The take-site rule (docs/spec/PIR.md §8.3): after a `take`, on every path, nothing uses
 // the local it consumed or any view of it. The analysis, codegen and the AIF oracle all read
 // the take sites PIR chose, so this is the check on that choice, and it is written apart from
 // the pass that makes it (pir.take): that one asks which nodes lie after a read, this one runs

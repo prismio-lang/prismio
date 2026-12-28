@@ -1,4 +1,4 @@
-// Loop regions (docs/PIR_PLAN.md §4.1, §4.4): `while`, `for` and `loop`, with `break`
+// Loop regions (docs/spec/PIR.md §4.1, §4.4): `while`, `for` and `loop`, with `break`
 // and `continue` as exits to the loop they name.
 //
 // The loop's input ports are what it carries from one iteration to the next: every outer

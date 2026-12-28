@@ -1,4 +1,4 @@
-// pir_verify (docs/PIR_PLAN.md §16.3), for what stage P0 builds: the region tree, the
+// pir_verify (docs/spec/PIR.md §16.3), for what stage P0 builds: the region tree, the
 // spine as a total order that defines every value before its use, exits that target an
 // ancestor's port with matching arguments, owned values crossing regions only through
 // ports (§4.5), no owned value made from a borrowed one, and (pir.verify_state) state

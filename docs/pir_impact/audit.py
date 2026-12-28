@@ -2,7 +2,7 @@
 """PIR impact audit: the --verify leak ledger over tests/ and the PIR probes.
 
 Builds every program with `--verify`, runs it, and records what its ledger says.
-The numbers feed docs/PIR_PLAN.md §20.4–20.5. Run from the compiler checkout:
+The numbers feed docs/spec/PIR.md §20.4–20.5. Run from the compiler checkout:
 
     python3 docs/pir_impact/audit.py --compiler .prismio/build/release/prismio --out <file>.json
 

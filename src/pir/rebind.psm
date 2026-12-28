@@ -1,4 +1,4 @@
-// Views of a value an assignment replaces (docs/PIR_PLAN.md §6.3, §7.3, P4).
+// Views of a value an assignment replaces (docs/spec/PIR.md §6.3, §7.3, P4).
 //
 // Codegen releases what `s = next` displaces where the binding owns every value it holds,
 // and refuses that whenever a later `let` takes the value or a view of it and an assignment

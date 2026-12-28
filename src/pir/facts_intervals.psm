@@ -1,4 +1,4 @@
-// The interval domain of docs/PIR_PLAN.md §9.1 over the compiler's types and the state a
+// The interval domain of docs/spec/PIR.md §9.1 over the compiler's types and the state a
 // path holds, one interval a place. The arithmetic is in pir/facts_rules.psm.
 
 import ast.nodes

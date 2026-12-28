@@ -1,4 +1,4 @@
-// The PIR interpreter (docs/PIR_PLAN.md §14): runs `main` over PIR-H instead of emitting
+// The PIR interpreter (docs/spec/PIR.md §14): runs `main` over PIR-H instead of emitting
 // code, with the language's semantics. A struct or `Vec` value is a handle to an object, so
 // two holders of one see each other's writes; a view reads through the version it was
 // pinned to, and a read after a write is reported on standard error as a hazard.

@@ -1,4 +1,4 @@
-// The stage-A plan (docs/PIR_PLAN.md §20): what PIR decided about one AST node, for the
+// The stage-A plan (docs/spec/PIR.md §20): what PIR decided about one AST node, for the
 // analysis, codegen and the AST dump to read.
 //
 // A taken read is a field read, or a match payload binder, that moves the value out of a

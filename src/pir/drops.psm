@@ -1,4 +1,4 @@
-// Drops on exit edges (docs/PIR_PLAN.md §4.4, §7.3, A3), for the two shapes today's
+// Drops on exit edges (docs/spec/PIR.md §4.4, §7.3, A3), for the two shapes today's
 // codegen leaks and this pass can prove. Both run after the moves at last use.
 //
 // An **arm** drop: an owned value a call made on the right of `and`/`or`, which nothing

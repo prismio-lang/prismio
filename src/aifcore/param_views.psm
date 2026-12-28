@@ -1,5 +1,5 @@
 // SPEC 8.4 across a call: which struct parameters take the Vec and index of the element they are passed
-// beside its address, and so read what is at the index now (docs/PIR_PLAN.md §20.3b). Codegen and the PIR
+// beside its address, and so read what is at the index now (docs/spec/PIR.md §20.3b). Codegen and the PIR
 // interpreter both ask here, so that they agree. PRISMIO_PARAM_VIEW_TRACE reports how many parameters pass
 // each condition.
 //

@@ -181,6 +181,8 @@ Rules:
 - **`RELEASE.md`** — how to ship, in order, and what must be green first.
 - **`docs/*_PLAN.md`** — the planners/todo. Root is not the place
   for a new handoff or spec; a plan goes in `docs/`.
+- **`docs/spec/`** — specifications of the compiler as built (`PIR.md`, the middle IR). Keep them in step
+  with the code.
 - **`docs/KNOWN_ISSUES.md`** — what is open, with enough of each to act on.
 - **`docs/aif/`** — the memory model's specification and design record. Measured decisions
   and rejected experiments are the developer docs' *Performance decisions and rejected

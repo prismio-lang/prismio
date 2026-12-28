@@ -1,4 +1,4 @@
-// The canonical PIR-H dump `--emit-pir` writes (docs/PIR_PLAN.md §15): ids in builder
+// The canonical PIR-H dump `--emit-pir` writes (docs/spec/PIR.md §15): ids in builder
 // order, one node per line, regions indented, a type and a mode on every definition.
 // It is read as a fixpoint across two compiler generations, so nothing here may depend
 // on an address or on the order of a hash table.

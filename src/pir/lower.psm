@@ -1,4 +1,4 @@
-// PIR-L (docs/PIR_PLAN.md §12, P9): a function as the instructions codegen emits it from.
+// PIR-L (docs/spec/PIR.md §12, P9): a function as the instructions codegen emits it from.
 // Every function body is emitted from these; one this cannot lower is a compiler error.
 
 import common.source_files

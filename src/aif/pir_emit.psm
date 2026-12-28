@@ -1,5 +1,5 @@
 // The analysis's constraints and allocation sites, read off the PIR the plan built
-// (docs/PIR_PLAN.md §8.3), keeping one location per global (`fnId = -1`).
+// (docs/spec/PIR.md §8.3), keeping one location per global (`fnId = -1`).
 
 import ast.vtables
 import std.string
@@ -810,7 +810,7 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                     pirAifNotePatternCalls(arm.child1)
                     // The walk reads a payload pattern as a call it cannot see into, which keeps
                     // the caller's region from serving a call around it. Matched here so the
-                    // two analyses place alike (docs/PIR_PLAN.md §20.5).
+                    // two analyses place alike (docs/spec/PIR.md §20.5).
                     if (nodeExists(arm.child1) and ptr_to_node(arm.child1).kind == NodeKind.CALL_EXPR) {
                         aif_call_opaque(st.fid, scope)
                     }

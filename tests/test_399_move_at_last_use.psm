@@ -1,4 +1,4 @@
-// Move at last use (the PIR plan, docs/PIR_PLAN.md §20 stage P2): a field or a match
+// Move at last use (the PIR plan, docs/spec/PIR.md §20 stage P2): a field or a match
 // payload read out of a local that is dead afterwards is moved out of it. The local's
 // release finds a null slot, and whoever the value went to releases it.
 //

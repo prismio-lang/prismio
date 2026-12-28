@@ -1,4 +1,4 @@
-// KNOWN_ISSUES: an owned temporary on the right of `or` (PIR_PLAN §15). Target: 0 leaked.
+// KNOWN_ISSUES: an owned temporary on the right of `or` (docs/spec/PIR.md §15). Target: 0 leaked.
 fn main() -> Int {
     let mut hits = 0
     for i in 0..<100 {

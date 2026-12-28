@@ -2911,7 +2911,7 @@ def run_aif_verify_test():
         "test_268_struct_pass_through": 0,
         # The same where the result outlives the scope that made the arguments --
         # returned, pushed, carried round a loop, assigned outward. PIR `settle`
-        # (PIR_PLAN §10.1a) releases the loser of `returned` and `outer` with a
+        # (docs/spec/PIR.md §10.1a) releases the loser of `returned` and `outer` with a
         # pointer-equality guard: 7 leaked of 13, 0 violations.
         # The winners stay leaked until the outer binding owns its result, and
         # `pickPushed` is counted (and enters the trailing `if` branch).

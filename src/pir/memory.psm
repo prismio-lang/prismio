@@ -1,4 +1,4 @@
-// Reads and writes of memory as PIR nodes (docs/PIR_PLAN.md §6, A7): fields, elements,
+// Reads and writes of memory as PIR nodes (docs/spec/PIR.md §6, A7): fields, elements,
 // a container's length and globals, each naming the version of the place it reads or
 // replaces. A store hands back what it displaced, where that is owned, as a value of its
 // own: something has to end it.

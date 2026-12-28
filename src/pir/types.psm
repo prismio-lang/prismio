@@ -1,4 +1,4 @@
-// PIR's type table (docs/PIR_PLAN.md §11): sema's TypeInfo interned into ids, so no
+// PIR's type table (docs/spec/PIR.md §11): sema's TypeInfo interned into ids, so no
 // pass after the builder reads a punned Ptr. One table serves a whole program; ids are
 // handed out in the order the builder first meets each type.
 

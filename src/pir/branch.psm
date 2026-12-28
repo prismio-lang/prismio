@@ -1,4 +1,4 @@
-// Branch regions (docs/PIR_PLAN.md §4.1): `if`, `match`, `and`/`or` and `??`. A branch
+// Branch regions (docs/spec/PIR.md §4.1): `if`, `match`, `and`/`or` and `??`. A branch
 // is opened on its condition, each arm is built between a begin and an end, and closing
 // it makes the merge port out of what the arms that come back hold.
 

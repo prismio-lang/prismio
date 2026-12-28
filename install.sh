@@ -547,7 +547,7 @@ main() {
     rm -rf "${INSTALL_DIR}/stdlib"
     mkdir -p "${INSTALL_DIR}/stdlib"
     cp -R "${SOURCE_ROOT}/stdlib"/* "${INSTALL_DIR}/stdlib/"
-    for meta in LICENSE CHANGELOG.md POST_INSTALL.txt; do
+    for meta in LICENSE CHANGELOG.md; do
         if [ -f "${SOURCE_ROOT}/${meta}" ]; then
             cp "${SOURCE_ROOT}/${meta}" "${INSTALL_DIR}/"
         fi

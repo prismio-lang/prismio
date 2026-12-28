@@ -1,4 +1,4 @@
-// The state half of pir_verify (docs/PIR_PLAN.md §6, §16.3): walks each function the way
+// The state half of pir_verify (docs/spec/PIR.md §6, §16.3): walks each function the way
 // its effects run, keeping the version in force for every place, and checks that every
 // access names exactly that version -- so each place's versions form one chain along
 // every path -- and that each join defines a version wherever its paths differ.

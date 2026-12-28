@@ -4331,7 +4331,7 @@ private fn generateLiteral(expr: ASTNode) -> String {
 
 // Where AIF put a struct-typed allocation site, as a frame slot or not. A
 // `region` arena wins over T0: the site is T1 inside a region it cannot outlive.
-// A frame literal raised by storage agreement (PIR_PLAN §7.5) goes on the heap.
+// A frame literal raised by storage agreement (docs/spec/PIR.md §7.5) goes on the heap.
 internal fn structPlacedOnFrame(site: Ptr) -> Bool {
     if (aif_arena_at_node(site) == 1) { return false }
     if (irFrameSetsOpen and irRaisedFrameSites.contains(addressOf(site) as U64)) { return false }
@@ -6971,7 +6971,7 @@ private fn generateCallStringBuiltin(expr: ASTNode, funcName: String) -> String 
 
 // A call argument that views an element a `Vec` counts is held for the call: the callee,
 // or anything it calls, may take the element out of the Vec, which drops the count the
-// Vec held, and the parameter has none of its own (SPEC 8.4; PIR_PLAN §20.3b). Whether
+// Vec held, and the parameter has none of its own (SPEC 8.4; docs/spec/PIR.md §20.3b). Whether
 // this Vec counts is asked of it before the call, since the callee may replace it.
 struct ArgumentHolds {
     internal elements: Vec<String>,

@@ -1,5 +1,5 @@
 // The local lists and arrays of a lowered function whose elements and length
-// pir.facts_ranges can follow (docs/PIR_PLAN.md §9.1). Each gets two cells of the state: the
+// pir.facts_ranges can follow (docs/spec/PIR.md §9.1). Each gets two cells of the state: the
 // hull of what it holds, joined with every store, and its length.
 //
 // One qualifies when its name is bound once in the function and mentioned only as the base of

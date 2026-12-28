@@ -1,4 +1,4 @@
-// PIR's node set (docs/PIR_PLAN.md §3-§7, §16.1): one function as flat columns indexed
+// PIR's node set (docs/spec/PIR.md §3-§7, §16.1): one function as flat columns indexed
 // by Int ids -- nodes, values, regions -- and the only code that appends to them.
 //
 // Ids are handed out in builder order, which is source order. Effects are on a region's

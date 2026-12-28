@@ -1,5 +1,5 @@
 // Whether a part of a local binding (a field, element, or slice read out of it) may
-// outlive the binding (docs/PIR_PLAN.md §20.5). Replaces codegen's `chainLetsPartLeave`
+// outlive the binding (docs/spec/PIR.md §20.5). Replaces codegen's `chainLetsPartLeave`
 // AST walk for functions PIR covers, reading `pir.signatures` to tell whether a callee
 // keeps or hands back a part passed to it.
 

@@ -161,7 +161,7 @@ element only points to is read once. After `let name = v[0].name` and a store ov
 so is the binder of `match (v[0].shape)`.
 Safe, for two reasons that are both leaks: an element that is not counted is parked until the `Vec` dies, and a counted
 one is released at once but never releases what its fields own ([below](#a-counted-element-keeps-what-its-fields-own)). Whoever fixes that second
-leak has to give these bindings the delay repair first (`PIR_PLAN.md` §7.4), or `name` is freed under them. The
+leak has to give these bindings the delay repair first ([`spec/PIR.md`](spec/PIR.md) §7.4), or `name` is freed under them. The
 compiler's own build binds such a field in 3 places, `tests/` in 3, the hosted benchmarks in none.
 
 ### A view of a `String` element keeps its text
@@ -175,7 +175,7 @@ hosted benchmarks in 7, so following the index here changes what far more code r
 ### A view crosses a call as a copy, or as an address
 
 A result carries an address, not a Vec and an index, and so does a parameter unless it takes the view form
-(`PIR_PLAN.md` §20.3b), so an element handed to a call otherwise keeps the element it was, even once the callee has
+(PIR stage P5, [`spec/PIR.md`](spec/PIR.md) §20), so an element handed to a call otherwise keeps the element it was, even once the callee has
 stored over the index (a counted one is held for the call, so it is still there to read).
 
 A parameter takes the Vec and the index when it is a plain borrow of a struct the Vec stores boxed, a direct call
@@ -364,7 +364,7 @@ holding a `Vec`, leaks the 3 blocks of the first value ([`GRAPH_CHURN_FINDINGS.m
 
 ### A counted element put into a field, a global or a result may never be released
 
-Each such store takes a count (`PIR_PLAN.md` §20.3c). A struct on the heap gives it back when it releases the field.
+Each such store takes a count (PIR stage P6). A struct on the heap gives it back when it releases the field.
 A struct on the frame releases no counted field, a module-level value releases nothing it replaces, and no caller
 releases a returned element, so the element's own block then outlives its Vec. The compiler's own build takes such a
 count in 4 places; no program of `tests/` or the hosted benchmarks did before `test_543`.
@@ -373,7 +373,7 @@ count in 4 places; no program of `tests/` or the hosted benchmarks did before `t
 
 Where a reference-counted struct is read out of a field and put into a `Vec`, a field, a module-level value or a
 result, or passed to a call that may keep or return it, it is pinned: no release reaches it afterwards
-(`PIR_PLAN.md` §20.3c). A count would turn the releases of holders that never took one into real frees. The compiler's
+(PIR stage P6). A count would turn the releases of holders that never took one into real frees. The compiler's
 own build and the hosted benchmarks have no such read; in `tests/` only `test_544` does.
 
 ### A counted element keeps what its fields own
@@ -383,7 +383,7 @@ rounds of an element pushed into a second `Vec` read `600 allocated, 500 release
 
 Views rely on this. A `String` or `Vec` field read out of an element that was read again at its index (a binding, or a
 parameter that is the Vec and the index) stays readable after another store only because those fields are never
-released. Releasing them has to keep such a view alive first (`PIR_PLAN.md` §7.4).
+released. Releasing them has to keep such a view alive first ([`spec/PIR.md`](spec/PIR.md) §7.4).
 
 ### A counted element a call may keep stays counted
 
@@ -444,9 +444,9 @@ Measured 2026-12-26 with `--verify`, 0 violations in both.
 ### Which of these PIR takes
 
 Most of what is open here is ownership that the analysis decides per name, per type or per function and that
-[`PIR_PLAN.md`](PIR_PLAN.md) decides per value and per path. Fix these there (§20.5), not with another special
+[PIR](spec/PIR.md) decides per value and per path. Fix these there, not with another special
 case in `src/aifcore/` or codegen. The stage is the plan's; a row with two names both. What is left of P5 and P6, and
-P7 and P8, are planned for 0.4 (§20.5). Of the
+P7 and P8, are planned for 0.4. Of the
 [memory safety](#memory-safety) entries, the field inside a counted element is P5's, the pushed field, the field copied
 into a global and the stored or returned element are P6's; the rest are
 [`MEMORY_SAFETY_PLAN.md`](MEMORY_SAFETY_PLAN.md)'s or undecided, and a slice that outlives its `Vec` is to be a
@@ -901,15 +901,15 @@ no `main` still has to assign its own.
 ## PIR
 
 Every function body is emitted from PIR (after 0.3); one PIR cannot lower is error P1169, a compiler bug. What PIR
-offers is the developer docs' *PIR* page, and what is left to build is in [`PIR_PLAN.md`](PIR_PLAN.md).
+offers is in [`spec/PIR.md`](spec/PIR.md), and what is not built is its §19.
 
 ### The plan costs more to compile with than its budget
 
 On `src/main.psm`, the default build against one without the plan (`--pir=off`, since removed), median of 5, 2026-12-08: 7.9% more instructions (86.52 G
 against 80.17 G), 13% more wall time (4.09 s against 3.62 s) and a 15% larger peak memory footprint (2,212 MiB against
-1,917 MiB). The budget is 5% of instructions; it ships over it by decision (`PIR_PLAN.md` §20.4). Building PIR for the
+1,917 MiB). The budget is 5% of instructions; it ships over it by decision ([`spec/PIR.md`](spec/PIR.md) §20). Building PIR for the
 whole program, then rebuilding the "may answer a view" fixed point, is most of it: the plan reads a small part of what
-is built (§20.5, "Compile cost").
+is built (PIR stage records, "Compile cost").
 
 ### The plan leaves most of what PIR sees die
 

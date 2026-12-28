@@ -73,7 +73,7 @@ A failed probe shows only that the spelling tried was refused: re-run it before 
   parameters), because the seed parses it.
 - **Local package builds.** `library(...)` emits a package `.plib`. Local source projects and prebuilt
   files use the same project `lib/` and `lib/shared/` layout. See [UMS_PLAN.md §5.1–5.2](UMS_PLAN.md#51-local-libraries-and-dependencies).
-- `BUDGET_PLAN.md` is scheduled in its own file. PIR resumes from `PIR_PLAN.md` §20.5.
+- `BUDGET_PLAN.md` is scheduled in its own file. What PIR has not built is [`spec/PIR.md`](spec/PIR.md) §19.
 - **A helper that wraps its argument in a struct it returns leaks one block** (not unsound; `KNOWN_ISSUES.md`). Needs a new
   ownership rule in AIF reconciled with the existing owners.
 - Not yet in 0.3.0's features: operator `Output` types, `@derive` on enums and generics and the `Default`/`Key` derives, checked

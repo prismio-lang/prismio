@@ -1,4 +1,4 @@
-// What each function does with its parameters (docs/PIR_PLAN.md §10.1a): which of them may
+// What each function does with its parameters (docs/spec/PIR.md §10.1a): which of them may
 // be reachable after a call other than through the result (`keeps`), which the result may be
 // or view (`answers`), and whether every `return` answers a whole parameter (`exact`).
 //

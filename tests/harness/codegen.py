@@ -3587,7 +3587,7 @@ def run_pir_facts_values_test():
 
 @harness_test(suite="codegen", reads=[])
 def run_pir_loop_guards_test():
-    """What the graph's loop-guard question answers (docs/PIR_PLAN.md §20.7, L4).
+    """What the graph's loop-guard question answers (docs/spec/PIR.md §20.7, L4).
 
     Nothing reads the answer yet, so only `--pir-coverage` can hold it: a loop that
     grows its Vec or replaces it must prove nothing, and an index that is not the

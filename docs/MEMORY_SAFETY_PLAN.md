@@ -157,8 +157,7 @@ Every later item needs this to pick a target.
 
 ### 6.3 · Facts across calls
 
-[PIR_PLAN.md](PIR_PLAN.md) is the middle IR these were waiting for (MEM-004), and its §24 says where each item
-lands: effect signatures (MEM-005), destination passing and reuse (MEM-007), stack lifetime markers (MEM-008;
+[PIR](spec/PIR.md) is the middle IR these were waiting for (MEM-004). These are not built on it yet: effect signatures (MEM-005), destination passing and reuse (MEM-007), stack lifetime markers (MEM-008;
 the backend emits none, *checked*), result slots for fresh struct returns (MEM-009), an explicit allocation
 context (MEM-012), and arena capacity (MEM-013). Context-sensitive sites for library producers belong here too
 (KNOWN_ISSUES, the entry on `concat`).

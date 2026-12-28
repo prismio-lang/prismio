@@ -1,4 +1,4 @@
-// The PIR builder (docs/PIR_PLAN.md §20, stage P0): a checked function's AST to PIR-H.
+// The PIR builder (docs/spec/PIR.md §20, stage P0): a checked function's AST to PIR-H.
 // What it does not cover yet: closures called as values, trait objects, tasks and
 // `async`, and `region` and `scope` blocks.
 // This module owns the function: its scope, signature and statements. Expressions,

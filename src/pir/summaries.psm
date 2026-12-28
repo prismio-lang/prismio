@@ -1,4 +1,4 @@
-// Which functions' results may view something (docs/PIR_PLAN.md §10.1, the part P0b
+// Which functions' results may view something (docs/spec/PIR.md §10.1, the part P0b
 // needs): a value owned is one this function may end, so a call may only answer `own`
 // where the callee cannot hand back a view of an argument or of memory it can reach.
 //

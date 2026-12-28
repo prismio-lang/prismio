@@ -1,6 +1,6 @@
 // A reassigned `String` whose other names for the value die before the assignment. Codegen refused the
 // release for any later binding given the value, so every value such an accumulator held leaked; PIR
-// answers that the view is dead at the store (docs/PIR_PLAN.md §20.5, pir.rebind).
+// answers that the view is dead at the store (docs/spec/PIR.md §20.5, pir.rebind).
 //
 // The second half is shapes the release must not take: the view outlives the assignment, is kept, or the
 // new value may be the old one. The last, a field read out of the replaced struct, codegen released under

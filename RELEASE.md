@@ -135,10 +135,6 @@ such check: glibc binds every symbol to the build machine's version, so build th
 Linux artifact on the oldest distribution you mean to support and copy the glibc
 version it prints into the release notes.
 
-`POST_INSTALL.txt` is read by nothing in this repository: the Windows `.exe`
-installer, which lives elsewhere, displays it after a successful install. Do not
-remove it because a grep finds no user.
-
 Signing: artifacts are not signed and the release notes do not claim they are.
 The checksum is the integrity story. If signing is added it belongs in
 `tools/release.py` beside the checksum, not in a manual step.

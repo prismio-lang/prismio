@@ -1,4 +1,4 @@
-// How the interpreter holds a value of each PIR type (docs/PIR_PLAN.md §14).
+// How the interpreter holds a value of each PIR type (docs/spec/PIR.md §14).
 //
 // Every value is one 64-bit word. An integer, `Bool`, `Char` or fieldless enum is the
 // number, sign or zero extended from its width; a float is its bit pattern. A `String`,

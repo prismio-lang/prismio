@@ -1,4 +1,4 @@
-// The interpreter's memory (docs/PIR_PLAN.md §14): objects, not bytes. A handle is an
+// The interpreter's memory (docs/spec/PIR.md §14): objects, not bytes. A handle is an
 // object's index; 0 is no object. Contents carry a version that every write advances, and
 // a view remembers the version it was pinned to, which is what the hazard report reads.
 //

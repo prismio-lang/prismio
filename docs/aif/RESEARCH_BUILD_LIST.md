@@ -165,7 +165,7 @@ the slab, and the gate's link leaves out std. It also adds **copies are owned al
 goes with the extern rule, and **a count for a genuinely shared `Vec`**, after item 3. Context-
 sensitive library sites (F19) are probably unnecessary once items 2, 3 and 5 land.
 
-**Decided 2026-11-22:** the middle IR (`docs/PIR_PLAN.md`) does not start now, so **item 2 is built
+**Decided 2026-11-22:** the middle IR (`docs/spec/PIR.md`) does not start now, so **item 2 is built
 on the AST**, with F1 and F14. Its fixtures later become PIR P1's acceptance tests.
 
 **The order for one session.** 0 (the sanitizer gate). Then 1, the extern summary rule, copies are

@@ -1,4 +1,4 @@
-// Places and their state versions while a function is built (docs/PIR_PLAN.md §6).
+// Places and their state versions while a function is built (docs/spec/PIR.md §6).
 //
 // Each place has a version. A read pins one, a write replaces it. A call whose effects
 // are not known writes `world`: every place then follows the new world version until it

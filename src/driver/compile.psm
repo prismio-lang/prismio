@@ -512,7 +512,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     if (options.testMode and testingCount() > 0 and testingHasRunnable() == false) { return 0 }
     pruneUnreachableLibrary(mergedAst)
 
-    // The stage-A plan (docs/PIR_PLAN.md §20) is made before the analysis, which reads
+    // The stage-A plan (docs/spec/PIR.md §20) is made before the analysis, which reads
     // it: a read that moves its value out is no view of what it was read from.
     // Set before PIR is built: what is emitted from it is built another way.
     pirKeepSites(true)
@@ -621,7 +621,7 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     // -- which is the one whose layout ships.
     reportForcedLayouts()
 
-    // A PIR dump, coverage report or interpreted run (docs/PIR_PLAN.md), each only when
+    // A PIR dump, coverage report or interpreted run (docs/spec/PIR.md), each only when
     // asked for, and each only reads the tree. After the analysis, whose answers the leak
     // estimate is measured against.
     if (options.pirRun) {
