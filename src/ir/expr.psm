@@ -6390,6 +6390,16 @@ private fn generateCallNumericBuiltin(expr: ASTNode, funcName: String) -> String
         }
     }
 
+    // Where the workload pass starts and stops counting (ir.workload); no source
+    // spells them.
+    if (funcName.equals("__builtin_profile_begin") or funcName.equals("__builtin_profile_end")) {
+        let mut symbol = "rt_profile_begin"
+        if (funcName.equals("__builtin_profile_end")) { symbol = "rt_profile_end" }
+        ir_call_begin()
+        ir_call_end("void", symbol)
+        return ""
+    }
+
     // The failure builtins. Each failing path is a call the runtime does not
     // return from, then `unreachable`: nothing after it in the block is emitted
     // (every branch helper checks for a terminator), and LLVM may treat what

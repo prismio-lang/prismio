@@ -162,6 +162,12 @@ let mut irProfileMode = false
 // all (W3: a workload must not be able to see how the build was invoked).
 let mut irProfilePath = ""
 
+// Why the workload pass could not build its function, which leaves the build on the
+// static profile; "" where it did.
+let mut irWorkloadUnbuilt = ""
+
+public fn irWorkloadRefusal() -> String { return irWorkloadUnbuilt.clone() }
+
 // `prismio test`: the program's own `main` is replaced by the one that runs a test.
 let mut irTestMode = false
 

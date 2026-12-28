@@ -53,6 +53,8 @@ private fn pirTakesValues(name: String) -> Bool {
         or name.equals("list_shrink_to_fit") or name.equals("data_len")
         // `drop` frees what it is handed, by a kind it reads from the argument's type.
         or name.equals("drop")
+        // The workload pass's own two (ir.workload).
+        or name.equals("__builtin_profile_begin") or name.equals("__builtin_profile_end")
 }
 
 // A literal is a constant the call's own emitter makes, and nobody's to release, so it is

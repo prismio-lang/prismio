@@ -1,0 +1,102 @@
+// The function the workload pass emits from a `workload` declaration (LAYOUT 3).
+//
+// `setup` and `measure` are two blocks of one scope (semaWorkload), so they are one
+// function: `setup`'s statements, the start of counting, `measure` as the body of
+// `repeat`, the end of counting. It is made after sema and is on no declaration chain,
+// so the analysis and the program's own PIR never see it.
+
+import ast.nodes
+import ast.types
+import lexer.token
+import std.string
+
+internal const IR_WORKLOAD_SYMBOL = "__prismio_workload"
+
+private fn workloadNode(kind: NodeKind, from: ASTNode) -> ASTNode {
+    let node = createNode(kind)
+    nodeSpanFrom(node, from)
+    return node
+}
+
+private fn workloadCount(text: String, from: ASTNode) -> ASTNode {
+    let node = workloadNode(NodeKind.LITERAL_EXPR, from)
+    node.i1 = TokenType.NUMBER_LITERAL as Int
+    node.s1 = text.clone()
+    nodeSetType(node, typeInt())
+    return node
+}
+
+// A statement calling one of the two builtins that start and stop the counts.
+private fn workloadMark(name: String, from: ASTNode) -> ASTNode {
+    let callee = workloadNode(NodeKind.IDENTIFIER_EXPR, from)
+    callee.s1 = name.clone()
+    let call = workloadNode(NodeKind.CALL_EXPR, from)
+    call.child1 = node_to_ptr(callee)
+    nodeSetType(call, typeVoid())
+    let statement = workloadNode(NodeKind.EXPRESSION_STATEMENT, from)
+    statement.child1 = node_to_ptr(call)
+    nodeSetType(statement, typeVoid())
+    return statement
+}
+
+private fn workloadLastSetup(workload: ASTNode) -> Ptr {
+    if (nodeIsNull(workload.child1)) { return ptr_null() }
+    let mut at = ptr_to_node(workload.child1).child1
+    while (nodeExists(at) and nodeExists(ptr_to_node(at).next)) {
+        at = ptr_to_node(at).next
+    }
+    return at
+}
+
+// The function for `workload`. Its body borrows `setup`'s chain of statements, which
+// `irWorkloadRelease` gives back.
+internal fn irWorkloadFunction(workload: ASTNode) -> ASTNode {
+    let begin = workloadMark("__builtin_profile_begin", workload)
+    let end = workloadMark("__builtin_profile_end", workload)
+
+    // The loop `repeat(n)` is: a count, under a name no source can spell.
+    let loopNode = workloadNode(NodeKind.FOR_STATEMENT, workload)
+    loopNode.s1 = "$repeat_workload"
+    loopNode.i2 = 1
+    loopNode.child1 = node_to_ptr(workloadCount("0", workload))
+    loopNode.child2 = node_to_ptr(workloadCount(workload.i1.toString(), workload))
+    loopNode.child3 = workload.child2
+    if (nodeIsNull(loopNode.child3)) { loopNode.child3 = node_to_ptr(workloadNode(NodeKind.BLOCK, workload)) }
+    loopNode.next = node_to_ptr(end)
+    begin.next = node_to_ptr(loopNode)
+
+    let body = workloadNode(NodeKind.BLOCK, workload)
+    body.child1 = node_to_ptr(begin)
+    let last = workloadLastSetup(workload)
+    if (nodeExists(last)) {
+        ptr_to_node(last).next = node_to_ptr(begin)
+        body.child1 = ptr_to_node(workload.child1).child1
+    }
+
+    let func = workloadNode(NodeKind.FUNCTION, workload)
+    func.s1 = IR_WORKLOAD_SYMBOL.clone()
+    func.s2 = IR_WORKLOAD_SYMBOL.clone()
+    func.child2 = node_to_ptr(body)
+    return func
+}
+
+// Ends `setup`'s chain where the source did.
+internal fn irWorkloadRelease(workload: ASTNode, func: ASTNode) {
+    let mut at = ptr_to_node(func.child2).child1
+    while (nodeExists(at)) {
+        let statement = ptr_to_node(at)
+        let next = statement.next
+        if (nodeExists(next)) {
+            let following = ptr_to_node(next)
+            if (following.kind == NodeKind.EXPRESSION_STATEMENT and nodeExists(following.child1)) {
+                let call = ptr_to_node(following.child1)
+                if (call.kind == NodeKind.CALL_EXPR
+                        and ptr_to_node(call.child1).s1.equals("__builtin_profile_begin")) {
+                    statement.next = ptr_null()
+                    return
+                }
+            }
+        }
+        at = next
+    }
+}

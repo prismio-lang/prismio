@@ -941,6 +941,59 @@ private fn pirIsBrokenWhile(n: ASTNode) -> Bool {
         and astAnyChain(n.child2, |inner: ASTNode| inner.kind == NodeKind.BREAK_STATEMENT)
 }
 
+// Lowers one function into `l`, answering "" or why none of the ways covers it.
+private fn pirLowerAny(program: PirProgram, decl: ASTNode, f: PirFunc, l: PirLowering) -> String {
+    let mut why = ""
+    // One `if`'s result fed into the next is the walk's one slot: in slots of their
+    // own LLVM keeps a second compare and branch where the walk gets a select.
+    // A `while` left by a `break` too: LLVM finds its trip count, and so a closed form,
+    // only where each turn reads and writes the locals as the walk does.
+    // A debugger reads locals by name and steps by statement: names are kept or the
+    // function is the walk's.
+    if (ir_debug_enabled() != 0) {
+        why = pirLowerFunction(program, decl, f, true, false, l)
+    } else if (pirChainsMerges(f) or pirBreaksWhile(decl)) {
+        why = pirLowerFunction(program, decl, f, true, false, l)
+        if (why.equals("") == false) { why = pirLowerFunction(program, decl, f, false, false, l) }
+    } else {
+        why = pirLowerFunction(program, decl, f, false, false, l)
+    }
+    // The walk hoists and versions a loop's accesses, by the names they read, and builds
+    // the arms of a String dispatch from them.
+    // So are the names a `let` or an assignment gives a value a second time, and a local
+    // bound to a field or an element is declared only there.
+    // And a temporary a frame struct holds is released from a scope.
+    if (ir_debug_enabled() == 0 and (why.equals("a collection accessed in a loop")
+            or why.equals("a temporary field of a frame struct")
+            or why.equals("a borrowed argument that is no parameter or field")
+            or why.equals("a field of something that is no borrowed struct")
+            or why.equals("a collection that is no borrowed one")
+            or why.equals("an `assert` with a computed message")
+            or why.startsWith("a loop's local of type [")
+            or why.startsWith("a merged value of type [")
+            or why.startsWith("a String dispatch whose arms read")
+            or why.equals("a String dispatch on a local no slot holds")
+            or (why.equals("") == false and pirNamesTwice(decl)))) {
+        why = pirLowerFunction(program, decl, f, true, false, l)
+    }
+    // A name that never owns what it holds is its slot (pir.lower_owned). Only for a
+    // function refused without that, so one already lowered is emitted as it was.
+    if (why.equals("") == false) {
+        why = pirLowerFunction(program, decl, f, true, true, l)
+    }
+    return why
+}
+
+// The instructions of a function that is on no chain of `program`'s module, recorded
+// as `pirLowerFunctions` records its own. Answers "" or why it could not be lowered.
+public fn pirLowerDecl(program: PirProgram, source: Ptr) -> String {
+    let f = pirBuildDecl(program, source)
+    let l = pirLoweringNew()
+    let why = pirLowerAny(program, ptr_to_node(source), f, l)
+    if (why.equals("")) { pirPlanSteps(source, l.steps) }
+    return why
+}
+
 // Records the instructions of every function of `program` these slices cover. With
 // `explain`, says for each other one what stopped it.
 public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
@@ -948,44 +1001,7 @@ public fn pirLowerFunctions(program: PirProgram, explain: Bool) -> Int {
     let l = pirLoweringNew()
     for i in 0..<program.funcs.length {
         let decl = ptr_to_node(program.sources[i])
-        let mut why = ""
-        // One `if`'s result fed into the next is the walk's one slot: in slots of their
-        // own LLVM keeps a second compare and branch where the walk gets a select.
-        // A `while` left by a `break` too: LLVM finds its trip count, and so a closed form,
-        // only where each turn reads and writes the locals as the walk does.
-        // A debugger reads locals by name and steps by statement: names are kept or the
-        // function is the walk's.
-        if (ir_debug_enabled() != 0) {
-            why = pirLowerFunction(program, decl, program.funcs[i], true, false, l)
-        } else if (pirChainsMerges(program.funcs[i]) or pirBreaksWhile(decl)) {
-            why = pirLowerFunction(program, decl, program.funcs[i], true, false, l)
-            if (why.equals("") == false) { why = pirLowerFunction(program, decl, program.funcs[i], false, false, l) }
-        } else {
-            why = pirLowerFunction(program, decl, program.funcs[i], false, false, l)
-        }
-        // The walk hoists and versions a loop's accesses, by the names they read, and builds
-        // the arms of a String dispatch from them.
-        // So are the names a `let` or an assignment gives a value a second time, and a local
-        // bound to a field or an element is declared only there.
-        // And a temporary a frame struct holds is released from a scope.
-        if (ir_debug_enabled() == 0 and (why.equals("a collection accessed in a loop")
-                or why.equals("a temporary field of a frame struct")
-                or why.equals("a borrowed argument that is no parameter or field")
-                or why.equals("a field of something that is no borrowed struct")
-                or why.equals("a collection that is no borrowed one")
-                or why.equals("an `assert` with a computed message")
-                or why.startsWith("a loop's local of type [")
-                or why.startsWith("a merged value of type [")
-                or why.startsWith("a String dispatch whose arms read")
-                or why.equals("a String dispatch on a local no slot holds")
-                or (why.equals("") == false and pirNamesTwice(decl)))) {
-            why = pirLowerFunction(program, decl, program.funcs[i], true, false, l)
-        }
-        // A name that never owns what it holds is its slot (pir.lower_owned). Only for a
-        // function refused without that, so one already lowered is emitted as it was.
-        if (why.equals("") == false) {
-            why = pirLowerFunction(program, decl, program.funcs[i], true, true, l)
-        }
+        let why = pirLowerAny(program, decl, program.funcs[i], l)
         if (why.equals("")) {
             pirPlanSteps(program.sources[i], l.steps)
             lowered = lowered + 1

@@ -94,7 +94,10 @@ public fn runWorkloadProfile(module: ASTNode, sourcePath: String, verifyMode: Bo
     // The language has no `defer`, so the discipline is one helper and a rule:
     // nothing in this function returns without calling it.
     let mut failure = ""
-    if (ir_write_file(driverIr) != 0) {
+    if (irWorkloadRefusal().equals("") == false) {
+        failure = "the workload could not be built (a compiler bug: ".concat(irWorkloadRefusal(),
+                                                                          "); using the static profile")
+    } else if (ir_write_file(driverIr) != 0) {
         failure = "could not write the workload driver's IR; using the static profile"
     }
 

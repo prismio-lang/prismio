@@ -375,7 +375,9 @@ public fn aifCommand(path: String, summary: Bool, ownedCollections: Bool, thetaF
         return 1
     }
 
-    // What `build` analyses, so that this command describes it.
+    // What `build` analyses, so that this command describes it, and built as `build`
+    // builds it: the workload pass emits from this PIR.
+    pirKeepSites(true)
     pirPlanReset()
     let mut planned: Vec<PirProgram> = []
     if (pirMakePlan(merged, false, false, false, planned) == false) {

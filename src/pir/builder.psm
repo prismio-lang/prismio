@@ -191,6 +191,11 @@ internal fn pirFieldType(program: PirProgram, structName: String, field: String)
 
 // Function `index`, built until what its loops carry no longer changes.
 public fn pirBuildFunction(program: PirProgram, index: Int) -> PirFunc {
+    return pirBuildDecl(program, program.sources[index])
+}
+
+// The graph of one function of `program`'s module that need not be on its chain.
+public fn pirBuildDecl(program: PirProgram, decl: Ptr) -> PirFunc {
     let mut hints = HashMap<String, Int>()
     // The places earlier attempts met, so that an attempt numbers them alike and a loop's
     // head can name one the body only reaches later.
@@ -200,7 +205,7 @@ public fn pirBuildFunction(program: PirProgram, index: Int) -> PirFunc {
     // Each attempt can only add hints, and there are finitely many to add.
     let mut attempts = 0
     loop {
-        let func = ptr_to_node(program.sources[index])
+        let func = ptr_to_node(decl)
         let f = pirFuncNew(pirSymbolOf(func), func.file, func.line, fileFromLibraryRoot(func.file))
         let s = pirScopeNew()
         pirRegionNew(f, PirRegionKind.FN, -1, -1)

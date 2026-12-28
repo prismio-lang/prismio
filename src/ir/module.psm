@@ -26,6 +26,7 @@ import pir.plan
 import pir.lower
 import pir.graph
 import pir.facts_ranges
+import ir.workload
 import std.string
 import ir.pir_body
 import std.io
@@ -1284,19 +1285,13 @@ private fn generateExternStub(ext: ASTNode) {
 //
 // The instrumented build's `main`. It replaces the program's own, which is why
 // the profile cannot be contaminated by whatever that main does: the driver runs
-// `setup`, turns counting on, runs `measure` the declared number of times, turns
-// it off, and writes the profile out.
+// the workload's function (ir.workload) and writes the profile out.
 //
 // `setup` outside the counted region is LAYOUT 3.1's whole reason for the split
 // -- "input construction must not pollute the access counts of the code under
-// study" -- and it is one call either side of it rather than a flag threaded
-// through codegen, so there is no site that can forget.
-//
-// `setup` also runs *once*, outside the repeat loop, which is the reading of
-// 3.1 the wording forces: "runs once per execution and is excluded". Putting it
-// inside the loop would rebuild the input for every repetition and measure a
-// program nobody wrote.
-private fn generateWorkloadDriver(workload: ASTNode, profilePath: String) {
+// study". It runs *once*, before the `repeat` loop: putting it inside would
+// rebuild the input for every repetition and measure a program nobody wrote.
+private fn generateWorkloadDriver(workload: ASTNode, profilePath: String, built: Bool) {
     ir_function_begin("main", "i32")
     ir_function_param("i32", "p_argc")
     ir_function_param("ptr", "p_argv")
@@ -1311,46 +1306,10 @@ private fn generateWorkloadDriver(workload: ASTNode, profilePath: String) {
     ir_scope_push()
     generateGlobalsInit()
 
-    if (nodeExists(workload.child1)) {
-        irFunctionBody = workload.child1
-        generateBlock(ptr_to_node(workload.child1))
+    if (built) {
+        ir_call_begin()
+        ir_call_end("void", IR_WORKLOAD_SYMBOL)
     }
-
-    ir_call_begin()
-    ir_call_end("void", "rt_profile_begin")
-
-    // `repeat` as a counted loop. Emitted here rather than by desugaring to a
-    // FOR_STATEMENT because a desugar would need a loop variable name, and any
-    // name it chose could collide with one the workload's own body declares.
-    let counterSlot = "%wl_i"
-    ir_alloca("i32", counterSlot)
-    ir_store("i32", "0", counterSlot)
-
-    let headLabel = ir_get_label()
-    let bodyLabel = ir_get_label()
-    let doneLabel = ir_get_label()
-
-    ir_br_numbered(headLabel)
-    ir_label_numbered(headLabel)
-    let cur = ir_get_temp_name(ir_load("i32", counterSlot))
-    let more = ir_get_temp_name(ir_icmp_slt("i32", cur, workload.i1.toString()))
-    ir_cond_br_numbered(more, bodyLabel, doneLabel)
-
-    ir_label_numbered(bodyLabel)
-    if (nodeExists(workload.child2)) {
-        irFunctionBody = workload.child2
-        generateBlock(ptr_to_node(workload.child2))
-    }
-    let cur2 = ir_get_temp_name(ir_load("i32", counterSlot))
-    let next = ir_get_temp_name(ir_add("i32", cur2, "1"))
-    ir_store("i32", next, counterSlot)
-    ir_br_numbered(headLabel)
-
-    ir_label_numbered(doneLabel)
-    irFunctionBody = ptr_null()
-
-    ir_call_begin()
-    ir_call_end("void", "rt_profile_end")
 
     ir_call_begin()
     ir_call_arg("ptr", ir_get_temp_name(ir_const_cstring(profilePath)))
@@ -2923,6 +2882,17 @@ public fn generateModulePir(module: ASTNode, planned: Vec<PirProgram>, explain: 
         if (explain) { println("pir emit: ".concat(lowered.toString(), " function(s)")) }
     }
 
+    // The workload's blocks as one function, lowered as the rest are.
+    irWorkloadUnbuilt = ""
+    let mut workloadFn = ptr_null()
+    let declared = findWorkload(module)
+    if (irProfileMode and nodeExists(node_to_ptr(declared))) {
+        let built = irWorkloadFunction(declared)
+        irHoistBorrowedTemporaries(built.child2)
+        irWorkloadUnbuilt = pirLowerDecl(planned[0], node_to_ptr(built))
+        workloadFn = node_to_ptr(built)
+    }
+
     // Second pass: functions
     let mut stmtPtr2 = module.child1
     while (nodeExists(stmtPtr2)) {
@@ -2953,11 +2923,11 @@ public fn generateModulePir(module: ASTNode, planned: Vec<PirProgram>, explain: 
         stmtPtr2 = stmt2.next
     }
 
-    if (irProfileMode) {
-        let wl = findWorkload(module)
-        if (nodeExists(node_to_ptr(wl))) {
-            generateWorkloadDriver(wl, irProfilePath)
-        }
+    if (nodeExists(workloadFn)) {
+        let built = irWorkloadUnbuilt.equals("")
+        if (built) { generateFunction(ptr_to_node(workloadFn)) }
+        generateWorkloadDriver(declared, irProfilePath, built)
+        irWorkloadRelease(declared, ptr_to_node(workloadFn))
     }
 
     // A workload build of a test program profiles it, and has a `main` already.
