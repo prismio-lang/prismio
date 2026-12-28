@@ -1789,9 +1789,10 @@ public fn pirOwnedDrop(f: PirFunc, l: PirLowering, node: Int) -> Bool {
 }
 
 public fn pirOwnedFinish(f: PirFunc, l: PirLowering) {
-    // A view is nobody's to release, so none has to take it.
+    // A view is nobody's to release, so none has to take it. Only in the last attempt, so
+    // that a function an earlier one covers is emitted as it was.
     for value in l.pending {
-        if (f.valMode[value] == PirMode.VIEW) { continue }
+        if (f.valMode[value] == PirMode.VIEW and l.borrowers.contains("$borrow")) { continue }
         // Said of where the value was made, which is what nothing takes.
         let made = f.valDef[value]
         if (made >= 0) { l.here = f.nodeAst[made] }
