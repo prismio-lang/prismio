@@ -25,6 +25,7 @@
 // expect-trap: element => index 9 is out of range for a Vec of length 4
 // expect-trap: inserted => index 9 is out of range for a Vec of length 4
 // expect-trap: viewed => index 9 is out of range for a Vec of length 4
+// expect-trap: param => index 9 is out of range for an array of length 4
 // expect-trap: unchecked => index 9 is out of range for a Vec of length 4
 // An index past the end stops the program, also where `--pir-emit` drops the checks it can
 // prove: each case is one access that the facts must not take for one of those.
@@ -312,6 +313,28 @@ fn viewStored(n: Int) -> Int {
     view[0] = n + 5
     return small[held[0]]
 }
+// A parameter that takes the Vec and the index reads what is at the index now, so what was
+// learnt of its field before a call that replaces the element says nothing after it.
+struct Slot { id: Int, name: String }
+let mut slots: Vec<Slot>
+
+fn replaceSlot(id: Int) { slots[0] = Slot { id: id, name: "slot".concat(id.toString()) } }
+
+fn slotPast(s: Slot, n: Int) -> Int {
+    let table = [1, 2, 3, 4]
+    if (s.id >= 0 and s.id < 4) {
+        replaceSlot(n + 5)
+        return table[s.id]
+    }
+    return 0
+}
+
+fn replacedParam(n: Int) -> Int {
+    slots = []
+    slots.push(Slot { id: 1, name: "first".concat("") })
+    return slotPast(slots[0], n)
+}
+
 fn main() -> Int {
     let name = process.args[1]
     let n = process.args.count + 2
@@ -342,6 +365,7 @@ fn main() -> Int {
     if (name.equals("unchecked")) { println(uncheckedFirst(n).toString()) }
     if (name.equals("inserted")) { println(insertedElement(n).toString()) }
     if (name.equals("viewed")) { println(viewStored(n).toString()) }
+    if (name.equals("param")) { println(replacedParam(n).toString()) }
     if (name.equals("negative")) { println(negative(n).toString()) }
     return 0
 }
