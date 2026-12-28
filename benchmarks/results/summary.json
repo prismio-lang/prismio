@@ -1,10 +1,10 @@
 {
  "schema_version": 4,
- "generated_at": "2026-12-21T04:17:20.362372+00:00",
+ "generated_at": "2026-12-25T19:21:13.824394+00:00",
  "suites": {
   "hosted": {
    "schema_version": 4,
-   "generated_at": "2026-12-21T04:15:47.186958+00:00",
+   "generated_at": "2026-12-25T19:18:45.680796+00:00",
    "runs": 5,
    "sampling": {
     "mode": "adaptive",
@@ -39,11 +39,11 @@
       "version": "0.4.0",
       "profile": "release"
      },
-     "clang": "23.1.1",
+     "clang": "23.1.8",
      "rustc": "1.100.0"
     },
     "source": {
-     "commit": "2f385f1c",
+     "commit": "da2833d1",
      "dirty": true
     },
     "harness": {
@@ -52,18 +52,18 @@
     }
    },
    "compile_ns": {
-    "prismio": 805993834,
-    "cpp": 2638659666,
-    "rust": 3111199750
+    "prismio": 795626417,
+    "cpp": 2696139500,
+    "rust": 3004214250
    },
    "compile_cpu_ns": {
-    "prismio": 1476442000,
-    "cpp": 2583560000,
-    "rust": 3008684000
+    "prismio": 1381561000,
+    "cpp": 2571587000,
+    "rust": 2808208999
    },
    "compile_runs": 1,
    "binary_bytes": {
-    "prismio": 226880,
+    "prismio": 226960,
     "cpp": 173752,
     "rust": 662376
    },
@@ -71,8 +71,8 @@
    "cached_built_at": {},
    "compiler": {
     "path": ".prismio/build/release/prismio",
-    "bytes": 65135648,
-    "modified": "2026-12-21 04:15 UTC"
+    "bytes": 65624224,
+    "modified": "2026-12-25 19:18 UTC"
    },
    "build_skipped": false,
    "elimination_ns": 10000,
@@ -83,41 +83,41 @@
      "status": "implemented",
      "profile": "cpu",
      "result": 5985853,
-     "runs": 25,
+     "runs": 26,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 11873000,
-       "wall_ns_median": 14434542,
-       "peak_rss_bytes_median": 1556480,
-       "elapsed_ns_spread": 0.054493
+       "elapsed_ns_median": 11609500,
+       "wall_ns_median": 14028145,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.008527
       },
       "cpp": {
-       "elapsed_ns_median": 12245166,
-       "wall_ns_median": 14620583,
-       "peak_rss_bytes_median": 1474560,
-       "elapsed_ns_spread": 0.050319
+       "elapsed_ns_median": 11817020,
+       "wall_ns_median": 13984979,
+       "peak_rss_bytes_median": 1507328,
+       "elapsed_ns_spread": 0.007299
       },
       "rust": {
-       "elapsed_ns_median": 12350791,
-       "wall_ns_median": 14944000,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.056235
+       "elapsed_ns_median": 11887333,
+       "wall_ns_median": 14232437,
+       "peak_rss_bytes_median": 1654784,
+       "elapsed_ns_spread": 0.008049
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 0.9696,
-       "best_ratio": 0.9818,
-       "tolerance": 0.0545,
-       "noise": 0.0545
+       "ratio": 0.9824,
+       "best_ratio": 0.9801,
+       "tolerance": 0.04,
+       "noise": 0.0085
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9613,
-       "best_ratio": 0.9792,
-       "tolerance": 0.0562,
-       "noise": 0.0562
+       "ratio": 0.9766,
+       "best_ratio": 0.9755,
+       "tolerance": 0.04,
+       "noise": 0.0085
       }
      }
     },
@@ -130,38 +130,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 557000,
-       "wall_ns_median": 2725375,
-       "peak_rss_bytes_median": 2015232,
-       "elapsed_ns_spread": 0.035907
+       "elapsed_ns_median": 548000,
+       "wall_ns_median": 2925500,
+       "peak_rss_bytes_median": 2064384,
+       "elapsed_ns_spread": 0.069343
       },
       "cpp": {
-       "elapsed_ns_median": 499959,
-       "wall_ns_median": 2511834,
-       "peak_rss_bytes_median": 1900544,
-       "elapsed_ns_spread": 0.034585
+       "elapsed_ns_median": 499416,
+       "wall_ns_median": 2650958,
+       "peak_rss_bytes_median": 1933312,
+       "elapsed_ns_spread": 0.062992
       },
       "rust": {
-       "elapsed_ns_median": 605125,
-       "wall_ns_median": 2715541,
-       "peak_rss_bytes_median": 2080768,
-       "elapsed_ns_spread": 0.03491
+       "elapsed_ns_median": 591875,
+       "wall_ns_median": 2914625,
+       "peak_rss_bytes_median": 2097152,
+       "elapsed_ns_spread": 0.062584
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.1141,
-       "best_ratio": 1.0108,
-       "tolerance": 0.05,
-       "noise": 0.0359
+       "ratio": 1.0973,
+       "best_ratio": 0.9898,
+       "tolerance": 0.0693,
+       "noise": 0.0693
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.9205,
-       "best_ratio": 0.8383,
-       "tolerance": 0.0413,
-       "noise": 0.0359
+       "ratio": 0.9259,
+       "best_ratio": 0.8365,
+       "tolerance": 0.0693,
+       "noise": 0.0693
       }
      }
     },
@@ -171,41 +171,41 @@
      "status": "implemented",
      "profile": "cpu",
      "result": 504265700,
-     "runs": 26,
+     "runs": 52,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 24187500,
-       "wall_ns_median": 26746895,
-       "peak_rss_bytes_median": 1572864,
-       "elapsed_ns_spread": 0.060083
+       "elapsed_ns_median": 23303500,
+       "wall_ns_median": 25819021,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.057813
       },
       "cpp": {
-       "elapsed_ns_median": 24309687,
-       "wall_ns_median": 26707000,
-       "peak_rss_bytes_median": 1474560,
-       "elapsed_ns_spread": 0.054477
+       "elapsed_ns_median": 23373021,
+       "wall_ns_median": 25606333,
+       "peak_rss_bytes_median": 1507328,
+       "elapsed_ns_spread": 0.056284
       },
       "rust": {
-       "elapsed_ns_median": 23689250,
-       "wall_ns_median": 26402729,
-       "peak_rss_bytes_median": 1654784,
-       "elapsed_ns_spread": 0.059992
+       "elapsed_ns_median": 23704209,
+       "wall_ns_median": 25989062,
+       "peak_rss_bytes_median": 1671168,
+       "elapsed_ns_spread": 0.118166
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 0.995,
-       "best_ratio": 0.9765,
-       "tolerance": 0.0601,
-       "noise": 0.0601
+       "ratio": 0.997,
+       "best_ratio": 0.9961,
+       "tolerance": 0.0578,
+       "noise": 0.0578
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.021,
-       "best_ratio": 0.9647,
-       "tolerance": 0.0601,
-       "noise": 0.0601
+       "ratio": 0.9831,
+       "best_ratio": 1.0458,
+       "tolerance": 0.1182,
+       "noise": 0.1182
       }
      }
     },
@@ -218,38 +218,38 @@
      "runs": 5,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 73903000,
-       "wall_ns_median": 78024542,
-       "peak_rss_bytes_median": 3194880,
-       "elapsed_ns_spread": 0.042136
+       "elapsed_ns_median": 69623000,
+       "wall_ns_median": 72311167,
+       "peak_rss_bytes_median": 3244032,
+       "elapsed_ns_spread": 0.03124
       },
       "cpp": {
-       "elapsed_ns_median": 72782583,
-       "wall_ns_median": 75063708,
-       "peak_rss_bytes_median": 3096576,
-       "elapsed_ns_spread": 0.014374
+       "elapsed_ns_median": 68340833,
+       "wall_ns_median": 70823250,
+       "peak_rss_bytes_median": 3129344,
+       "elapsed_ns_spread": 0.000446
       },
       "rust": {
-       "elapsed_ns_median": 142166417,
-       "wall_ns_median": 144688500,
-       "peak_rss_bytes_median": 3276800,
-       "elapsed_ns_spread": 0.032791
+       "elapsed_ns_median": 132680042,
+       "wall_ns_median": 135250666,
+       "peak_rss_bytes_median": 3293184,
+       "elapsed_ns_spread": 0.001842
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0154,
-       "best_ratio": 1.0289,
-       "tolerance": 0.0421,
-       "noise": 0.0421
+       "ratio": 1.0188,
+       "best_ratio": 1.0074,
+       "tolerance": 0.04,
+       "noise": 0.0312
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.5198,
-       "best_ratio": 0.5161,
-       "tolerance": 0.0421,
-       "noise": 0.0421
+       "ratio": 0.5247,
+       "best_ratio": 0.5192,
+       "tolerance": 0.04,
+       "noise": 0.0312
       }
      }
     },
@@ -259,41 +259,41 @@
      "status": "implemented",
      "profile": "cpu-memory",
      "result": 33756443,
-     "runs": 61,
+     "runs": 66,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 4971000,
-       "wall_ns_median": 7497292,
-       "peak_rss_bytes_median": 2015232,
-       "elapsed_ns_spread": 0.055321
+       "elapsed_ns_median": 4570500,
+       "wall_ns_median": 6824541,
+       "peak_rss_bytes_median": 2064384,
+       "elapsed_ns_spread": 0.015425
       },
       "cpp": {
-       "elapsed_ns_median": 4903875,
-       "wall_ns_median": 7070125,
-       "peak_rss_bytes_median": 1900544,
-       "elapsed_ns_spread": 0.044888
+       "elapsed_ns_median": 4508500,
+       "wall_ns_median": 6550083,
+       "peak_rss_bytes_median": 1933312,
+       "elapsed_ns_spread": 0.01018
       },
       "rust": {
-       "elapsed_ns_median": 4969500,
-       "wall_ns_median": 7482375,
-       "peak_rss_bytes_median": 2080768,
-       "elapsed_ns_spread": 0.05854
+       "elapsed_ns_median": 4606020,
+       "wall_ns_median": 6853875,
+       "peak_rss_bytes_median": 2097152,
+       "elapsed_ns_spread": 0.016093
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0137,
-       "best_ratio": 1.002,
-       "tolerance": 0.0553,
-       "noise": 0.0553
+       "ratio": 1.0138,
+       "best_ratio": 1.0029,
+       "tolerance": 0.04,
+       "noise": 0.0154
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0003,
-       "best_ratio": 1.0014,
-       "tolerance": 0.0585,
-       "noise": 0.0585
+       "ratio": 0.9923,
+       "best_ratio": 0.9879,
+       "tolerance": 0.04,
+       "noise": 0.0161
       }
      }
     },
@@ -303,41 +303,41 @@
      "status": "implemented",
      "profile": "cpu-memory",
      "result": 33756443,
-     "runs": 56,
+     "runs": 60,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 4189000,
-       "wall_ns_median": 6562375,
-       "peak_rss_bytes_median": 2457600,
-       "elapsed_ns_spread": 0.018799
+       "elapsed_ns_median": 3902500,
+       "wall_ns_median": 6193521,
+       "peak_rss_bytes_median": 2473984,
+       "elapsed_ns_spread": 0.011083
       },
       "cpp": {
-       "elapsed_ns_median": 4011958,
-       "wall_ns_median": 6154208,
-       "peak_rss_bytes_median": 2326528,
-       "elapsed_ns_spread": 0.019883
+       "elapsed_ns_median": 3743791,
+       "wall_ns_median": 5774021,
+       "peak_rss_bytes_median": 2359296,
+       "elapsed_ns_spread": 0.013147
       },
       "rust": {
-       "elapsed_ns_median": 5414812,
-       "wall_ns_median": 7736354,
-       "peak_rss_bytes_median": 2506752,
-       "elapsed_ns_spread": 0.020703
+       "elapsed_ns_median": 5069625,
+       "wall_ns_median": 7250229,
+       "peak_rss_bytes_median": 2523136,
+       "elapsed_ns_spread": 0.014484
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "loss",
-       "ratio": 1.0441,
-       "best_ratio": 1.0525,
+       "ratio": 1.0424,
+       "best_ratio": 1.0496,
        "tolerance": 0.04,
-       "noise": 0.0199
+       "noise": 0.0131
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.7736,
-       "best_ratio": 0.7805,
+       "ratio": 0.7698,
+       "best_ratio": 0.774,
        "tolerance": 0.04,
-       "noise": 0.0207
+       "noise": 0.0145
       }
      }
     },
@@ -350,38 +350,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 65000,
-       "wall_ns_median": 2167166,
-       "peak_rss_bytes_median": 1884160,
-       "elapsed_ns_spread": 0.092308
+       "elapsed_ns_median": 62000,
+       "wall_ns_median": 2120959,
+       "peak_rss_bytes_median": 1916928,
+       "elapsed_ns_spread": 0.080645
       },
       "cpp": {
-       "elapsed_ns_median": 100041,
-       "wall_ns_median": 2007041,
-       "peak_rss_bytes_median": 1785856,
-       "elapsed_ns_spread": 0.057886
+       "elapsed_ns_median": 94833,
+       "wall_ns_median": 1937042,
+       "peak_rss_bytes_median": 1818624,
+       "elapsed_ns_spread": 0.06503
       },
       "rust": {
-       "elapsed_ns_median": 173167,
-       "wall_ns_median": 2249584,
-       "peak_rss_bytes_median": 1966080,
-       "elapsed_ns_spread": 0.038974
+       "elapsed_ns_median": 161417,
+       "wall_ns_median": 2202709,
+       "peak_rss_bytes_median": 1982464,
+       "elapsed_ns_spread": 0.045429
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.6497,
-       "best_ratio": 0.5538,
-       "tolerance": 0.2499,
-       "noise": 0.0923
+       "ratio": 0.6538,
+       "best_ratio": 0.5092,
+       "tolerance": 0.2636,
+       "noise": 0.0806
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.3754,
-       "best_ratio": 0.3155,
-       "tolerance": 0.1444,
-       "noise": 0.0923
+       "ratio": 0.3841,
+       "best_ratio": 0.2956,
+       "tolerance": 0.1549,
+       "noise": 0.0806
       }
      }
     },
@@ -394,38 +394,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 416000,
-       "wall_ns_median": 2551625,
-       "peak_rss_bytes_median": 2801664,
-       "elapsed_ns_spread": 0.036058
+       "elapsed_ns_median": 392000,
+       "wall_ns_median": 2558833,
+       "peak_rss_bytes_median": 2867200,
+       "elapsed_ns_spread": 0.035714
       },
       "cpp": {
-       "elapsed_ns_median": 698584,
-       "wall_ns_median": 2688875,
-       "peak_rss_bytes_median": 2686976,
-       "elapsed_ns_spread": 0.035966
+       "elapsed_ns_median": 659750,
+       "wall_ns_median": 2596708,
+       "peak_rss_bytes_median": 2719744,
+       "elapsed_ns_spread": 0.035556
       },
       "rust": {
-       "elapsed_ns_median": 703583,
-       "wall_ns_median": 2872417,
-       "peak_rss_bytes_median": 2867200,
-       "elapsed_ns_spread": 0.036836
+       "elapsed_ns_median": 658917,
+       "wall_ns_median": 2756541,
+       "peak_rss_bytes_median": 2883584,
+       "elapsed_ns_spread": 0.024788
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.5955,
-       "best_ratio": 0.5096,
+       "ratio": 0.5942,
+       "best_ratio": 0.5185,
        "tolerance": 0.04,
-       "noise": 0.0361
+       "noise": 0.0357
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.5913,
-       "best_ratio": 0.5081,
+       "ratio": 0.5949,
+       "best_ratio": 0.5165,
        "tolerance": 0.04,
-       "noise": 0.0368
+       "noise": 0.0357
       }
      }
     },
@@ -438,38 +438,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 46000,
-       "wall_ns_median": 2179125,
-       "peak_rss_bytes_median": 1589248,
-       "elapsed_ns_spread": 0.021739
+       "elapsed_ns_median": 42000,
+       "wall_ns_median": 2131167,
+       "peak_rss_bytes_median": 1654784,
+       "elapsed_ns_spread": 0.047619
       },
       "cpp": {
-       "elapsed_ns_median": 162000,
-       "wall_ns_median": 2081500,
-       "peak_rss_bytes_median": 1490944,
-       "elapsed_ns_spread": 0.03858
+       "elapsed_ns_median": 147208,
+       "wall_ns_median": 2039458,
+       "peak_rss_bytes_median": 1523712,
+       "elapsed_ns_spread": 0.021222
       },
       "rust": {
-       "elapsed_ns_median": 187084,
-       "wall_ns_median": 2320708,
-       "peak_rss_bytes_median": 1654784,
-       "elapsed_ns_spread": 0.205122
+       "elapsed_ns_median": 169000,
+       "wall_ns_median": 2231000,
+       "peak_rss_bytes_median": 1687552,
+       "elapsed_ns_spread": 0.198473
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.284,
-       "best_ratio": 0.2885,
-       "tolerance": 0.1543,
-       "noise": 0.0386
+       "ratio": 0.2853,
+       "best_ratio": 0.2886,
+       "tolerance": 0.1698,
+       "noise": 0.0476
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.2459,
-       "best_ratio": 0.2525,
-       "tolerance": 0.2051,
-       "noise": 0.2051
+       "ratio": 0.2485,
+       "best_ratio": 0.2475,
+       "tolerance": 0.1985,
+       "noise": 0.1985
       }
      }
     },
@@ -482,38 +482,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 160000,
-       "wall_ns_median": 2312084,
-       "peak_rss_bytes_median": 2195456,
-       "elapsed_ns_spread": 0.05625
+       "elapsed_ns_median": 145000,
+       "wall_ns_median": 2251875,
+       "peak_rss_bytes_median": 2228224,
+       "elapsed_ns_spread": 0.062069
       },
       "cpp": {
-       "elapsed_ns_median": 356917,
-       "wall_ns_median": 2302042,
-       "peak_rss_bytes_median": 2048000,
-       "elapsed_ns_spread": 0.0746
+       "elapsed_ns_median": 335833,
+       "wall_ns_median": 2228792,
+       "peak_rss_bytes_median": 2064384,
+       "elapsed_ns_spread": 0.077291
       },
       "rust": {
-       "elapsed_ns_median": 309416,
-       "wall_ns_median": 2426709,
-       "peak_rss_bytes_median": 2228224,
-       "elapsed_ns_spread": 0.052654
+       "elapsed_ns_median": 289083,
+       "wall_ns_median": 2296542,
+       "peak_rss_bytes_median": 2244608,
+       "elapsed_ns_spread": 0.052175
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.4483,
-       "best_ratio": 0.4595,
-       "tolerance": 0.0746,
-       "noise": 0.0746
+       "ratio": 0.4318,
+       "best_ratio": 0.4386,
+       "tolerance": 0.0773,
+       "noise": 0.0773
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.5171,
-       "best_ratio": 0.5101,
-       "tolerance": 0.0808,
-       "noise": 0.0563
+       "ratio": 0.5016,
+       "best_ratio": 0.4826,
+       "tolerance": 0.0865,
+       "noise": 0.0621
       }
      }
     },
@@ -526,38 +526,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 502000,
-       "wall_ns_median": 2645000,
-       "peak_rss_bytes_median": 2048000,
-       "elapsed_ns_spread": 0.02988
+       "elapsed_ns_median": 467000,
+       "wall_ns_median": 2575250,
+       "peak_rss_bytes_median": 2080768,
+       "elapsed_ns_spread": 0.027837
       },
       "cpp": {
-       "elapsed_ns_median": 555208,
-       "wall_ns_median": 2492166,
-       "peak_rss_bytes_median": 1900544,
-       "elapsed_ns_spread": 0.033998
+       "elapsed_ns_median": 517583,
+       "wall_ns_median": 2436000,
+       "peak_rss_bytes_median": 1916928,
+       "elapsed_ns_spread": 0.04009
       },
       "rust": {
-       "elapsed_ns_median": 511000,
-       "wall_ns_median": 2575708,
-       "peak_rss_bytes_median": 2097152,
-       "elapsed_ns_spread": 0.02275
+       "elapsed_ns_median": 485917,
+       "wall_ns_median": 2541750,
+       "peak_rss_bytes_median": 2129920,
+       "elapsed_ns_spread": 0.027182
       }
      },
      "verdict": {
       "cpp": {
-       "outcome": "parity",
-       "ratio": 0.9042,
-       "best_ratio": 0.9536,
-       "tolerance": 0.045,
-       "noise": 0.034
+       "outcome": "win",
+       "ratio": 0.9023,
+       "best_ratio": 0.8654,
+       "tolerance": 0.0483,
+       "noise": 0.0401
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9824,
-       "best_ratio": 0.9826,
-       "tolerance": 0.0489,
-       "noise": 0.0299
+       "ratio": 0.9611,
+       "best_ratio": 0.9538,
+       "tolerance": 0.0514,
+       "noise": 0.0278
       }
      }
     },
@@ -570,38 +570,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 416000,
-       "wall_ns_median": 2563041,
-       "peak_rss_bytes_median": 1703936,
-       "elapsed_ns_spread": 0.033654
+       "elapsed_ns_median": 380000,
+       "wall_ns_median": 2486042,
+       "peak_rss_bytes_median": 1753088,
+       "elapsed_ns_spread": 0.055263
       },
       "cpp": {
-       "elapsed_ns_median": 397666,
-       "wall_ns_median": 2319375,
-       "peak_rss_bytes_median": 1605632,
-       "elapsed_ns_spread": 0.036674
+       "elapsed_ns_median": 368792,
+       "wall_ns_median": 2230750,
+       "peak_rss_bytes_median": 1622016,
+       "elapsed_ns_spread": 0.038076
       },
       "rust": {
-       "elapsed_ns_median": 424750,
-       "wall_ns_median": 2526959,
-       "peak_rss_bytes_median": 1769472,
-       "elapsed_ns_spread": 0.054248
+       "elapsed_ns_median": 395125,
+       "wall_ns_median": 2399750,
+       "peak_rss_bytes_median": 1785856,
+       "elapsed_ns_spread": 0.028262
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0461,
-       "best_ratio": 1.043,
-       "tolerance": 0.0629,
-       "noise": 0.0367
+       "ratio": 1.0304,
+       "best_ratio": 0.9919,
+       "tolerance": 0.0678,
+       "noise": 0.0553
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9794,
-       "best_ratio": 0.9908,
-       "tolerance": 0.0589,
-       "noise": 0.0542
+       "ratio": 0.9617,
+       "best_ratio": 0.9824,
+       "tolerance": 0.0633,
+       "noise": 0.0553
       }
      }
     },
@@ -614,38 +614,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 1260000,
-       "wall_ns_median": 3449625,
-       "peak_rss_bytes_median": 1982464,
-       "elapsed_ns_spread": 0.033333
+       "elapsed_ns_median": 1163000,
+       "wall_ns_median": 3335292,
+       "peak_rss_bytes_median": 1998848,
+       "elapsed_ns_spread": 0.030954
       },
       "cpp": {
-       "elapsed_ns_median": 1911625,
-       "wall_ns_median": 3919958,
-       "peak_rss_bytes_median": 1949696,
-       "elapsed_ns_spread": 0.05787
+       "elapsed_ns_median": 1719541,
+       "wall_ns_median": 3679083,
+       "peak_rss_bytes_median": 1966080,
+       "elapsed_ns_spread": 0.079139
       },
       "rust": {
-       "elapsed_ns_median": 2795625,
-       "wall_ns_median": 4957875,
-       "peak_rss_bytes_median": 2146304,
-       "elapsed_ns_spread": 0.03349
+       "elapsed_ns_median": 2549625,
+       "wall_ns_median": 4707666,
+       "peak_rss_bytes_median": 2162688,
+       "elapsed_ns_spread": 0.031769
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.6591,
-       "best_ratio": 0.6853,
-       "tolerance": 0.0579,
-       "noise": 0.0579
+       "ratio": 0.6763,
+       "best_ratio": 0.7029,
+       "tolerance": 0.0791,
+       "noise": 0.0791
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.4507,
-       "best_ratio": 0.4644,
+       "ratio": 0.4561,
+       "best_ratio": 0.4537,
        "tolerance": 0.04,
-       "noise": 0.0335
+       "noise": 0.0318
       }
      }
     },
@@ -665,38 +665,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 257000,
-       "wall_ns_median": 2416583,
-       "peak_rss_bytes_median": 2310144,
-       "elapsed_ns_spread": 0.046693
+       "elapsed_ns_median": 231000,
+       "wall_ns_median": 2378042,
+       "peak_rss_bytes_median": 2326528,
+       "elapsed_ns_spread": 0.04329
       },
       "cpp": {
-       "elapsed_ns_median": 486166,
-       "wall_ns_median": 2434042,
-       "peak_rss_bytes_median": 2965504,
-       "elapsed_ns_spread": 0.039336
+       "elapsed_ns_median": 460833,
+       "wall_ns_median": 2404334,
+       "peak_rss_bytes_median": 2981888,
+       "elapsed_ns_spread": 0.041861
       },
       "rust": {
-       "elapsed_ns_median": 469583,
-       "wall_ns_median": 2594292,
-       "peak_rss_bytes_median": 2244608,
-       "elapsed_ns_spread": 0.04064
+       "elapsed_ns_median": 437666,
+       "wall_ns_median": 2539084,
+       "peak_rss_bytes_median": 2277376,
+       "elapsed_ns_spread": 0.044271
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.5286,
-       "best_ratio": 0.5327,
-       "tolerance": 0.0514,
-       "noise": 0.0467
+       "ratio": 0.5013,
+       "best_ratio": 0.5095,
+       "tolerance": 0.0542,
+       "noise": 0.0433
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.5473,
-       "best_ratio": 0.574,
-       "tolerance": 0.0532,
-       "noise": 0.0467
+       "ratio": 0.5278,
+       "best_ratio": 0.5506,
+       "tolerance": 0.0571,
+       "noise": 0.0443
       }
      }
     },
@@ -706,41 +706,41 @@
      "status": "implemented",
      "profile": "cpu-allocation",
      "result": 379505043,
-     "runs": 70,
+     "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 4194500,
-       "wall_ns_median": 6675604,
-       "peak_rss_bytes_median": 2916352,
-       "elapsed_ns_spread": 0.036417
+       "elapsed_ns_median": 3825000,
+       "wall_ns_median": 6203375,
+       "peak_rss_bytes_median": 2981888,
+       "elapsed_ns_spread": 0.09281
       },
       "cpp": {
-       "elapsed_ns_median": 8748520,
-       "wall_ns_median": 10970479,
-       "peak_rss_bytes_median": 3440640,
-       "elapsed_ns_spread": 0.025576
+       "elapsed_ns_median": 8024750,
+       "wall_ns_median": 10055709,
+       "peak_rss_bytes_median": 3473408,
+       "elapsed_ns_spread": 0.103098
       },
       "rust": {
-       "elapsed_ns_median": 6522833,
-       "wall_ns_median": 8969833,
-       "peak_rss_bytes_median": 4947968,
-       "elapsed_ns_spread": 0.058557
+       "elapsed_ns_median": 6000458,
+       "wall_ns_median": 8334541,
+       "peak_rss_bytes_median": 4997120,
+       "elapsed_ns_spread": 0.082771
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.4795,
-       "best_ratio": 0.4792,
-       "tolerance": 0.04,
-       "noise": 0.0364
+       "ratio": 0.4767,
+       "best_ratio": 0.4735,
+       "tolerance": 0.1031,
+       "noise": 0.1031
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.643,
-       "best_ratio": 0.6704,
-       "tolerance": 0.0586,
-       "noise": 0.0586
+       "ratio": 0.6375,
+       "best_ratio": 0.6443,
+       "tolerance": 0.0928,
+       "noise": 0.0928
       }
      }
     },
@@ -753,38 +753,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 653000,
-       "wall_ns_median": 2849792,
-       "peak_rss_bytes_median": 1605632,
-       "elapsed_ns_spread": 0.240429
+       "elapsed_ns_median": 617000,
+       "wall_ns_median": 2704250,
+       "peak_rss_bytes_median": 1638400,
+       "elapsed_ns_spread": 0.233387
       },
       "cpp": {
-       "elapsed_ns_median": 650042,
-       "wall_ns_median": 2646417,
-       "peak_rss_bytes_median": 1507328,
-       "elapsed_ns_spread": 0.245624
+       "elapsed_ns_median": 598834,
+       "wall_ns_median": 2519375,
+       "peak_rss_bytes_median": 1540096,
+       "elapsed_ns_spread": 0.247147
       },
       "rust": {
-       "elapsed_ns_median": 701625,
-       "wall_ns_median": 2838791,
-       "peak_rss_bytes_median": 1687552,
-       "elapsed_ns_spread": 0.184633
+       "elapsed_ns_median": 635167,
+       "wall_ns_median": 2692208,
+       "peak_rss_bytes_median": 1703936,
+       "elapsed_ns_spread": 0.192927
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0046,
-       "best_ratio": 1.0059,
-       "tolerance": 0.2456,
-       "noise": 0.2456
+       "ratio": 1.0303,
+       "best_ratio": 1.0037,
+       "tolerance": 0.2471,
+       "noise": 0.2471
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9307,
-       "best_ratio": 0.9443,
-       "tolerance": 0.2404,
-       "noise": 0.2404
+       "ratio": 0.9714,
+       "best_ratio": 0.9478,
+       "tolerance": 0.2334,
+       "noise": 0.2334
       }
      }
     },
@@ -794,41 +794,41 @@
      "status": "implemented",
      "profile": "memory-allocation",
      "result": 42239213,
-     "runs": 26,
+     "runs": 28,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 4196000,
-       "wall_ns_median": 6784271,
-       "peak_rss_bytes_median": 7962624,
-       "elapsed_ns_spread": 0.016683
+       "elapsed_ns_median": 3892500,
+       "wall_ns_median": 6361729,
+       "peak_rss_bytes_median": 7979008,
+       "elapsed_ns_spread": 0.013359
       },
       "cpp": {
-       "elapsed_ns_median": 6201667,
-       "wall_ns_median": 8547875,
-       "peak_rss_bytes_median": 11362304,
-       "elapsed_ns_spread": 0.051839
+       "elapsed_ns_median": 5703312,
+       "wall_ns_median": 7850062,
+       "peak_rss_bytes_median": 11386880,
+       "elapsed_ns_spread": 0.023135
       },
       "rust": {
-       "elapsed_ns_median": 11997833,
-       "wall_ns_median": 14571021,
-       "peak_rss_bytes_median": 6569984,
-       "elapsed_ns_spread": 0.032138
+       "elapsed_ns_median": 11155333,
+       "wall_ns_median": 13392208,
+       "peak_rss_bytes_median": 6586368,
+       "elapsed_ns_spread": 0.015539
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.6766,
-       "best_ratio": 0.6476,
-       "tolerance": 0.0518,
-       "noise": 0.0518
+       "ratio": 0.6825,
+       "best_ratio": 0.6957,
+       "tolerance": 0.04,
+       "noise": 0.0231
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.3497,
-       "best_ratio": 0.3399,
+       "ratio": 0.3489,
+       "best_ratio": 0.3525,
        "tolerance": 0.04,
-       "noise": 0.0321
+       "noise": 0.0155
       }
      }
     },
@@ -838,41 +838,41 @@
      "status": "implemented",
      "profile": "allocation",
      "result": 995982695,
-     "runs": 26,
+     "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 3788000,
-       "wall_ns_median": 6301042,
-       "peak_rss_bytes_median": 17612800,
-       "elapsed_ns_spread": 0.025145
+       "elapsed_ns_median": 3691000,
+       "wall_ns_median": 6623333,
+       "peak_rss_bytes_median": 17645568,
+       "elapsed_ns_spread": 0.108372
       },
       "cpp": {
-       "elapsed_ns_median": 11945146,
-       "wall_ns_median": 14327354,
-       "peak_rss_bytes_median": 34390016,
-       "elapsed_ns_spread": 0.019557
+       "elapsed_ns_median": 12165084,
+       "wall_ns_median": 14971833,
+       "peak_rss_bytes_median": 34406400,
+       "elapsed_ns_spread": 0.082182
       },
       "rust": {
-       "elapsed_ns_median": 10898021,
-       "wall_ns_median": 13504667,
-       "peak_rss_bytes_median": 19873792,
-       "elapsed_ns_spread": 0.017735
+       "elapsed_ns_median": 11135708,
+       "wall_ns_median": 14143459,
+       "peak_rss_bytes_median": 19906560,
+       "elapsed_ns_spread": 0.083867
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.3171,
-       "best_ratio": 0.2827,
-       "tolerance": 0.04,
-       "noise": 0.0251
+       "ratio": 0.3034,
+       "best_ratio": 0.2499,
+       "tolerance": 0.1084,
+       "noise": 0.1084
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.3476,
-       "best_ratio": 0.3094,
-       "tolerance": 0.04,
-       "noise": 0.0251
+       "ratio": 0.3315,
+       "best_ratio": 0.2714,
+       "tolerance": 0.1084,
+       "noise": 0.1084
       }
      }
     },
@@ -885,38 +885,38 @@
      "runs": 5,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 23825000,
-       "wall_ns_median": 26470541,
-       "peak_rss_bytes_median": 17596416,
-       "elapsed_ns_spread": 0.014103
+       "elapsed_ns_median": 23886000,
+       "wall_ns_median": 27135583,
+       "peak_rss_bytes_median": 17645568,
+       "elapsed_ns_spread": 0.044671
       },
       "cpp": {
-       "elapsed_ns_median": 82078791,
-       "wall_ns_median": 84482625,
-       "peak_rss_bytes_median": 17514496,
-       "elapsed_ns_spread": 0.011938
+       "elapsed_ns_median": 80063459,
+       "wall_ns_median": 82926208,
+       "peak_rss_bytes_median": 17547264,
+       "elapsed_ns_spread": 0.042045
       },
       "rust": {
-       "elapsed_ns_median": 79888917,
-       "wall_ns_median": 82609417,
-       "peak_rss_bytes_median": 17661952,
-       "elapsed_ns_spread": 0.005573
+       "elapsed_ns_median": 78316875,
+       "wall_ns_median": 81380542,
+       "peak_rss_bytes_median": 17678336,
+       "elapsed_ns_spread": 0.014242
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.2903,
-       "best_ratio": 0.2897,
-       "tolerance": 0.04,
-       "noise": 0.0141
+       "ratio": 0.2983,
+       "best_ratio": 0.28,
+       "tolerance": 0.0447,
+       "noise": 0.0447
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.2982,
-       "best_ratio": 0.297,
-       "tolerance": 0.04,
-       "noise": 0.0141
+       "ratio": 0.305,
+       "best_ratio": 0.2878,
+       "tolerance": 0.0447,
+       "noise": 0.0447
       }
      }
     },
@@ -926,41 +926,41 @@
      "status": "implemented",
      "profile": "memory",
      "result": 5599628,
-     "runs": 34,
+     "runs": 72,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 4060000,
-       "wall_ns_median": 6568125,
-       "peak_rss_bytes_median": 4866048,
-       "elapsed_ns_spread": 0.021121
+       "elapsed_ns_median": 3974000,
+       "wall_ns_median": 6700979,
+       "peak_rss_bytes_median": 4882432,
+       "elapsed_ns_spread": 0.048251
       },
       "cpp": {
-       "elapsed_ns_median": 5924687,
-       "wall_ns_median": 8114166,
-       "peak_rss_bytes_median": 5832704,
-       "elapsed_ns_spread": 0.075713
+       "elapsed_ns_median": 5780562,
+       "wall_ns_median": 8201166,
+       "peak_rss_bytes_median": 5865472,
+       "elapsed_ns_spread": 0.063105
       },
       "rust": {
-       "elapsed_ns_median": 9041396,
-       "wall_ns_median": 11415750,
-       "peak_rss_bytes_median": 4194304,
-       "elapsed_ns_spread": 0.023238
+       "elapsed_ns_median": 8742458,
+       "wall_ns_median": 11363646,
+       "peak_rss_bytes_median": 4210688,
+       "elapsed_ns_spread": 0.02818
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.6853,
-       "best_ratio": 0.7453,
-       "tolerance": 0.0757,
-       "noise": 0.0757
+       "ratio": 0.6875,
+       "best_ratio": 0.7393,
+       "tolerance": 0.0631,
+       "noise": 0.0631
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.449,
-       "best_ratio": 0.4607,
-       "tolerance": 0.04,
-       "noise": 0.0232
+       "ratio": 0.4546,
+       "best_ratio": 0.4641,
+       "tolerance": 0.0483,
+       "noise": 0.0483
       }
      }
     },
@@ -973,38 +973,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 1593000,
-       "wall_ns_median": 3849917,
-       "peak_rss_bytes_median": 1703936,
-       "elapsed_ns_spread": 0.064658
+       "elapsed_ns_median": 1574000,
+       "wall_ns_median": 4065541,
+       "peak_rss_bytes_median": 1753088,
+       "elapsed_ns_spread": 0.14676
       },
       "cpp": {
-       "elapsed_ns_median": 1527417,
-       "wall_ns_median": 3543416,
-       "peak_rss_bytes_median": 1589248,
-       "elapsed_ns_spread": 0.06247
+       "elapsed_ns_median": 1466250,
+       "wall_ns_median": 3679458,
+       "peak_rss_bytes_median": 1622016,
+       "elapsed_ns_spread": 0.143137
       },
       "rust": {
-       "elapsed_ns_median": 1496125,
-       "wall_ns_median": 3713416,
-       "peak_rss_bytes_median": 1769472,
-       "elapsed_ns_spread": 0.064834
+       "elapsed_ns_median": 1471917,
+       "wall_ns_median": 3777250,
+       "peak_rss_bytes_median": 1785856,
+       "elapsed_ns_spread": 0.132537
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0429,
-       "best_ratio": 1.0946,
-       "tolerance": 0.0647,
-       "noise": 0.0647
+       "ratio": 1.0735,
+       "best_ratio": 1.0931,
+       "tolerance": 0.1468,
+       "noise": 0.1468
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0648,
-       "best_ratio": 1.1071,
-       "tolerance": 0.0648,
-       "noise": 0.0648
+       "ratio": 1.0694,
+       "best_ratio": 1.0868,
+       "tolerance": 0.1468,
+       "noise": 0.1468
       }
      }
     },
@@ -1017,38 +1017,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 4020000,
-       "wall_ns_median": 6383084,
-       "peak_rss_bytes_median": 2310144,
-       "elapsed_ns_spread": 0.10995
+       "elapsed_ns_median": 4167000,
+       "wall_ns_median": 6730666,
+       "peak_rss_bytes_median": 2326528,
+       "elapsed_ns_spread": 0.093593
       },
       "cpp": {
-       "elapsed_ns_median": 4148583,
-       "wall_ns_median": 6325417,
+       "elapsed_ns_median": 4082125,
+       "wall_ns_median": 6403708,
        "peak_rss_bytes_median": 2195456,
-       "elapsed_ns_spread": 0.054848
+       "elapsed_ns_spread": 0.072491
       },
       "rust": {
-       "elapsed_ns_median": 4244667,
-       "wall_ns_median": 6571875,
-       "peak_rss_bytes_median": 2375680,
-       "elapsed_ns_spread": 0.050083
+       "elapsed_ns_median": 4220125,
+       "wall_ns_median": 6743458,
+       "peak_rss_bytes_median": 2392064,
+       "elapsed_ns_spread": 0.072204
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 0.969,
-       "best_ratio": 0.9048,
-       "tolerance": 0.11,
-       "noise": 0.11
+       "ratio": 1.0208,
+       "best_ratio": 0.9436,
+       "tolerance": 0.0936,
+       "noise": 0.0936
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9471,
-       "best_ratio": 0.9083,
-       "tolerance": 0.11,
-       "noise": 0.11
+       "ratio": 0.9874,
+       "best_ratio": 0.9279,
+       "tolerance": 0.0936,
+       "noise": 0.0936
       }
      }
     },
@@ -1079,41 +1079,41 @@
      "status": "implemented",
      "profile": "memory-allocation",
      "result": 4266360,
-     "runs": 42,
+     "runs": 43,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 3784000,
-       "wall_ns_median": 6288396,
-       "peak_rss_bytes_median": 4849664,
-       "elapsed_ns_spread": 0.047503
+       "elapsed_ns_median": 3774000,
+       "wall_ns_median": 6499334,
+       "peak_rss_bytes_median": 4866048,
+       "elapsed_ns_spread": 0.04955
       },
       "cpp": {
-       "elapsed_ns_median": 5841958,
-       "wall_ns_median": 8035437,
-       "peak_rss_bytes_median": 5832704,
-       "elapsed_ns_spread": 0.066254
+       "elapsed_ns_median": 5741042,
+       "wall_ns_median": 8212625,
+       "peak_rss_bytes_median": 5865472,
+       "elapsed_ns_spread": 0.050448
       },
       "rust": {
-       "elapsed_ns_median": 7249541,
-       "wall_ns_median": 9679375,
-       "peak_rss_bytes_median": 4177920,
-       "elapsed_ns_spread": 0.023328
+       "elapsed_ns_median": 7132958,
+       "wall_ns_median": 9824917,
+       "peak_rss_bytes_median": 4194304,
+       "elapsed_ns_spread": 0.024671
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.6477,
-       "best_ratio": 0.6593,
-       "tolerance": 0.0663,
-       "noise": 0.0663
+       "ratio": 0.6574,
+       "best_ratio": 0.6602,
+       "tolerance": 0.0504,
+       "noise": 0.0504
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.522,
-       "best_ratio": 0.5189,
-       "tolerance": 0.0475,
-       "noise": 0.0475
+       "ratio": 0.5291,
+       "best_ratio": 0.5369,
+       "tolerance": 0.0495,
+       "noise": 0.0495
       }
      }
     },
@@ -1130,41 +1130,41 @@
      "status": "implemented",
      "profile": "cpu",
      "result": 346043827,
-     "runs": 63,
+     "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 4786000,
-       "wall_ns_median": 7036083,
-       "peak_rss_bytes_median": 1835008,
-       "elapsed_ns_spread": 0.043878
+       "elapsed_ns_median": 5210000,
+       "wall_ns_median": 8809708,
+       "peak_rss_bytes_median": 1867776,
+       "elapsed_ns_spread": 0.190403
       },
       "cpp": {
-       "elapsed_ns_median": 4797250,
-       "wall_ns_median": 6902709,
-       "peak_rss_bytes_median": 1720320,
-       "elapsed_ns_spread": 0.053503
+       "elapsed_ns_median": 5307542,
+       "wall_ns_median": 8547000,
+       "peak_rss_bytes_median": 1753088,
+       "elapsed_ns_spread": 0.166077
       },
       "rust": {
-       "elapsed_ns_median": 4739166,
-       "wall_ns_median": 7060000,
-       "peak_rss_bytes_median": 1867776,
-       "elapsed_ns_spread": 0.043366
+       "elapsed_ns_median": 5316000,
+       "wall_ns_median": 8968917,
+       "peak_rss_bytes_median": 1884160,
+       "elapsed_ns_spread": 0.183424
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 0.9977,
-       "best_ratio": 1.0011,
-       "tolerance": 0.0535,
-       "noise": 0.0535
+       "ratio": 0.9816,
+       "best_ratio": 0.9953,
+       "tolerance": 0.1904,
+       "noise": 0.1904
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0099,
-       "best_ratio": 0.9991,
-       "tolerance": 0.0439,
-       "noise": 0.0439
+       "ratio": 0.9801,
+       "best_ratio": 0.9981,
+       "tolerance": 0.1904,
+       "noise": 0.1904
       }
      }
     },
@@ -1174,41 +1174,41 @@
      "status": "implemented",
      "profile": "cpu",
      "result": 38776,
-     "runs": 72,
+     "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 3237000,
-       "wall_ns_median": 5535625,
-       "peak_rss_bytes_median": 1572864,
-       "elapsed_ns_spread": 0.027263
+       "elapsed_ns_median": 5019000,
+       "wall_ns_median": 10163583,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.569237
       },
       "cpp": {
-       "elapsed_ns_median": 3271729,
-       "wall_ns_median": 5312041,
-       "peak_rss_bytes_median": 1490944,
-       "elapsed_ns_spread": 0.03288
+       "elapsed_ns_median": 4666500,
+       "wall_ns_median": 9457125,
+       "peak_rss_bytes_median": 1523712,
+       "elapsed_ns_spread": 0.643246
       },
       "rust": {
-       "elapsed_ns_median": 4179021,
-       "wall_ns_median": 6374687,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.028436
+       "elapsed_ns_median": 6408167,
+       "wall_ns_median": 11670208,
+       "peak_rss_bytes_median": 1654784,
+       "elapsed_ns_spread": 0.540222
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 0.9894,
-       "best_ratio": 0.9906,
-       "tolerance": 0.04,
-       "noise": 0.0329
+       "ratio": 1.0755,
+       "best_ratio": 1.0178,
+       "tolerance": 0.6432,
+       "noise": 0.6432
       },
       "rust": {
-       "outcome": "win",
-       "ratio": 0.7746,
-       "best_ratio": 0.7736,
-       "tolerance": 0.04,
-       "noise": 0.0284
+       "outcome": "parity",
+       "ratio": 0.7832,
+       "best_ratio": 0.7967,
+       "tolerance": 0.5692,
+       "noise": 0.5692
       }
      }
     },
@@ -1218,41 +1218,41 @@
      "status": "implemented",
      "profile": "cpu",
      "result": 327680,
-     "runs": 92,
+     "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 2959500,
-       "wall_ns_median": 5250187,
-       "peak_rss_bytes_median": 1654784,
-       "elapsed_ns_spread": 0.036662
+       "elapsed_ns_median": 5009000,
+       "wall_ns_median": 9307708,
+       "peak_rss_bytes_median": 1720320,
+       "elapsed_ns_spread": 0.438012
       },
       "cpp": {
-       "elapsed_ns_median": 2994375,
-       "wall_ns_median": 5051521,
-       "peak_rss_bytes_median": 1572864,
-       "elapsed_ns_spread": 0.034777
+       "elapsed_ns_median": 5252667,
+       "wall_ns_median": 9110750,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.409657
       },
       "rust": {
-       "elapsed_ns_median": 3290791,
-       "wall_ns_median": 5501166,
-       "peak_rss_bytes_median": 1720320,
-       "elapsed_ns_spread": 0.032689
+       "elapsed_ns_median": 5847750,
+       "wall_ns_median": 10187583,
+       "peak_rss_bytes_median": 1736704,
+       "elapsed_ns_spread": 0.385946
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 0.9884,
-       "best_ratio": 0.9667,
-       "tolerance": 0.04,
-       "noise": 0.0367
+       "ratio": 0.9536,
+       "best_ratio": 1.0238,
+       "tolerance": 0.438,
+       "noise": 0.438
       },
       "rust": {
-       "outcome": "win",
-       "ratio": 0.8993,
-       "best_ratio": 0.9143,
-       "tolerance": 0.04,
-       "noise": 0.0367
+       "outcome": "parity",
+       "ratio": 0.8566,
+       "best_ratio": 0.8787,
+       "tolerance": 0.438,
+       "noise": 0.438
       }
      }
     },
@@ -1265,38 +1265,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 1215000,
-       "wall_ns_median": 3441334,
-       "peak_rss_bytes_median": 1556480,
-       "elapsed_ns_spread": 0.037037
+       "elapsed_ns_median": 2111000,
+       "wall_ns_median": 6803458,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.495026
       },
       "cpp": {
-       "elapsed_ns_median": 2383875,
-       "wall_ns_median": 4379167,
-       "peak_rss_bytes_median": 1490944,
-       "elapsed_ns_spread": 0.022197
+       "elapsed_ns_median": 3441750,
+       "wall_ns_median": 7877583,
+       "peak_rss_bytes_median": 1523712,
+       "elapsed_ns_spread": 0.345803
       },
       "rust": {
-       "elapsed_ns_median": 2352250,
-       "wall_ns_median": 4543583,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.034028
+       "elapsed_ns_median": 2925875,
+       "wall_ns_median": 7638083,
+       "peak_rss_bytes_median": 1654784,
+       "elapsed_ns_spread": 0.405292
       }
      },
      "verdict": {
       "cpp": {
-       "outcome": "win",
-       "ratio": 0.5097,
-       "best_ratio": 0.5097,
-       "tolerance": 0.04,
-       "noise": 0.037
+       "outcome": "parity",
+       "ratio": 0.6134,
+       "best_ratio": 0.5244,
+       "tolerance": 0.495,
+       "noise": 0.495
       },
       "rust": {
-       "outcome": "win",
-       "ratio": 0.5165,
-       "best_ratio": 0.5174,
-       "tolerance": 0.04,
-       "noise": 0.037
+       "outcome": "parity",
+       "ratio": 0.7215,
+       "best_ratio": 0.5094,
+       "tolerance": 0.495,
+       "noise": 0.495
       }
      }
     },
@@ -1306,41 +1306,41 @@
      "status": "implemented",
      "profile": "cpu",
      "result": 259982653,
-     "runs": 25,
+     "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 2385000,
-       "wall_ns_median": 4900916,
-       "peak_rss_bytes_median": 9601024,
-       "elapsed_ns_spread": 0.032704
+       "elapsed_ns_median": 2563000,
+       "wall_ns_median": 5573458,
+       "peak_rss_bytes_median": 9650176,
+       "elapsed_ns_spread": 0.169723
       },
       "cpp": {
-       "elapsed_ns_median": 12123125,
-       "wall_ns_median": 14364833,
-       "peak_rss_bytes_median": 9535488,
-       "elapsed_ns_spread": 0.019161
+       "elapsed_ns_median": 12681667,
+       "wall_ns_median": 15268000,
+       "peak_rss_bytes_median": 9568256,
+       "elapsed_ns_spread": 0.126097
       },
       "rust": {
-       "elapsed_ns_median": 11399958,
-       "wall_ns_median": 13851417,
-       "peak_rss_bytes_median": 9682944,
-       "elapsed_ns_spread": 0.030508
+       "elapsed_ns_median": 11932709,
+       "wall_ns_median": 14977125,
+       "peak_rss_bytes_median": 9699328,
+       "elapsed_ns_spread": 0.114287
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.1967,
-       "best_ratio": 0.1923,
-       "tolerance": 0.04,
-       "noise": 0.0327
+       "ratio": 0.2021,
+       "best_ratio": 0.1951,
+       "tolerance": 0.1697,
+       "noise": 0.1697
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.2092,
-       "best_ratio": 0.2047,
-       "tolerance": 0.04,
-       "noise": 0.0327
+       "ratio": 0.2148,
+       "best_ratio": 0.2064,
+       "tolerance": 0.1697,
+       "noise": 0.1697
       }
      }
     },
@@ -1350,41 +1350,41 @@
      "status": "implemented",
      "profile": "cpu",
      "result": 846691327,
-     "runs": 22,
+     "runs": 92,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 4580000,
-       "wall_ns_median": 7345500,
-       "peak_rss_bytes_median": 17645568,
-       "elapsed_ns_spread": 0.043068
+       "elapsed_ns_median": 4668500,
+       "wall_ns_median": 7525104,
+       "peak_rss_bytes_median": 17694720,
+       "elapsed_ns_spread": 0.087662
       },
       "cpp": {
-       "elapsed_ns_median": 13934479,
-       "wall_ns_median": 16379208,
-       "peak_rss_bytes_median": 17547264,
-       "elapsed_ns_spread": 0.018782
+       "elapsed_ns_median": 14122437,
+       "wall_ns_median": 16741375,
+       "peak_rss_bytes_median": 17580032,
+       "elapsed_ns_spread": 0.061377
       },
       "rust": {
-       "elapsed_ns_median": 12490228,
-       "wall_ns_median": 15177000,
-       "peak_rss_bytes_median": 17711104,
-       "elapsed_ns_spread": 0.012982
+       "elapsed_ns_median": 12723187,
+       "wall_ns_median": 15559125,
+       "peak_rss_bytes_median": 17727488,
+       "elapsed_ns_spread": 0.055153
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.3287,
-       "best_ratio": 0.3049,
-       "tolerance": 0.0431,
-       "noise": 0.0431
+       "ratio": 0.3306,
+       "best_ratio": 0.3218,
+       "tolerance": 0.0877,
+       "noise": 0.0877
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.3667,
-       "best_ratio": 0.3396,
-       "tolerance": 0.0431,
-       "noise": 0.0431
+       "ratio": 0.3669,
+       "best_ratio": 0.3556,
+       "tolerance": 0.0877,
+       "noise": 0.0877
       }
      }
     },
@@ -1394,41 +1394,41 @@
      "status": "implemented",
      "profile": "cpu-memory",
      "result": 199986180,
-     "runs": 17,
+     "runs": 56,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 5911000,
-       "wall_ns_median": 8484959,
-       "peak_rss_bytes_median": 33652736,
-       "elapsed_ns_spread": 0.030113
+       "elapsed_ns_median": 6203500,
+       "wall_ns_median": 9137104,
+       "peak_rss_bytes_median": 33685504,
+       "elapsed_ns_spread": 0.061941
       },
       "cpp": {
-       "elapsed_ns_median": 18610958,
-       "wall_ns_median": 21198167,
-       "peak_rss_bytes_median": 33538048,
-       "elapsed_ns_spread": 0.018417
+       "elapsed_ns_median": 19050042,
+       "wall_ns_median": 21860124,
+       "peak_rss_bytes_median": 33570816,
+       "elapsed_ns_spread": 0.037488
       },
       "rust": {
-       "elapsed_ns_median": 12521792,
-       "wall_ns_median": 15310125,
-       "peak_rss_bytes_median": 33701888,
-       "elapsed_ns_spread": 0.024061
+       "elapsed_ns_median": 13053645,
+       "wall_ns_median": 16056208,
+       "peak_rss_bytes_median": 33718272,
+       "elapsed_ns_spread": 0.050534
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.3176,
-       "best_ratio": 0.2996,
-       "tolerance": 0.04,
-       "noise": 0.0301
+       "ratio": 0.3256,
+       "best_ratio": 0.3208,
+       "tolerance": 0.0619,
+       "noise": 0.0619
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.4721,
-       "best_ratio": 0.4603,
-       "tolerance": 0.04,
-       "noise": 0.0301
+       "ratio": 0.4752,
+       "best_ratio": 0.4714,
+       "tolerance": 0.0619,
+       "noise": 0.0619
       }
      }
     },
@@ -1441,38 +1441,38 @@
      "runs": 79,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 3808000,
-       "wall_ns_median": 6178500,
-       "peak_rss_bytes_median": 11239424,
-       "elapsed_ns_spread": 0.022584
+       "elapsed_ns_median": 3883000,
+       "wall_ns_median": 6388542,
+       "peak_rss_bytes_median": 11272192,
+       "elapsed_ns_spread": 0.043394
       },
       "cpp": {
-       "elapsed_ns_median": 3790250,
-       "wall_ns_median": 5913917,
-       "peak_rss_bytes_median": 11124736,
-       "elapsed_ns_spread": 0.020079
+       "elapsed_ns_median": 3861042,
+       "wall_ns_median": 6164583,
+       "peak_rss_bytes_median": 11157504,
+       "elapsed_ns_spread": 0.043576
       },
       "rust": {
-       "elapsed_ns_median": 3746375,
-       "wall_ns_median": 6030584,
-       "peak_rss_bytes_median": 11288576,
-       "elapsed_ns_spread": 0.026859
+       "elapsed_ns_median": 3823250,
+       "wall_ns_median": 6277875,
+       "peak_rss_bytes_median": 11304960,
+       "elapsed_ns_spread": 0.040601
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0047,
-       "best_ratio": 1.0104,
-       "tolerance": 0.04,
-       "noise": 0.0226
+       "ratio": 1.0057,
+       "best_ratio": 1.0083,
+       "tolerance": 0.0436,
+       "noise": 0.0436
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0164,
-       "best_ratio": 1.0104,
-       "tolerance": 0.04,
-       "noise": 0.0269
+       "ratio": 1.0156,
+       "best_ratio": 1.0263,
+       "tolerance": 0.0434,
+       "noise": 0.0434
       }
      }
     },
@@ -1482,41 +1482,41 @@
      "status": "implemented",
      "profile": "cpu",
      "result": 6498683,
-     "runs": 7,
+     "runs": 24,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 47560000,
-       "wall_ns_median": 49924500,
-       "peak_rss_bytes_median": 1556480,
-       "elapsed_ns_spread": 0.005709
+       "elapsed_ns_median": 56518500,
+       "wall_ns_median": 60302771,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.142966
       },
       "cpp": {
-       "elapsed_ns_median": 47345000,
-       "wall_ns_median": 49805125,
-       "peak_rss_bytes_median": 1490944,
-       "elapsed_ns_spread": 0.018036
+       "elapsed_ns_median": 56869000,
+       "wall_ns_median": 60356729,
+       "peak_rss_bytes_median": 1531904,
+       "elapsed_ns_spread": 0.123785
       },
       "rust": {
-       "elapsed_ns_median": 47479708,
-       "wall_ns_median": 49893417,
-       "peak_rss_bytes_median": 1654784,
-       "elapsed_ns_spread": 0.006011
+       "elapsed_ns_median": 56712895,
+       "wall_ns_median": 60613124,
+       "peak_rss_bytes_median": 1671168,
+       "elapsed_ns_spread": 0.184135
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0045,
-       "best_ratio": 0.9992,
-       "tolerance": 0.04,
-       "noise": 0.018
+       "ratio": 0.9938,
+       "best_ratio": 0.9511,
+       "tolerance": 0.143,
+       "noise": 0.143
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0017,
-       "best_ratio": 1.01,
-       "tolerance": 0.04,
-       "noise": 0.006
+       "ratio": 0.9966,
+       "best_ratio": 0.9553,
+       "tolerance": 0.1841,
+       "noise": 0.1841
       }
      }
     },
@@ -1526,41 +1526,41 @@
      "status": "implemented",
      "profile": "cpu",
      "result": 147510845,
-     "runs": 15,
+     "runs": 72,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 15692000,
-       "wall_ns_median": 18297166,
-       "peak_rss_bytes_median": 1572864,
-       "elapsed_ns_spread": 0.02428
+       "elapsed_ns_median": 23161000,
+       "wall_ns_median": 29247771,
+       "peak_rss_bytes_median": 1605632,
+       "elapsed_ns_spread": 0.382313
       },
       "cpp": {
-       "elapsed_ns_median": 19894416,
-       "wall_ns_median": 22392333,
-       "peak_rss_bytes_median": 1490944,
-       "elapsed_ns_spread": 0.049804
+       "elapsed_ns_median": 31610875,
+       "wall_ns_median": 35992458,
+       "peak_rss_bytes_median": 1523712,
+       "elapsed_ns_spread": 0.342396
       },
       "rust": {
-       "elapsed_ns_median": 20074333,
-       "wall_ns_median": 22653708,
-       "peak_rss_bytes_median": 1654784,
-       "elapsed_ns_spread": 0.036172
+       "elapsed_ns_median": 31925354,
+       "wall_ns_median": 36447375,
+       "peak_rss_bytes_median": 1671168,
+       "elapsed_ns_spread": 0.349009
       }
      },
      "verdict": {
       "cpp": {
-       "outcome": "win",
-       "ratio": 0.7888,
-       "best_ratio": 0.7877,
-       "tolerance": 0.0498,
-       "noise": 0.0498
+       "outcome": "parity",
+       "ratio": 0.7327,
+       "best_ratio": 0.821,
+       "tolerance": 0.3823,
+       "noise": 0.3823
       },
       "rust": {
-       "outcome": "win",
-       "ratio": 0.7817,
-       "best_ratio": 0.7791,
-       "tolerance": 0.04,
-       "noise": 0.0362
+       "outcome": "parity",
+       "ratio": 0.7255,
+       "best_ratio": 0.8214,
+       "tolerance": 0.3823,
+       "noise": 0.3823
       }
      }
     },
@@ -1570,41 +1570,41 @@
      "status": "implemented",
      "profile": "memory",
      "result": 166215579,
-     "runs": 79,
+     "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 3554000,
-       "wall_ns_median": 6038417,
-       "peak_rss_bytes_median": 9617408,
-       "elapsed_ns_spread": 0.04108
+       "elapsed_ns_median": 6004000,
+       "wall_ns_median": 10115792,
+       "peak_rss_bytes_median": 9650176,
+       "elapsed_ns_spread": 0.402732
       },
       "cpp": {
-       "elapsed_ns_median": 3814208,
-       "wall_ns_median": 6115958,
-       "peak_rss_bytes_median": 9519104,
-       "elapsed_ns_spread": 0.048399
+       "elapsed_ns_median": 6401958,
+       "wall_ns_median": 10298625,
+       "peak_rss_bytes_median": 9551872,
+       "elapsed_ns_spread": 0.424473
       },
       "rust": {
-       "elapsed_ns_median": 3583542,
-       "wall_ns_median": 5998667,
-       "peak_rss_bytes_median": 9666560,
-       "elapsed_ns_spread": 0.059125
+       "elapsed_ns_median": 6005250,
+       "wall_ns_median": 10169167,
+       "peak_rss_bytes_median": 9682944,
+       "elapsed_ns_spread": 0.451196
       }
      },
      "verdict": {
       "cpp": {
-       "outcome": "win",
-       "ratio": 0.9318,
-       "best_ratio": 0.9411,
-       "tolerance": 0.0484,
-       "noise": 0.0484
+       "outcome": "parity",
+       "ratio": 0.9378,
+       "best_ratio": 0.9221,
+       "tolerance": 0.4245,
+       "noise": 0.4245
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9918,
-       "best_ratio": 1.0049,
-       "tolerance": 0.0591,
-       "noise": 0.0591
+       "ratio": 0.9998,
+       "best_ratio": 0.9421,
+       "tolerance": 0.4512,
+       "noise": 0.4512
       }
      }
     },
@@ -1614,41 +1614,41 @@
      "status": "implemented",
      "profile": "cpu-concurrency",
      "result": 822454185,
-     "runs": 33,
+     "runs": 80,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 9085000,
-       "wall_ns_median": 11434792,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.03137
+       "elapsed_ns_median": 7380000,
+       "wall_ns_median": 9636104,
+       "peak_rss_bytes_median": 1671168,
+       "elapsed_ns_spread": 0.070562
       },
       "cpp": {
-       "elapsed_ns_median": 9018000,
-       "wall_ns_median": 11190750,
-       "peak_rss_bytes_median": 1556480,
-       "elapsed_ns_spread": 0.059963
+       "elapsed_ns_median": 7462770,
+       "wall_ns_median": 9553229,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.066029
       },
       "rust": {
-       "elapsed_ns_median": 9155584,
-       "wall_ns_median": 11471291,
-       "peak_rss_bytes_median": 1687552,
-       "elapsed_ns_spread": 0.023214
+       "elapsed_ns_median": 7474250,
+       "wall_ns_median": 9632833,
+       "peak_rss_bytes_median": 1720320,
+       "elapsed_ns_spread": 0.050935
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0074,
-       "best_ratio": 1.0156,
-       "tolerance": 0.06,
-       "noise": 0.06
+       "ratio": 0.9889,
+       "best_ratio": 0.9909,
+       "tolerance": 0.0706,
+       "noise": 0.0706
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9923,
-       "best_ratio": 1.0188,
-       "tolerance": 0.04,
-       "noise": 0.0314
+       "ratio": 0.9874,
+       "best_ratio": 0.9887,
+       "tolerance": 0.0706,
+       "noise": 0.0706
       }
      }
     },
@@ -1661,38 +1661,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 197000,
-       "wall_ns_median": 2312292,
-       "peak_rss_bytes_median": 1572864,
-       "elapsed_ns_spread": 0.035533
+       "elapsed_ns_median": 182000,
+       "wall_ns_median": 2188083,
+       "peak_rss_bytes_median": 1605632,
+       "elapsed_ns_spread": 0.038462
       },
       "cpp": {
-       "elapsed_ns_median": 194417,
-       "wall_ns_median": 2124083,
-       "peak_rss_bytes_median": 1490944,
-       "elapsed_ns_spread": 0.036859
+       "elapsed_ns_median": 178458,
+       "wall_ns_median": 1963875,
+       "peak_rss_bytes_median": 1523712,
+       "elapsed_ns_spread": 0.018212
       },
       "rust": {
-       "elapsed_ns_median": 201750,
-       "wall_ns_median": 2305500,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.035931
+       "elapsed_ns_median": 186709,
+       "wall_ns_median": 2120417,
+       "peak_rss_bytes_median": 1654784,
+       "elapsed_ns_spread": 0.017187
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0133,
-       "best_ratio": 1.0193,
-       "tolerance": 0.1286,
-       "noise": 0.0369
+       "ratio": 1.0198,
+       "best_ratio": 1.0122,
+       "tolerance": 0.1401,
+       "noise": 0.0385
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9765,
-       "best_ratio": 0.9758,
-       "tolerance": 0.1239,
-       "noise": 0.0359
+       "ratio": 0.9748,
+       "best_ratio": 0.973,
+       "tolerance": 0.1339,
+       "noise": 0.0385
       }
      }
     },
@@ -1705,38 +1705,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 178000,
-       "wall_ns_median": 2314209,
-       "peak_rss_bytes_median": 1572864,
-       "elapsed_ns_spread": 0.005618
+       "elapsed_ns_median": 160000,
+       "wall_ns_median": 2102125,
+       "peak_rss_bytes_median": 1605632,
+       "elapsed_ns_spread": 0.01875
       },
       "cpp": {
-       "elapsed_ns_median": 168834,
-       "wall_ns_median": 2092500,
-       "peak_rss_bytes_median": 1490944,
-       "elapsed_ns_spread": 0.002221
+       "elapsed_ns_median": 151292,
+       "wall_ns_median": 1926250,
+       "peak_rss_bytes_median": 1523712,
+       "elapsed_ns_spread": 0.014872
       },
       "rust": {
-       "elapsed_ns_median": 171167,
-       "wall_ns_median": 2285375,
-       "peak_rss_bytes_median": 1654784,
-       "elapsed_ns_spread": 0.003651
+       "elapsed_ns_median": 153167,
+       "wall_ns_median": 2043416,
+       "peak_rss_bytes_median": 1671168,
+       "elapsed_ns_spread": 0.014148
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0543,
-       "best_ratio": 1.0448,
-       "tolerance": 0.1481,
-       "noise": 0.0056
+       "ratio": 1.0576,
+       "best_ratio": 1.0472,
+       "tolerance": 0.1652,
+       "noise": 0.0187
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0399,
-       "best_ratio": 1.034,
-       "tolerance": 0.1461,
-       "noise": 0.0056
+       "ratio": 1.0446,
+       "best_ratio": 1.0366,
+       "tolerance": 0.1632,
+       "noise": 0.0187
       }
      }
     },
@@ -1749,38 +1749,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 372000,
-       "wall_ns_median": 2529334,
-       "peak_rss_bytes_median": 1556480,
-       "elapsed_ns_spread": 0.005376
+       "elapsed_ns_median": 335000,
+       "wall_ns_median": 2312958,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.01791
       },
       "cpp": {
-       "elapsed_ns_median": 403375,
-       "wall_ns_median": 2343208,
-       "peak_rss_bytes_median": 1490944,
-       "elapsed_ns_spread": 0.014049
+       "elapsed_ns_median": 361917,
+       "wall_ns_median": 2116416,
+       "peak_rss_bytes_median": 1523712,
+       "elapsed_ns_spread": 0.02245
       },
       "rust": {
-       "elapsed_ns_median": 484083,
-       "wall_ns_median": 2586000,
-       "peak_rss_bytes_median": 1654784,
-       "elapsed_ns_spread": 0.004735
+       "elapsed_ns_median": 434708,
+       "wall_ns_median": 2348583,
+       "peak_rss_bytes_median": 1671168,
+       "elapsed_ns_spread": 0.016008
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.9222,
-       "best_ratio": 0.93,
-       "tolerance": 0.062,
-       "noise": 0.014
+       "ratio": 0.9256,
+       "best_ratio": 0.927,
+       "tolerance": 0.0691,
+       "noise": 0.0224
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.7685,
-       "best_ratio": 0.7697,
-       "tolerance": 0.0516,
-       "noise": 0.0054
+       "ratio": 0.7706,
+       "best_ratio": 0.7654,
+       "tolerance": 0.0575,
+       "noise": 0.0179
       }
      }
     },
@@ -1793,38 +1793,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 651000,
-       "wall_ns_median": 2950041,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.144393
+       "elapsed_ns_median": 542000,
+       "wall_ns_median": 2604709,
+       "peak_rss_bytes_median": 1671168,
+       "elapsed_ns_spread": 0.038745
       },
       "cpp": {
-       "elapsed_ns_median": 3620291,
-       "wall_ns_median": 5710000,
-       "peak_rss_bytes_median": 1556480,
-       "elapsed_ns_spread": 0.192526
+       "elapsed_ns_median": 2704625,
+       "wall_ns_median": 4537459,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.048189
       },
       "rust": {
-       "elapsed_ns_median": 2575792,
-       "wall_ns_median": 4864375,
+       "elapsed_ns_median": 2310791,
+       "wall_ns_median": 4307750,
        "peak_rss_bytes_median": 1753088,
-       "elapsed_ns_spread": 0.1814
+       "elapsed_ns_spread": 0.039452
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.1798,
-       "best_ratio": 0.1825,
-       "tolerance": 0.1925,
-       "noise": 0.1925
+       "ratio": 0.2004,
+       "best_ratio": 0.2142,
+       "tolerance": 0.0482,
+       "noise": 0.0482
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.2527,
-       "best_ratio": 0.2561,
-       "tolerance": 0.1814,
-       "noise": 0.1814
+       "ratio": 0.2346,
+       "best_ratio": 0.2345,
+       "tolerance": 0.04,
+       "noise": 0.0395
       }
      }
     },
@@ -1862,41 +1862,41 @@
      "status": "implemented",
      "profile": "cpu-dispatch",
      "result": 210156772,
-     "runs": 13,
+     "runs": 15,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 23935000,
-       "wall_ns_median": 26822417,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.016127
+       "elapsed_ns_median": 19104000,
+       "wall_ns_median": 21310417,
+       "peak_rss_bytes_median": 1671168,
+       "elapsed_ns_spread": 0.011411
       },
       "cpp": {
-       "elapsed_ns_median": 20253917,
-       "wall_ns_median": 22581875,
+       "elapsed_ns_median": 19010708,
+       "wall_ns_median": 21148583,
        "peak_rss_bytes_median": 1540096,
-       "elapsed_ns_spread": 0.02453
+       "elapsed_ns_spread": 0.009465
       },
       "rust": {
-       "elapsed_ns_median": 22580375,
-       "wall_ns_median": 24790375,
-       "peak_rss_bytes_median": 1687552,
-       "elapsed_ns_spread": 0.028644
+       "elapsed_ns_median": 21147375,
+       "wall_ns_median": 23307791,
+       "peak_rss_bytes_median": 1720320,
+       "elapsed_ns_spread": 0.021919
       }
      },
      "verdict": {
       "cpp": {
-       "outcome": "loss",
-       "ratio": 1.1817,
-       "best_ratio": 1.1487,
+       "outcome": "parity",
+       "ratio": 1.0049,
+       "best_ratio": 0.9809,
        "tolerance": 0.04,
-       "noise": 0.0245
+       "noise": 0.0114
       },
       "rust": {
-       "outcome": "loss",
-       "ratio": 1.06,
-       "best_ratio": 1.0587,
+       "outcome": "win",
+       "ratio": 0.9034,
+       "best_ratio": 0.9094,
        "tolerance": 0.04,
-       "noise": 0.0286
+       "noise": 0.0219
       }
      }
     },
@@ -1909,38 +1909,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 444000,
-       "wall_ns_median": 2646541,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.02027
+       "elapsed_ns_median": 416000,
+       "wall_ns_median": 2539000,
+       "peak_rss_bytes_median": 1654784,
+       "elapsed_ns_spread": 0.060096
       },
       "cpp": {
-       "elapsed_ns_median": 1538625,
-       "wall_ns_median": 3497500,
-       "peak_rss_bytes_median": 1703936,
-       "elapsed_ns_spread": 0.028028
+       "elapsed_ns_median": 1469208,
+       "wall_ns_median": 3393000,
+       "peak_rss_bytes_median": 1720320,
+       "elapsed_ns_spread": 0.058649
       },
       "rust": {
-       "elapsed_ns_median": 1616250,
-       "wall_ns_median": 3743250,
-       "peak_rss_bytes_median": 1884160,
-       "elapsed_ns_spread": 0.028435
+       "elapsed_ns_median": 1569250,
+       "wall_ns_median": 3740917,
+       "peak_rss_bytes_median": 1900544,
+       "elapsed_ns_spread": 0.105677
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.2886,
-       "best_ratio": 0.3011,
-       "tolerance": 0.04,
-       "noise": 0.028
+       "ratio": 0.2831,
+       "best_ratio": 0.2904,
+       "tolerance": 0.0601,
+       "noise": 0.0601
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.2747,
-       "best_ratio": 0.2771,
-       "tolerance": 0.04,
-       "noise": 0.0284
+       "ratio": 0.2651,
+       "best_ratio": 0.275,
+       "tolerance": 0.1057,
+       "noise": 0.1057
       }
      }
     },
@@ -1950,41 +1950,41 @@
      "status": "implemented",
      "profile": "allocation",
      "result": 48996500,
-     "runs": 41,
+     "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 5720000,
-       "wall_ns_median": 8584917,
-       "peak_rss_bytes_median": 41631744,
-       "elapsed_ns_spread": 0.024126
+       "elapsed_ns_median": 6024000,
+       "wall_ns_median": 9112458,
+       "peak_rss_bytes_median": 41664512,
+       "elapsed_ns_spread": 0.156042
       },
       "cpp": {
-       "elapsed_ns_median": 7387916,
-       "wall_ns_median": 9952125,
-       "peak_rss_bytes_median": 41517056,
-       "elapsed_ns_spread": 0.031121
+       "elapsed_ns_median": 7856792,
+       "wall_ns_median": 10739750,
+       "peak_rss_bytes_median": 41549824,
+       "elapsed_ns_spread": 0.162842
       },
       "rust": {
-       "elapsed_ns_median": 5825750,
-       "wall_ns_median": 8527291,
-       "peak_rss_bytes_median": 41680896,
-       "elapsed_ns_spread": 0.036447
+       "elapsed_ns_median": 6310542,
+       "wall_ns_median": 9317958,
+       "peak_rss_bytes_median": 41697280,
+       "elapsed_ns_spread": 0.153784
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.7742,
-       "best_ratio": 0.75,
-       "tolerance": 0.04,
-       "noise": 0.0311
+       "ratio": 0.7667,
+       "best_ratio": 0.7532,
+       "tolerance": 0.1628,
+       "noise": 0.1628
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9818,
-       "best_ratio": 0.9524,
-       "tolerance": 0.04,
-       "noise": 0.0364
+       "ratio": 0.9546,
+       "best_ratio": 0.963,
+       "tolerance": 0.156,
+       "noise": 0.156
       }
      }
     },
@@ -1994,41 +1994,41 @@
      "status": "implemented",
      "profile": "allocation-memory",
      "result": 36000000,
-     "runs": 82,
+     "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 7578500,
-       "wall_ns_median": 10398625,
-       "peak_rss_bytes_median": 17612800,
-       "elapsed_ns_spread": 0.068945
+       "elapsed_ns_median": 9115000,
+       "wall_ns_median": 12990417,
+       "peak_rss_bytes_median": 17645568,
+       "elapsed_ns_spread": 0.356445
       },
       "cpp": {
-       "elapsed_ns_median": 7479292,
-       "wall_ns_median": 10049062,
-       "peak_rss_bytes_median": 17514496,
-       "elapsed_ns_spread": 0.070117
+       "elapsed_ns_median": 8950958,
+       "wall_ns_median": 12580792,
+       "peak_rss_bytes_median": 17547264,
+       "elapsed_ns_spread": 0.299353
       },
       "rust": {
-       "elapsed_ns_median": 7480999,
-       "wall_ns_median": 10236708,
-       "peak_rss_bytes_median": 17661952,
-       "elapsed_ns_spread": 0.075519
+       "elapsed_ns_median": 9081625,
+       "wall_ns_median": 12848875,
+       "peak_rss_bytes_median": 17678336,
+       "elapsed_ns_spread": 0.392918
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0133,
-       "best_ratio": 1.0179,
-       "tolerance": 0.0701,
-       "noise": 0.0701
+       "ratio": 1.0183,
+       "best_ratio": 1.0067,
+       "tolerance": 0.3564,
+       "noise": 0.3564
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.013,
-       "best_ratio": 1.0224,
-       "tolerance": 0.0755,
-       "noise": 0.0755
+       "ratio": 1.0037,
+       "best_ratio": 1.0251,
+       "tolerance": 0.3929,
+       "noise": 0.3929
       }
      }
     },
@@ -2041,38 +2041,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 2309000,
-       "wall_ns_median": 4599708,
-       "peak_rss_bytes_median": 4898816,
-       "elapsed_ns_spread": 0.033781
+       "elapsed_ns_median": 3102000,
+       "wall_ns_median": 7869458,
+       "peak_rss_bytes_median": 4931584,
+       "elapsed_ns_spread": 0.137975
       },
       "cpp": {
-       "elapsed_ns_median": 2504791,
-       "wall_ns_median": 4616083,
-       "peak_rss_bytes_median": 4816896,
-       "elapsed_ns_spread": 0.035615
+       "elapsed_ns_median": 3552583,
+       "wall_ns_median": 8071250,
+       "peak_rss_bytes_median": 4833280,
+       "elapsed_ns_spread": 0.150125
       },
       "rust": {
-       "elapsed_ns_median": 2522292,
-       "wall_ns_median": 4785791,
-       "peak_rss_bytes_median": 4980736,
-       "elapsed_ns_spread": 0.035731
+       "elapsed_ns_median": 3559209,
+       "wall_ns_median": 8230334,
+       "peak_rss_bytes_median": 4997120,
+       "elapsed_ns_spread": 0.05858
       }
      },
      "verdict": {
       "cpp": {
-       "outcome": "win",
-       "ratio": 0.9218,
-       "best_ratio": 0.9017,
-       "tolerance": 0.04,
-       "noise": 0.0356
+       "outcome": "parity",
+       "ratio": 0.8732,
+       "best_ratio": 0.9045,
+       "tolerance": 0.1501,
+       "noise": 0.1501
       },
       "rust": {
-       "outcome": "win",
-       "ratio": 0.9154,
-       "best_ratio": 0.8676,
-       "tolerance": 0.04,
-       "noise": 0.0357
+       "outcome": "parity",
+       "ratio": 0.8715,
+       "best_ratio": 0.9066,
+       "tolerance": 0.138,
+       "noise": 0.138
       }
      }
     },
@@ -2082,41 +2082,41 @@
      "status": "implemented",
      "profile": "memory",
      "result": 90068056,
-     "runs": 48,
+     "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 6245000,
-       "wall_ns_median": 8769021,
-       "peak_rss_bytes_median": 17661952,
-       "elapsed_ns_spread": 0.038871
+       "elapsed_ns_median": 8608000,
+       "wall_ns_median": 13133416,
+       "peak_rss_bytes_median": 17694720,
+       "elapsed_ns_spread": 0.138708
       },
       "cpp": {
-       "elapsed_ns_median": 6291333,
-       "wall_ns_median": 8584500,
-       "peak_rss_bytes_median": 17547264,
-       "elapsed_ns_spread": 0.035835
+       "elapsed_ns_median": 8575000,
+       "wall_ns_median": 12802334,
+       "peak_rss_bytes_median": 17580032,
+       "elapsed_ns_spread": 0.149033
       },
       "rust": {
-       "elapsed_ns_median": 6155187,
-       "wall_ns_median": 8657271,
-       "peak_rss_bytes_median": 17711104,
-       "elapsed_ns_spread": 0.031955
+       "elapsed_ns_median": 8564667,
+       "wall_ns_median": 13129542,
+       "peak_rss_bytes_median": 17727488,
+       "elapsed_ns_spread": 0.148201
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 0.9926,
-       "best_ratio": 0.991,
-       "tolerance": 0.04,
-       "noise": 0.0389
+       "ratio": 1.0038,
+       "best_ratio": 1.0318,
+       "tolerance": 0.149,
+       "noise": 0.149
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0146,
-       "best_ratio": 1.03,
-       "tolerance": 0.04,
-       "noise": 0.0389
+       "ratio": 1.0051,
+       "best_ratio": 1.0549,
+       "tolerance": 0.1482,
+       "noise": 0.1482
       }
      }
     },
@@ -2129,38 +2129,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 251000,
-       "wall_ns_median": 2396083,
-       "peak_rss_bytes_median": 1900544,
-       "elapsed_ns_spread": 0.043825
+       "elapsed_ns_median": 432000,
+       "wall_ns_median": 4926708,
+       "peak_rss_bytes_median": 1916928,
+       "elapsed_ns_spread": 0.034722
       },
       "cpp": {
-       "elapsed_ns_median": 919250,
-       "wall_ns_median": 2840541,
-       "peak_rss_bytes_median": 1769472,
-       "elapsed_ns_spread": 0.056115
+       "elapsed_ns_median": 1910708,
+       "wall_ns_median": 5785708,
+       "peak_rss_bytes_median": 1785856,
+       "elapsed_ns_spread": 0.448852
       },
       "rust": {
-       "elapsed_ns_median": 504292,
-       "wall_ns_median": 2610166,
-       "peak_rss_bytes_median": 1949696,
-       "elapsed_ns_spread": 0.043128
+       "elapsed_ns_median": 885167,
+       "wall_ns_median": 5065208,
+       "peak_rss_bytes_median": 1966080,
+       "elapsed_ns_spread": 0.268735
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.273,
-       "best_ratio": 0.2788,
-       "tolerance": 0.0561,
-       "noise": 0.0561
+       "ratio": 0.2261,
+       "best_ratio": 0.2869,
+       "tolerance": 0.4489,
+       "noise": 0.4489
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.4977,
-       "best_ratio": 0.4779,
-       "tolerance": 0.0496,
-       "noise": 0.0438
+       "ratio": 0.488,
+       "best_ratio": 0.4773,
+       "tolerance": 0.2687,
+       "noise": 0.2687
       }
      }
     },
@@ -2170,41 +2170,41 @@
      "status": "implemented",
      "profile": "memory",
      "result": 574026889,
-     "runs": 27,
+     "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 11206000,
-       "wall_ns_median": 13796291,
-       "peak_rss_bytes_median": 8028160,
-       "elapsed_ns_spread": 0.02454
+       "elapsed_ns_median": 12819000,
+       "wall_ns_median": 16608000,
+       "peak_rss_bytes_median": 8044544,
+       "elapsed_ns_spread": 0.192137
       },
       "cpp": {
-       "elapsed_ns_median": 11169917,
-       "wall_ns_median": 13517500,
-       "peak_rss_bytes_median": 7913472,
-       "elapsed_ns_spread": 0.022462
+       "elapsed_ns_median": 12776709,
+       "wall_ns_median": 15967458,
+       "peak_rss_bytes_median": 7946240,
+       "elapsed_ns_spread": 0.200074
       },
       "rust": {
-       "elapsed_ns_median": 11231875,
-       "wall_ns_median": 13712709,
-       "peak_rss_bytes_median": 8060928,
-       "elapsed_ns_spread": 0.014872
+       "elapsed_ns_median": 12840208,
+       "wall_ns_median": 16657583,
+       "peak_rss_bytes_median": 8077312,
+       "elapsed_ns_spread": 0.217805
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0032,
-       "best_ratio": 0.9937,
-       "tolerance": 0.04,
-       "noise": 0.0245
+       "ratio": 1.0033,
+       "best_ratio": 1.0049,
+       "tolerance": 0.2001,
+       "noise": 0.2001
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9977,
-       "best_ratio": 0.9987,
-       "tolerance": 0.04,
-       "noise": 0.0245
+       "ratio": 0.9983,
+       "best_ratio": 1.023,
+       "tolerance": 0.2178,
+       "noise": 0.2178
       }
      }
     },
@@ -2214,41 +2214,41 @@
      "status": "implemented",
      "profile": "allocation",
      "result": 328414952,
-     "runs": 18,
+     "runs": 36,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 4887500,
-       "wall_ns_median": 7552520,
-       "peak_rss_bytes_median": 1818624,
-       "elapsed_ns_spread": 0.049923
+       "elapsed_ns_median": 5017000,
+       "wall_ns_median": 8011208,
+       "peak_rss_bytes_median": 1835008,
+       "elapsed_ns_spread": 0.072005
       },
       "cpp": {
-       "elapsed_ns_median": 16647979,
-       "wall_ns_median": 18890270,
-       "peak_rss_bytes_median": 1884160,
-       "elapsed_ns_spread": 0.063434
+       "elapsed_ns_median": 17154500,
+       "wall_ns_median": 19889166,
+       "peak_rss_bytes_median": 1900544,
+       "elapsed_ns_spread": 0.0657
       },
       "rust": {
-       "elapsed_ns_median": 17161729,
-       "wall_ns_median": 19766271,
-       "peak_rss_bytes_median": 2064384,
-       "elapsed_ns_spread": 0.032001
+       "elapsed_ns_median": 17272604,
+       "wall_ns_median": 20339666,
+       "peak_rss_bytes_median": 2080768,
+       "elapsed_ns_spread": 0.076763
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.2936,
-       "best_ratio": 0.2937,
-       "tolerance": 0.0634,
-       "noise": 0.0634
+       "ratio": 0.2925,
+       "best_ratio": 0.2941,
+       "tolerance": 0.072,
+       "noise": 0.072
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.2848,
-       "best_ratio": 0.2924,
-       "tolerance": 0.0499,
-       "noise": 0.0499
+       "ratio": 0.2905,
+       "best_ratio": 0.2933,
+       "tolerance": 0.0768,
+       "noise": 0.0768
       }
      }
     },
@@ -2261,38 +2261,38 @@
      "runs": 5,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 83895000,
-       "wall_ns_median": 86907167,
-       "peak_rss_bytes_median": 2654208,
-       "elapsed_ns_spread": 0.007283
+       "elapsed_ns_median": 85275000,
+       "wall_ns_median": 90430458,
+       "peak_rss_bytes_median": 2686976,
+       "elapsed_ns_spread": 0.023371
       },
       "cpp": {
-       "elapsed_ns_median": 84006250,
-       "wall_ns_median": 86282083,
-       "peak_rss_bytes_median": 2555904,
-       "elapsed_ns_spread": 0.004893
+       "elapsed_ns_median": 85162000,
+       "wall_ns_median": 88002375,
+       "peak_rss_bytes_median": 2588672,
+       "elapsed_ns_spread": 0.002722
       },
       "rust": {
-       "elapsed_ns_median": 83671625,
-       "wall_ns_median": 86158375,
-       "peak_rss_bytes_median": 2162688,
-       "elapsed_ns_spread": 0.002221
+       "elapsed_ns_median": 86867792,
+       "wall_ns_median": 89936833,
+       "peak_rss_bytes_median": 2179072,
+       "elapsed_ns_spread": 0.034765
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 0.9987,
-       "best_ratio": 0.994,
+       "ratio": 1.0013,
+       "best_ratio": 1.0182,
        "tolerance": 0.04,
-       "noise": 0.0073
+       "noise": 0.0234
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0027,
-       "best_ratio": 1.0065,
+       "ratio": 0.9817,
+       "best_ratio": 1.0063,
        "tolerance": 0.04,
-       "noise": 0.0073
+       "noise": 0.0348
       }
      }
     },
@@ -2309,41 +2309,41 @@
      "status": "implemented",
      "profile": "allocation",
      "result": 2556572,
-     "runs": 49,
+     "runs": 50,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 1818000,
-       "wall_ns_median": 4228833,
-       "peak_rss_bytes_median": 7864320,
-       "elapsed_ns_spread": 0.043454
+       "elapsed_ns_median": 2349000,
+       "wall_ns_median": 4963625,
+       "peak_rss_bytes_median": 7880704,
+       "elapsed_ns_spread": 0.036186
       },
       "cpp": {
-       "elapsed_ns_median": 4562375,
-       "wall_ns_median": 6702000,
-       "peak_rss_bytes_median": 9666560,
-       "elapsed_ns_spread": 0.066513
+       "elapsed_ns_median": 4635792,
+       "wall_ns_median": 6966750,
+       "peak_rss_bytes_median": 9699328,
+       "elapsed_ns_spread": 0.06319
       },
       "rust": {
-       "elapsed_ns_median": 6268000,
-       "wall_ns_median": 8699333,
-       "peak_rss_bytes_median": 13762560,
-       "elapsed_ns_spread": 0.052063
+       "elapsed_ns_median": 6279479,
+       "wall_ns_median": 8836917,
+       "peak_rss_bytes_median": 13778944,
+       "elapsed_ns_spread": 0.075184
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.3985,
-       "best_ratio": 0.402,
-       "tolerance": 0.0665,
-       "noise": 0.0665
+       "ratio": 0.5067,
+       "best_ratio": 0.5451,
+       "tolerance": 0.0632,
+       "noise": 0.0632
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.29,
-       "best_ratio": 0.2801,
-       "tolerance": 0.0521,
-       "noise": 0.0521
+       "ratio": 0.3741,
+       "best_ratio": 0.3921,
+       "tolerance": 0.0752,
+       "noise": 0.0752
       }
      }
     },
@@ -2353,41 +2353,41 @@
      "status": "implemented",
      "profile": "allocation",
      "result": 548645496,
-     "runs": 16,
+     "runs": 17,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 16845000,
-       "wall_ns_median": 19529083,
-       "peak_rss_bytes_median": 5652480,
-       "elapsed_ns_spread": 0.015969
+       "elapsed_ns_median": 16935000,
+       "wall_ns_median": 19938917,
+       "peak_rss_bytes_median": 5685248,
+       "elapsed_ns_spread": 0.0584
       },
       "cpp": {
-       "elapsed_ns_median": 18693916,
-       "wall_ns_median": 21070937,
-       "peak_rss_bytes_median": 4030464,
-       "elapsed_ns_spread": 0.010401
+       "elapsed_ns_median": 18545292,
+       "wall_ns_median": 20977084,
+       "peak_rss_bytes_median": 4046848,
+       "elapsed_ns_spread": 0.032378
       },
       "rust": {
-       "elapsed_ns_median": 18759499,
-       "wall_ns_median": 21373500,
-       "peak_rss_bytes_median": 4194304,
-       "elapsed_ns_spread": 0.004327
+       "elapsed_ns_median": 18294583,
+       "wall_ns_median": 21000917,
+       "peak_rss_bytes_median": 4210688,
+       "elapsed_ns_spread": 0.046687
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.9011,
-       "best_ratio": 0.9001,
-       "tolerance": 0.04,
-       "noise": 0.016
+       "ratio": 0.9132,
+       "best_ratio": 0.8955,
+       "tolerance": 0.0584,
+       "noise": 0.0584
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.8979,
-       "best_ratio": 0.8919,
-       "tolerance": 0.04,
-       "noise": 0.016
+       "ratio": 0.9257,
+       "best_ratio": 0.9052,
+       "tolerance": 0.0584,
+       "noise": 0.0584
       }
      }
     },
@@ -2397,41 +2397,41 @@
      "status": "implemented",
      "profile": "allocation",
      "result": 437329021,
-     "runs": 18,
+     "runs": 9,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 26794500,
-       "wall_ns_median": 29531604,
-       "peak_rss_bytes_median": 4079616,
-       "elapsed_ns_spread": 0.028998
+       "elapsed_ns_median": 26546000,
+       "wall_ns_median": 29577542,
+       "peak_rss_bytes_median": 4128768,
+       "elapsed_ns_spread": 0.044112
       },
       "cpp": {
-       "elapsed_ns_median": 34965750,
-       "wall_ns_median": 37445687,
-       "peak_rss_bytes_median": 2801664,
-       "elapsed_ns_spread": 0.035235
+       "elapsed_ns_median": 34740291,
+       "wall_ns_median": 37776917,
+       "peak_rss_bytes_median": 2818048,
+       "elapsed_ns_spread": 0.0517
       },
       "rust": {
-       "elapsed_ns_median": 34369270,
-       "wall_ns_median": 36960021,
-       "peak_rss_bytes_median": 2965504,
-       "elapsed_ns_spread": 0.039683
+       "elapsed_ns_median": 35217000,
+       "wall_ns_median": 37925750,
+       "peak_rss_bytes_median": 2981888,
+       "elapsed_ns_spread": 0.039569
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.7663,
-       "best_ratio": 0.762,
-       "tolerance": 0.04,
-       "noise": 0.0352
+       "ratio": 0.7641,
+       "best_ratio": 0.7596,
+       "tolerance": 0.0517,
+       "noise": 0.0517
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.7796,
-       "best_ratio": 0.7762,
-       "tolerance": 0.04,
-       "noise": 0.0397
+       "ratio": 0.7538,
+       "best_ratio": 0.778,
+       "tolerance": 0.0441,
+       "noise": 0.0441
       }
      }
     },
@@ -2441,41 +2441,41 @@
      "status": "implemented",
      "profile": "allocation-concurrency",
      "result": 498705547,
-     "runs": 10,
+     "runs": 44,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 18550000,
-       "wall_ns_median": 21389292,
-       "peak_rss_bytes_median": 2572288,
-       "elapsed_ns_spread": 0.071779
+       "elapsed_ns_median": 18275000,
+       "wall_ns_median": 21224937,
+       "peak_rss_bytes_median": 2588672,
+       "elapsed_ns_spread": 0.144966
       },
       "cpp": {
-       "elapsed_ns_median": 33671000,
-       "wall_ns_median": 36626479,
-       "peak_rss_bytes_median": 1818624,
-       "elapsed_ns_spread": 0.037327
+       "elapsed_ns_median": 31717625,
+       "wall_ns_median": 34324374,
+       "peak_rss_bytes_median": 1835008,
+       "elapsed_ns_spread": 0.067799
       },
       "rust": {
-       "elapsed_ns_median": 16685854,
-       "wall_ns_median": 19342583,
-       "peak_rss_bytes_median": 2015232,
-       "elapsed_ns_spread": 0.073668
+       "elapsed_ns_median": 16312021,
+       "wall_ns_median": 19220354,
+       "peak_rss_bytes_median": 2031616,
+       "elapsed_ns_spread": 0.109759
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.5509,
-       "best_ratio": 0.5209,
-       "tolerance": 0.0718,
-       "noise": 0.0718
+       "ratio": 0.5762,
+       "best_ratio": 0.5532,
+       "tolerance": 0.145,
+       "noise": 0.145
       },
       "rust": {
-       "outcome": "loss",
-       "ratio": 1.1117,
-       "best_ratio": 1.1628,
-       "tolerance": 0.0737,
-       "noise": 0.0737
+       "outcome": "parity",
+       "ratio": 1.1203,
+       "best_ratio": 1.1351,
+       "tolerance": 0.145,
+       "noise": 0.145
       }
      }
     },
@@ -2488,38 +2488,38 @@
      "runs": 5,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 61496000,
-       "wall_ns_median": 64348375,
-       "peak_rss_bytes_median": 7274496,
-       "elapsed_ns_spread": 0.006342
+       "elapsed_ns_median": 62074000,
+       "wall_ns_median": 65010250,
+       "peak_rss_bytes_median": 7307264,
+       "elapsed_ns_spread": 0.002207
       },
       "cpp": {
-       "elapsed_ns_median": 85098666,
-       "wall_ns_median": 87643125,
-       "peak_rss_bytes_median": 5111808,
-       "elapsed_ns_spread": 0.007874
+       "elapsed_ns_median": 84338291,
+       "wall_ns_median": 86933750,
+       "peak_rss_bytes_median": 5128192,
+       "elapsed_ns_spread": 0.004104
       },
       "rust": {
-       "elapsed_ns_median": 69309917,
-       "wall_ns_median": 71930084,
-       "peak_rss_bytes_median": 5521408,
-       "elapsed_ns_spread": 0.007827
+       "elapsed_ns_median": 70092542,
+       "wall_ns_median": 72905666,
+       "peak_rss_bytes_median": 5341184,
+       "elapsed_ns_spread": 0.009347
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.7226,
-       "best_ratio": 0.7212,
+       "ratio": 0.736,
+       "best_ratio": 0.7313,
        "tolerance": 0.04,
-       "noise": 0.0079
+       "noise": 0.0041
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.8873,
-       "best_ratio": 0.8861,
+       "ratio": 0.8856,
+       "best_ratio": 0.8881,
        "tolerance": 0.04,
-       "noise": 0.0078
+       "noise": 0.0093
       }
      }
     },
@@ -2532,38 +2532,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 768000,
-       "wall_ns_median": 2901375,
-       "peak_rss_bytes_median": 1867776,
-       "elapsed_ns_spread": 0.036458
+       "elapsed_ns_median": 781000,
+       "wall_ns_median": 3085000,
+       "peak_rss_bytes_median": 1916928,
+       "elapsed_ns_spread": 0.049936
       },
       "cpp": {
-       "elapsed_ns_median": 1351584,
-       "wall_ns_median": 3301958,
-       "peak_rss_bytes_median": 2228224,
-       "elapsed_ns_spread": 0.038998
+       "elapsed_ns_median": 1387625,
+       "wall_ns_median": 3515583,
+       "peak_rss_bytes_median": 2260992,
+       "elapsed_ns_spread": 0.079153
       },
       "rust": {
-       "elapsed_ns_median": 766791,
-       "wall_ns_median": 2877959,
-       "peak_rss_bytes_median": 1966080,
-       "elapsed_ns_spread": 0.037494
+       "elapsed_ns_median": 773166,
+       "wall_ns_median": 3062167,
+       "peak_rss_bytes_median": 1982464,
+       "elapsed_ns_spread": 0.101422
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.5682,
-       "best_ratio": 0.5564,
-       "tolerance": 0.04,
-       "noise": 0.039
+       "ratio": 0.5628,
+       "best_ratio": 0.5642,
+       "tolerance": 0.0792,
+       "noise": 0.0792
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0016,
-       "best_ratio": 1.0097,
-       "tolerance": 0.04,
-       "noise": 0.0375
+       "ratio": 1.0101,
+       "best_ratio": 1.0118,
+       "tolerance": 0.1014,
+       "noise": 0.1014
       }
      }
     },
@@ -2576,38 +2576,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 851000,
-       "wall_ns_median": 2965000,
-       "peak_rss_bytes_median": 1867776,
-       "elapsed_ns_spread": 0.037603
+       "elapsed_ns_median": 1032000,
+       "wall_ns_median": 4143084,
+       "peak_rss_bytes_median": 1916928,
+       "elapsed_ns_spread": 0.19186
       },
       "cpp": {
-       "elapsed_ns_median": 895584,
-       "wall_ns_median": 2805708,
-       "peak_rss_bytes_median": 1802240,
-       "elapsed_ns_spread": 0.040476
+       "elapsed_ns_median": 1087709,
+       "wall_ns_median": 4135250,
+       "peak_rss_bytes_median": 1835008,
+       "elapsed_ns_spread": 0.229151
       },
       "rust": {
-       "elapsed_ns_median": 845459,
-       "wall_ns_median": 2973625,
-       "peak_rss_bytes_median": 1966080,
-       "elapsed_ns_spread": 0.038884
+       "elapsed_ns_median": 1024166,
+       "wall_ns_median": 4232959,
+       "peak_rss_bytes_median": 1982464,
+       "elapsed_ns_spread": 0.213874
       }
      },
      "verdict": {
       "cpp": {
-       "outcome": "win",
-       "ratio": 0.9502,
-       "best_ratio": 0.9512,
-       "tolerance": 0.0405,
-       "noise": 0.0405
+       "outcome": "parity",
+       "ratio": 0.9488,
+       "best_ratio": 0.9496,
+       "tolerance": 0.2292,
+       "noise": 0.2292
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0066,
-       "best_ratio": 0.9754,
-       "tolerance": 0.04,
-       "noise": 0.0389
+       "ratio": 1.0076,
+       "best_ratio": 1.0144,
+       "tolerance": 0.2139,
+       "noise": 0.2139
       }
      }
     },
@@ -2620,38 +2620,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 258000,
-       "wall_ns_median": 2370208,
-       "peak_rss_bytes_median": 2654208,
-       "elapsed_ns_spread": 0.046512
+       "elapsed_ns_median": 330000,
+       "wall_ns_median": 3488917,
+       "peak_rss_bytes_median": 2686976,
+       "elapsed_ns_spread": 0.09697
       },
       "cpp": {
-       "elapsed_ns_median": 1006167,
-       "wall_ns_median": 2908667,
-       "peak_rss_bytes_median": 3080192,
-       "elapsed_ns_spread": 0.02965
+       "elapsed_ns_median": 1221792,
+       "wall_ns_median": 4009542,
+       "peak_rss_bytes_median": 3096576,
+       "elapsed_ns_spread": 0.049585
       },
       "rust": {
-       "elapsed_ns_median": 334000,
-       "wall_ns_median": 2428000,
-       "peak_rss_bytes_median": 2703360,
-       "elapsed_ns_spread": 0.044662
+       "elapsed_ns_median": 412333,
+       "wall_ns_median": 3460250,
+       "peak_rss_bytes_median": 2719744,
+       "elapsed_ns_spread": 0.110753
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.2564,
-       "best_ratio": 0.2553,
-       "tolerance": 0.0465,
-       "noise": 0.0465
+       "ratio": 0.2701,
+       "best_ratio": 0.2569,
+       "tolerance": 0.097,
+       "noise": 0.097
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.7725,
-       "best_ratio": 0.7756,
-       "tolerance": 0.0749,
-       "noise": 0.0465
+       "ratio": 0.8003,
+       "best_ratio": 0.7662,
+       "tolerance": 0.1108,
+       "noise": 0.1108
       }
      }
     },
@@ -2664,38 +2664,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 163000,
-       "wall_ns_median": 2283708,
-       "peak_rss_bytes_median": 1785856,
-       "elapsed_ns_spread": 0.02454
+       "elapsed_ns_median": 208000,
+       "wall_ns_median": 4447209,
+       "peak_rss_bytes_median": 1818624,
+       "elapsed_ns_spread": 0.639423
       },
       "cpp": {
-       "elapsed_ns_median": 270792,
-       "wall_ns_median": 2157917,
-       "peak_rss_bytes_median": 1720320,
-       "elapsed_ns_spread": 0.054474
+       "elapsed_ns_median": 363875,
+       "wall_ns_median": 4436833,
+       "peak_rss_bytes_median": 1769472,
+       "elapsed_ns_spread": 0.46101
       },
       "rust": {
-       "elapsed_ns_median": 159041,
-       "wall_ns_median": 2222416,
-       "peak_rss_bytes_median": 1884160,
-       "elapsed_ns_spread": 0.026459
+       "elapsed_ns_median": 207542,
+       "wall_ns_median": 4460125,
+       "peak_rss_bytes_median": 1900544,
+       "elapsed_ns_spread": 0.444488
       }
      },
      "verdict": {
       "cpp": {
-       "outcome": "win",
-       "ratio": 0.6019,
-       "best_ratio": 0.6283,
-       "tolerance": 0.0923,
-       "noise": 0.0545
+       "outcome": "parity",
+       "ratio": 0.5716,
+       "best_ratio": 0.6308,
+       "tolerance": 0.6394,
+       "noise": 0.6394
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0249,
-       "best_ratio": 1.0241,
-       "tolerance": 0.1572,
-       "noise": 0.0265
+       "ratio": 1.0022,
+       "best_ratio": 0.9998,
+       "tolerance": 0.6394,
+       "noise": 0.6394
       }
      }
     },
@@ -2708,38 +2708,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 842000,
-       "wall_ns_median": 2952542,
-       "peak_rss_bytes_median": 2064384,
-       "elapsed_ns_spread": 0.033254
+       "elapsed_ns_median": 1152000,
+       "wall_ns_median": 5737417,
+       "peak_rss_bytes_median": 2097152,
+       "elapsed_ns_spread": 0.148438
       },
       "cpp": {
-       "elapsed_ns_median": 862000,
-       "wall_ns_median": 2780250,
-       "peak_rss_bytes_median": 1966080,
-       "elapsed_ns_spread": 0.032194
+       "elapsed_ns_median": 1194875,
+       "wall_ns_median": 5310625,
+       "peak_rss_bytes_median": 1998848,
+       "elapsed_ns_spread": 0.205565
       },
       "rust": {
-       "elapsed_ns_median": 832666,
-       "wall_ns_median": 2927333,
-       "peak_rss_bytes_median": 2113536,
-       "elapsed_ns_spread": 0.035678
+       "elapsed_ns_median": 1132208,
+       "wall_ns_median": 5497959,
+       "peak_rss_bytes_median": 2129920,
+       "elapsed_ns_spread": 0.184191
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 0.9768,
-       "best_ratio": 0.9266,
-       "tolerance": 0.04,
-       "noise": 0.0333
+       "ratio": 0.9641,
+       "best_ratio": 0.977,
+       "tolerance": 0.2056,
+       "noise": 0.2056
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0112,
-       "best_ratio": 0.9921,
-       "tolerance": 0.04,
-       "noise": 0.0357
+       "ratio": 1.0175,
+       "best_ratio": 1.0095,
+       "tolerance": 0.1842,
+       "noise": 0.1842
       }
      }
     },
@@ -2752,38 +2752,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 1022000,
-       "wall_ns_median": 3230084,
-       "peak_rss_bytes_median": 2113536,
-       "elapsed_ns_spread": 0.03229
+       "elapsed_ns_median": 1172000,
+       "wall_ns_median": 5791041,
+       "peak_rss_bytes_median": 2129920,
+       "elapsed_ns_spread": 0.499147
       },
       "cpp": {
-       "elapsed_ns_median": 1278042,
-       "wall_ns_median": 3231834,
-       "peak_rss_bytes_median": 1851392,
-       "elapsed_ns_spread": 0.042481
+       "elapsed_ns_median": 1461542,
+       "wall_ns_median": 5941875,
+       "peak_rss_bytes_median": 1884160,
+       "elapsed_ns_spread": 0.632237
       },
       "rust": {
-       "elapsed_ns_median": 1953917,
-       "wall_ns_median": 4041834,
-       "peak_rss_bytes_median": 2129920,
-       "elapsed_ns_spread": 0.033139
+       "elapsed_ns_median": 2855375,
+       "wall_ns_median": 7562042,
+       "peak_rss_bytes_median": 2162688,
+       "elapsed_ns_spread": 0.638445
       }
      },
      "verdict": {
       "cpp": {
-       "outcome": "win",
-       "ratio": 0.7997,
-       "best_ratio": 0.824,
-       "tolerance": 0.0425,
-       "noise": 0.0425
+       "outcome": "parity",
+       "ratio": 0.8019,
+       "best_ratio": 0.8129,
+       "tolerance": 0.6322,
+       "noise": 0.6322
       },
       "rust": {
-       "outcome": "win",
-       "ratio": 0.5231,
-       "best_ratio": 0.5256,
-       "tolerance": 0.04,
-       "noise": 0.0331
+       "outcome": "parity",
+       "ratio": 0.4105,
+       "best_ratio": 0.5225,
+       "tolerance": 0.6384,
+       "noise": 0.6384
       }
      }
     },
@@ -2828,41 +2828,41 @@
      "status": "implemented",
      "profile": "memory-latency",
      "result": 524287256,
-     "runs": 8,
+     "runs": 24,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 37652500,
-       "wall_ns_median": 40409479,
-       "peak_rss_bytes_median": 7946240,
-       "elapsed_ns_spread": 0.032289
+       "elapsed_ns_median": 50946000,
+       "wall_ns_median": 56877062,
+       "peak_rss_bytes_median": 7979008,
+       "elapsed_ns_spread": 0.138411
       },
       "cpp": {
-       "elapsed_ns_median": 37619708,
-       "wall_ns_median": 40002187,
-       "peak_rss_bytes_median": 7831552,
-       "elapsed_ns_spread": 0.026614
+       "elapsed_ns_median": 53012312,
+       "wall_ns_median": 56865270,
+       "peak_rss_bytes_median": 7880704,
+       "elapsed_ns_spread": 0.181746
       },
       "rust": {
-       "elapsed_ns_median": 38709979,
-       "wall_ns_median": 41239104,
-       "peak_rss_bytes_median": 7995392,
-       "elapsed_ns_spread": 0.038602
+       "elapsed_ns_median": 51091812,
+       "wall_ns_median": 56530208,
+       "peak_rss_bytes_median": 8011776,
+       "elapsed_ns_spread": 0.157068
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0009,
-       "best_ratio": 0.9973,
-       "tolerance": 0.04,
-       "noise": 0.0323
+       "ratio": 0.961,
+       "best_ratio": 1.0738,
+       "tolerance": 0.1817,
+       "noise": 0.1817
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9727,
-       "best_ratio": 1.0046,
-       "tolerance": 0.04,
-       "noise": 0.0386
+       "ratio": 0.9971,
+       "best_ratio": 1.0598,
+       "tolerance": 0.1571,
+       "noise": 0.1571
       }
      }
     },
@@ -2872,41 +2872,41 @@
      "status": "implemented",
      "profile": "memory",
      "result": 142595977,
-     "runs": 12,
+     "runs": 72,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 11021000,
-       "wall_ns_median": 13714250,
-       "peak_rss_bytes_median": 10027008,
-       "elapsed_ns_spread": 0.027538
+       "elapsed_ns_median": 11497000,
+       "wall_ns_median": 14556729,
+       "peak_rss_bytes_median": 10059776,
+       "elapsed_ns_spread": 0.592981
       },
       "cpp": {
-       "elapsed_ns_median": 24956104,
-       "wall_ns_median": 27327291,
-       "peak_rss_bytes_median": 9912320,
-       "elapsed_ns_spread": 0.019487
+       "elapsed_ns_median": 25988188,
+       "wall_ns_median": 28941646,
+       "peak_rss_bytes_median": 9945088,
+       "elapsed_ns_spread": 0.291823
       },
       "rust": {
-       "elapsed_ns_median": 25221021,
-       "wall_ns_median": 28010958,
-       "peak_rss_bytes_median": 14270464,
-       "elapsed_ns_spread": 0.015572
+       "elapsed_ns_median": 26304500,
+       "wall_ns_median": 29356375,
+       "peak_rss_bytes_median": 14286848,
+       "elapsed_ns_spread": 0.347585
       }
      },
      "verdict": {
       "cpp": {
-       "outcome": "win",
-       "ratio": 0.4416,
-       "best_ratio": 0.4388,
-       "tolerance": 0.04,
-       "noise": 0.0275
+       "outcome": "parity",
+       "ratio": 0.4424,
+       "best_ratio": 0.4371,
+       "tolerance": 0.593,
+       "noise": 0.593
       },
       "rust": {
-       "outcome": "win",
-       "ratio": 0.437,
-       "best_ratio": 0.4315,
-       "tolerance": 0.04,
-       "noise": 0.0275
+       "outcome": "parity",
+       "ratio": 0.4371,
+       "best_ratio": 0.4324,
+       "tolerance": 0.593,
+       "noise": 0.593
       }
      }
     },
@@ -2916,41 +2916,41 @@
      "status": "implemented",
      "profile": "cpu-control-flow",
      "result": 956634761,
-     "runs": 7,
+     "runs": 8,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 13431000,
-       "wall_ns_median": 16202166,
-       "peak_rss_bytes_median": 19693568,
-       "elapsed_ns_spread": 0.028963
+       "elapsed_ns_median": 12321500,
+       "wall_ns_median": 15091188,
+       "peak_rss_bytes_median": 19726336,
+       "elapsed_ns_spread": 0.070324
       },
       "cpp": {
-       "elapsed_ns_median": 37638917,
-       "wall_ns_median": 40092083,
-       "peak_rss_bytes_median": 19578880,
-       "elapsed_ns_spread": 0.007196
+       "elapsed_ns_median": 35405979,
+       "wall_ns_median": 37817541,
+       "peak_rss_bytes_median": 19611648,
+       "elapsed_ns_spread": 0.00401
       },
       "rust": {
-       "elapsed_ns_median": 43689500,
-       "wall_ns_median": 46438542,
-       "peak_rss_bytes_median": 19742720,
-       "elapsed_ns_spread": 0.004878
+       "elapsed_ns_median": 40868521,
+       "wall_ns_median": 43573437,
+       "peak_rss_bytes_median": 19759104,
+       "elapsed_ns_spread": 0.002858
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.3568,
-       "best_ratio": 0.3509,
-       "tolerance": 0.04,
-       "noise": 0.029
+       "ratio": 0.348,
+       "best_ratio": 0.331,
+       "tolerance": 0.0703,
+       "noise": 0.0703
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.3074,
-       "best_ratio": 0.3033,
-       "tolerance": 0.04,
-       "noise": 0.029
+       "ratio": 0.3015,
+       "best_ratio": 0.2938,
+       "tolerance": 0.0703,
+       "noise": 0.0703
       }
      }
     },
@@ -2960,41 +2960,41 @@
      "status": "implemented",
      "profile": "memory-layout",
      "result": 419296629,
-     "runs": 20,
+     "runs": 5,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 22717500,
-       "wall_ns_median": 25587916,
-       "peak_rss_bytes_median": 18366464,
-       "elapsed_ns_spread": 0.090591
+       "elapsed_ns_median": 20218000,
+       "wall_ns_median": 23358209,
+       "peak_rss_bytes_median": 18415616,
+       "elapsed_ns_spread": 0.044317
       },
       "cpp": {
-       "elapsed_ns_median": 64556063,
-       "wall_ns_median": 67041416,
-       "peak_rss_bytes_median": 18284544,
-       "elapsed_ns_spread": 0.042392
+       "elapsed_ns_median": 60285333,
+       "wall_ns_median": 62915958,
+       "peak_rss_bytes_median": 18317312,
+       "elapsed_ns_spread": 0.001478
       },
       "rust": {
-       "elapsed_ns_median": 64412604,
-       "wall_ns_median": 67149000,
-       "peak_rss_bytes_median": 18448384,
-       "elapsed_ns_spread": 0.041128
+       "elapsed_ns_median": 60094625,
+       "wall_ns_median": 62904750,
+       "peak_rss_bytes_median": 18464768,
+       "elapsed_ns_spread": 0.001985
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.3519,
-       "best_ratio": 0.3199,
-       "tolerance": 0.0906,
-       "noise": 0.0906
+       "ratio": 0.3354,
+       "best_ratio": 0.3259,
+       "tolerance": 0.0443,
+       "noise": 0.0443
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.3527,
-       "best_ratio": 0.3167,
-       "tolerance": 0.0906,
-       "noise": 0.0906
+       "ratio": 0.3364,
+       "best_ratio": 0.3274,
+       "tolerance": 0.0443,
+       "noise": 0.0443
       }
      }
     },
@@ -3004,41 +3004,41 @@
      "status": "implemented",
      "profile": "allocation",
      "result": 8699986,
-     "runs": 30,
+     "runs": 32,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 4541000,
-       "wall_ns_median": 6969208,
-       "peak_rss_bytes_median": 1556480,
-       "elapsed_ns_spread": 0.039584
+       "elapsed_ns_median": 4249000,
+       "wall_ns_median": 6464937,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.017122
       },
       "cpp": {
-       "elapsed_ns_median": 10185083,
-       "wall_ns_median": 12324020,
-       "peak_rss_bytes_median": 1474560,
-       "elapsed_ns_spread": 0.035259
+       "elapsed_ns_median": 9520854,
+       "wall_ns_median": 11480562,
+       "peak_rss_bytes_median": 1507328,
+       "elapsed_ns_spread": 0.009377
       },
       "rust": {
-       "elapsed_ns_median": 10173541,
-       "wall_ns_median": 12599188,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.034478
+       "elapsed_ns_median": 9533083,
+       "wall_ns_median": 11709583,
+       "peak_rss_bytes_median": 1654784,
+       "elapsed_ns_spread": 0.009665
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.4458,
-       "best_ratio": 0.4399,
+       "ratio": 0.4463,
+       "best_ratio": 0.4462,
        "tolerance": 0.04,
-       "noise": 0.0396
+       "noise": 0.0171
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.4464,
-       "best_ratio": 0.4444,
+       "ratio": 0.4457,
+       "best_ratio": 0.4448,
        "tolerance": 0.04,
-       "noise": 0.0396
+       "noise": 0.0171
       }
      }
     },
@@ -3048,41 +3048,41 @@
      "status": "implemented",
      "profile": "cpu-calls",
      "result": 959998845,
-     "runs": 88,
+     "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 13088000,
-       "wall_ns_median": 15474229,
-       "peak_rss_bytes_median": 1556480,
-       "elapsed_ns_spread": 0.345717
+       "elapsed_ns_median": 12053000,
+       "wall_ns_median": 14262959,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.230731
       },
       "cpp": {
-       "elapsed_ns_median": 11351479,
-       "wall_ns_median": 13442291,
-       "peak_rss_bytes_median": 1474560,
-       "elapsed_ns_spread": 0.436273
+       "elapsed_ns_median": 12265417,
+       "wall_ns_median": 14280666,
+       "peak_rss_bytes_median": 1507328,
+       "elapsed_ns_spread": 0.249553
       },
       "rust": {
-       "elapsed_ns_median": 13707729,
-       "wall_ns_median": 16287083,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.282047
+       "elapsed_ns_median": 11841625,
+       "wall_ns_median": 14094792,
+       "peak_rss_bytes_median": 1654784,
+       "elapsed_ns_spread": 0.307573
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.153,
-       "best_ratio": 1.002,
-       "tolerance": 0.4363,
-       "noise": 0.4363
+       "ratio": 0.9827,
+       "best_ratio": 1.0106,
+       "tolerance": 0.2496,
+       "noise": 0.2496
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9548,
-       "best_ratio": 0.9932,
-       "tolerance": 0.3457,
-       "noise": 0.3457
+       "ratio": 1.0179,
+       "best_ratio": 1.0167,
+       "tolerance": 0.3076,
+       "noise": 0.3076
       }
      }
     },
@@ -3095,38 +3095,38 @@
      "runs": 8,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 40057000,
-       "wall_ns_median": 42819750,
-       "peak_rss_bytes_median": 5783552,
-       "elapsed_ns_spread": 0.030887
+       "elapsed_ns_median": 37484500,
+       "wall_ns_median": 40267020,
+       "peak_rss_bytes_median": 5849088,
+       "elapsed_ns_spread": 0.003962
       },
       "cpp": {
-       "elapsed_ns_median": 41433562,
-       "wall_ns_median": 43855791,
-       "peak_rss_bytes_median": 5701632,
-       "elapsed_ns_spread": 0.012349
+       "elapsed_ns_median": 38869604,
+       "wall_ns_median": 41377250,
+       "peak_rss_bytes_median": 5734400,
+       "elapsed_ns_spread": 0.0062
       },
       "rust": {
-       "elapsed_ns_median": 39652500,
-       "wall_ns_median": 42320916,
-       "peak_rss_bytes_median": 5881856,
-       "elapsed_ns_spread": 0.026161
+       "elapsed_ns_median": 37018916,
+       "wall_ns_median": 39628521,
+       "peak_rss_bytes_median": 5898240,
+       "elapsed_ns_spread": 0.004898
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 0.9668,
-       "best_ratio": 0.9309,
+       "ratio": 0.9644,
+       "best_ratio": 0.9672,
        "tolerance": 0.04,
-       "noise": 0.0309
+       "noise": 0.0062
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 1.0102,
-       "best_ratio": 0.9765,
+       "ratio": 1.0126,
+       "best_ratio": 1.0147,
        "tolerance": 0.04,
-       "noise": 0.0309
+       "noise": 0.0049
       }
      }
     },
@@ -3136,41 +3136,41 @@
      "status": "implemented",
      "profile": "cpu-ilp",
      "result": 1621250581,
-     "runs": 15,
+     "runs": 16,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 19995000,
-       "wall_ns_median": 22630500,
-       "peak_rss_bytes_median": 1556480,
-       "elapsed_ns_spread": 0.005201
+       "elapsed_ns_median": 18752500,
+       "wall_ns_median": 20951354,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.003146
       },
       "cpp": {
-       "elapsed_ns_median": 19987292,
-       "wall_ns_median": 22225958,
-       "peak_rss_bytes_median": 1474560,
-       "elapsed_ns_spread": 0.007395
+       "elapsed_ns_median": 18679854,
+       "wall_ns_median": 20771541,
+       "peak_rss_bytes_median": 1507328,
+       "elapsed_ns_spread": 0.002592
       },
       "rust": {
-       "elapsed_ns_median": 20004125,
-       "wall_ns_median": 22398792,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.004052
+       "elapsed_ns_median": 18707187,
+       "wall_ns_median": 20943395,
+       "peak_rss_bytes_median": 1654784,
+       "elapsed_ns_spread": 0.004005
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 1.0004,
-       "best_ratio": 0.9991,
+       "ratio": 1.0039,
+       "best_ratio": 1.0036,
        "tolerance": 0.04,
-       "noise": 0.0074
+       "noise": 0.0031
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9995,
-       "best_ratio": 0.9912,
+       "ratio": 1.0024,
+       "best_ratio": 1.0023,
        "tolerance": 0.04,
-       "noise": 0.0052
+       "noise": 0.004
       }
      }
     },
@@ -3180,41 +3180,41 @@
      "status": "implemented",
      "profile": "memory-layout",
      "result": 754246185,
-     "runs": 29,
+     "runs": 31,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 9290000,
-       "wall_ns_median": 12010916,
-       "peak_rss_bytes_median": 17743872,
-       "elapsed_ns_spread": 0.040366
+       "elapsed_ns_median": 8553000,
+       "wall_ns_median": 11063917,
+       "peak_rss_bytes_median": 17793024,
+       "elapsed_ns_spread": 0.054308
       },
       "cpp": {
-       "elapsed_ns_median": 10910583,
-       "wall_ns_median": 13390542,
-       "peak_rss_bytes_median": 17612800,
-       "elapsed_ns_spread": 0.03788
+       "elapsed_ns_median": 10108708,
+       "wall_ns_median": 12381917,
+       "peak_rss_bytes_median": 17645568,
+       "elapsed_ns_spread": 0.047702
       },
       "rust": {
-       "elapsed_ns_median": 9972917,
-       "wall_ns_median": 12632875,
-       "peak_rss_bytes_median": 17776640,
-       "elapsed_ns_spread": 0.046208
+       "elapsed_ns_median": 9237000,
+       "wall_ns_median": 11678458,
+       "peak_rss_bytes_median": 17793024,
+       "elapsed_ns_spread": 0.055393
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.8515,
-       "best_ratio": 0.8664,
-       "tolerance": 0.0404,
-       "noise": 0.0404
+       "ratio": 0.8461,
+       "best_ratio": 0.8435,
+       "tolerance": 0.0543,
+       "noise": 0.0543
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.9315,
-       "best_ratio": 0.9278,
-       "tolerance": 0.0462,
-       "noise": 0.0462
+       "ratio": 0.9259,
+       "best_ratio": 0.9268,
+       "tolerance": 0.0554,
+       "noise": 0.0554
       }
      }
     },
@@ -3227,38 +3227,38 @@
      "runs": 6,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 50760000,
-       "wall_ns_median": 53487229,
-       "peak_rss_bytes_median": 13713408,
-       "elapsed_ns_spread": 0.002251
+       "elapsed_ns_median": 47438500,
+       "wall_ns_median": 50070646,
+       "peak_rss_bytes_median": 13746176,
+       "elapsed_ns_spread": 0.001924
       },
       "cpp": {
-       "elapsed_ns_median": 57417229,
-       "wall_ns_median": 59822729,
-       "peak_rss_bytes_median": 13598720,
-       "elapsed_ns_spread": 0.003928
+       "elapsed_ns_median": 53797708,
+       "wall_ns_median": 56091854,
+       "peak_rss_bytes_median": 13615104,
+       "elapsed_ns_spread": 0.001678
       },
       "rust": {
-       "elapsed_ns_median": 55375312,
-       "wall_ns_median": 57917854,
-       "peak_rss_bytes_median": 13762560,
-       "elapsed_ns_spread": 0.009299
+       "elapsed_ns_median": 52266250,
+       "wall_ns_median": 54761791,
+       "peak_rss_bytes_median": 13778944,
+       "elapsed_ns_spread": 0.014839
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "win",
-       "ratio": 0.8841,
-       "best_ratio": 0.8896,
+       "ratio": 0.8818,
+       "best_ratio": 0.8817,
        "tolerance": 0.04,
-       "noise": 0.0039
+       "noise": 0.0019
       },
       "rust": {
        "outcome": "win",
-       "ratio": 0.9167,
-       "best_ratio": 0.918,
+       "ratio": 0.9076,
+       "best_ratio": 0.9141,
        "tolerance": 0.04,
-       "noise": 0.0093
+       "noise": 0.0148
       }
      }
     },
@@ -3271,38 +3271,38 @@
      "runs": 101,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 1699000,
-       "wall_ns_median": 3839959,
-       "peak_rss_bytes_median": 1835008,
-       "elapsed_ns_spread": 0.037669
+       "elapsed_ns_median": 1696000,
+       "wall_ns_median": 3854250,
+       "peak_rss_bytes_median": 1900544,
+       "elapsed_ns_spread": 0.138561
       },
       "cpp": {
-       "elapsed_ns_median": 1709500,
-       "wall_ns_median": 3653000,
-       "peak_rss_bytes_median": 1671168,
-       "elapsed_ns_spread": 0.038096
+       "elapsed_ns_median": 1672625,
+       "wall_ns_median": 3664083,
+       "peak_rss_bytes_median": 1703936,
+       "elapsed_ns_spread": 0.136188
       },
       "rust": {
-       "elapsed_ns_median": 1744833,
-       "wall_ns_median": 3826917,
-       "peak_rss_bytes_median": 1818624,
-       "elapsed_ns_spread": 0.027867
+       "elapsed_ns_median": 1666000,
+       "wall_ns_median": 3773417,
+       "peak_rss_bytes_median": 1851392,
+       "elapsed_ns_spread": 0.135629
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 0.9939,
-       "best_ratio": 0.9933,
-       "tolerance": 0.04,
-       "noise": 0.0381
+       "ratio": 1.014,
+       "best_ratio": 0.9776,
+       "tolerance": 0.1386,
+       "noise": 0.1386
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9737,
-       "best_ratio": 0.9756,
-       "tolerance": 0.04,
-       "noise": 0.0377
+       "ratio": 1.018,
+       "best_ratio": 0.9663,
+       "tolerance": 0.1386,
+       "noise": 0.1386
       }
      }
     },
@@ -3315,38 +3315,38 @@
      "runs": 19,
      "languages": {
       "prismio": {
-       "elapsed_ns_median": 16177000,
-       "wall_ns_median": 18821458,
-       "peak_rss_bytes_median": 1572864,
-       "elapsed_ns_spread": 0.078692
+       "elapsed_ns_median": 16184000,
+       "wall_ns_median": 19084917,
+       "peak_rss_bytes_median": 1605632,
+       "elapsed_ns_spread": 0.071058
       },
       "cpp": {
-       "elapsed_ns_median": 16231625,
-       "wall_ns_median": 18691292,
-       "peak_rss_bytes_median": 1490944,
-       "elapsed_ns_spread": 0.076552
+       "elapsed_ns_median": 16198250,
+       "wall_ns_median": 18808125,
+       "peak_rss_bytes_median": 1523712,
+       "elapsed_ns_spread": 0.074737
       },
       "rust": {
-       "elapsed_ns_median": 16692000,
-       "wall_ns_median": 19131291,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.076731
+       "elapsed_ns_median": 16173000,
+       "wall_ns_median": 19050833,
+       "peak_rss_bytes_median": 1654784,
+       "elapsed_ns_spread": 0.062465
       }
      },
      "verdict": {
       "cpp": {
        "outcome": "parity",
-       "ratio": 0.9966,
-       "best_ratio": 0.9966,
-       "tolerance": 0.0787,
-       "noise": 0.0787
+       "ratio": 0.9991,
+       "best_ratio": 0.9981,
+       "tolerance": 0.0747,
+       "noise": 0.0747
       },
       "rust": {
        "outcome": "parity",
-       "ratio": 0.9691,
-       "best_ratio": 1.0047,
-       "tolerance": 0.0787,
-       "noise": 0.0787
+       "ratio": 1.0007,
+       "best_ratio": 1.0002,
+       "tolerance": 0.0711,
+       "noise": 0.0711
       }
      }
     },
@@ -3361,21 +3361,21 @@
      "languages": {
       "prismio": {
        "elapsed_ns_median": 4000,
-       "wall_ns_median": 2111208,
-       "peak_rss_bytes_median": 1556480,
-       "elapsed_ns_spread": 0.0
+       "wall_ns_median": 2184250,
+       "peak_rss_bytes_median": 1589248,
+       "elapsed_ns_spread": 0.25
       },
       "cpp": {
-       "elapsed_ns_median": 833,
-       "wall_ns_median": 1889209,
-       "peak_rss_bytes_median": 1474560,
-       "elapsed_ns_spread": 0.2497
+       "elapsed_ns_median": 750,
+       "wall_ns_median": 1971750,
+       "peak_rss_bytes_median": 1507328,
+       "elapsed_ns_spread": 0.333333
       },
       "rust": {
-       "elapsed_ns_median": 2875,
-       "wall_ns_median": 2081583,
-       "peak_rss_bytes_median": 1638400,
-       "elapsed_ns_spread": 0.158957
+       "elapsed_ns_median": 2792,
+       "wall_ns_median": 2152875,
+       "peak_rss_bytes_median": 1654784,
+       "elapsed_ns_spread": 0.193768
       }
      }
     }

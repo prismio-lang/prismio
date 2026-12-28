@@ -8,6 +8,25 @@ fn ReLU(x: F64) -> F64 {
     return max(0.0, x)
 }
 
+enum Hello {
+    Hi,
+    Hello,
+}
+
 fn main() {
-   let x = ReLU(45.0)
+//   let x: Int = default
+//
+//   println(x / std.math.round(0.5).toInt())
+
+//    let x = -1
+//    let y: U32 = 1
+//
+//    if x < y as Int {
+//
+//    }
+    
+    let a = "Hi"
+    let b = a
+    
+    println(a)
 }
