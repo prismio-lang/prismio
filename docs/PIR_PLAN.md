@@ -2212,6 +2212,10 @@ A proof count is not the whole decision. `RangeDecision` also carries the `nsw` 
 element bases loaded in the preheader and the facts `relations` adds for a merge's cursor, so a prover that
 replaces the two passes has to produce those too. Nothing has moved.
 
+**Decided 2026-12-28: the syntax passes stay.** L4 is closed. They work with PIR emission and do not depend on the
+deleted walk, so a second prover would cost several sessions and a soundness risk for no change a user sees.
+`pir/facts_guards.psm` stays a shadow.
+
 ## 21 · Alternatives considered and rejected
 
 | Alternative | Why not |
