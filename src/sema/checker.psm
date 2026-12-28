@@ -3982,6 +3982,13 @@ private fn semaAssignment(module: ASTNode, stmt: ASTNode, expectedReturn: TypeIn
     if (target.kind == NodeKind.IDENTIFIER_EXPR) { semaSlicesTarget(target) }
     let targetT = semaExpr(module, target)
     semaSlicesTargetDone()
+    // A global array is its storage, so only elements that can be copied into it can be
+    // assigned as a whole; storing the address of another array there would be read as elements.
+    if (target.kind == NodeKind.IDENTIFIER_EXPR and ir_var_is_global(target.s1) == 1 and semaInGlobalsInit == false
+            and targetT.kind == TypeKind.ARRAY and targetT.length > 0 and typeArrayCopies(targetT) == false) {
+        semaErrorAt(target, "a global ".concat(typeDisplay(targetT), " cannot be assigned as a whole"))
+        diag_note("its elements own memory; use a `Vec` for a global that is replaced")
+    }
     // A field of what a typed pointer points at is a place the pointer writes through:
     // `Ptr<mut T>` only, and a scalar or pointer field (src/sema/pointer.psm).
     if (target.kind == NodeKind.MEMBER_ACCESS_EXPR and nodeExists(target.child1)

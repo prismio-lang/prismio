@@ -847,7 +847,12 @@ private fn generateAssignment(stmt: ASTNode) {
         if (releasesOld and nodeIsStringLiteralExpr(stmt.child2)) {
             val = generateOwnedStringLiteral(val, stmt.child2)
         }
-        if (ir_var_is_global(varName) == 1) {
+        if (ir_var_is_global(varName) == 1 and typeArrayCopies(nodeGetType(targetNode))) {
+            // A global array is the storage itself (emitGlobalArray), so the elements go into it.
+            let targetT = nodeGetType(targetNode)
+            let elemType = storageType(typeIrKey(ptr_to_type(targetT.child)))
+            ir_array_copy_into(elemType, targetT.length, ir_get_temp_name(ir_string_ptr(varName)), val)
+        } else if (ir_var_is_global(varName) == 1) {
             val = irDetachedString(ptr_to_node(stmt.child2), val)
             ir_store_global(storeType, val, varName)
         } else {

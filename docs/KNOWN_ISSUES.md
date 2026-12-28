@@ -144,12 +144,6 @@ stored in a struct field or a `Vec` is not. A `--verify` build stops the later a
 - A literal table read at a stride that is not a power of two keeps its bounds check: PIR's facts follow only a
   power-of-two residue (`src/ir/strides.psm` follows any, and only seeds what calls pass and arrays hold).
 
-## Assigning a fixed array to a field or a global stores garbage
-
-Run 2026-12-28, the deleted walk alike. With `y` a local `Array<Int, 2>`, after `h.w = y` or `G = y` the field or
-global reads back large numbers that look like an address, not the elements. `G = [8, 9]` does the same; a literal
-assigned to a field reads back correctly.
-
 ## A value `if` over two named arrays of numbers
 
 Run 2026-12-28. `let mut a = if (c) { x } else { y }` then `a[0] = 9` is error P1169. The deleted walk built it, and

@@ -1,0 +1,9 @@
+// A global array is its storage, so one whose elements own memory has no whole assignment.
+let mut names: Array<String, 2> = ["a", "b"]
+
+@test
+fn replaced() {
+    let other = ["c", "d"]
+    @expect("P4001", message: "cannot be assigned as a whole")
+    names = other
+}
