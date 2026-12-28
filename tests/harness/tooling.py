@@ -2097,10 +2097,18 @@ def lsp_scheduling(test, wanted, passed):
         begun = runs(root, "check")
         last = probe.versions[main]
         probe.settle(quiet=3)
+        # A list for text that has since been edited names no version, so a client that checks versions
+        # does not drop it; one that names a version is about exactly that text, and none goes back.
+        stale = [p for p in during if "version" not in p]
+        note(stale, f"a list for text already edited names no version: {[p.get('version') for p in during]}")
+        lines_found = []
         for published in probe.lists[before:]:
-            if published["diagnostics"]:
+            if published["uri"] == main.as_uri() and published["diagnostics"]:
                 line = published["diagnostics"][0]["range"]["start"]["line"]
-                note(line == published["version"], f"version {published['version']} has its error on line {line}")
+                lines_found.append(line)
+                if "version" in published:
+                    note(line == published["version"], f"version {published['version']} has its error on line {line}")
+        note(lines_found == sorted(lines_found), f"never older text after newer: {lines_found}")
         note(probe.lists[-1].get("version") == last, f"the last edit's result arrives: {probe.lists[-1]}, {last}")
         after = runs(root, "check") - begun
         note(after <= 1, f"with at most one more check after the one running: {after}")

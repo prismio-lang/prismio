@@ -191,7 +191,9 @@ fn serverCheckLimit() -> Int {
     return CHECK_LIMIT_MS
 }
 
-// `textDocument/publishDiagnostics`; `version` is left out when it is negative (the file is not open).
+// `textDocument/publishDiagnostics`; `version` is left out when it is negative: the file is not open, or
+// the text that was checked is not the text it now holds. A client may drop a list whose version is not
+// the document's own, and would then never show a result that arrives while the user types.
 fn serverDiagnostics(uri: String, version: Int, diagnosticsJson: String) -> String {
     let out = JsonWriter()
     out.beginObject()
@@ -842,13 +844,14 @@ impl Server {
             }
             if (again) { continue }
             sent.push(path.clone())
+            // What a check found is about the text it read, which may have been edited since, or opened
+            // after the check started. A retired program's withdrawal is about no text at all.
             let mut version = 0 - 1
             let open = self.docs.indexOfPath(path)
-            if (open != none) {
+            let at = self.read.indexOfPath(path)
+            if (checked and open != none and at != none
+                    and self.read.versions[expect(at)] == self.docs.versions[expect(open)]) {
                 version = self.docs.versions[expect(open)]
-                // What a check found is about the text it read, which may have been edited since.
-                let at = self.read.indexOfPath(path)
-                if (checked and at != none) { version = self.read.versions[expect(at)] }
             }
             self.send(serverDiagnostics(pathToUri(path), version, findingsUnion(records, path)))
         }

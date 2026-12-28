@@ -210,15 +210,18 @@ the server checks the program the
 changed file belongs to (the file itself if it declares `main`, else the nearest `build.ums` entry
 whose directory holds it, else the file alone; a standard-library module in a checkout is checked
 alone under its module name) with `--partial`, and every open document's text overlaid. Results
-are published per file, with the document `version` it was computed for, `source: "prismio"`, the
+are published per file, with the document `version` when the text that was checked is the text the
+document now holds (left out otherwise, so that a client which drops mismatched versions still shows
+the result), `source: "prismio"`, the
 `P####` code as `code`, severity error or warning, and a compiler note appended to its
 diagnostic's message on a line of its own. A file's list is the union, without duplicates, of what
 every program that reads it last said about it, so one program's check never clears another's; an
 edit rechecks every checked program that reads the file, the document's own first. A file that had
 diagnostics and no longer does gets an empty list. A check that is killed or crashes publishes nothing
 and is reported with `window/logMessage`: the last answer stays. An edit while a check runs kills it, and
-it is run again, but never two runs of a program in a row: the second is let finish and published, with the
-version of the text it read, and the newer text is checked next. So diagnostics keep arriving while the
+it is run again, but never two runs of a program in a row: the second is let finish and published, without a
+`version` since the text has moved on, and the newer text is checked next. A later list is never about older
+text than an earlier one. So diagnostics keep arriving while the
 user types, and the last edit's arrive after at most one other check and their own.
 
 After a check, when a document other than the one last changed is open in that program, the server sends
