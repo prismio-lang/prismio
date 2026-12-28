@@ -1785,7 +1785,9 @@ before the facts were PIR's own.)
    and the walk's own array analysis (`src/ir/contents.psm`) is a ceiling on an array's hull. 19 of the 20 now
    execute what the walk does, and `bytecode_interpreter` 1.04x with the same checks and marks. Still to do: delete the statements' walk and the
    AST range passes, which needs the refusals and the loop steps above first.
-4. P10, PIR in `.plib`: waits on question 4 of §22.
+4. P10, PIR in `.plib`: **put off (decided 2026-12-28)**. Nothing is broken without it: a `.plib` already ships the
+   module's source, which generics are built from. Take it up when a library has to ship without its full source, or
+   for many targets; the suggestion for §22 question 4 is then to keep generic bodies as source.
 
 ### 20.7 · Loops and their versions as PIR steps (plan, 2026-12-26; not built)
 
