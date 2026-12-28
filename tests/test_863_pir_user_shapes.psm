@@ -1,0 +1,91 @@
+// Shapes of ordinary programs (coreutils) that PIR refused or emitted wrongly, which the
+// statement walk hid until it was deleted.
+import std.io
+import std.string
+
+struct Box { value: Int }
+struct Column { width: Int }
+
+let mut last: Int = 0
+
+// A value `if` over two literal arrays of Strings.
+fn unit(base: Int, u: Int) -> String {
+    let units = if (base == 1000) { ["", "k", "M"] } else { ["", "K", "M"] }
+    return "1".concat(units[u])
+}
+
+fn wrap(inout out: Vec<Int>, value: Int, inout column: Column) {
+    out.push(value)
+    column.width = column.width + 1
+}
+
+// A drop inside a `region` of a value made outside it.
+fn digits(count: Int) -> Int {
+    let mut out: Vec<Int> = []
+    if (count < 0) { return 0 }
+    let mut column = Column { width: 0 }
+    let mut i = 0
+    while (i < count) {
+        region turn {
+            let mut rest = i + 123
+            let mut digs: Vec<Int> = [0, 0, 0]
+            let mut k = 2
+            while (k >= 0) {
+                digs[k] = rest % 10
+                rest = rest / 10
+                k = k - 1
+            }
+            for d in 0..<3 { wrap(out, digs[d], column) }
+        }
+        i = i + 1
+    }
+    let mut total = 0
+    for j in 0..<out.length { total = total + out[j] }
+    return total + column.width
+}
+
+// A name that copies a number parameter, stored.
+fn stores(n: Int, inout out: Vec<Int>, inout box: Box) {
+    let copied = n
+    out.push(copied)
+    out[0] = copied
+    box.value = copied
+    last = copied
+}
+
+struct Element { id: Int }
+
+// A `none` pushed into a Vec of optional structs.
+fn blanks(n: Int) -> Int {
+    let mut elements: Vec<Element?> = []
+    for _ in 0..<n { elements.push(none) }
+    return elements.length
+}
+
+@test
+fn nonePushed() {
+    assert(blanks(3) == 3)
+}
+
+@test
+fn literalArraysFromEitherArm() {
+    assert(unit(1000, 1) == "1k")
+    assert(unit(1024, 1) == "1K")
+}
+
+@test
+fn regionAroundADrop() {
+    assert(digits(3) == 6 + 7 + 8 + 9)
+}
+
+@test
+fn copiedParameterStored() {
+    let mut out: Vec<Int> = [0]
+    let mut box = Box { value: 0 }
+    stores(7, out, box)
+    assert(out.length == 2)
+    assert(out[0] == 7)
+    assert(out[1] == 7)
+    assert(box.value == 7)
+    assert(last == 7)
+}

@@ -532,6 +532,12 @@ public fn pirLowerCompute(program: PirProgram, f: PirFunc, l: PirLowering, node:
     }
     let value = pirResultAt(f, node, 0)
     if (l.known[value]) { return }
+    // A `none` of an owned optional is written by whatever takes it.
+    if (f.op[node] == PirOp.CONST and written.kind == NodeKind.NONE_LITERAL_EXPR
+            and program.types.kind[f.valType[value]] == PirTypeKind.OPTIONAL
+            and pirHolds(program, f, value, PirHeldAs.COMPUTED) == false) {
+        return
+    }
     for k in 0..<f.opCount[node] {
         let kind = program.types.kind[f.valType[pirOperandAt(f, node, k)]]
         if (kind == PirTypeKind.OPTIONAL or kind == PirTypeKind.NONE) {

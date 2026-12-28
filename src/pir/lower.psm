@@ -445,7 +445,9 @@ private fn pirLoadMerged(program: PirProgram, f: PirFunc, l: PirLowering, branch
             pirLoadName(f, l, value)
             continue
         }
-        let view = l.borrowers.contains("$borrow") and pirIsUnsizedArray(program.types, f.valType[value])
+        // An array is passed as its address, so a slot holds it as it does a view.
+        let view = l.borrowers.contains("$borrow") and (pirIsUnsizedArray(program.types, f.valType[value])
+            or program.types.kind[f.valType[value]] == PirTypeKind.ARRAY)
         if (nodeIsNull(l.typed[value]) or (view == false and pirHolds(program, f, value, PirHeldAs.MERGED) == false)) {
             pirRefuseHeld(program, f, l, value, PirHeldAs.MERGED)
             return
@@ -712,7 +714,8 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
         }
         if (f.op[node] == PirOp.EXIT) {
             pirRegionsExit(l, f.nodeAst[node], floor)
-        } else {
+        } else if (f.op[node] != PirOp.DROP) {
+            // A drop's node is where the value was made, which may be outside the brackets open here.
             pirRegionsAt(l, f.nodeAst[node], floor)
         }
         if (f.op[node] == PirOp.SPAWN) {

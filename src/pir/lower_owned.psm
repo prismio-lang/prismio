@@ -541,6 +541,69 @@ private fn pirBindsNumber(program: PirProgram, l: PirLowering, node: ASTNode) ->
     return pirTypeIsValid(program.types, id) and pirIsSlotOnly(program, l, id)
 }
 
+// Whether a push, or a store into anything but a local, takes a name that only copies a
+// parameter. Where no names are kept such a copy takes no step, and the store's emitter
+// reads what it stores by name.
+private fn pirStoresCopiedParameter(l: PirLowering) -> Bool {
+    let mut copies: Vec<String> = []
+    let mut locals: Vec<String> = []
+    while (pirCollectCopies(l, l.body, copies, locals)) {}
+    for name in copies {
+        let stored = name.clone()
+        let known = locals.clone()
+        if (astAnyChain(l.body, |n: ASTNode| pirStoresName(n, stored, known))) { return true }
+    }
+    return false
+}
+
+// Adds the locals of the chain at `head`, and those given a parameter or a copy of one.
+// True when a copy was added.
+private fn pirCollectCopies(l: PirLowering, head: Ptr, inout copies: Vec<String>, inout locals: Vec<String>) -> Bool {
+    let mut added = false
+    let mut p = head
+    while (nodeExists(p)) {
+        let n = ptr_to_node(p)
+        let mut name = ""
+        if (n.kind == NodeKind.VARIABLE_DECL) {
+            name = n.s1.clone()
+            if (locals.contains(name) == false) { locals.push(name.clone()) }
+        } else if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)
+                and ptr_to_node(n.child1).kind == NodeKind.IDENTIFIER_EXPR) {
+            name = ptr_to_node(n.child1).s1.clone()
+        }
+        if (name.equals("") == false and nodeExists(n.child2) and copies.contains(name) == false) {
+            let given = ptr_to_node(n.child2)
+            if (given.kind == NodeKind.IDENTIFIER_EXPR
+                    and (l.paramNames.contains(given.s1) or copies.contains(given.s1))) {
+                copies.push(name.clone())
+                added = true
+            }
+        }
+        if (pirCollectCopies(l, n.child1, copies, locals)) { added = true }
+        if (pirCollectCopies(l, n.child2, copies, locals)) { added = true }
+        if (pirCollectCopies(l, n.child3, copies, locals)) { added = true }
+        p = n.next
+    }
+    return added
+}
+
+private fn pirStoresName(n: ASTNode, name: String, locals: Vec<String>) -> Bool {
+    let mut value = n.child2
+    if (n.kind == NodeKind.CALL_EXPR and nodeExists(n.child1)) {
+        let callee = ptr_to_node(n.child1).s1
+        if (callee.equals("list_push") == false and callee.equals("list_set") == false) { return false }
+        while (nodeExists(value) and nodeExists(ptr_to_node(value).next)) { value = ptr_to_node(value).next }
+    } else if (n.kind == NodeKind.ASSIGNMENT_STATEMENT and nodeExists(n.child1)) {
+        let target = ptr_to_node(n.child1)
+        if (target.kind == NodeKind.IDENTIFIER_EXPR and locals.contains(target.s1)) { return false }
+    } else {
+        return false
+    }
+    if (nodeIsNull(value)) { return false }
+    let stored = ptr_to_node(value)
+    return stored.kind == NodeKind.IDENTIFIER_EXPR and stored.s1.equals(name)
+}
+
 // Whether `node` is a second name for a value: a local, a field, or an array where it was
 // built. The walk's declarations and assignments decide what is moved, borrowed or copied.
 private fn pirIsSecondName(node: Ptr) -> Bool {
@@ -959,6 +1022,7 @@ public fn pirOwnedPrepare(program: PirProgram, f: PirFunc, l: PirLowering, decl:
     if (l.owned or semaRefsTakesAddress(decl.child2) or (l.named == false and pirElementsNeedNames(program, f, l))) {
         l.named = true
     }
+    if (l.named == false and pirStoresCopiedParameter(l)) { l.named = true }
     // Where no names are kept, a second name is only the value again.
     if (l.named) {
         for at in l.seconds {

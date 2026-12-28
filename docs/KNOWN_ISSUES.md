@@ -217,6 +217,11 @@ twelve bytes**: a shorter one is stored inline, never reaches the ledger, and re
 `let e = if (c) { v[0] } else { N { name: text(99), x: 5 } }` follows the element of `v` while `v` grows,
 and nothing under `e` is released. When the literal arm ran, a `String` it owns leaks (run 2026-12-28).
 
+### An array a value `if` chooses releases none of its elements
+
+Run 2026-12-28, `--verify`, as the deleted walk did. `let units = if (c) { [text(1), text(2), text(3)] } else { … }`,
+where `text` builds a long String: the three the taken arm built are never released.
+
 ### A struct a call returned, only stored into, is never released
 
 Run 2026-12-28, `--verify`. `fresh(k).s1 = value`, where `fresh` builds a struct: nothing names

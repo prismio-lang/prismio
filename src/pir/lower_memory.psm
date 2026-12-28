@@ -879,6 +879,14 @@ private fn pirIsLiteralArray(at: Ptr) -> Bool {
 // `let a: Array<T, N>` with no value: the zeroed frame storage the declaration makes.
 public fn pirLowerArrayZero(program: PirProgram, f: PirFunc, l: PirLowering, node: Int) {
     let written = ptr_to_node(f.nodeAst[node])
+    // A value `if`'s temporary over collections of anything but numbers: the declaration
+    // makes its storage, and the arms write it.
+    if (l.borrowers.contains("$borrow") and written.kind == NodeKind.VARIABLE_DECL and f.resCount[node] == 1
+            and written.s1.startsWith("$")
+            and pirIsNumberCollection(program.types, f.valType[pirResultAt(f, node, 0)]) == false) {
+        pirName(l, pirResultAt(f, node, 0), pirEmitStep(l, PirLowOp.STATEMENT, f.nodeAst[node], 0, 0))
+        return
+    }
     if (written.kind != NodeKind.VARIABLE_DECL or nodeIsNull(written.child1) or f.resCount[node] != 1
             or pirIsNumberCollection(program.types, f.valType[pirResultAt(f, node, 0)]) == false) {
         pirRefuse(l, "a zeroed array of another form")
