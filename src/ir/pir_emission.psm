@@ -8,6 +8,7 @@ import ast.types
 import symbols.bindings
 import ir.bridge
 import ir.context
+import ir.views
 
 public struct PirEmission {
     // The function's parameters, and what each instruction so far made.
@@ -166,5 +167,7 @@ public fn pirStepValue(e: PirEmission, operand: Int) -> String {
     if (operand >= 0) { return e.values[operand].clone() }
     let param = ptr_to_node(e.params[0 - operand - 1])
     let store = storageType(mapTypeNode(ptr_to_node(param.child1)))
+    // A parameter that takes the Vec and the index of an element reads what is at the index now.
+    viewsRefreshSlot(e.paramSlots[0 - operand - 1])
     return ir_get_temp_name(ir_load(store, e.paramSlots[0 - operand - 1]))
 }

@@ -430,9 +430,13 @@ internal fn viewsAssign(name: String, value: ASTNode) -> String {
 // Refills the slot of a tracked binding before it is read. A binding that may hold a value
 // that is no view has a null handle then, and its slot is left alone.
 internal fn viewsRefresh(name: String) {
-    let at = viewsSlotOf(name)
+    if (viewsSlotOf(name) >= 0) { viewsRefreshSlot(ir_get_var_slot(name)) }
+}
+
+// The same for the binding in `slot`: a parameter, whose name a later `let` may have taken.
+internal fn viewsRefreshSlot(slot: String) {
+    let at = viewOfSlot.getOr(slot, -1)
     if (at < 0) { return }
-    let slot = ir_get_var_slot(name)
     let handle = ir_get_temp_name(ir_load("ptr", viewHandles[at]))
     let mut done = 0
     if (viewMixed[at]) {

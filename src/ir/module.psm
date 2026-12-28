@@ -480,7 +480,7 @@ private fn generateFunction(func: ASTNode) {
         // a function of one line, called from the loop that matters.
         // Statement by statement, unless PIR lowered this one.
         let lowered = pirPlanStepsOf(node_to_ptr(func))
-        let fromPir = lowered >= 0 and viewParams.length == 0
+        let fromPir = lowered >= 0
         // A function emitted from PIR asks PIR's facts, below; the walk's are for the rest.
         if (irFunctionPinsLocals == false and fromPir == false) {
             let entry = paramRangesEntry(func)
