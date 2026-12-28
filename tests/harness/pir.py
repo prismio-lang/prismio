@@ -1081,3 +1081,64 @@ def run_pir_stored_values_test():
             return False
     print(f"{GREEN}[PASS] pir stored values: answers and ledger unchanged{RESET}")
     return True
+
+
+# Shapes only the statements' walk emitted until 2026-12-28: each was a compile error
+# once a function PIR cannot lower became one.
+_PIR_LAST_SHAPES = (
+    # A name assigned a literal in an arm of a value `if`, where the function keeps names.
+    ("literal arms", "0000100", """import std.io
+import std.string
+import std.mem
+
+private extern fn snprintf(buf: Usize, size: Usize, fmt: String borrow, ...) -> Int
+
+fn main() -> Int {
+    let buf = Buffer.new(32)
+    let radix = 100
+    let fmt = if (radix == 100) { "%07lld" }
+              else if (radix == 120) { "%06llx" }
+              else { "%07llo" }
+    let n = snprintf(buf.address, 31 as Usize, fmt, 100 as I64)
+    let mut out = Buffer.withCapacity(n)
+    for i in 0..<n { out.push(buf.readU8(i)) }
+    println(out.toString())
+    return 0
+}
+"""),
+    # `??` over a call that may answer part of its argument (KNOWN_ISSUES: it leaks).
+    ("a view through `??`", "roof", """import std.io
+
+struct Reading { sensor: String }
+
+fn first(readings: Vec<Reading>) -> String? {
+    if (readings.isEmpty) { return none }
+    return readings[0].sensor
+}
+
+fn main() -> Int {
+    let mut readings: Vec<Reading> = []
+    readings.push(Reading { sensor: "roof" })
+    println(first(readings) ?? "no readings")
+    return 0
+}
+"""),
+)
+
+
+@harness_test(suite="pir", reads=[])
+def run_pir_last_shapes_test():
+    """Shapes PIR was the last to lower: each builds, answers and has no violation."""
+    print(f"\n{BLUE}--- Running pir_last_shapes ---{RESET}")
+    exe = scratch() / ("shapes" + (".exe" if platform.system() == "Windows" else ""))
+    source = scratch() / "shapes.psm"
+    for name, want, program in _PIR_LAST_SHAPES:
+        source.write_text(program, encoding="utf-8")
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "--verify", "-o", str(exe)])
+        ran = run_command([str(exe)]) if built.returncode == 0 else built
+        output = (ran.stdout or "") + (ran.stderr or "")
+        if want not in (ran.stdout or "") or " 0 violation(s)" not in output:
+            print(f"{RED}[FAIL] pir last shapes: {name}: {elide_middle(output)}{RESET}")
+            return False
+    print(f"{GREEN}[PASS] pir last shapes: both build and answer{RESET}")
+    return True

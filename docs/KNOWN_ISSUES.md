@@ -237,6 +237,13 @@ result's owner before the copy existed. A direct return, a struct field and an o
 an argument back and an argument may be someone else's text; where that call built new text, the original is leaked.
 `materialise` as a PIR node, with the callee's signature, would own both.
 
+### A `??` over a call that may return part of its argument leaks what it returns
+
+Run 2026-12-28, `--verify`. With `fn highest(v: Vec<Reading>) -> String?` returning `v[0].sensor`,
+`println(highest(v) ?? "none")` leaks the String: the call hands back a copy, the analysis reads the result as
+possibly the argument's, and nothing releases it. It is the second example of the docs' *When to use Prismio* page.
+`let s = highest(v)` first releases it.
+
 ### A second temporary after a call in the same statement is not released
 
 `let n = measure(make(1)) + measure(same(make(2)))`, where `same` returns its parameter, leaks the second `make`

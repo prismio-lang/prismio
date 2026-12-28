@@ -1443,15 +1443,18 @@ private fn pirOwnedAssign(program: PirProgram, f: PirFunc, l: PirLowering, write
         let read = value >= 0 and l.known[value] and ptr_to_node(stmt.child2).kind == NodeKind.MEMBER_ACCESS_EXPR
             and pirIsElementPart(l, stmt.child2) == false
         if (read and pirHandSecond(l, stmt.child2, value) == false) { return }
+        // A literal is nobody's to release, and the walk's statement makes it.
+        let literal = ptr_to_node(stmt.child2).kind == NodeKind.LITERAL_EXPR
         if (value < 0 or (read == false and ptr_to_node(stmt.child2).kind != NodeKind.IDENTIFIER_EXPR
-                and pirIsElementPart(l, stmt.child2) == false and slice == false and made == false)) {
+                and pirIsElementPart(l, stmt.child2) == false and slice == false and made == false
+                and literal == false)) {
             pirRefuse(l, "a borrowed value of another form")
             return
         }
         pirEmitStep(l, PirLowOp.STATEMENT, at, 0, 0)
         // Another local's value, read by name, stays that local's: a later read of either
         // name is the walk's.
-        if (l.known[value] == false or slice or made or read) {
+        if (l.known[value] == false or slice or made or read or literal) {
             l.typed[value] = stmt.child1
             pirName(l, value, pirEmitStep(l, PirLowOp.NAME_LOAD, at, 0, 0))
         }
@@ -1786,9 +1789,11 @@ public fn pirOwnedDrop(f: PirFunc, l: PirLowering, node: Int) -> Bool {
 }
 
 public fn pirOwnedFinish(f: PirFunc, l: PirLowering) {
-    if (l.pending.length > 0) {
+    // A view is nobody's to release, so none has to take it.
+    for value in l.pending {
+        if (f.valMode[value] == PirMode.VIEW) { continue }
         // Said of where the value was made, which is what nothing takes.
-        let made = f.valDef[l.pending[0]]
+        let made = f.valDef[value]
         if (made >= 0) { l.here = f.nodeAst[made] }
         pirRefuse(l, "an owned call result nothing releases")
     }
