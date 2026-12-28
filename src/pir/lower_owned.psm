@@ -1509,6 +1509,7 @@ private fn pirOwnedAssign(program: PirProgram, f: PirFunc, l: PirLowering, write
         if (read and pirHandSecond(l, stmt.child2, value) == false) { return }
         // A literal is nobody's to release, and the walk's statement makes it.
         let literal = ptr_to_node(stmt.child2).kind == NodeKind.LITERAL_EXPR
+            or ptr_to_node(stmt.child2).kind == NodeKind.NONE_LITERAL_EXPR
         if (value < 0 or (read == false and ptr_to_node(stmt.child2).kind != NodeKind.IDENTIFIER_EXPR
                 and pirIsElementPart(l, stmt.child2) == false and slice == false and made == false
                 and literal == false)) {

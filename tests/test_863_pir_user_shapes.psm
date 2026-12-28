@@ -72,6 +72,51 @@ fn nullablePointers() {
     assert(isAbsent(none) + pointers.length == 2)
 }
 
+fn long(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+
+struct Frame { cells: Array<Int, 2> }
+
+// A `T?` chosen by a value `if` or a `match`, assigned again, and pushed.
+@test
+fn optionalsChosenAndStored() {
+    for turn in 0..<2 {
+        let first = turn == 0
+        let mut name: String? = if (first) { long(1) } else { none }
+        let column: Column? = if (first) { Column { width: 4 } } else { none }
+        let picked: String? = match (turn) { 0 => long(2), _ => none }
+        assert((name == none) != first)
+        assert((column == none) != first)
+        assert((picked == none) != first)
+        name = none
+        assert(name == none)
+        name = long(3)
+        assert(name != none)
+    }
+    let mut names: Vec<String?> = []
+    names.push(none)
+    names.push(long(4))
+    assert(names.length == 2)
+}
+
+// A `Ptr?` chosen by a value `if`, pushed and stored.
+@test
+fn nullablePointersChosen() {
+    for turn in 0..<2 {
+        let chosen: Ptr? = if (turn == 0) { none } else { none }
+        let mut pointers: Vec<Ptr?> = []
+        pointers.push(chosen)
+        assert(isAbsent(pointers[0]) == 1)
+    }
+}
+
+// A fixed array literal stored into a field.
+@test
+fn arrayStoredIntoAField() {
+    let mut frame = Frame { cells: [1, 2] }
+    frame.cells = [3, 4]
+    assert(frame.cells[0] * 10 + frame.cells[1] == 34)
+}
+
 @test
 fn nonePushed() {
     assert(blanks(3) == 3)

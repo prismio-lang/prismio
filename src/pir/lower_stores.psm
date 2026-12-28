@@ -61,6 +61,8 @@ private fn pirStoredOperand(program: PirProgram, f: PirFunc, l: PirLowering, sta
         if (f.op[f.valDef[value]] == PirOp.TAKE) { return pirOperandOf(program, f, l, value) }
         if (f.op[f.valDef[value]] == PirOp.FIELD) { return -1 }
     }
+    // A fixed array of numbers is copied from its address, and owns nothing.
+    if (pirIsNumberArray(program.types, f.valType[value])) { return pirOperandOf(program, f, l, value) }
     let temporary = pirIsTemporary(l, value)
     if (temporary == false and pirReadsBorrow(f, value, source) == false
             and pirReadsVersion(f, l, value, source) == false) {

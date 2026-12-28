@@ -647,13 +647,13 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
 private fn pirIsTakenOver(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, listPtr: Ptr) -> Bool {
     if (pirIsTemporary(l, value) == false) { return false }
     let written = program.types.kind[f.valType[value]]
-    // A future's handle is the collection's once stored.
-    if (written == PirTypeKind.STRING or written == PirTypeKind.TASK) { return true }
-    let list = ptr_to_node(listPtr)
-    let mut kind = program.types.kind[f.valType[value]]
+    let mut kind = written
     if (kind == PirTypeKind.OPTIONAL and program.types.child[f.valType[value]] >= 0) {
         kind = program.types.kind[program.types.child[f.valType[value]]]
     }
+    // A future's handle is the collection's once stored, as a String's buffer is, `T?` or not.
+    if (kind == PirTypeKind.STRING or written == PirTypeKind.TASK) { return true }
+    let list = ptr_to_node(listPtr)
     if ((kind != PirTypeKind.STRUCT and kind != PirTypeKind.VEC) or nodeHasType(list) == false
             or nodeGetType(list).kind != TypeKind.LIST) {
         return false

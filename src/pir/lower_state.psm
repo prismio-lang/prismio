@@ -135,11 +135,8 @@ public fn pirIsNullablePtr(types: PirTypes, valueType: Int) -> Bool {
 }
 
 public fn pirHoldsType(program: PirProgram, valueType: Int, heldAs: PirHeldAs) -> Bool {
-    if (pirIsNumber(program.types, valueType)) { return true }
-    if ((heldAs == PirHeldAs.PARAMETER or heldAs == PirHeldAs.RETURNED or heldAs == PirHeldAs.CALL_RESULT
-            or heldAs == PirHeldAs.ARGUMENT) and pirIsNullablePtr(program.types, valueType)) {
-        return true
-    }
+    // A `Ptr?` is a pointer: it owns nothing, so it goes wherever a number does.
+    if (pirIsNumber(program.types, valueType) or pirIsNullablePtr(program.types, valueType)) { return true }
     if ((heldAs == PirHeldAs.RETURNED or heldAs == PirHeldAs.CALL_RESULT) and pirIsNumberArray(program.types, valueType)) {
         return true
     }
