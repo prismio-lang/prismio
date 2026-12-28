@@ -3688,3 +3688,29 @@ fn main() { println(sum([1, 2], 2)) }
         return False
     print(f"{GREEN}[PASS] {len(want)} loops answered as expected{RESET}")
     return True
+
+
+@harness_test(suite="codegen", reads=["tests/test_861_pir_runs_once.psm"])
+def run_pir_runs_once_debug_test():
+    """The runs-once fixture under `--debug`, which adds no `let` for a temporary.
+
+    A call PIR ran as a step and the walk's emitter then ran again changes what the
+    program counts, and only a `--debug` build meets the walk with those shapes.
+    """
+    print(f"\n{BLUE}--- Running pir_runs_once_debug ---{RESET}")
+    with tempfile.TemporaryDirectory(prefix="prismio-pir-once-") as tmp:
+        exe = Path(tmp) / ("once" + (".exe" if platform.system() == "Windows" else ""))
+        built = run_command([str(PRISMIO_EXE), "build",
+                             str(Path("tests/test_861_pir_runs_once.psm").resolve()),
+                             "--debug", "-o", str(exe)])
+        if built.returncode != 0:
+            print(f"{RED}[FAIL] pir_runs_once_debug: build failed{RESET}")
+            print(built.stdout, built.stderr)
+            return False
+        ran = subprocess.run([str(exe)], capture_output=True, text=True)
+    if ran.returncode != 0:
+        print(f"{RED}[FAIL] pir_runs_once_debug: exit {ran.returncode}{RESET}")
+        print(ran.stdout)
+        return False
+    print(f"{GREEN}[PASS] every call ran once{RESET}")
+    return True

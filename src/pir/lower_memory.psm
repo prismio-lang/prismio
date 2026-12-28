@@ -7,6 +7,7 @@ import ast.nodes
 import ast.types
 import lexer.token
 import pir.types
+import aif.model
 import pir.graph
 import pir.builder
 import pir.plan
@@ -203,7 +204,8 @@ public fn pirLeftToPush(program: PirProgram, f: PirFunc, l: PirLowering, node: I
         let call = ptr_to_node(f.nodeAst[push])
         if (pirIsElementCall(call, "list_set", 3) or pirIsElementCall(call, "slice_set", 3)) { list = call.child2 }
     }
-    if (nodeIsNull(list)) { return false }
+    // A `let`'s literal is the declaration's to make, and the push reads the name.
+    if (nodeIsNull(list) or (l.named and l.letOf.contains(addressOf(f.nodeAst[node]) as U64))) { return false }
     let listType = ptr_to_node(list)
     // A slice's store is the walk's call over the Vec it views, which builds the literal.
     if (nodeHasType(listType) == false or (nodeGetType(listType).kind != TypeKind.SLICE
@@ -599,6 +601,18 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
     }
     // The walk's `let` of such an element reads it itself, and takes no value handed to it.
     if (l.named and lent and f.valBinding[value].equals("") == false) {
+        // With no analysis the collection may be a temporary no `let` was added for: the
+        // call's value is handed over, or the walk would run it again.
+        if (aifAnalysisOff() and pirRunsSomething(basePtr)) {
+            if (pirRunsSomething(indexPtr)) {
+                pirRefuse(l, "an element of a temporary at a computed subscript")
+                return
+            }
+            let whole = pirOperandOf(program, f, l, pirOperandAt(f, node, 0))
+            if (l.ok == false) { return }
+            pirEmitStep(l, PirLowOp.ARG, basePtr, whole, 0)
+            pirDispose(l, pirOperandAt(f, node, 0))
+        }
         return
     }
     if (irPirRereadsElement(f.nodeAst[node]) and pirIsOnlyReadThrough(program, f, value) == false) {
@@ -670,6 +684,10 @@ private fn pirStoredValue(program: PirProgram, f: PirFunc, l: PirLowering, value
 private fn pirIsStorable(program: PirProgram, f: PirFunc, l: PirLowering, value: Int, valuePtr: Ptr, listPtr: Ptr) -> Bool {
     if (pirIsWrittenConstant(valuePtr) or pirIsMovedByName(l, value, valuePtr)
             or pirLeftToReader(f, l, value)) { return true }
+    // With no analysis nothing is owed for a struct a call answered. A literal is not one:
+    // the push builds it where it goes.
+    if (aifAnalysisOff() and program.types.kind[f.valType[value]] == PirTypeKind.STRUCT
+            and ptr_to_node(valuePtr).kind == NodeKind.CALL_EXPR) { return true }
     if (pirHolds(program, f, value, PirHeldAs.COMPUTED) or pirIsTakenOver(program, f, l, value, listPtr)) { return true }
     return pirHolds(program, f, value, PirHeldAs.LENT) and pirIsTemporary(l, value) == false
         and (pirReadsBorrow(f, value, valuePtr) or pirReadsVersion(f, l, value, valuePtr)

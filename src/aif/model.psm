@@ -155,6 +155,10 @@ let mut aifStaticReturns = 0
 // actually enforced rather than the default.
 let mut aifBudget = 200
 
+// Whether this build runs no analysis (`--debug`, SPEC 7.1): no release is inferred, so none
+// is owed.
+public fn aifAnalysisOff() -> Bool { return aifBudget == 0 }
+
 // SPEC 5.4's verdicts, mirroring AIF_PIN_* in src/aifcore/.
 const AIF_PIN_NONE = 0
 const AIF_PIN_HONOURED = 1

@@ -8,6 +8,7 @@ import std.string
 import std.sys
 import ast.nodes
 import pir.types
+import aif.model
 import pir.graph
 import pir.builder
 import pir.plan
@@ -521,7 +522,9 @@ private fn pirLowerShort(program: PirProgram, f: PirFunc, l: PirLowering, branch
 // Whether the walk binds this arm's names as it would in its own `match`: a read of a local
 // or a parameter, taking nothing out of it and reusing none of it.
 private fn pirCheckPattern(l: PirLowering, at: Ptr, arm: ASTNode) {
-    if (ptr_to_node(at).kind != NodeKind.IDENTIFIER_EXPR and pirIsElementPart(l, at) == false) {
+    // With no analysis no temporary is hoisted to a `let`, and nothing is owed for it.
+    if (ptr_to_node(at).kind != NodeKind.IDENTIFIER_EXPR and pirIsElementPart(l, at) == false
+            and aifAnalysisOff() == false) {
         pirRefuse(l, "a payload `match` of a computed value")
         return
     }
@@ -579,6 +582,20 @@ private fn pirLowerMatch(program: PirProgram, f: PirFunc, l: PirLowering, branch
     let mut subject = 0
     if (payload) { subject = pirEmitStep(l, PirLowOp.NOTHING, at, 0, 0) }
     else { subject = pirOperandOf(program, f, l, selector) }
+    // A scrutinee a step computed is handed to the walk, which would otherwise run it again.
+    let scrutinee = ptr_to_node(written.child1)
+    let tag = f.valDef[selector]
+    if (payload and aifAnalysisOff() and scrutinee.kind != NodeKind.IDENTIFIER_EXPR
+            and pirIsElementPart(l, written.child1) == false) {
+        if (tag < 0 or f.op[tag] != PirOp.FIELD) {
+            pirRefuse(l, "a payload `match` of a computed value")
+            return
+        }
+        let whole = pirOperandOf(program, f, l, pirOperandAt(f, tag, 0))
+        if (l.ok == false) { return }
+        pirEmitStep(l, PirLowOp.ARG, written.child1, whole, 0)
+        pirDispose(l, pirOperandAt(f, tag, 0))
+    }
     let mut own = 0
     if (added and pirOwnedStored(program, f, l, branch) > 0) { own = 1 }
     // Sema found the patterns to cover the type, and a result is read after the arms: no
@@ -679,6 +696,13 @@ private fn pirLowerRegion(program: PirProgram, f: PirFunc, l: PirLowering, reg: 
                 and f.resCount[node] == 1 and pirIsChainValue(l, f.nodeAst[node])) {
             pirRegionsAt(l, f.nodeAst[node], floor)
             pirHandChainRoot(f, l, node)
+            // A view's `let` reads the element itself, over the call's value: a step here
+            // would read it a second time.
+            if (l.named and aifAnalysisOff() and pirIsViewLetSource(f, l, f.nodeAst[node])) {
+                pirLowerWrites(program, f, l, reg, node, floor)
+                node = f.nodeNext[node]
+                continue
+            }
             let value = pirResultAt(f, node, 0)
             l.typed[value] = f.nodeAst[node]
             pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))

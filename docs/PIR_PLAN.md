@@ -2145,22 +2145,26 @@ loaded the base after the call, so a call that replaced it was read through.
 the walk's own statements record where the view came from. Probing it found a crash both emitters had: a copy of
 that temporary re-fetched through a null handle when the other arm had run (`ir/views.psm`; test_860).
 
-**The rest, counted (2026-12-28). The total is not zero.** A compiler that logs every refusal ran the whole suite
-(1224 tests), built the library, and built the corpus under each build flag.
+**The rest, counted and lowered (2026-12-28).** The first full count logged every refusal over the suite, the
+library and each build flag, and found three kinds the earlier zeros had missed, because no count passed `--debug`:
+47 functions of the corpus under `--debug`, the six port I/O builtins of `std.sys.port` on x86, and one harness
+inline source. All are lowered. The corpus, `src/main.psm`, `-g`, `--debug`, `-O0`, `--verify`,
+`--overflow-checks`, `--contract-checks`, x86-64 and the freestanding fixtures refuse nothing.
 
-| Built | Refused |
-|---|---:|
-| the corpus with `--debug`, with or without `-g` | 47: 34 an owned call result no `let` binds, 8 a merged `Vec<Node>`, 3 a `let` no step binds, 2 others |
-| `src/main.psm` with `--debug` | 0 |
-| `std.sys.port`, on any x86 build of it | 6: the port I/O builtins |
-| a harness inline source (`pir_settle`, `counted_holder`, `--debug`) | 1: a computed `Point` |
-| the corpus with `std` compiled from source, `-O0`, `--verify`, `--overflow-checks`, `--contract-checks` | 0 |
-| `data_placement_probe`, `module_asm_probe`, AArch64 and x86-64 | 0 |
+What `--debug` needed: with no analysis nothing is released and sema adds no `let` for a temporary, so a call's
+result waits for the step that takes it, a computed scrutinee is handed to the walk, and a view's `let` over a
+temporary's element hands the walk the call's value and emits no read of its own.
 
-The earlier counts never passed `--debug`, so their zeros hold for the other builds only. The fixtures that do not
-build alone are compiled by the suite as parts of their programs, and logged nothing beyond the rows above.
-`--debug` and the port builtins are what stand between here and deleting the walk. L4 is a shadow only, which does
-not block it (§20.7).
+**A call written once has to run once, and zero refusals did not show that.** Comparing the two emitters' calls per
+function found it: PIR ran a step and the walk then built the same expression from the source. Two of these were in
+the default build: a `??` a struct literal stores, and `&v[f()]` (also `&mut`, assigned or passed). The compiler's
+own `aif_profile_load` computed one `??` twice. `tests/test_861_pir_runs_once.psm` counts the calls, and
+`pir_runs_once_debug` builds it under `--debug`. Recheck a new shape this way, not by refusals alone.
+
+Still differing and unexamined, both emitters passing the ledger audit: in eight test functions the walk emits one
+more `__aif_release_*` call than PIR (a release build, the same before this change).
+
+L4 is a shadow only, which does not block deleting the walk (§20.7).
 
 #### Order
 

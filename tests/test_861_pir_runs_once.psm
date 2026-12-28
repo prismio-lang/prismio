@@ -1,0 +1,89 @@
+// A call written once runs once, in every build. PIR runs it as a step, so whatever the
+// walk then builds around it -- a `??` a literal stores, an address of an element, a `let`
+// that views a temporary's element -- has to take that step's value and not run it again.
+// `--debug` adds no `let` for a temporary, so it is where these shapes meet the walk.
+
+import std.io
+import std.string
+
+let mut hits = 0
+
+struct Named { name: String, age: Int }
+struct Field { item: String, pad: Int }
+struct Count { item: Int, pad: Int }
+
+fn index() -> Int { hits = hits + 1  return 0 }
+fn missing() -> String? { hits = hits + 1  return none }
+fn absent() -> Int? { hits = hits + 1  return none }
+
+fn roster(i: Int) -> Vec<Named> {
+    hits = hits + 1
+    let mut v: Vec<Named> = []
+    v.push(Named { name: "a-long-name-over-twelve-bytes".concat("!"), age: i })
+    return v
+}
+
+fn words(i: Int) -> Vec<String> {
+    hits = hits + 1
+    let mut v: Vec<String> = []
+    v.push("a-long-word-over-twelve-bytes".concat("!"))
+    v.push("another-long-word-over-twelve".concat("?"))
+    return v
+}
+
+fn bump(p: Ptr<mut Int>) -> Int { return *p }
+
+fn parse(text: String) -> Result<String, String> {
+    hits = hits + 1
+    return Result<String, String>.Ok(text.concat("-parsed-with-a-long-suffix"))
+}
+
+fn once(what: String) -> Int {
+    let ran = hits
+    hits = 0
+    if (ran == 1) { return 0 }
+    print("FAIL ran ")
+    print(ran)
+    print(" times: ")
+    println(what)
+    return 1
+}
+
+fn main() -> Int {
+    let mut bad = 0
+
+    let a = Field { item: missing() ?? "a-long-fallback-over-twelve".concat("!"), pad: 1 }
+    bad = bad + once("a `??` a String field stores")
+    let b = Count { item: absent() ?? 2, pad: 1 }
+    bad = bad + once("a `??` a number field stores")
+
+    let mut v: Vec<Int> = []
+    v.push(5)
+    let p = &mut v[index()]
+    bad = bad + once("`&mut v[f()]` in a `let`")
+    let q = &v[index()]
+    bad = bad + once("`&v[f()]` in a `let`")
+    let n = bump(&mut v[index()])
+    bad = bad + once("`&mut v[f()]` as an argument")
+    let mut other = 0
+    let mut r = &mut other
+    r = &mut v[index()]
+    bad = bad + once("`&mut v[f()]` assigned")
+
+    let first = roster(1)[0]
+    bad = bad + once("a `let` of a struct element of a temporary")
+    let word = words(1)[1]
+    bad = bad + once("a `let` of a String element of a temporary")
+    let length = words(1)[0].length
+    bad = bad + once("a field of an element of a temporary")
+
+    match (parse("x")) {
+        Result.Ok(t) => { if (t.length == 0) { bad = bad + 1 } }
+        Result.Err(e) => { bad = bad + 1 }
+    }
+    bad = bad + once("a `match` on a call")
+
+    if (a.item.length == 0 or b.item != 2 or *p != 5 or *q != 5 or *r != 5 or n != 5) { bad = bad + 1 }
+    if (first.age != 1 or word.length == 0 or length == 0) { bad = bad + 1 }
+    return bad
+}

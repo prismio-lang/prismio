@@ -6001,7 +6001,7 @@ private fn callTakesOneArgument(expr: ASTNode) -> Bool {
 }
 
 // `a ?? b`, which sema made the call `optionCoalesce(a, b)` (generateCoalesce).
-internal fn irCallIsCoalesce(call: ASTNode) -> Bool {
+public fn irCallIsCoalesce(call: ASTNode) -> Bool {
     if (nodeIsNull(call.child1)) { return false }
     let name = ptr_to_node(call.child1).s1
     return langNameIsInstance(name, LangItem.OPTION_COALESCE)
@@ -7067,6 +7067,11 @@ private fn irGenerateHeldArgument(argument: ASTNode, kept: Bool, holds: Argument
 // an element read out of a counted Vec, and a field's release gives one back, so the store
 // takes it. Where nothing releases what is stored, the element is never released.
 internal fn irGenerateStoredValue(value: ASTNode) -> String {
+    // A `??` a PIR step already computed: built again, it would run again.
+    if (value.kind == NodeKind.CALL_EXPR and irCallIsCoalesce(value) and irHandedAny()) {
+        let handed = irHandedValue(node_to_ptr(value))
+        if (handed.equals("") == false) { return handed }
+    }
     if (value.kind == NodeKind.CALL_EXPR and irCallIsCoalesce(value) and nodeExists(value.child2)) {
         return generateCoalesce(value, true)
     }

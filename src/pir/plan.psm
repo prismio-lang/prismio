@@ -33,6 +33,9 @@ private let mut pirSpillType: Vec<String>
 // The values that end in an `and`/`or` arm, by the call that makes them.
 private let mut pirArmDrops: HashMap<U64, Int>
 private let mut pirArmDropCount = 0
+// Each `??` a struct literal stores, which its step computes as the store does.
+private let mut pirStored: HashMap<U64, Int>
+private let mut pirStoredCount = 0
 // The bindings released on every path that does not return them, by their initialiser;
 // for each return that carries one out, which; and the slot codegen gave each.
 private let mut pirPathMade: HashMap<U64, Int>
@@ -186,6 +189,19 @@ public fn pirPlanIsArmDrop(node: Ptr) -> Bool {
 }
 
 public fn pirPlanArmDrops() -> Int { return pirArmDropCount }
+
+public fn pirPlanStore(at: Ptr) {
+    if (pirStoredCount == 0) { pirStored = HashMap<U64, Int>() }
+    let key = addressOf(at) as U64
+    if (pirStored.contains(key)) { return }
+    pirStored.insert(key, 1)
+    pirStoredCount = pirStoredCount + 1
+}
+
+public fn pirPlanIsStore(at: Ptr) -> Bool {
+    if (pirStoredCount == 0) { return false }
+    return pirStored.contains(addressOf(at) as U64)
+}
 
 public fn pirPlanPathBinding(init: Ptr) {
     if (pirPathCount == 0) {
@@ -399,6 +415,8 @@ public fn pirPlanReset() {
     pirDelayedCount = 0
     pirArmDrops = HashMap<U64, Int>()
     pirArmDropCount = 0
+    pirStored = HashMap<U64, Int>()
+    pirStoredCount = 0
     pirPathMade = HashMap<U64, Int>()
     pirPathCount = 0
     pirKeptBy = HashMap<U64, U64>()
