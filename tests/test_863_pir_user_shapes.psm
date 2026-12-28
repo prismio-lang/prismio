@@ -62,6 +62,16 @@ fn blanks(n: Int) -> Int {
     return elements.length
 }
 
+// A Vec of `Ptr?`, and a `none` of one passed on.
+fn isAbsent(p: Ptr?) -> Int { return if (p == none) { 1 } else { 0 } }
+
+@test
+fn nullablePointers() {
+    let mut pointers: Vec<Ptr?> = []
+    pointers.push(none)
+    assert(isAbsent(none) + pointers.length == 2)
+}
+
 @test
 fn nonePushed() {
     assert(blanks(3) == 3)

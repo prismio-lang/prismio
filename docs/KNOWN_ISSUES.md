@@ -144,6 +144,20 @@ stored in a struct field or a `Vec` is not. A `--verify` build stops the later a
 - A literal table read at a stride that is not a power of two keeps its bounds check: PIR's facts follow only a
   power-of-two residue (`src/ir/strides.psm` follows any, and only seeds what calls pass and arrays hold).
 
+## Shapes PIR refuses that the deleted AST walk compiled
+
+Error P1169. Run 2026-12-28, 720 generated programs against the compiler built at `f3584675`; no difference in
+behaviour, and these no longer build:
+
+- A `String?` or `S?` local given by a value `if` or `match`, or assigned again; `push(none)` mixed with `String?`
+  values.
+- A `Ptr?` chosen by a value `if` or `match`, pushed, or stored into a field.
+- An `Array<Int, 2>` stored into a field or a global.
+
+### A value `if` over two named arrays of numbers
+
+`let mut a = if (c) { x } else { y }` then `a[0] = 9` is P1169. The walk built it, and the program stopped at run time.
+
 ## Element views
 
 The rule is [SPEC 8.4](aif/spec/SPEC.md): a view of an element is the Vec and an index, and reads what is

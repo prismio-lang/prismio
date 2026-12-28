@@ -2187,7 +2187,7 @@ differ because a build with a workload no longer emits the profile pass's steps 
 two-mode tests assert on one build against the walk's answers, recorded in `tests/walk_answers.json`.
 
 **What the corpus did not cover.** Zero refusals over the corpus did not mean zero over programs. Built after the
-deletion, coreutils and `libavcodec` hit five shapes, four the walk had covered and one that had already crashed:
+deletion, coreutils and `libavcodec` hit four shapes in five programs, three the walk had covered and one that had already crashed:
 a value `if` over two literal arrays of Strings, a drop inside a `region` of a value made outside it, a `none`
 pushed into a Vec of optional structs, and a stored copy of a number parameter (test_863). After the fixes, 245
 files under five flag sets hit no refusal, and every build the `f3584675` compiler made still builds. A new kind of

@@ -93,10 +93,11 @@ public fn pirIsLentElement(types: PirTypes, valueType: Int) -> Bool {
         or kind == PirTypeKind.TASK
 }
 
-// A Vec a call can hand this function to own: of numbers, Strings, structs or Vecs.
+// A Vec a call can hand this function to own: of numbers, `Ptr?`s, Strings, structs or Vecs.
 public fn pirIsMadeCollection(types: PirTypes, valueType: Int) -> Bool {
     return types.kind[valueType] == PirTypeKind.VEC and types.child[valueType] >= 0
-        and (pirIsPlain(types, types.child[valueType]) or pirIsLentElement(types, types.child[valueType]))
+        and (pirIsPlain(types, types.child[valueType]) or pirIsNullablePtr(types, types.child[valueType])
+            or pirIsLentElement(types, types.child[valueType]))
 }
 
 // A value a release is owed for: what a call or a literal makes of one is bound to its
@@ -489,6 +490,7 @@ public fn pirOperandOf(program: PirProgram, f: PirFunc, l: PirLowering, value: I
         return 0
     }
     pirLowerCompute(program, f, l, node)
+    if (l.ok and l.known[value] == false) { pirRefuse(l, "an operand no step made") }
     return l.made[value]
 }
 
@@ -532,6 +534,13 @@ public fn pirLowerCompute(program: PirProgram, f: PirFunc, l: PirLowering, node:
     }
     let value = pirResultAt(f, node, 0)
     if (l.known[value]) { return }
+    // A `none` of a `Ptr?` is the null pointer itself.
+    if (f.op[node] == PirOp.CONST and written.kind == NodeKind.NONE_LITERAL_EXPR
+            and pirIsNullablePtr(program.types, f.valType[value])) {
+        l.typed[value] = f.nodeAst[node]
+        pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
+        return
+    }
     // A `none` of an owned optional is written by whatever takes it.
     if (f.op[node] == PirOp.CONST and written.kind == NodeKind.NONE_LITERAL_EXPR
             and program.types.kind[f.valType[value]] == PirTypeKind.OPTIONAL
