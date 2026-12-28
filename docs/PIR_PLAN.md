@@ -2193,6 +2193,25 @@ pushed into a Vec of optional structs, and a stored copy of a number parameter (
 files under five flag sets hit no refusal, and every build the `f3584675` compiler made still builds. A new kind of
 program is where the next one will show.
 
+#### 2026-12-28: the gap between the two range provers, by loop
+
+Both provers printed per loop, over `tests/`, the hosted benchmarks and `src/main.psm`. The syntax pass
+(`ir.ranges`) proves something in 410 loops. The graph's shadow proves the same number of accesses in 148, fewer in
+262, more in none; in 53 further loops only the graph proves anything. The 262 by what the graph does not handle,
+overlapping:
+
+| | Loops |
+|---|---:|
+| An index that is not the loop's counter | 185 |
+| A `while` | 150 |
+| A call in the body | 119 |
+| Sized arrays | 35 |
+| An inner loop | 21 |
+
+A proof count is not the whole decision. `RangeDecision` also carries the `nsw` marks on index arithmetic, the
+element bases loaded in the preheader and the facts `relations` adds for a merge's cursor, so a prover that
+replaces the two passes has to produce those too. Nothing has moved.
+
 ## 21 · Alternatives considered and rejected
 
 | Alternative | Why not |
