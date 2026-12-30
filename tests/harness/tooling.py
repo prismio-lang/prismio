@@ -1108,6 +1108,29 @@ def run_index_test():
         if fixes != [{"addImport": "std.fs"}]:
             problems.append(f"the missing import should carry a fix, got {fixes} from {done.stderr[:300]}")
 
+    # A check that fails leaves calls as written: each must still land on its receiver's type, never on the
+    # first function of that name.
+    with tempfile.TemporaryDirectory(prefix="prismio-index-") as tmp:
+        root = Path(tmp).resolve()
+        for name, visibility in (("a", "private"), ("b", "internal")):
+            (root / f"{name}.psm").write_text(
+                f"public struct {name.upper()} {{ public n: Int }}\n"
+                f"impl {name.upper()} {{\n"
+                f"    {visibility} fn bump(self) {{}}\n"
+                f"    public fn run{name.upper()}(self) {{ self.bump() }}\n"
+                "}\n")
+        (root / "main.psm").write_text("import a\nimport b\n\nfn main() {\n    B { n: 2 }.runB()\n}\n")
+        out = root / "out.idx"
+        done = subprocess.run([str(PRISMIO_EXE), "check", str(root / "main.psm"), "--emit-index", str(out)],
+                              capture_output=True, text=True, env=dict(os.environ, PRISMIO_INTERNAL_HOSTED="1"))
+        records = [json.loads(line) for line in out.read_text().splitlines()] if out.exists() else []
+        files = {r["id"]: Path(r["path"]).name for r in records if r["k"] == "file"}
+        by_id = {r["id"]: r for r in records if r["k"] == "decl"}
+        found = sorted((files[r["f"]], files[by_id[r["to"]]["f"]]) for r in records
+                       if r["k"] == "ref" and r["to"] >= 0 and by_id[r["to"]]["name"] == "bump" and r["role"] == "call")
+        if done.returncode == 0 or found != [("a.psm", "a.psm"), ("b.psm", "b.psm")]:
+            problems.append(f"after a failed check, `self.bump()` points at {found}")
+
     if problems:
         print(f"{RED}[FAIL] index{RESET}")
         for problem in problems:

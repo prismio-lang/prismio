@@ -17,6 +17,7 @@
 import ast.call_labels
 import ast.nodes
 import ast.types
+import common.diagnostics
 import common.source_files
 import fmt.scan
 import index.collect
@@ -361,7 +362,11 @@ fn ixLeaveGenerics(inout w: IxWalk) {
 // The name of the type an expression's value has, with the generic arguments and the instance mark
 // taken off: `Box$Int` and `Box<Int>` are `Box`.
 fn ixTypeHead(node: ASTNode) -> String {
-    let shown = ixNodeType(node)
+    return ixHeadOfType(ixNodeType(node))
+}
+
+// `Vec<Int>?` is `Vec`.
+fn ixHeadOfType(shown: String) -> String {
     let mut end = shown.length
     let angle = shown.indexOf("<")
     if (angle >= 0 and angle < end) { end = angle }
@@ -381,6 +386,51 @@ fn ixFunctionByName(ix: Ix, name: String, owner: String) -> Int {
         at = ix.dOverload[at]
     }
     return first
+}
+
+// The function a call names when sema did not say, `receiver` being what it is called on (or its first
+// argument). Where sema ran (a check that passed, or `--partial`) it is the overload for the receiver's type,
+// else the first of the name. A failed check stops before sema and the types are mostly missing, so only a
+// match with no rival is taken: -1 rather than another type's.
+fn ixCalledFunction(ix: Ix, w: IxWalk, receiver: Ptr, name: String, method: Bool) -> Int {
+    let mut type = "".clone()
+    let mut variable = "".clone()
+    if (nodeExists(receiver)) {
+        let node = ptr_to_node(receiver)
+        type = ixTypeHead(node)
+        if (node.kind == NodeKind.IDENTIFIER_EXPR) { variable = node.s1.clone() }
+    }
+    if (diag_error_count() == 0 or diag_partial()) {
+        if (method) { return ixFunctionByName(ix, name, "") }
+        return ixFunctionByName(ix, name, type)
+    }
+    let first = ix.byFn.get(name)
+    if (first < 0) { return first }
+    if (type.equals("") and variable.equals("") == false) {
+        let mut known = ixLookupLocal(w, variable)
+        if (known < 0) { known = ix.byGlobal.get(variable) }
+        if (known >= 0) { type = ixHeadOfType(ix.dType[known]) }
+    }
+    if (ix.dOverload[first] < 0) {
+        if (method == false) { return first }
+        // `items.push(x)` must not land on the one library type that happens to declare a `push`.
+        if (type.equals("")) {
+            if (ix.dUser[first]) { return first }
+            return 0 - 1
+        }
+        if (ix.dRecv[first].equals(type) or ix.dRecv[first].equals("")) { return first }
+        return 0 - 1
+    }
+    let mut found = 0 - 1
+    let mut at = first
+    while (at >= 0) {
+        if (type.equals("") == false and ix.dRecv[at].equals(type)) {
+            if (found >= 0) { return 0 - 1 }
+            found = at
+        }
+        at = ix.dOverload[at]
+    }
+    return found
 }
 
 fn ixWalkChain(inout ix: Ix, inout src: IxSources, inout w: IxWalk, head: Ptr, role: String) {
@@ -718,9 +768,7 @@ fn ixWalkCall(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node: ASTNode
         }
         if (target < 0 and local == 0 - 2) {
             // No symbol: a generic template's body, or a builtin the compiler provides.
-            let mut owner = "".clone()
-            if (nodeExists(node.child2)) { owner = ixTypeHead(ptr_to_node(node.child2)) }
-            target = ixFunctionByName(ix, name, owner)
+            target = ixCalledFunction(ix, w, node.child2, name, false)
             if (target < 0) { target = ix.byGlobal.get(name) }
         }
         if (target >= 0) {
@@ -768,7 +816,7 @@ fn ixWalkCall(inout ix: Ix, inout src: IxSources, inout w: IxWalk, node: ASTNode
             if (slot >= 0 and dotted >= 2 and ixKindAt(src, slot, dotted - 1) == FmtKind.DOT) {
                 ixEmitTypeHead(ix, src, w, callee.file, slot, dotted - 2)
             }
-            let method = ixFunctionByName(ix, callee.s1, "")
+            let method = ixCalledFunction(ix, w, callee.child1, callee.s1, true)
             if (method >= 0) {
                 target = method
                 ixEmitRef(ix, src, w, callee, callee.s1, method, "call", ixNodeType(node), "")
