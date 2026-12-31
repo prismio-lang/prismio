@@ -44,7 +44,7 @@ fn diesInside(sink a: Vec<Int>) -> Int {
 fn handsBack(sink a: Vec<Int>) -> Vec<Int> { return a }
 fn sends(sink a: String) {
     let c = Channel<String>(1)
-    c.send(a)
+    join c.send(a)
     c.close()
     c.free()
 }
@@ -179,7 +179,7 @@ fn inALoopThatContinues() {
 fn sent() -> Int {
     let s = text(1)
     let c = Channel<String>(1)
-    c.send(same(s))
+    join c.send(same(s))
     c.close()
     return s.length
 }

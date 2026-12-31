@@ -2267,7 +2267,31 @@ private fn semaCallExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
                     nodeSetType(expr, typeInvalid())
                     return typeInvalid()
                 }
+                // `send` and `receive` wait, so each is written `await` or `join`, which asks
+                // for the call with i3 = 7 and is answered 8, as for an `async fn`.
+                let waits = chanMethod.equals("send") or chanMethod.equals("receive")
+                let waited = waits and expr.i3 == 7
+                if (waits and waited == false and semaInTaskBody() == false) {
+                    semaErrorAt(callee, diagQuote(chanMethod).concat(
+                        " waits, so it is written `await` in an `async fn` and `join` elsewhere"))
+                    nodeSetType(expr, typeInvalid())
+                    return typeInvalid()
+                }
                 let chanLowered = semaChannelLower(expr, chanMethod, target, expr.child2)
+                if (chanLowered == semaVecRewritten() and waited) {
+                    // `send` became `chan_send(c, v) != 0`, so the call is its left side.
+                    let mut lowered = expr
+                    if (chanMethod.equals("send")) { lowered = ptr_to_node(expr.child1) }
+                    semaChannelMarkWaited(ptr_to_node(lowered.child1))
+                    if (chanMethod.equals("receive")) {
+                        let taken = monoCopyOne(node_to_ptr(expr))
+                        semaBecomeCall(expr, "prismio_channel_received", node_to_ptr(taken))
+                    }
+                    expr.i3 = 0
+                    let answered = semaExpr(module, expr)
+                    expr.i3 = 8
+                    return answered
+                }
                 if (chanLowered == semaVecRewritten()) { return semaExpr(module, expr) }
                 if (chanLowered == semaVecRejected()) { return typeInvalid() }
             }
@@ -2848,7 +2872,7 @@ private fn semaJoinExpr(module: ASTNode, expr: ASTNode) -> TypeInfo {
     }
     if (direct and handle.i3 == 8) {
         if (isAwait == false) { semaBlockingHere(expr, "`join`") }
-        expr.kind = NodeKind.CALL_EXPR
+        expr.kind = handle.kind
         expr.s1 = handle.s1.clone()
         expr.s2 = handle.s2.clone()
         expr.i1 = handle.i1
@@ -4282,7 +4306,8 @@ private fn semaRuntimeSpawnCheck(call: ASTNode, retT: TypeInfo) {
     while (nodeExists(argPtr)) {
         let argNode = ptr_to_node(argPtr)
         let argT = nodeGetType(argNode)
-        if (typeIsValid(argT) and typeIsScalarOptionalInner(argT) == false) {
+        // A `Channel` is one word, and semaTaskArgs has seen that its parameter is `sink`.
+        if (typeIsValid(argT) and typeIsScalarOptionalInner(argT) == false and typeIsChannel(argT) == false) {
             semaErrorAt(argNode, "a task on a `Runtime` cannot take this ".concat(typeDisplay(argT), " yet"))
             diag_note("call a plain `async fn` by name: not a method, and not overloaded or generic")
         }
@@ -4821,6 +4846,13 @@ private fn semaCheckCalleeTier(at: ASTNode, decl: ASTNode) {
     let calleeTier = headerTier(diag_file_header(decl.file))
     if (callerTier != 0 or calleeTier != 1) { return }
     semaFreestandingRuntimeDependency(at, "calling ".concat(diagQuote(semaTemplateName(decl.s1))))
+}
+
+// Whether the function being checked is a generated task, which takes what it was handed with
+// a bare `receive`.
+private fn semaInTaskBody() -> Bool {
+    if (nodeIsNull(semaModeFunction)) { return false }
+    return ptr_to_node(semaModeFunction).s1.startsWith("Task".concat(monoSeparator()))
 }
 
 // Something that waits, written in the function being checked. A generated task takes what it

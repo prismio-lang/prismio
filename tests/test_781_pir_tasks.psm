@@ -44,7 +44,7 @@ fn future(n: Int) -> Int {
 
 fn produce(jobs: Channel<Job>, count: Int) -> Int {
     for i in 0..<count {
-        let _ = jobs.send(Job { seed: i })
+        let _ = join jobs.send(Job { seed: i })
     }
     jobs.close()
     return count
@@ -52,10 +52,7 @@ fn produce(jobs: Channel<Job>, count: Int) -> Int {
 
 fn drain(jobs: Channel<Job>) -> Int {
     let mut total = 0
-    loop {
-        let taken = jobs.receive()
-        if (taken == none) { break }
-        let job = expect(taken)
+    for job in jobs {
         total = total + job.seed
     }
     return total

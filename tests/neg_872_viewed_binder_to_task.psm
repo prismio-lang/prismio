@@ -1,0 +1,17 @@
+// A binder of something that is still named elsewhere views it, so a task cannot own it.
+import std.task.runtime
+
+struct Note { text: String }
+enum E { Bad }
+
+fn note() -> Result<Note, E> { return Result.Ok(Note { text: "a".concat("b") }) }
+
+async fn take(sink v: Note) { }
+
+@expect("P4001", message: "a task takes a value it can own: a local, or a new value")
+fn fromLocal(runtime: Runtime) {
+    let held = note()
+    scope(runtime) {
+        if let Result.Ok(n) = held { spawn take(n) }
+    }
+}

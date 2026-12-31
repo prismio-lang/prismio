@@ -7,7 +7,6 @@
 // expect-error: `readLine` blocks the thread
 // expect-error: `run` blocks the thread
 // expect-error: `wait` blocks the thread
-// expect-error: `send` on a `Channel` blocks the thread
 // expect-error: `receive` on a `Channel` blocks the thread
 import std.io
 import std.process
@@ -46,12 +45,12 @@ async fn reads() {
 
 async fn sends() {
     let c = Channel<String>(1)
-    c.send("a")
+    join c.send("a")
 }
 
 async fn receives() {
     let c = Channel<String>(1)
-    let r = c.receive()
+    for message in c { }
 }
 
 async fn children() {
@@ -64,7 +63,7 @@ async fn children() {
 // Run on threads and never on a Runtime, so it may wait.
 async fn threads() {
     let c = Channel<String>(1)
-    c.send("a")
+    join c.send("a")
     sleep(Duration.fromMillis(1))
 }
 

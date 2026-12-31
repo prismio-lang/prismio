@@ -185,7 +185,7 @@ struct ChurnSource {
 
 fn churnProduce(out: Channel<ChurnFrag>, source: ChurnSource) -> Int {
     for i in 0..<source.count {
-        out.send(churnFragment(i))
+        join out.send(churnFragment(i))
     }
     out.close()
     return source.count
@@ -196,17 +196,14 @@ fn churnProduce(out: Channel<ChurnFrag>, source: ChurnSource) -> Int {
 // the producer's thread.
 fn churnTrim(in_ch: Channel<ChurnFrag>, out_ch: Channel<ChurnFrag>) -> Int {
     let mut acc: I64 = 0
-    loop {
-        let taken = in_ch.receive()
-        if (taken == none) { break }
-        let mut frag = expect(taken)
+    for frag in in_ch {
         acc = (acc * 31 + churnFragSum(frag)) % CHURN_MOD
         for i in 0..<frag.nodes.length {
             if (frag.nodes[i].value % 3 == 0) {
                 frag.nodes[i].edges = Vec<Int>.withCapacity(0)
             }
         }
-        out_ch.send(frag)
+        join out_ch.send(frag)
     }
     out_ch.close()
     return acc as Int
@@ -233,10 +230,7 @@ fn churnTransfer(scale: Int) -> I64 {
     }
     let mut checksum: I64 = 0
     let mut seen = 0
-    loop {
-        let taken = ch2.receive()
-        if (taken == none) { break }
-        let frag = expect(taken)
+    for frag in ch2 {
         checksum = (checksum * 31 + churnFragSum(frag)) % CHURN_MOD
         recent[seen % ring] = frag
         seen = seen + 1

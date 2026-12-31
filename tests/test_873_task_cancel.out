@@ -1,0 +1,26 @@
+-- whole scope
+cancelled 1
+cancelled 2
+still cancelled 1
+still cancelled 2
+-- one handle
+cancelled 3
+still cancelled 3
+cancelled 4
+still cancelled 4
+-- time limit
+cancelled 5
+still cancelled 5
+-- channels
+receive cancelled
+send answered false after 2
+left message 0
+left message 1
+-- server
+accept cancelled
+-- after
+cancelled 6
+still cancelled 6
+-- handed
+receive cancelled
+end

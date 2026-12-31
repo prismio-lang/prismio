@@ -1,0 +1,139 @@
+// Channels between tasks on one thread, and between a task and plain code: `await` in a task,
+// `join` outside it. A send to a full channel and a receive from an empty one park the task,
+// and a close wakes both. Every message is taken, so `--verify` owes nothing.
+import std.io
+import std.task.runtime
+
+struct Msg { text: String }
+struct Job { n: Int }
+struct Note { text: String }
+
+async fn produce(sink out: Channel<Job>, count: Int) {
+    for i in 0..<count {
+        if (!await out.send(Job { n: i })) { return }
+    }
+    out.close()
+}
+
+async fn relay(sink jobs: Channel<Job>, sink notes: Channel<Note>) {
+    while let Result.Ok(job) = await jobs.receive() {
+        if (!await notes.send(Note { text: "job ".concat(job.n.toString()) })) { return }
+    }
+    notes.close()
+}
+
+async fn collect(sink notes: Channel<Note>, sink total: Channel<Job>) {
+    let mut length = 0
+    while let Result.Ok(note) = await notes.receive() {
+        length = length + note.text.length
+    }
+    await total.send(Job { n: length })
+}
+
+// thread -> task
+async fn drain(sink c: Channel<Msg>, sink done: Channel<Msg>) {
+    let mut n = 0
+    loop {
+        let got = await c.receive()
+        match (got) {
+            Result.Ok(m) => { n = n + 1 }
+            Result.Err(e) => { break }
+        }
+    }
+    await done.send(Msg { text: n.toString() })
+}
+
+// task -> thread
+async fn emit(sink c: Channel<Msg>, count: Int) {
+    for i in 0..<count { await c.send(Msg { text: i.toString() }) }
+    c.close()
+}
+
+// nobody takes: the queue fills, then a close wakes the sender, which gets false
+async fn stuck(sink c: Channel<Msg>, sink done: Channel<Msg>) {
+    let mut sent = 0
+    while await c.send(Msg { text: "x".concat(sent.toString()) }) { sent = sent + 1 }
+    await done.send(Msg { text: "stuck after ".concat(sent.toString()) })
+}
+
+async fn closer(sink c: Channel<Msg>) {
+    await pause(20)
+    c.close()
+}
+
+// a helper a task reaches, and the same one a plain caller joins
+async fn one(c: Channel<Msg>) -> Int {
+    if let Result.Ok(m) = await c.receive() { return m.text.length }
+    return -1
+}
+
+async fn helper(sink c: Channel<Msg>, sink done: Channel<Msg>) {
+    let n = await one(c)
+    await done.send(Msg { text: "helper ".concat(n.toString()) })
+}
+
+fn show(c: Channel<Msg>) {
+    if let Result.Ok(m) = join c.receive() { println(m.text) }
+}
+
+fn main() {
+    let runtime = Runtime()
+    let jobs = Channel<Job>(2)
+    let notes = Channel<Note>(1)
+    let total = Channel<Job>(1)
+    scope(runtime) {
+        spawn collect(notes.share(), total.share())
+        spawn relay(jobs.share(), notes.share())
+        spawn produce(jobs.share(), 100000)
+    }
+    if let Result.Ok(t) = join total.receive() { println(t.n.toString()) }
+    jobs.free()
+    notes.free()
+    total.free()
+
+    let inbox = Channel<Msg>(4)
+    let done = Channel<Msg>(16)
+    scope(runtime) {
+        spawn drain(inbox.share(), done.share())
+        spawn drain(inbox.share(), done.share())
+        spawn drain(inbox.share(), done.share())
+        for i in 0..<20000 { join inbox.send(Msg { text: i.toString() }) }
+        inbox.close()
+    }
+    let mut drained = 0
+    for i in 0..<3 {
+        if let Result.Ok(m) = join done.receive() { drained = drained + m.text.parseIntOr(0) }
+    }
+    println("drained ".concat(drained.toString()))
+
+    let out = Channel<Msg>(2)
+    let mut total = 0
+    scope(runtime) {
+        spawn emit(out.share(), 20000)
+        while let Result.Ok(m) = join out.receive() { total = total + 1 }
+    }
+    println("emitted ".concat(total.toString()))
+
+    let full = Channel<Msg>(3)
+    scope(runtime) {
+        spawn stuck(full.share(), done.share())
+        spawn closer(full.share())
+    }
+    show(done)
+    for left in full { println("left ".concat(left.text)) }
+
+    let single = Channel<Msg>(1)
+    scope(runtime) {
+        spawn helper(single.share(), done.share())
+        join single.send(Msg { text: "four" })
+    }
+    show(done)
+    join single.send(Msg { text: "plain!" })
+    println("joined ".concat((join one(single)).toString()))
+
+    inbox.free()
+    done.free()
+    out.free()
+    full.free()
+    single.free()
+}

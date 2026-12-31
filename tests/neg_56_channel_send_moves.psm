@@ -22,7 +22,7 @@ struct Job {
 fn main() -> Int {
     let c = Channel<Job>(2)
     let job = Job { name: "seven" }
-    c.send(job)
+    join c.send(job)
     println(job.name)
     c.close()
     c.free()

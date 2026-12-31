@@ -34,6 +34,8 @@ import common.source_files
 // A `Ptr` rather than the type's name because `Ptr` is copyable -- a `String`
 // field would be moved out of the parser by the first method that read it.
 struct Parser {
+    // Whether the innermost `scope` being read is one of a Runtime's tasks.
+    internal onRuntime: Bool,
     internal current: Ptr, // Token pointer
     internal allowStructLit: Int,
     internal implType: Ptr, // ASTNode (IMPL_DECL with child3 IMPL_HEADER), or null
@@ -124,7 +126,8 @@ public fn parserCreate(tokens: Token) -> Parser {
                     externVarargs: 0, dead: 0, faultLine: 0, faultCol: 0, silentFaults: 0,
                     platformDepth: 0, platformSkip: 0, spillHead: ptr_null(), spillTail: ptr_null(),
                     destructureSeq: 0, inactiveAvailability: false, tupleImport: ptr_null(), preHead: ptr_null(), preTail: ptr_null(),
-                    stmtCalls: 0, noHoist: 0, valueHint: ptr_null(), primaryCalls: 0 }
+                    stmtCalls: 0, noHoist: 0, valueHint: ptr_null(), primaryCalls: 0,
+                    onRuntime: false }
 }
 impl Parser {
 

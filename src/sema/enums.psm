@@ -576,6 +576,8 @@ private fn semaCheckPayloadArm(module: ASTNode, arm: ASTNode, shadow: ASTNode, s
             semaErrorAt(name, "a variant pattern binds names, not expressions")
         } else {
             let payloadT = semaAnnotationType(module, ptr_to_node(payload))
+            // A new binding, whatever an earlier one of this name was given away to.
+            ir_unmark_moved(name.s1)
             ir_set_var_type(name.s1, typeSemKey(payloadT))
             // The *node* is typed as well as the name, and the difference
             // mattered: a binder had a type in the variable table and none on
@@ -588,7 +590,7 @@ private fn semaCheckPayloadArm(module: ASTNode, arm: ASTNode, shadow: ASTNode, s
             nodeSetType(name, payloadT)
             semaViewsBindPayload(module, name)
             semaSlicesBindPayload(module, name)
-            semaOwnershipBindPayload(name.s1)
+            semaOwnershipBindPayload(name.s1, scrutinee)
             semaStoredBindPayload(name.s1, scrutinee)
         }
         payload = ptr_to_node(payload).next

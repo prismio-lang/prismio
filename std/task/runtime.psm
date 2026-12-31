@@ -14,14 +14,25 @@
 // A task takes numbers and `Bool`s as they are. Anything else goes to a `sink` parameter and is
 // the task's from the `spawn` on.
 //
+// A task waits on a `Channel` with `await c.send(x)` and `await c.receive()`, which give the thread
+// to other tasks. It takes the channel as a `sink` parameter: `spawn serve(jobs.share())`.
+//
 // A task may not block its thread, and neither may what it calls: `join`, awaiting a `Future`
-// held in a variable, a plain `scope`, `send` and `receive` on a `Channel`, reading standard input
+// held in a variable, a plain `scope`, `for` over a `Channel`, reading standard input
 // or a child process, `sleep` and `waitReadable` are compile errors there. Foreign functions and
 // calls through a function value or a `dyn` are not checked.
+
+import std.time
 
 private extern fn prismio_aio_runtime_new(threads: Int) -> Int
 private extern fn prismio_aio_sleep(milliseconds: I64)
 private extern fn prismio_aio_ready(descriptor: Int, writing: Int, milliseconds: I64)
+private extern fn prismio_aio_scope_handle() -> I64
+private extern fn prismio_aio_scope_limit(milliseconds: I64)
+private extern fn prismio_aio_handle_wanted()
+private extern fn prismio_aio_handle_spawned() -> I64
+private extern fn prismio_aio_cancel(id: I64)
+private extern fn prismio_aio_cancelled() -> Int
 
 public struct Runtime {
     public slot: Int
@@ -37,14 +48,58 @@ public fn Runtime(threads: Int = 1) -> Runtime {
 // a `sink` argument of a `spawn`.
 public fn prismio_task_hand_off<T>(sink value: T) -> Channel<T> {
     let handed = Channel<T>(1)
-    handed.send(value)
+    join handed.send(value)
     return handed
+}
+
+// A scope that was named, `scope(runtime) as tasks`, to cancel every task in it.
+public struct TaskScope {
+    public id: I64
+}
+
+// A task whose handle was kept, `let t = spawn f(x)`, to cancel that one.
+public struct Task {
+    public id: I64
+}
+
+// Cancelling asks; the task hears of it at its waits, this one and every later one: `pause` and
+// `send` answer false, `receive` answers `ChannelError.Cancelled` and `std.net` answers
+// `NetError.Cancelled`. A task that is waiting is woken. One that has ended is left alone, and
+// so is one in a scope that has.
+impl TaskScope {
+    public fn cancel(self) { prismio_aio_cancel(self.id) }
+
+    // Another handle to the same scope, to give a task.
+    public fn share(self) -> TaskScope { return TaskScope { id: self.id } }
+}
+
+impl Task {
+    public fn cancel(self) { prismio_aio_cancel(self.id) }
+
+    public fn share(self) -> Task { return Task { id: self.id } }
+}
+
+// What the compiler writes for `as tasks`, `timeout = ...` and `let t = spawn f(x)`.
+public fn prismio_task_scope_handle() -> TaskScope {
+    return TaskScope { id: prismio_aio_scope_handle() }
+}
+
+public fn prismio_task_scope_limit(timeout: Duration) {
+    prismio_aio_scope_limit((timeout.asNanos + 999999) / 1000000)
+}
+
+public fn prismio_task_handle_wanted() { prismio_aio_handle_wanted() }
+
+public fn prismio_task_handle_spawned() -> Task {
+    return Task { id: prismio_aio_handle_spawned() }
 }
 
 // Waits this long. In a task it gives the thread to other tasks; reached with `join`
 // from plain code it blocks the thread. The compiler recognises it by name.
-public async fn pause(milliseconds: I64) {
+// False when the task has been cancelled, at once if it already was.
+public async fn pause(milliseconds: I64) -> Bool {
     prismio_aio_sleep(milliseconds)
+    return prismio_aio_cancelled() == 0
 }
 
 // Waits until `descriptor` can be read, or written when `writing` is 1, or until

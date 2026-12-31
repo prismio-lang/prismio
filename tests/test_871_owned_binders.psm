@@ -1,0 +1,64 @@
+// A value bound from a temporary `Result` is the binder's: it can be handed to a task or sent on a
+// channel, and is released once. And `expect` of a `sink` optional, which did not compile.
+import std.io
+import std.task.runtime
+
+struct Note { text: String }
+struct Conn { number: Int }
+enum E { Bad }
+
+fn note(n: Int) -> Result<Note, E> { return Result.Ok(Note { text: "note number ".concat(n.toString()) }) }
+fn text(n: Int) -> Result<String, E> { return Result.Ok("string number ".concat(n.toString())) }
+fn conn(n: Int) -> Result<Conn, E> { return Result.Ok(Conn { number: n }) }
+
+async fn showNote(sink v: Note) {
+    await pause(1)
+    println(v.text)
+}
+async fn showText(sink v: String) {
+    await pause(1)
+    println(v)
+}
+async fn showConn(sink v: Conn) {
+    await pause(1)
+    println("conn ".concat(v.number.toString()))
+}
+
+fn maybe(n: Int) -> Note? { return Note { text: "kept ".concat(n.toString()) } }
+
+fn lengthOf(sink got: Note?) -> Int {
+    if (got == none) { return 0 }
+    let n = expect(got)
+    return n.text.length
+}
+
+fn main() {
+    let runtime = Runtime()
+    scope(runtime) {
+        for i in 0..<2 {
+            if let Result.Ok(n) = note(i) { spawn showNote(n) }
+            if let Result.Ok(s) = text(i) { spawn showText(s) }
+            match (conn(i)) {
+                Result.Ok(c) => { spawn showConn(c) }
+                Result.Err(e) => { }
+            }
+        }
+    }
+
+    let notes = Channel<Note>(4)
+    let texts = Channel<String>(4)
+    for i in 0..<3 {
+        if let Result.Ok(n) = note(i) { join notes.send(n) }
+        if let Result.Ok(s) = text(i) { join texts.send(s) }
+    }
+    notes.close()
+    texts.close()
+    for n in notes { println(n.text) }
+    for s in texts { println(s) }
+    notes.free()
+    texts.free()
+
+    let mut total = 0
+    for i in 0..<10 { total = total + lengthOf(maybe(i)) }
+    println(total.toString())
+}

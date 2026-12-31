@@ -580,7 +580,7 @@ public struct Msg {
 public fn stage1(ch: Channel<Msg>, cfg: WorkConfig) -> Int {
     for i in 0..<cfg.count {
         let x = (i * 25173 + 13849) % 65521
-        ch.send(Msg { val: x })
+        join ch.send(Msg { val: x })
     }
     ch.close()
     return cfg.count
@@ -588,13 +588,10 @@ public fn stage1(ch: Channel<Msg>, cfg: WorkConfig) -> Int {
 
 public fn stage2(in_ch: Channel<Msg>, out_ch: Channel<Msg>) -> Int {
     let mut count = 0
-    loop {
-        let taken = in_ch.receive()
-        if (taken == none) { break }
-        let msg = expect(taken)
+    for msg in in_ch {
         let x = msg.val
         let y: I64 = ((x as I64) * 17 + 31) % 1000000007
-        out_ch.send(Msg { val: y as Int })
+        join out_ch.send(Msg { val: y as Int })
         count = count + 1
     }
     out_ch.close()
@@ -611,10 +608,7 @@ public fn benchChannelPipeline(scale: Int) -> Int {
     let w2 = spawn stage2(ch1.share(), ch2.share())
 
     let mut checksum: I64 = 0
-    loop {
-        let taken = ch2.receive()
-        if (taken == none) { break }
-        let msg = expect(taken)
+    for msg in ch2 {
         checksum = (checksum * 31 + (msg.val as I64)) % 1000000007
     }
 

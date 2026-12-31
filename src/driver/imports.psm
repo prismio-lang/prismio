@@ -1641,6 +1641,13 @@ private fn mergePrelude(merged: ASTNode, baseDir: String, visited: String) -> St
             continue
         }
         if (preludeCompilerMember(name)) {
+            // A channel's `receive` answers a `Result`, built by a function beside it.
+            if (name.equals("receive")) {
+                let results = libraryLangModule(langItemId(LangItem.RESULT))
+                if (results.equals("") == false) {
+                    seen = importPreludeModule(merged, need, results, ownTypes, baseDir, seen)
+                }
+            }
             // The compiler builds this member for a Vec, but a String has one by the same name
             // (`length`). Where the String module is already read, the file gets it too.
             let strings = libraryLangModule(langItemId(LangItem.STRING_CONCAT))

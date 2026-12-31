@@ -5,7 +5,7 @@
 // runtime/tasks-and-channels) listed `chan_new` and its six
 // siblings under "not yet wrapped ... `extern fn` at your own risk". This is
 // that contract, and each rule below is a check rather than a sentence. The
-// surface is methods now -- `Channel<T>(n)`, `c.send(v)`, `c.receive()`,
+// surface is methods now -- `Channel<T>(n)`, `join c.send(v)`, `join c.receive()`,
 // `c.share()`, `c.close()`, `c.length`, `c.free()` -- lowered onto those same
 // `chan_*` entry points, which a program may no longer name
 // (src/sema/channel.psm).
@@ -54,11 +54,8 @@ fn step(seed: Int, steps: Int) -> Int {
 // and it is why the return is `T?` rather than `T`.
 fn worker(jobs: Channel<Job>, answers: Channel<Answer>) -> Int {
     let mut handled = 0
-    loop {
-        let taken = jobs.receive()
-        if (taken == none) { break }
-        let job = expect(taken)
-        answers.send(Answer { value: step(job.seed, job.steps) })
+    for job in jobs {
+        join answers.send(Answer { value: step(job.seed, job.steps) })
         handled = handled + 1
     }
     return handled
@@ -83,7 +80,7 @@ fn pool_round_trip() -> Int {
 
     let mut sent = 0
     while (sent < 6) {
-        jobs.send(Job { seed: sent * 7919 + 1, steps: 64 })
+        join jobs.send(Job { seed: sent * 7919 + 1, steps: 64 })
         sent = sent + 1
     }
     // Rule 4, destruction: close, then join, then free. The close is what lets
@@ -93,12 +90,10 @@ fn pool_round_trip() -> Int {
 
     let mut total = 0
     let mut got = 0
-    while (got < 6) {
-        let taken = answers.receive()
-        if (taken == none) { break }
-        let answer = expect(taken)
+    for answer in answers {
         total = total + answer.value
         got = got + 1
+        if (got == 6) { break }
     }
 
     let h0 = join w0
@@ -127,23 +122,23 @@ fn serial_round_trip() -> Int {
 fn capacity_and_length() -> Int {
     let c = Channel<Job>(4)
     if (c.length != 0) { return fail("a fresh channel is not empty") }
-    c.send(Job { seed: 1, steps: 1 })
-    c.send(Job { seed: 2, steps: 1 })
+    join c.send(Job { seed: 1, steps: 1 })
+    join c.send(Job { seed: 2, steps: 1 })
     if (c.length != 2) { return fail("length does not count queued messages") }
 
     c.close()
     // Draining a closed channel still yields what was queued before the close.
-    let first = c.receive()
-    let second = c.receive()
-    if (first == none or second == none) {
-        return fail("a closed channel dropped messages queued before the close")
+    let mut drained = 0
+    let mut seeds = 0
+    for job in c {
+        drained = drained + 1
+        seeds = seeds + job.seed
     }
-    let a = expect(first)
-    let b = expect(second)
-    if (a.seed + b.seed != 3) { return fail("a closed channel reordered or altered its queue") }
-    // ...and then answers `none`, for ever, rather than blocking.
-    if (c.receive() != none) { return fail("a drained closed channel did not answer none") }
-    if (c.receive() != none) { return fail("a drained closed channel answered none only once") }
+    if (drained != 2) { return fail("a closed channel dropped messages queued before the close") }
+    if (seeds != 3) { return fail("a closed channel reordered or altered its queue") }
+    // ...and then answers `Closed`, for ever, rather than blocking.
+    if ((join c.receive()).isOk) { return fail("a drained closed channel did not answer Closed") }
+    if ((join c.receive()).isOk) { return fail("a drained closed channel answered Closed only once") }
     c.free()
     return 0
 }

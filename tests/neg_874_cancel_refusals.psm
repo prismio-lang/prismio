@@ -1,0 +1,21 @@
+// A handle is only of a task on a Runtime, and only a Runtime's scope is named.
+import std.task.runtime
+
+async fn nap() { await pause(1) }
+
+@expect("P4001", message: "unknown identifier `tasks`")
+fn outside(runtime: Runtime) {
+    scope(runtime) as tasks {
+        spawn nap()
+    }
+    tasks.cancel()
+}
+
+@expect("P4001", message: "a task owns what it is given: the parameter for this TaskScope has to be `sink`")
+fn unshared(runtime: Runtime) {
+    scope(runtime) as tasks {
+        spawn take(tasks)
+    }
+}
+
+async fn take(tasks: TaskScope) { await pause(1) }

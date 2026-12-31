@@ -1,0 +1,28 @@
+// `send` and `receive` wait, so each says how: `await` in an `async fn`, `join` elsewhere. A task
+// takes a `Channel` as it takes anything it keeps, through `sink`.
+import std.task.runtime
+
+struct Msg { n: Int }
+
+async fn lent(c: Channel<Msg>) { }
+
+@expect("P4001", message: "`receive` waits, so it is written `await` in an `async fn` and `join` elsewhere")
+fn bareReceive() {
+    let c = Channel<Msg>(1)
+    let got = c.receive()
+    c.free()
+}
+
+@expect("P4001", message: "`send` waits, so it is written `await` in an `async fn` and `join` elsewhere")
+fn bareSend() {
+    let c = Channel<Msg>(1)
+    c.send(Msg { n: 1 })
+    c.free()
+}
+
+@expect("P4001", message: "a task owns what it is given: the parameter for this Channel<Msg> has to be `sink`")
+fn borrowedChannel(runtime: Runtime) {
+    let c = Channel<Msg>(1)
+    scope(runtime) { spawn lent(c.share()) }
+    c.free()
+}

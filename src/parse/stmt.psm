@@ -441,31 +441,110 @@ impl Parser {
         let open = self.peek()
         if (open.type != TokenType.SEPARATOR) { return false }
         if (open.value.equals("{")) { return true }
-        // `scope(runtime) {`: one name, then the block. Anything longer is a call.
+        // `scope(runtime) {`: a name, maybe `timeout = ...`, then the block, or `as` and a
+        // name before it. Anything else is a call.
         if (open.value.equals("(") == false) { return false }
         let name = ptr_to_token(open.tokNext)
-        let close = ptr_to_token(name.tokNext)
-        let brace = ptr_to_token(close.tokNext)
-        return name.type == TokenType.IDENTIFIER and close.value.equals(")") and brace.value.equals("{")
+        if (name.type != TokenType.IDENTIFIER) { return false }
+        let mut token = ptr_to_token(name.tokNext)
+        if (token.value.equals(")") == false) {
+            if (token.value.equals(",") == false) { return false }
+            let label = ptr_to_token(token.tokNext)
+            if (label.value.equals("timeout") == false) { return false }
+            let mut depth = 1
+            while (depth > 0) {
+                if (token.type == TokenType.EOF) { return false }
+                token = ptr_to_token(token.tokNext)
+                if (token.value.equals("(")) { depth = depth + 1 }
+                if (token.value.equals(")")) { depth = depth - 1 }
+            }
+        }
+        let after = ptr_to_token(token.tokNext)
+        if (after.value.equals("{")) { return true }
+        if (after.value.equals("as") == false) { return false }
+        let bound = ptr_to_token(after.tokNext)
+        let brace = ptr_to_token(bound.tokNext)
+        return bound.type == TokenType.IDENTIFIER and brace.value.equals("{")
+    }
+
+    // A call of a `std.task.runtime` function the program did not write, as if it had.
+    private fn scopeCall(self, name: String, argument: Ptr) -> ASTNode {
+        let callee = self.node(NodeKind.IDENTIFIER_EXPR)
+        callee.s1 = name
+        let call = self.node(NodeKind.CALL_EXPR)
+        call.child1 = node_to_ptr(callee)
+        call.child2 = argument
+        return call
+    }
+
+    // `let t = spawn f(x)` in a scope on a Runtime: the spawn runs first, between a note that
+    // its handle is wanted and the `let` that takes it.
+    internal fn parserKeepTaskHandle(self, binding: ASTNode) {
+        if (self.onRuntime == false or nodeIsNull(binding.child2)) { return }
+        let spawned = ptr_to_node(binding.child2)
+        if (spawned.kind != NodeKind.SPAWN_EXPR or spawned.i2 != 0) { return }
+        let wanted = self.node(NodeKind.EXPRESSION_STATEMENT)
+        wanted.child1 = node_to_ptr(self.scopeCall("prismio_task_handle_wanted", ptr_null()))
+        let started = self.node(NodeKind.EXPRESSION_STATEMENT)
+        started.child1 = node_to_ptr(spawned)
+        wanted.next = node_to_ptr(started)
+        if (nodeExists(self.preTail)) {
+            ptr_to_node(self.preTail).next = node_to_ptr(wanted)
+        } else {
+            self.preHead = node_to_ptr(wanted)
+        }
+        self.preTail = node_to_ptr(started)
+        binding.child2 = node_to_ptr(self.scopeCall("prismio_task_handle_spawned", ptr_null()))
     }
 
     private fn parseScopeStatement(self) -> ASTNode {
         let scopeNode = self.node(NodeKind.REGION_STATEMENT)
         self.advance()
         scopeNode.i3 = 1
+        // Run first in the block, in this order: the limit, then the name.
+        let opening = nodeList()
+        let mut onRuntime = false
         if (self.checkVal(TokenType.SEPARATOR, "(")) {
+            onRuntime = true
             // child2 is `<runtime>.slot`; sema checks that the name is a Runtime.
             self.advance()
             let member = self.node(NodeKind.MEMBER_ACCESS_EXPR)
             let runtime = self.node(NodeKind.IDENTIFIER_EXPR)
             runtime.s1 = self.current().value
             self.advance()
-            self.advance()
             member.child1 = node_to_ptr(runtime)
             member.s1 = "slot"
             scopeNode.child2 = node_to_ptr(member)
+            if (self.matchVal(TokenType.SEPARATOR, ",")) {
+                // `timeout = d`
+                self.advance()
+                self.expectVal(TokenType.ASSIGNMENT_OPERATOR, "=", "the time limit of a `scope`")
+                let limit = self.node(NodeKind.EXPRESSION_STATEMENT)
+                let value = self.parseExpression(0)
+                limit.child1 = node_to_ptr(self.scopeCall("prismio_task_scope_limit", node_to_ptr(value)))
+                nodeListPush(opening, limit)
+            }
+            self.expectVal(TokenType.SEPARATOR, ")", "`scope(...)`")
+            if (self.checkVal(TokenType.IDENTIFIER, "as") or self.checkVal(TokenType.KEYWORD, "as")) {
+                self.advance()
+                let binding = self.node(NodeKind.VARIABLE_DECL)
+                binding.s1 = self.current().value
+                self.advance()
+                binding.child2 = node_to_ptr(self.scopeCall("prismio_task_scope_handle", ptr_null()))
+                nodeListPush(opening, binding)
+            }
         }
-        scopeNode.child1 = node_to_ptr(self.parseBlock())
+        let outer = self.onRuntime
+        self.onRuntime = onRuntime
+        let body = self.parseBlock()
+        self.onRuntime = outer
+        if (nodeExists(opening.head)) {
+            let mut last = ptr_to_node(opening.head)
+            while (nodeExists(last.next)) { last = ptr_to_node(last.next) }
+            last.next = body.child1
+            body.child1 = opening.head
+        }
+        scopeNode.child1 = node_to_ptr(body)
         return scopeNode
     }
 }

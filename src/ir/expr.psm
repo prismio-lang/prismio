@@ -1,5 +1,6 @@
 // Lowering expressions to values.
 
+import sema.channel
 import symbols.bindings
 import sema.ownership
 import sema.references
@@ -5979,7 +5980,9 @@ private fn generateChannelRecvCopy(expr: ASTNode) -> String {
     ir_cond_br_numbered(received, gotLabel, doneLabel)
 
     ir_label_numbered(gotLabel)
-    if (structPlacedOnFrame(site)) {
+    // One written under `await` or `join` goes straight into a `Result`, which holds a struct of
+    // scalars inline: the frame slot is all it needs, and a heap copy would have no one to free it.
+    if (semaChannelWaited(expr) or structPlacedOnFrame(site)) {
         ir_store("ptr", scratch, slot)
     } else {
         let storage = ir_get_temp_name(allocPlacedStruct(site, structName))

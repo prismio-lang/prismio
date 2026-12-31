@@ -210,12 +210,15 @@ field by field and does not call `copyOf` for it.
 
 ## Ownership: leaks
 
-Every item in this section is a **leak, never a double free**: the conservative direction
-when the analysis cannot prove a release. `--verify` reports `allocated / released /
-leaked / violations`; `PRISMIO_VERIFY_TRACE=1` prints where each leaked block was
-allocated (`aif_trace_print` in `../runtime/lang_runtime.c`; symbolise with `atos -o
-<exe> -l 0x100000000`, or build with `--verify -g`). **Probe with strings longer than
-twelve bytes**: a shorter one is stored inline, never reaches the ledger, and reads clean.
+### A payload binder read and then given away leaks
+
+`if let Result.Ok(n) = make() { println(n.text); spawn take(n) }`, the same with `join c.send(n)`
+or `v.push(n)` after another use, leaks the payload once under `--verify` (3 leaked for 3
+messages). Nothing is read after it is freed. A binder whose only use is the hand-over is moved
+out of its value and released once; move-at-last-use (`src/pir/take.psm`) declines the rest,
+because it refuses a read whose value went to a call first, which is what keeps it from freeing
+something a callee held on to. A `String` or struct payload is affected; a struct of scalars is
+copied and is not.
 
 ### The plain arm of a view `if` is never released
 

@@ -220,6 +220,11 @@ internal fn pirStores(f: PirFunc, node: Int, index: Int) -> Bool {
         PirOp.STRUCT => { return true }
         PirOp.ARRAY => { return true }
         PirOp.EXIT => { return f.nodePort[node] == PirPort.RETURN as Int }
+        // A channel keeps what it is sent, and a task what it is handed.
+        PirOp.CALL => {
+            return (index == 1 and f.nodeName[node].startsWith("chan_send"))
+                or (index == 0 and f.nodeName[node].startsWith("prismio_task_hand_off"))
+        }
         _ => { }
     }
     return false
@@ -249,8 +254,9 @@ private fn pirOwningSink(f: PirFunc, users: PirUsers, read: Int, inout chain: Ve
 }
 
 // A String stored into a container or a struct is copied there when what is stored is
-// borrowed, so taking it would change what the store does; only the return takes one.
-private fn pirTypeDecline(types: PirTypes, valueType: Int, returned: Bool) -> String {
+// borrowed, so taking it would change what the store does; only what keeps the pointer it is
+// given takes one: the return, a channel and a task.
+private fn pirTypeDecline(types: PirTypes, valueType: Int, kept: Bool) -> String {
     let mut kind = types.kind[valueType]
     let mut of = valueType
     if (kind == PirTypeKind.OPTIONAL and types.child[valueType] >= 0) {
@@ -262,7 +268,7 @@ private fn pirTypeDecline(types: PirTypes, valueType: Int, returned: Bool) -> St
         PirTypeKind.STRUCT => { return "" }
         PirTypeKind.ENUM => { return "" }
         PirTypeKind.STRING => {
-            if (returned) { return "" }
+            if (kept) { return "" }
             return "a String stored, which is copied there"
         }
         _ => { }
@@ -537,8 +543,8 @@ private fn pirTryTake(program: PirProgram, f: PirFunc, users: PirUsers, same: Ve
         pirDecline(takes, "the base belongs to an enclosing region")
         return
     }
-    let returned = f.op[to] == PirOp.EXIT
-    let kindReason = pirTypeDecline(program.types, f.valType[value], returned)
+    let kept = f.op[to] == PirOp.EXIT or f.op[to] == PirOp.CALL
+    let kindReason = pirTypeDecline(program.types, f.valType[value], kept)
     if (kindReason.equals("") == false) {
         pirDecline(takes, kindReason)
         return

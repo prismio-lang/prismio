@@ -77,6 +77,25 @@ public enum Result<T, E> {
     Ok(T)
 }
 
+// Why a wait on a `Channel` got no message.
+public enum ChannelError {
+    Closed,                     // closed, and everything sent has been received
+    Cancelled                   // the task waiting was cancelled
+}
+
+private extern fn prismio_aio_cancelled() -> Int
+
+// What `await c.receive()` and `join c.receive()` answer, from the `T?` of the queue. The
+// compiler writes the call.
+public fn prismio_channel_received<T>(sink got: T?) -> Result<T, ChannelError> {
+    if (got == none) {
+        // A cancelled task's wait is answered as a closed channel's is, by the queue.
+        if (prismio_aio_cancelled() == 1) { return Result.Err(ChannelError.Cancelled) }
+        return Result.Err(ChannelError.Closed)
+    }
+    return Result.Ok(expect(got))
+}
+
 public fn resultIsOk<T, E>(r: Result<T, E>) -> Bool {
     match (r) {
         Result.Ok(v) => { return true }

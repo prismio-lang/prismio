@@ -33,6 +33,17 @@ public fn pirSlotHolds(program: PirProgram, f: PirFunc, l: PirLowering, value: I
     return pirBoundAs(l, value, n.s1) or pirSecondHolds(l, value, n.s1)
         or pirHasPlainSlot(program, f, l, value, n.s1) or pirViewSlot(l, n.s1)
         or (l.borrowers.contains("$borrow") and pirBinderHolds(l, value))
+        or pirParameterSlot(l, n.s1)
+}
+
+// Whether `name` is a parameter the body never gives another value: its slot holds what it was
+// passed, whichever value of it a branch carried here. A `sink` parameter is carried as an
+// owned value through each branch, so it does not keep the parameter's own.
+private fn pirParameterSlot(l: PirLowering, name: String) -> Bool {
+    if (l.paramNames.contains(name) == false) { return false }
+    let read = name.clone()
+    return chainAssignsName(l.body, name) == false
+        and astAnyChain(l.body, |n: ASTNode| n.kind == NodeKind.VARIABLE_DECL and n.s1.equals(read)) == false
 }
 
 // Whether `name` is declared only by a `let` of an element where it lies and never assigned,

@@ -16,7 +16,7 @@
 //         let runtime = Runtime()
 //         scope(runtime) {
 //             while let Result.Ok(conn) = join server.accept() {
-//                 spawn echo(conn.clone())           // the `Result` still holds `conn`
+//                 spawn echo(conn)                   // the task's from here on
 //             }
 //         }
 //     }
@@ -46,6 +46,7 @@ private extern fn prismio_net_close(descriptor: Int)
 private extern fn prismio_net_stamp(descriptor: Int) -> Int
 private extern fn prismio_net_port(descriptor: Int) -> Int
 private extern fn prismio_aio_should_yield() -> Int
+private extern fn prismio_aio_cancelled() -> Int
 private extern fn time_monotonic_nanos() -> I64
 
 public enum NetError {
@@ -57,6 +58,7 @@ public enum NetError {
     PermissionDenied,
     TooManyOpen,
     Unsupported,
+    Cancelled,                  // the task was cancelled
     Other(Int)                  // the system's own error number
 }
 
@@ -117,6 +119,7 @@ impl TcpListener {
             if (prismio_net_stamp(self.descriptor) != stamp) { return Result.Err(netClosed()) }
         }
         while true {
+            if (prismio_aio_cancelled() == 1) { return Result.Err(NetError.Cancelled) }
             let got = prismio_net_accept(self.descriptor)
             if (got >= 0) { return Result.Ok(TcpStream { descriptor: got }) }
             if (got != -1) { return Result.Err(netError(got)) }
@@ -135,6 +138,7 @@ impl TcpListener {
 impl TcpStream {
     public async fn connect(address: String, port: Int,
                             timeout: Duration? = none) -> Result<TcpStream, NetError> {
+        if (prismio_aio_cancelled() == 1) { return Result.Err(NetError.Cancelled) }
         let made = prismio_net_connect(address, port)
         if (made < 0) { return Result.Err(netError(made)) }
         let deadline = netDeadline(timeout)
@@ -148,6 +152,10 @@ impl TcpStream {
                 return Result.Err(NetError.TimedOut)
             }
             await prismio_aio_readiness(made, 1, left)
+            if (prismio_aio_cancelled() == 1) {
+                prismio_net_close(made)
+                return Result.Err(NetError.Cancelled)
+            }
         }
         return Result.Err(NetError.TimedOut)
     }
@@ -165,6 +173,7 @@ impl TcpStream {
             if (prismio_net_stamp(self.descriptor) != stamp) { return Result.Err(netClosed()) }
         }
         while true {
+            if (prismio_aio_cancelled() == 1) { return Result.Err(NetError.Cancelled) }
             let got = prismio_net_read(self.descriptor, bufferAddress(buffer, 0, buffer.length),
                                        buffer.length)
             if (got >= 0) { return Result.Ok(got) }
@@ -189,6 +198,7 @@ impl TcpStream {
             if (prismio_net_stamp(self.descriptor) != stamp) { return Result.Err(netClosed()) }
         }
         while (done < count) {
+            if (prismio_aio_cancelled() == 1) { return Result.Err(NetError.Cancelled) }
             let sent = prismio_net_write(self.descriptor,
                                          bufferAddress(buffer, done, count - done), count - done)
             if (sent >= 0) {

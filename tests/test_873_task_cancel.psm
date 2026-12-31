@@ -1,0 +1,115 @@
+// Cancellation: a named scope, a task's handle and a time limit, on each kind of wait. A
+// cancelled task's waits answer it, every one from then on.
+import std.io
+import std.net
+import std.task.runtime
+import std.time
+
+struct Box { n: Int }
+async fn sleeper(n: Int) {
+    if (await pause(5000)) { println("slept ".concat(n.toString())) }
+    else { println("cancelled ".concat(n.toString())) }
+    if (await pause(5000) == false) { println("still cancelled ".concat(n.toString())) }
+}
+
+async fn stopper(sink tasks: TaskScope) {
+    await pause(20)
+    tasks.cancel()
+}
+
+async fn reader(sink c: Channel<Box>) {
+    match (await c.receive()) {
+        Result.Ok(v) => { println("got") }
+        Result.Err(e) => {
+            match (e) {
+                ChannelError.Cancelled => { println("receive cancelled") }
+                ChannelError.Closed => { println("receive closed") }
+            }
+        }
+    }
+}
+
+async fn writer(sink c: Channel<String>) {
+    let mut sent = 0
+    while (await c.send("message ".concat(sent.toString()))) { sent = sent + 1 }
+    println("send answered false after ".concat(sent.toString()))
+}
+
+async fn acceptLoop(sink server: TcpListener) {
+    while true {
+        match (await server.accept()) {
+            Result.Ok(conn) => { conn.close() }
+            Result.Err(e) => {
+                match (e) {
+                    NetError.Cancelled => { println("accept cancelled") }
+                    _ => { println("accept failed") }
+                }
+                break
+            }
+        }
+    }
+}
+
+fn main() {
+    let runtime = Runtime()
+    println("-- whole scope")
+    scope(runtime) as tasks {
+        spawn sleeper(1)
+        spawn sleeper(2)
+        spawn stopper(tasks.share())
+    }
+    println("-- one handle")
+    scope(runtime) {
+        let first = spawn sleeper(3)
+        let second = spawn sleeper(4)
+        join pause(20)
+        first.cancel()
+        join pause(20)
+        second.cancel()
+        second.cancel()
+    }
+    println("-- time limit")
+    scope(runtime, timeout = Duration.fromMillis(30)) {
+        spawn sleeper(5)
+    }
+    println("-- channels")
+    let empty = Channel<Box>(1)
+    let full = Channel<String>(2)
+    scope(runtime, timeout = Duration.fromMillis(30)) as tasks {
+        spawn reader(empty.share())
+        spawn writer(full.share())
+    }
+    full.close()
+    for m in full { println("left ".concat(m)) }
+    empty.free()
+    full.free()
+    println("-- server")
+    if let Result.Ok(server) = TcpListener.bind("127.0.0.1", 0) {
+        let listening = TcpListener { descriptor: server.descriptor }
+        scope(runtime) as tasks {
+            spawn acceptLoop(listening)
+            join pause(20)
+            tasks.cancel()
+            tasks.cancel()
+        }
+        server.close()
+    }
+    println("-- after")
+    let mut kept: Task = Task { id: 0 }
+    scope(runtime) {
+        let done = spawn sleeper(6)
+        done.cancel()
+        kept = done.share()
+    }
+    kept.cancel()
+    println("-- handed")
+    let jobs = Channel<Box>(1)
+    scope(runtime) as tasks {
+        let held = spawn reader(jobs.share())
+        spawn stopper(tasks.share())
+        join pause(5)
+        held.cancel()
+    }
+    jobs.free()
+    println("end")
+}

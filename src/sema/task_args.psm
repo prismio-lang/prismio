@@ -2,6 +2,7 @@
 // a value that is not a number or a `Bool` is handed to it: it goes on a channel of one at the
 // spawn (`prismio_task_hand_off`, std.task.runtime), and a generated task takes it off, awaits the function and
 // lets it go. That is a send and a receive, so every ownership rule it needs already exists.
+// A `Channel` argument is itself one word and goes straight through.
 //
 //     spawn serve(conn, 3)   becomes   spawn Task$serve(prismio_task_hand_off(conn), 3)
 //
@@ -75,14 +76,14 @@ private fn semaTaskArgOwnable(arg: ASTNode) -> Bool {
         return true
     }
     if (arg.kind == NodeKind.IDENTIFIER_EXPR and ir_var_is_global(arg.s1) == 0
-            and semaOwnershipIsPayload(arg.s1) == false) {
+            and semaOwnershipIsViewPayload(arg.s1) == false) {
         return true
     }
     semaErrorAt(arg, "a task takes a value it can own: a local, or a new value")
     if (arg.kind == NodeKind.ARRAY_LITERAL_EXPR) {
         diag_note("bind the list to a local first")
     } else {
-        diag_note("a field, an element, a global or a `match` binder stays owned by what holds it")
+        diag_note("a field, an element, a global or a binder of one stays owned by what holds it")
     }
     return false
 }
@@ -105,7 +106,7 @@ private fn semaTaskHandOff(arg: ASTNode) {
 }
 
 // The generated names cannot be the target's, whatever it is called.
-private fn semaTaskSource(target: String, owned: Vec<Bool>) -> String {
+private fn semaTaskSource(target: String, owned: Vec<Bool>, passed: Vec<Bool>) -> String {
     let mut prefix = "task_"
     if (target.startsWith(prefix)) { prefix = "own_" }
     let mut params = ""
@@ -130,6 +131,8 @@ private fn semaTaskSource(target: String, owned: Vec<Bool>) -> String {
             args = args.concat(taken)
             closes = closes.concat("}\n")
         } else {
+            // A channel is passed straight on to the `sink` parameter that takes it.
+            if (passed[i]) { params = params.concat("sink ") }
             params = params.concat(name, ": Int")
             args = args.concat(name)
         }
@@ -141,12 +144,12 @@ private fn semaTaskSource(target: String, owned: Vec<Bool>) -> String {
 // The generated task for `target`, added to the module the first time it is asked for. The
 // source above writes `Int` for every parameter type; the real ones replace it here.
 private fn semaTaskBody(module: ASTNode, at: ASTNode, target: String, decl: ASTNode,
-                        owned: Vec<Bool>) {
+                        owned: Vec<Bool>, passed: Vec<Bool>) {
     let name = semaTaskBodyName(target, at.file)
     if (taskBodies.contains(name)) { return }
     taskBodies.push(name.clone())
 
-    let parsed = parseSource(semaTaskSource(target, owned), at.file)
+    let parsed = parseSource(semaTaskSource(target, owned, passed), at.file)
     let body = ptr_to_node(parsed.child1)
     body.s1 = name
     nodeSpanFrom(body, at)
@@ -196,6 +199,7 @@ internal fn semaTaskArgs(module: ASTNode, call: ASTNode) -> Bool {
     if (semaBindCallArguments(module, call) == false) { return false }
 
     let mut owned: Vec<Bool> = []
+    let mut passed: Vec<Bool> = []
     let mut any = false
     let mut paramPtr = decl.child1
     let mut argPtr = call.child2
@@ -210,8 +214,18 @@ internal fn semaTaskArgs(module: ASTNode, call: ASTNode) -> Bool {
         if (owns) {
             any = true
             if (typeIsChannel(t)) {
-                semaErrorAt(arg, "a task cannot be given a `Channel` yet: a blocking `receive` would stop every task")
-                return false
+                // The handle is the task's, and the queue behind it is freed by whoever
+                // made it: nothing is handed off and nothing is released at the end.
+                if (param.s2.equals("sink") == false) {
+                    semaErrorAt(arg, "a task owns what it is given: the parameter for this "
+                            .concat(typeDisplay(t), " has to be `sink`"))
+                    return false
+                }
+                owned.push(false)
+                passed.push(true)
+                paramPtr = param.next
+                argPtr = arg.next
+                continue
             }
             if (typeCanBeOptional(t) == false or fnTypeIsName(t.name)) {
                 semaErrorAt(arg, "a task cannot be given a `".concat(typeDisplay(t),
@@ -226,13 +240,14 @@ internal fn semaTaskArgs(module: ASTNode, call: ASTNode) -> Bool {
             if (semaTaskArgOwnable(arg) == false) { return false }
         }
         owned.push(owns)
+        passed.push(false)
         paramPtr = param.next
         argPtr = arg.next
     }
     // A count that does not match is the ordinary call's to report.
     if (any == false or nodeExists(paramPtr) or nodeExists(argPtr)) { return true }
 
-    semaTaskBody(module, call, target, decl, owned)
+    semaTaskBody(module, call, target, decl, owned, passed)
 
     argPtr = call.child2
     for i in 0..<owned.length {

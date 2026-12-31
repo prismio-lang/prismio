@@ -51,7 +51,7 @@ fn next(seed: Int) -> Int {
 fn double(input: Channel<Tick>, output: Channel<Tick>) -> Int {
     let mut count = 0
     for tick in input {
-        output.send(Tick { value: tick.value * 2 + 1 })
+        join output.send(Tick { value: tick.value * 2 + 1 })
         count = count + 1
     }
     output.close()
@@ -62,7 +62,7 @@ fn produceTicks(output: Channel<Tick>) -> Int {
     let mut seed = 7
     for _ in 0..<5000 {
         seed = next(seed)
-        output.send(Tick { value: seed })
+        join output.send(Tick { value: seed })
     }
     output.close()
     return 5000
@@ -96,7 +96,7 @@ fn tickPipeline() -> Int {
 
 fn produceSamples(output: Channel<Sample>) -> Int {
     for i in 0..<300 {
-        output.send(Sample {
+        join output.send(Sample {
             id: (i as I64) * 4000000000,
             reading: (i as Float) * 0.5,
             ok: i % 3 == 0,
@@ -130,15 +130,18 @@ fn samplePipeline() -> Int {
 fn sentValueStaysUsable() -> Int {
     let c = Channel<Tick>(2)
     let tick = Tick { value: 41 }
-    if (c.send(tick) == false) { return fail("a send to an open channel was dropped") }
+    if ((join c.send(tick)) == false) { return fail("a send to an open channel was dropped") }
     let after = tick.value + 1
     c.close()
-    if (c.send(tick)) { return fail("a send to a closed channel answered true") }
+    if (join c.send(tick)) { return fail("a send to a closed channel answered true") }
     if (c.length != 1) { return fail("a dropped send changed the queue") }
-    let taken = c.receive()
-    if (taken == none) { return fail("the queued message was lost at close") }
-    if (expect(taken).value != 41) { return fail("the queued message was altered") }
-    if (c.receive() != none) { return fail("a drained closed channel did not answer none") }
+    let mut taken = 0
+    for message in c {
+        taken = taken + 1
+        if (message.value != 41) { return fail("the queued message was altered") }
+    }
+    if (taken != 1) { return fail("the queued message was lost at close") }
+    if ((join c.receive()).isOk) { return fail("a drained closed channel did not answer Closed") }
     c.free()
     if (after != 42) { return fail("the sent value changed under its sender") }
     return 0
@@ -164,7 +167,7 @@ fn closeWakesReceiver() -> Int {
 
 fn produceNotes(output: Channel<Note>) -> Int {
     for i in 0..<50 {
-        output.send(Note { text: "note number ".concat(i.toString()) })
+        join output.send(Note { text: "note number ".concat(i.toString()) })
     }
     output.close()
     return 50
@@ -186,7 +189,7 @@ fn notesStayBoxed() -> Int {
 }
 
 fn produceCount(output: Channel<Tick>) -> Int {
-    for i in 0..<100 { output.send(Tick { value: i }) }
+    for i in 0..<100 { join output.send(Tick { value: i }) }
     output.close()
     return 100
 }
@@ -215,10 +218,7 @@ fn keptAcrossIterations() -> Int {
     let mut first: Tick? = none
     let mut last = 0 - 1
     let mut ordered = true
-    loop {
-        let taken = c.receive()
-        if (taken == none) { break }
-        let tick = expect(taken)
+    for tick in c {
         if (tick.value != last + 1) { ordered = false }
         last = tick.value
         if (first == none) { first = tick }

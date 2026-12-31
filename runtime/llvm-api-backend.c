@@ -8187,6 +8187,21 @@ static const char *coro_suspension(LLVMValueRef f) {
     return NULL;
 }
 
+/* The channel operation `f` is, as the runtime's task form of it, or NULL. */
+static const char *coro_channel_wait(LLVMValueRef f) {
+    if (coro_named(f, "chan_send")) return "prismio_aio_chan_send";
+    if (coro_named(f, "chan_send_copy")) return "prismio_aio_chan_send_copy";
+    if (coro_named(f, "chan_recv")) return "prismio_aio_chan_recv";
+    if (coro_named(f, "chan_recv_copy")) return "prismio_aio_chan_recv_copy";
+    return NULL;
+}
+
+/* Whether a task reaches `f`, so that its channel operations suspend. Elsewhere they are the
+ * blocking calls they read as, and the function is left alone. */
+static int coro_in_task(LLVMValueRef f) {
+    return LLVMGetStringAttributeAtIndex(f, ~0U, "prismio.task", 12) != NULL;
+}
+
 static void coro_set_pause(const char *symbol) {
     snprintf(g_coro_pause, sizeof(g_coro_pause), "%s", symbol);
 }
@@ -8328,7 +8343,9 @@ static LLVMBasicBlockRef coro_split_after(Coro *s, LLVMValueRef at) {
 
 static int coro_suspends_at(Coro *s, LLVMValueRef inst) {
     LLVMValueRef f = coro_callee(inst);
-    return f && (coro_suspension(f) || coro_find(&s->plain, f) >= 0);
+    if (!f) return 0;
+    if (coro_suspension(f) || coro_find(&s->plain, f) >= 0) return 1;
+    return coro_channel_wait(f) && coro_in_task(LLVMGetBasicBlockParent(LLVMGetInstructionParent(inst)));
 }
 
 /* An arena is a per-thread stack, so one left open across a suspension would be
@@ -8541,6 +8558,44 @@ static void coro_await(Coro *s, LLVMValueRef call, LLVMValueRef child_fn, LLVMTy
     LLVMInstructionEraseFromParent(call);
 }
 
+/* A channel operation in a task: tried, and tried again after each suspension until it is
+ * done. The runtime parks the frame on the channel when it has to wait. */
+static void coro_channel(Coro *s, LLVMValueRef call, const char *name) {
+    int receives_pointer = strcmp(name, "prismio_aio_chan_recv") == 0;
+    unsigned given = LLVMGetNumArgOperands(call), argc = 0;
+    LLVMValueRef args[6];
+    LLVMTypeRef params[6];
+    /* The frame's own slots go in its first block, where the splitting finds them. */
+    LLVMPositionBuilderBefore(s->b, LLVMGetFirstInstruction(LLVMGetEntryBasicBlock(s->fn)));
+    LLVMValueRef parked = LLVMBuildAlloca(s->b, LLVMArrayType2(s->ptr, 2), "co.parked");
+    LLVMValueRef out = receives_pointer ? LLVMBuildAlloca(s->b, s->ptr, "co.received") : NULL;
+    args[argc++] = s->hdl;
+    args[argc++] = parked;
+    for (unsigned k = 0; k < given && argc < 5; k++) args[argc++] = LLVMGetOperand(call, k);
+    if (out) args[argc++] = out;
+    for (unsigned k = 0; k < argc; k++) params[k] = LLVMTypeOf(args[k]);
+
+    LLVMBasicBlockRef from = LLVMGetInstructionParent(call);
+    LLVMBasicBlockRef after = coro_split_after(s, call);
+    LLVMBasicBlockRef attempt = LLVMInsertBasicBlockInContext(s->c, after, "co.try");
+    LLVMBasicBlockRef park = LLVMInsertBasicBlockInContext(s->c, after, "co.park");
+    LLVMBasicBlockRef done = LLVMInsertBasicBlockInContext(s->c, after, "co.done");
+    LLVMPositionBuilderAtEnd(s->b, from);
+    LLVMBuildBr(s->b, attempt);
+    LLVMPositionBuilderAtEnd(s->b, attempt);
+    LLVMValueRef got = coro_call(s, coro_declare(s, name, s->i32, params, argc), args, argc);
+    LLVMInstructionSetDebugLoc(got, LLVMInstructionGetDebugLoc(call));
+    LLVMBuildCondBr(s->b, LLVMBuildICmp(s->b, LLVMIntSLT, got, LLVMConstInt(s->i32, 0, 0), "co.waits"),
+                    park, done);
+    LLVMPositionBuilderAtEnd(s->b, park);
+    coro_suspend(s, NULL, NULL, 0, attempt);
+    LLVMPositionBuilderAtEnd(s->b, done);
+    LLVMValueRef value = out ? LLVMBuildLoad2(s->b, s->ptr, out, "co.message") : got;
+    LLVMBuildBr(s->b, after);
+    LLVMReplaceAllUsesWith(call, value);
+    LLVMInstructionEraseFromParent(call);
+}
+
 static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
     s->fn = fn;
     s->result = result;
@@ -8605,7 +8660,10 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
         LLVMValueRef call = waits.at[i];
         LLVMValueRef callee = coro_callee(call);
         const char *suspension = coro_suspension(callee);
-        if (suspension) {
+        const char *channel = coro_channel_wait(callee);
+        if (channel) {
+            coro_channel(s, call, channel);
+        } else if (suspension) {
             /* The frame, then what the program passed. */
             LLVMTypeRef params[4] = { s->ptr };
             LLVMValueRef args[4] = { s->hdl };
@@ -8616,11 +8674,27 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
             }
             LLVMBasicBlockRef from = LLVMGetInstructionParent(call);
             LLVMBasicBlockRef after = coro_split_after(s, call);
+            /* `pause` answers whether the task may go on; the descriptor wait answers
+             * nothing. */
+            LLVMTypeRef answers = LLVMTypeOf(call);
+            LLVMBasicBlockRef resumed = after;
+            if (LLVMGetTypeKind(answers) != LLVMVoidTypeKind) {
+                resumed = LLVMInsertBasicBlockInContext(s->c, after, "co.woken");
+                LLVMPositionBuilderAtEnd(s->b, resumed);
+                LLVMValueRef going = coro_call(s,
+                    coro_declare(s, "prismio_aio_going_on", s->i32, NULL, 0), NULL, 0);
+                LLVMValueRef value = LLVMBuildICmp(s->b, LLVMIntNE, going,
+                                                   LLVMConstInt(s->i32, 0, 0), "co.going");
+                if (LLVMGetIntTypeWidth(answers) > 1)
+                    value = LLVMBuildZExt(s->b, value, answers, "");
+                LLVMBuildBr(s->b, after);
+                LLVMReplaceAllUsesWith(call, value);
+            }
             LLVMInstructionEraseFromParent(call);
             LLVMPositionBuilderAtEnd(s->b, from);
             coro_call(s, coro_declare(s, suspension, LLVMVoidTypeInContext(s->c), params, argc + 1),
                       args, argc + 1);
-            coro_suspend(s, NULL, NULL, 0, after);
+            coro_suspend(s, NULL, NULL, 0, resumed);
         } else {
             long at = coro_find(&s->plain, callee);
             coro_await(s, call, s->co.at[at], LLVMGetReturnType(LLVMGlobalGetValueType(callee)));
@@ -8792,7 +8866,24 @@ static int coro_lower(LLVMModuleRef m) {
                 if (coro_find(&s.plain, coro_callee(call)) < 0) coro_push(&s.plain, coro_callee(call));
             }
 
-    /* The ones that reach `pause`, to a fixed point. */
+    /* What a task reaches, by the calls written: the channel operations there suspend. */
+    CoroList reached = {0};
+    for (size_t i = 0; i < targets.count; i++) {
+        LLVMValueRef f = coro_callee(targets.at[i]);
+        if (coro_find(&reached, f) < 0) coro_push(&reached, f);
+    }
+    for (size_t i = 0; i < reached.count; i++) {
+        LLVMAddAttributeAtIndex(reached.at[i], ~0U,
+            LLVMCreateStringAttribute(LLVMGetModuleContext(m), "prismio.task", 12, "", 0));
+        for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(reached.at[i]); bb; bb = LLVMGetNextBasicBlock(bb))
+            for (LLVMValueRef v = LLVMGetFirstInstruction(bb); v; v = LLVMGetNextInstruction(v)) {
+                LLVMValueRef callee = coro_callee(v);
+                if (callee && coro_is_async(callee) && coro_find(&reached, callee) < 0)
+                    coro_push(&reached, callee);
+            }
+    }
+
+    /* The ones that reach a suspension, to a fixed point. */
     for (int grew = 1; grew;) {
         grew = 0;
         for (size_t i = 0; i < async.count; i++) {
@@ -8896,6 +8987,11 @@ static int coro_lower(LLVMModuleRef m) {
 
     for (size_t i = 0; i < async.count; i++)
         LLVMRemoveStringAttributeAtIndex(async.at[i], ~0U, "prismio.async", 13);
+    for (size_t i = 0; i < reached.count; i++)
+        LLVMRemoveStringAttributeAtIndex(reached.at[i], ~0U, "prismio.task", 12);
+    for (size_t i = 0; i < s.co.count; i++)
+        LLVMRemoveStringAttributeAtIndex(s.co.at[i], ~0U, "prismio.task", 12);
+    tmp_free(reached.at);
     g_coro_pause[0] = '\0';
     tmp_free(async.at);
     tmp_free(spawns.at);

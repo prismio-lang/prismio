@@ -9,7 +9,7 @@ fn id(a: String) -> String { return a }
 fn first(v: Vec<String>) -> String { return v[0] }
 
 async fn text(sink a: String) { await pause(1) }
-async fn channel(sink c: Channel<C>) { }
+async fn channel(c: Channel<C>) { }
 async fn holder(sink c: C) { }
 async fn variant(sink e: E) { }
 async fn maybe(sink a: String?) { }
@@ -47,7 +47,7 @@ fn repeated(runtime: Runtime) {
     }
 }
 
-@expect("P4001", message: "a task cannot be given a `Channel` yet: a blocking `receive` would stop every task")
+@expect("P4001", message: "a task owns what it is given: the parameter for this Channel<C> has to be `sink`")
 fn channels(runtime: Runtime) {
     let c = Channel<C>(1)
     scope(runtime) { spawn channel(c) }

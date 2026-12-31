@@ -1,6 +1,6 @@
 # Explicit async, one networking API
 
-**Status: 2026-12-23. Stage 0 passed (section 8); stages 1 and 2 are in the tree (sections 9 and 10).** Spellings are sketches and are the
+**Status: 2026-12-31. Stages 0 to 3, cancellation and TCP on one thread are in the tree (sections 8 to 11, 13 and 14).** Spellings are sketches and are the
 user's to decide (section 7), except `scope(runtime) { }`, which the user chose.
 
 [ASYNC_PLAN.md](ASYNC_PLAN.md) describes what exists: `await` of a held future runs it
@@ -336,7 +336,7 @@ touching the number.
 **Open:**
 
 - A value bound by `if let`, `while let` or `match` cannot be given to a task, so the server
-  loop writes `spawn echo(conn.clone())`. Binding a temporary `Result` should own its value.
+  loop wrote `spawn echo(conn.clone())` until binders of temporaries could go (2026-12-31).
 - No DNS, UDP, `limit` on a scope, Windows or WebAssembly sockets.
 - A close from the plain thread that lands just before a task's wait, or between its check
   and its retry, can still leave the task using a reused number. It goes with the `clone()`
@@ -353,10 +353,10 @@ go to the user first.
 
 **Sockets and `std.net`**
 
-- Ownership: a value bound by `if let`, `while let` or `match` cannot go to a task, hence
-  `conn.clone()`. Open question for the user; one owner would also close the reused-number
-  case in section 11.
-- Stopping a server: nothing ends an accept loop inside a task from outside.
+- Ownership: a value bound from a temporary (`if let Result.Ok(conn) = join server.accept()`) goes
+  to a task as it is (2026-12-31). A binder of a local, a field or an element still views it.
+  Whether `TcpStream.clone()` should go, which would close the reused-number case in section 11,
+  is open.
 - DNS (numeric addresses only today), UDP, Unix sockets.
 - Half-close, `TCP_NODELAY` and other options, a stream's local and peer address.
 - TLS and HTTP, with their benchmarks in `benchmarks/net`.
@@ -366,9 +366,9 @@ go to the user first.
 **Tasks**
 
 - A task returns nothing, takes at most three arguments, and cannot yet own an optional, an
-  array, a function or a `Channel`.
-- Async channels (stage 3).
-- Cancellation (stage 5; decided: `await` answers an error). A `limit` on a scope.
+  array or a function.
+- A `limit` on how many tasks a scope runs at once. Cancellation is built (section 14).
+- A `for` over a `Channel` in a task needs a spelling.
 - A pool for blocking work, and how a function says it blocks (spelling open).
 - Several threads per `Runtime` (stage 4), with the frame publication order of section 10.
 - `scope(runtime)` on Windows.
@@ -378,3 +378,61 @@ go to the user first.
 
 **Deferred: performance.** 10,000 connections are about 10% slower with a worse p99 than
 with the replaced poller (section 11), and take more memory than the C++ server.
+
+## 13 · Async channels (2026-12-31)
+
+**Surface** (decided 2026-12-31): `await c.send(x)` and `await c.receive()` in an `async fn`,
+`join` in plain code; a bare call is an error. `receive` answers `Result<T, ChannelError>`
+(`Closed`, `Cancelled`; nothing raises `Cancelled` yet) and `send` answers `Bool`. `for m in c`
+is unchanged in plain code and refused in a task. A task takes a `Channel` through a `sink`
+parameter.
+
+**Runtime.** A task that would block parks a two-word record, kept in its frame, on the
+channel; a publish, a take or a close queues it again. A waker on another thread leaves it on
+a list the worker reads. Only functions a task reaches suspend; elsewhere the operations are
+the blocking calls, and a program with no tasks is emitted as before.
+
+**Cost.** `join c.receive()` builds a `Result`, which a `--verify` build counts as one allocation
+a plain-data message. Optimised, 50M messages between two threads took 0.179 s against 0.174 s
+for `for m in c` (7 runs, medians, loaded machine, 2026-12-31).
+
+**Compiler gap, not from channels:** a plain-data message bound and then wrapped in a `Result` by
+a generic function leaks its box, also in 0.4.0. The waits avoid it by receiving into the frame.
+A `sink` optional parameter given `c.receive()` as written leaks the same way.
+
+**Open:** `send` and `receive` on several threads per `Runtime` (stage 4); a `receive` answered
+`Cancelled`; messages left in a channel at `free` are not released, as before.
+
+## 14 · Cancellation (2026-12-31)
+
+**Surface** (decided 2026-12-31): a named scope and a task's handle, with a time limit on a scope.
+
+```
+scope(runtime, timeout = Duration.fromSeconds(5)) as tasks {   // either part alone, too
+    let accepting = spawn acceptLoop(server)                   // a `Task`
+    spawn watch(tasks.share())                                 // a `TaskScope`
+    accepting.cancel()
+    tasks.cancel()
+}
+```
+
+Cancelling is cooperative and stays: the task's wait, and every later one, answers it (`false`
+from `pause` and `send`, `ChannelError.Cancelled`, `NetError.Cancelled`). A waiting task is woken.
+A task that has not reached a wait runs until it does. The scope's body in plain code is never
+cancelled, and neither are threads of a plain `scope`. Only `let t = spawn f(x)` gives a handle;
+a `spawn` anywhere else does not.
+
+**How.** A record exists only for a task that has a handle and for a named or limited scope and
+its tasks. A wait holds that record, tagged in bit 0, where it would hold the frame, so the
+worker knows which task it resumes. A handle is an index and a generation, so it owns nothing
+and one that outlives its task names nobody. The parser writes `as`, `timeout` and the handle's
+`let` as calls of `std.task.runtime`; the one backend change is the value `pause` answers.
+
+**Cost** (`benchmarks/net`, one machine, 7 runs): a million spawns 9.9 ns each against 8.4
+recorded before, a switch 2.7 to 3.0 ns against 2.4 to 2.6, 58 bytes a task as before.
+100,000 sleeping tasks of one scope are cancelled in about 20 ms.
+
+**Open.** A timer that was cancelled stays until it is due, and holds its record that long, so
+many short-lived scopes with long limits keep a record each. Cancelling walks every record, so
+thousands of separate cancels from plain code cost their product. Windows has no tasks, and
+`scope(runtime)` with cancellation is not checked on Linux or WebAssembly.

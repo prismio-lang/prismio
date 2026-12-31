@@ -85,7 +85,7 @@ fn main() {
         let runtime = Runtime()
         scope(runtime) {
             spawn slowPeer(port)
-            if let Result.Ok(conn) = join server.accept() { spawn lateReader(conn.clone()) }
+            if let Result.Ok(conn) = join server.accept() { spawn lateReader(conn) }
         }
         scope(runtime) { spawn failures(port) }
         scope(runtime) {

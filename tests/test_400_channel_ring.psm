@@ -21,17 +21,23 @@ struct Range {
 
 fn sendValues(out: Channel<Value>, range: Range) -> Int {
     for i in range.from..<range.to {
-        out.send(Value { n: i })
+        join out.send(Value { n: i })
     }
     return range.to - range.from
 }
 
+// The next message's number, or -1 once the channel is closed and drained.
+fn takenNumber(ch: Channel<Value>) -> Int {
+    match (join ch.receive()) {
+        Result.Ok(value) => { return value.n }
+        Result.Err(_) => { return -1 }
+    }
+}
+
 fn receiveValues(from: Channel<Value>) -> Int {
     let mut sum = 0
-    loop {
-        let taken = from.receive()
-        if (taken == none) { break }
-        sum = (sum + expect(taken).n) % 1000003
+    for value in from {
+        sum = (sum + value.n) % 1000003
     }
     return sum
 }
@@ -41,17 +47,14 @@ fn sendOwned(out: Channel<Owned>, range: Range) -> Int {
         let mut items: Vec<Int> = Vec<Int>.withCapacity(2)
         items.push(i)
         items.push(i * 2)
-        out.send(Owned { items: items, n: i })
+        join out.send(Owned { items: items, n: i })
     }
     return range.to - range.from
 }
 
 fn receiveOwned(from: Channel<Owned>) -> Int {
     let mut sum = 0
-    loop {
-        let taken = from.receive()
-        if (taken == none) { break }
-        let got = expect(taken)
+    for got in from {
         sum = (sum + got.items[0] + got.items[1] - got.n) % 1000003
     }
     return sum
@@ -93,15 +96,15 @@ fn owned(capacity: Int, each: Int) -> Int {
 // nothing blocks: the ring holds what fits, and its length says so.
 fn closeDrains() -> Bool {
     let ch = Channel<Value>(3)
-    ch.send(Value { n: 1 })
-    ch.send(Value { n: 2 })
+    join ch.send(Value { n: 1 })
+    join ch.send(Value { n: 2 })
     if (ch.length != 2) { return false }
     ch.close()
-    ch.send(Value { n: 3 })
-    if (expect(ch.receive()).n != 1) { return false }
-    if (expect(ch.receive()).n != 2) { return false }
-    if (ch.receive() != none) { return false }
-    if (ch.receive() != none) { return false }
+    join ch.send(Value { n: 3 })
+    if (takenNumber(ch) != 1) { return false }
+    if (takenNumber(ch) != 2) { return false }
+    if ((join ch.receive()).isOk) { return false }
+    if ((join ch.receive()).isOk) { return false }
     ch.free()
     return true
 }
@@ -110,9 +113,9 @@ fn closeDrains() -> Bool {
 fn wraps() -> Bool {
     let ch = Channel<Value>(3)
     for i in 0..<100 {
-        ch.send(Value { n: i })
-        ch.send(Value { n: i + 1 })
-        if (expect(ch.receive()).n != i or expect(ch.receive()).n != i + 1) { return false }
+        join ch.send(Value { n: i })
+        join ch.send(Value { n: i + 1 })
+        if (takenNumber(ch) != i or takenNumber(ch) != i + 1) { return false }
     }
     ch.close()
     ch.free()

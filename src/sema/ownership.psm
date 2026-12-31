@@ -99,13 +99,28 @@ internal fn semaConsumeOperand(node: ASTNode) {
 
 // The slots of the current function's `match` payload binders, each a view of the value matched.
 private let mut payloadBinders: Vec<String>
+// Those whose value matched was a temporary, which nothing else names.
+private let mut temporaryBinders: Vec<String>
 
 internal fn semaOwnershipReset() {
     payloadBinders = []
+    temporaryBinders = []
 }
 
-internal fn semaOwnershipBindPayload(name: String) {
+// A call's result, or a `join`'s, has no holder but the `match` of it: what a binder takes out
+// is the binder's. A Vec's element and `expect` read something that stays where it is.
+internal fn semaOwnershipBindPayload(name: String, scrutinee: ASTNode) {
     payloadBinders.push(ir_get_var_slot(name))
+    let mut temporary = scrutinee.kind == NodeKind.JOIN_EXPR
+    if (scrutinee.kind == NodeKind.CALL_EXPR and nodeExists(scrutinee.child1) and semaIsElementRead(scrutinee) == false) {
+        temporary = ptr_to_node(scrutinee.child1).s1.equals("expect") == false
+    }
+    if (temporary) { temporaryBinders.push(ir_get_var_slot(name)) }
+}
+
+// A binder that views a value something else still names.
+internal fn semaOwnershipIsViewPayload(name: String) -> Bool {
+    return semaOwnershipIsPayload(name) and temporaryBinders.contains(ir_get_var_slot(name)) == false
 }
 
 internal fn semaOwnershipIsPayload(name: String) -> Bool {

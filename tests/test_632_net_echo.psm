@@ -74,7 +74,7 @@ fn main() {
         scope(runtime) {
             for i in 0..<20 { spawn client(port, i) }
             for i in 0..<20 {
-                if let Result.Ok(conn) = join server.accept() { spawn echo(conn.clone()) }
+                if let Result.Ok(conn) = join server.accept() { spawn echo(conn) }
             }
         }
         println("echoed")

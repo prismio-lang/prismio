@@ -1,4 +1,5 @@
-// Channel's method surface: `Channel<T>(capacity)`, `c.send(v)`, `c.receive()`,
+// Channel's method surface: `Channel<T>(capacity)`, `c.send(v)`, `c.receive()` (each written
+// under `await` or `join`),
 // `c.share()`, `c.close()`, `c.length` and `c.free()`.
 //
 // Lowered here onto the runtime's `chan_*` entry points, for Vec's reason
@@ -24,15 +25,25 @@ import std.string
 private fn semaChannelMark() -> Int { return 3 }
 
 internal fn semaChannelLowered(callee: ASTNode) -> Bool {
-    return callee.i3 == semaChannelMark()
+    return callee.i3 == semaChannelMark() or callee.i3 == semaChannelWaitedMark()
+}
+
+// The same, for a call written under `await` or `join`: it is not itself a place that blocks,
+// since the word written before it has said which it is.
+private fn semaChannelWaitedMark() -> Int { return 4 }
+
+internal fn semaChannelMarkWaited(callee: ASTNode) { callee.i3 = semaChannelWaitedMark() }
+
+public fn semaChannelWaited(call: ASTNode) -> Bool {
+    return ptr_to_node(call.child1).i3 == semaChannelWaitedMark()
 }
 
 // The method a runtime name is spelled as, or "" when `name` is not one of
 // them. Both halves of each plain-data pair map to the same method.
 internal fn semaChannelSpelling(name: String) -> String {
     if (name.equals("chan_new")) { return "Channel<T>(capacity)" }
-    if (name.equals("chan_send") or name.equals("chan_send_copy")) { return "c.send(value)" }
-    if (name.equals("chan_recv") or name.equals("chan_recv_copy")) { return "c.receive()" }
+    if (name.equals("chan_send") or name.equals("chan_send_copy")) { return "join c.send(value)" }
+    if (name.equals("chan_recv") or name.equals("chan_recv_copy")) { return "join c.receive()" }
     if (name.equals("chan_share")) { return "c.share()" }
     if (name.equals("chan_close")) { return "c.close()" }
     if (name.equals("chan_len")) { return "c.length" }

@@ -1436,6 +1436,7 @@ impl Parser {
             nodeNoteConstExpr()
         }
 
+        self.parserKeepTaskHandle(varNode)
         return varNode
     }
 }

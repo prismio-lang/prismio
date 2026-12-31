@@ -38,17 +38,17 @@ fn closedSendsRelease() -> Int {
     lists.close()
     let mut refused = 0
     for i in 0..<20 {
-        if (notes.send(Note { text: "a note long enough for the heap ".concat(i.toString()) }) == false) {
+        if ((join notes.send(Note { text: "a note long enough for the heap ".concat(i.toString()) })) == false) {
             refused = refused + 1
         }
-        if (texts.send("a text long enough for the heap ".concat(i.toString())) == false) {
+        if ((join texts.send("a text long enough for the heap ".concat(i.toString()))) == false) {
             refused = refused + 1
         }
-        if (texts.send("s".concat(i.toString())) == false) { refused = refused + 1 }
+        if ((join texts.send("s".concat(i.toString()))) == false) { refused = refused + 1 }
         let mut items: Vec<Int> = []
         items.push(i)
         items.push(i * 2)
-        if (lists.send(items) == false) { refused = refused + 1 }
+        if ((join lists.send(items)) == false) { refused = refused + 1 }
     }
     notes.free()
     texts.free()
@@ -60,7 +60,7 @@ fn closedSendsRelease() -> Int {
 fn shortStringsArriveIntact() -> Int {
     let c = Channel<String>(16)
     for i in 0..<10 {
-        c.send("s".concat(i.toString()))
+        join c.send("s".concat(i.toString()))
     }
     c.close()
     let mut expected = 0
@@ -81,7 +81,7 @@ fn receivedVecsRelease() -> Int {
         let mut outgoing: Vec<Int> = []
         outgoing.push(i)
         outgoing.push(i + 100)
-        c.send(outgoing)
+        join c.send(outgoing)
     }
     c.close()
     let mut sum = 0
@@ -96,7 +96,7 @@ fn receivedVecsRelease() -> Int {
 fn receivedNotesRelease() -> Int {
     let c = Channel<Note>(16)
     for i in 0..<10 {
-        c.send(Note { text: "note ".concat(i.toString()) })
+        join c.send(Note { text: "note ".concat(i.toString()) })
     }
     c.close()
     let mut length = 0
