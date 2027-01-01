@@ -18,6 +18,7 @@ import common.source_files
 import common.terminal
 import ast.dump
 import aif.*
+import aifcore.arenas
 import aifcore.layout_search
 import aifcore.ownership
 import aifcore.solver
@@ -570,6 +571,10 @@ public fn compileSource(path: String, outputFile: String, options: CompileOption
     // Skipped for a target that brings its own runtime: the workload driver is
     // linked against the installed one, which such a program does not use.
     diag_progress("analysing ownership")
+    // `ir_set_opt_level` runs after the analysis for a project target, so the option is read first.
+    let mut level = options.optLevel
+    if (level < 0) { level = ir_requested_opt_level() }
+    aif_arenas_for_size(level >= 4)
     let mut profilePath = ""
     if (options.installedRuntime and options.debug == false) {
         profilePath = runWorkloadProfile(mergedAst, path, options.verify, planned)

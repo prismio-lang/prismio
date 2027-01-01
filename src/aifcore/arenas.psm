@@ -14,6 +14,10 @@
 // Placement is greedy innermost-first, which needs no separate nesting rule: a site can only be served by an arena
 // its escape bottoms at or below, so an inner arena takes exactly the values that die earlier. Ties break by scope
 // id, which is creation order and therefore node order.
+//
+// A size build (-Os, -Oz) also asks whether the arena runtime is worth linking at all: when no `region` is written and
+// no automatic arena would serve more than one allocation, it places none. The question is asked of the whole program,
+// after placement, because declining one scope at a time would hand its sites to an enclosing one.
 
 import aif.model
 import aifcore.bits
@@ -35,6 +39,13 @@ import symbols.names
 // 1 once `aif_place_arenas` has run. Read by the bracket pass to decide whether a cost-model arena is a region it
 // may bracket into.
 internal let mut arenasPlaced = false
+
+private let mut arenasForSize = false
+
+// Set for every build, since one process may build several targets.
+public fn aif_arenas_for_size(on: Bool) {
+    arenasForSize = on
+}
 
 // The sites whose scope lives in each function, ascending. An arena at `cand` can serve a site only if `cand` is
 // an ancestor of the site's scope, and a scope's ancestors are all in its own function, so asking every site about
@@ -261,11 +272,16 @@ public fn aif_place_arenas() {
     arenasOpen()
     // Innermost-first: a higher scope id is a scope created later, and the walk creates a parent before its
     // children, so descending id visits every child before its parent.
+    let mut chosen: Vec<Int> = []
+    let mut worthLinking = arenasForSize == false
     let mut s = scopeCount - 1
     while (s >= 0) {
         let here = s
         s = s - 1
-        if (scopeArena[here] != 0) { continue }                // pinned by `region`
+        if (scopeArena[here] != 0) {                           // pinned by `region`
+            worthLinking = true
+            continue
+        }
         if (scopeNode[here] == 0) { continue }                 // no block for codegen to bracket
         let owner = scopeOwner[here]
         if (owner >= 0 and owner < fnNoRegion.length and fnNoRegion[owner] != 0) { continue }  // `@noregion`
@@ -309,7 +325,14 @@ public fn aif_place_arenas() {
         let benefit = served * ((AIF_ALPHA_T2 - AIF_ALPHA_T1) as I64)
             - (AIF_ARENA_SETUP as I64)
             - ((AIF_LAMBDA_NUM as I64) * (held - live)) / (AIF_LAMBDA_DEN as I64)
-        if (benefit > 0) { scopeArena[here] = 1 }
+        if (benefit > 0) {
+            scopeArena[here] = 1
+            chosen.push(here)
+            if (served > 1) { worthLinking = true }
+        }
+    }
+    if (worthLinking == false) {
+        for i in 0..<chosen.length { scopeArena[chosen[i]] = 0 }
     }
 
     // From here a cost-model arena is as good a region to bracket into as a written one, and any answer cached

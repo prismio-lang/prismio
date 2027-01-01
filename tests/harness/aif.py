@@ -3943,3 +3943,63 @@ def run_noregion_test():
     if not problems:
         print(f"{GREEN}[PASS] noregion: no automatic arena with the tag, one without{RESET}")
     return not problems
+
+
+_SIZE_REGION_PSM = """
+extern fn str_concat(a: String, b: String) -> String
+
+%WRITTEN%
+
+fn parts() -> Int {
+    let p = [%STRINGS%]
+    return (p[0]).length
+}
+
+fn main() -> Int { return parts() %CALL% }
+"""
+
+_SIZE_REGION_WRITTEN = """fn held() -> Int {
+    let mut t = 0
+    region r {
+        let p = [str_concat("e", "f"), str_concat("g", "h")]
+        t = (p[0]).length
+    }
+    return t
+}"""
+
+
+@harness_test(suite="aif")
+def run_size_region_test():
+    """A size build places no automatic arena when none would serve two allocations.
+
+    The question is about the whole program: one scope serving two, or a written
+    `region`, means the arena runtime is linked anyway, so nothing changes then.
+    """
+    print(f"\n{BLUE}--- Running size_region ---{RESET}")
+    folder = scratch() / "size_region"
+    folder.mkdir(exist_ok=True)
+    one = 'str_concat("a", "b")'
+    two = one + ', str_concat("c", "d")'
+    cases = [("one", one, "", "", [], True),
+             ("one_os", one, "", "", ["-Os"], False),
+             ("one_oz", one, "", "", ["-Oz"], False),
+             ("two_os", two, "", "", ["-Os"], True),
+             ("written_os", one, _SIZE_REGION_WRITTEN, "+ held()", ["-Os"], True)]
+    problems = []
+    for name, strings, written, call, flags, wanted in cases:
+        source = folder / f"{name}.psm"
+        text = _SIZE_REGION_PSM.replace("%STRINGS%", strings)
+        source.write_text(text.replace("%WRITTEN%", written).replace("%CALL%", call), encoding="utf-8")
+        ir = folder / f"{name}.ll"
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "-o", str(ir), *flags])
+        if built.returncode != 0:
+            problems.append(f"{name}: build exited {built.returncode}: {built.stderr.strip()[-300:]}")
+            continue
+        placed = "call void @arena_push" in ir.read_text(encoding="utf-8")
+        if placed != wanted:
+            problems.append(f"{name}: arena {'missing' if wanted else 'still placed'}")
+    for problem in problems:
+        print(f"{RED}[FAIL] size_region: {problem}{RESET}")
+    if not problems:
+        print(f"{GREEN}[PASS] size_region: one-off arenas dropped in size builds only{RESET}")
+    return not problems
