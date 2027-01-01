@@ -3776,3 +3776,62 @@ def run_released_region_test():
     if not problems:
         print(f"{GREEN}[PASS] released_region: a read and a write after the pop both stop{RESET}")
     return not problems
+
+
+# Byte, number and struct lists, every one of which tears down through `list_release`.
+_ACYCLIC_LISTS_PSM = """
+import std.io
+import std.mem
+
+struct Point { x: Int, y: Int }
+
+fn main() -> Int {
+    let mut buf = Buffer(64)
+    buf.set(1, 2 as U8)
+    let mut numbers: Vec<Int> = []
+    numbers.push(3)
+    let mut points: Vec<Point> = []
+    points.push(Point { x: 4, y: 5 })
+    let mut rows: Vec<Vec<U8>> = []
+    rows.push(Vec<U8>.filled(4, 6 as U8))
+    println("${buf.at(1)} ${numbers[0]} ${points[0].y} ${rows[0][0]}")
+    return 0
+}
+"""
+
+
+@harness_test(suite="aif")
+def run_cycle_collector_link_test():
+    """A program links the cycle collector only if one of its lists is cycle-managed.
+
+    `list_release_element` chose `cyc_release` by a branch, so any list teardown,
+    a `Vec<U8>`'s included, linked the whole collector. The release is now handed
+    to the list where it is stamped. test_52 is the control: it must still link it.
+    """
+    print(f"\\n{BLUE}--- Running cycle_collector_link ---{RESET}")
+    if sys.platform != "darwin":
+        print(f"{YELLOW}[SKIP] cycle_collector_link: reads Mach-O symbols{RESET}")
+        return True
+    folder = scratch() / "cycle_collector_link"
+    folder.mkdir(exist_ok=True)
+    acyclic = folder / "acyclic.psm"
+    acyclic.write_text(_ACYCLIC_LISTS_PSM, encoding="utf-8")
+    problems = []
+    for name, source, wanted in [("acyclic", acyclic, False),
+                                 ("cyclic", TEST_DIR / "test_52_aif_cycle_collector.psm", True)]:
+        binary = folder / name
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "-o", str(binary)])
+        if built.returncode != 0:
+            problems.append(f"{name}: build exited {built.returncode}: {built.stderr.strip()[-400:]}")
+            continue
+        ran = run_command([str(binary)])
+        if ran.returncode != 0:
+            problems.append(f"{name}: exit {ran.returncode}: {ran.stderr.strip()[-200:]}")
+        linked = "cyc_release" in run_command(["nm", str(binary)]).stdout
+        if linked != wanted:
+            problems.append(f"{name}: cyc_release {'is' if linked else 'is not'} in the binary")
+    for problem in problems:
+        print(f"{RED}[FAIL] cycle_collector_link: {problem}{RESET}")
+    if not problems:
+        print(f"{GREEN}[PASS] cycle_collector_link: only the cycle-managed program links it{RESET}")
+    return not problems

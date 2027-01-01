@@ -3060,8 +3060,23 @@ __attribute__((malloc)) void* list_new_filled_inline(int n, unsigned long long b
     return l;
 }
 
+void cyc_release(void* p);
+void rc_release_atomic(void* p);
+
+void cyc_release_counted_atomic(void* p) {
+    rc_release_atomic(p);
+    cyc_release(p);
+}
+
+// A cycle-managed list is handed its release here, not by a branch in `list_release_element`, so
+// that only a program that has one links the collector: every list's teardown reaches that branch,
+// a `Vec<U8>`'s too. Codegen passes `mode` as a constant and this is inlined, so the others fold away.
 void list_set_elem_owner(void* lp, int mode) {
-    if (lp) ((RtList*)lp)->elem_own = mode;
+    if (!lp) return;
+    RtList* l = (RtList*)lp;
+    l->elem_own = mode;
+    if (mode == AIF_ELEM_CYCLE)        l->elem_release = cyc_release;
+    if (mode == AIF_ELEM_CYCLE_ATOMIC) l->elem_release = cyc_release_counted_atomic;
 }
 
 void list_set_elem_releaser(void* lp, void (*fn)(void*)) {
@@ -3240,9 +3255,9 @@ PRISMIO_NOINLINE void list_inline_grow(void* lp) {
 static void list_release_element(RtList* l, void* e) {
     if (l->elem_own == AIF_ELEM_LIST)              list_release(e);
     else if (l->elem_own == AIF_ELEM_RC)           rc_release(e);
-    else if (l->elem_own == AIF_ELEM_CYCLE)        cyc_release(e);
     else if (l->elem_own == AIF_ELEM_RC_ATOMIC)    rc_release_atomic(e);
-    else if (l->elem_own == AIF_ELEM_CYCLE_ATOMIC) { rc_release_atomic(e); cyc_release(e); }
+    else if (l->elem_own == AIF_ELEM_CYCLE
+             || l->elem_own == AIF_ELEM_CYCLE_ATOMIC) l->elem_release(e);
     else if (l->elem_own == AIF_ELEM_TYPED) {
         // Struct-field ownership. The element owns fields of its own, so
         // rt_free(e) here would reclaim the object and leak everything hanging
