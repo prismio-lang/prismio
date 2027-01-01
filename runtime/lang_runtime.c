@@ -64,6 +64,14 @@
 #include <malloc.h>
 #endif
 #endif
+// A `--verify` build on POSIX maps its arena chunks, to take them away at the pop.
+#if defined(PRISMIO_AIF_VERIFY) && !defined(PRISMIO_FREESTANDING) && (defined(__unix__) || defined(__APPLE__)) \
+        && !defined(__wasm__)
+#define AIF_ARENA_GUARD 1
+#include <signal.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #endif
@@ -1550,6 +1558,93 @@ static ArenaState* arena_state(void) {
 // reuse across iterations, and a loop entering one region reuses one chunk.
 #define ARENA_POOL_MAX 8
 
+// A released region under `--verify`
+//
+// An arena pointer used after its region is popped reads whatever the next region wrote there,
+// which is a plausible value and no report. So a verify build never hands a popped chunk out
+// again: on POSIX its pages are made inaccessible, and the first read or write of one stops the
+// program; elsewhere it is filled with AIF_VERIFY_POISON and held with the released heap blocks.
+#ifdef AIF_ARENA_GUARD
+// The newest released chunks, kept inaccessible. 4096 of the default size is 64 MiB of address
+// space and no memory; past that the oldest is unmapped and a stale pointer into it is not seen.
+#define AIF_ARENA_RELEASED 4096
+
+typedef struct {
+    unsigned char* base;
+    size_t length;
+} AifReleased;
+
+static AifReleased aif_released[AIF_ARENA_RELEASED];
+static unsigned long aif_released_next;
+static struct sigaction aif_previous_segv, aif_previous_bus;
+static int aif_guard_installed;
+
+static size_t aif_guard_length(size_t cap) {
+    size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    return (cap + page - 1) / page * page;
+}
+
+// Says what the fault was when it is one of ours, and otherwise puts the previous handler back
+// so that the faulting instruction raises it again.
+static void aif_guard_fault(int signal_number, siginfo_t* info, void* context) {
+    (void)context;
+    const unsigned char* at = (const unsigned char*)info->si_addr;
+    for (int i = 0; i < AIF_ARENA_RELEASED; i++) {
+        const AifReleased* r = &aif_released[i];
+        if (r->base && at >= r->base && at < r->base + r->length) {
+            static const char report[] =
+                "aif-verify: use after free: an access to the memory of a released region\n"
+                "aif-verify: FAILED -- an inferred fact did not hold at run time\n";
+            ssize_t written = write(STDERR_FILENO, report, sizeof(report) - 1);
+            (void)written;
+            _exit(134);
+        }
+    }
+    sigaction(signal_number, signal_number == SIGBUS ? &aif_previous_bus : &aif_previous_segv, NULL);
+}
+
+static void aif_guard_install(void) {
+    if (__atomic_exchange_n(&aif_guard_installed, 1, __ATOMIC_ACQ_REL)) return;
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_sigaction = aif_guard_fault;
+    action.sa_flags = SA_SIGINFO;
+    sigemptyset(&action.sa_mask);
+    // Darwin reports a protected page as SIGBUS, Linux as SIGSEGV.
+    sigaction(SIGSEGV, &action, &aif_previous_segv);
+    sigaction(SIGBUS, &action, &aif_previous_bus);
+}
+
+static unsigned char* arena_block_new(size_t cap) {
+    void* base = mmap(NULL, aif_guard_length(cap), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return base == MAP_FAILED ? NULL : (unsigned char*)base;
+}
+
+// Maps over the chunk rather than protecting it, which also gives its pages back.
+static void arena_chunk_retire(ArenaChunk* c) {
+    size_t length = aif_guard_length(c->cap);
+    unsigned long index = __atomic_fetch_add(&aif_released_next, 1, __ATOMIC_ACQ_REL) % AIF_ARENA_RELEASED;
+    AifReleased* r = &aif_released[index];
+    if (r->base) munmap(r->base, r->length);
+    r->base = c->base;
+    r->length = length;
+    if (mmap(c->base, length, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED) {
+        munmap(c->base, length);
+        r->base = NULL;
+    }
+    tmp_free(c);
+}
+#else
+static unsigned char* arena_block_new(size_t cap) { return (unsigned char*)malloc(cap); }
+#ifdef PRISMIO_AIF_VERIFY
+static void aif_verify_retire(void* p, size_t size);
+static void arena_chunk_retire(ArenaChunk* c) {
+    aif_verify_retire(c->base, c->cap);
+    tmp_free(c);
+}
+#endif
+#endif
+
 static ArenaChunk* arena_chunk_new(ArenaState* state, size_t need) {
     if (need <= ARENA_CHUNK_MIN && state->pool) {
         ArenaChunk* c = state->pool;
@@ -1563,7 +1658,7 @@ static ArenaChunk* arena_chunk_new(ArenaState* state, size_t need) {
     size_t cap = need > ARENA_CHUNK_MIN ? need : ARENA_CHUNK_MIN;
     ArenaChunk* c = (ArenaChunk*)malloc(sizeof(ArenaChunk));
     if (!c) return NULL;
-    c->base = (unsigned char*)malloc(cap);
+    c->base = arena_block_new(cap);
     if (!c->base) { tmp_free(c); return NULL; }
     c->used = 0;
     c->cap = cap;
@@ -1593,6 +1688,9 @@ void arena_push(void) {
 #ifdef PRISMIO_AIF_VERIFY
     aif_verify_arm();
 #endif
+#ifdef AIF_ARENA_GUARD
+    aif_guard_install();
+#endif
     ArenaState* state = arena_state();
     if (state->depth == INT32_MAX) {
         fprintf(stderr, "runtime error: region depth exceeds %d\n", INT32_MAX);
@@ -1614,6 +1712,10 @@ void arena_pop(void) {
     ArenaChunk* c = *slot;
     while (c) {
         ArenaChunk* next = c->next;
+#ifdef PRISMIO_AIF_VERIFY
+        // Never pooled: reuse is what would hide a value still held.
+        arena_chunk_retire(c);
+#else
         if (c->cap == ARENA_CHUNK_MIN && state->pool_count < ARENA_POOL_MAX) {
             c->next = state->pool;
             state->pool = c;
@@ -1622,6 +1724,7 @@ void arena_pop(void) {
             tmp_free(c->base);
             tmp_free(c);
         }
+#endif
         c = next;
     }
     *slot = NULL;
@@ -1724,7 +1827,8 @@ void prismio_memory_thread_cleanup(void) {
 // What it does not cover, and why:
 //   A = Unique / A <= Borrowed  need a count word in the object header, which
 //                               is the same layout change T3 needs.
-//   E = Region(r)               needs arenas; Level 3.
+//   E = Region(r)               partly: a popped region is never reused, and on POSIX an access to
+//                               one stops the program (arena_chunk_retire).
 //   E <= Caller                 needs static-root reachability at return.
 //   T = Isolated / Transferred  vacuous -- the language has no tasks.
 //   C = Acyclic                 needs a periodic heap walk.
@@ -1895,6 +1999,16 @@ static void aif_dead_hold(void* p, size_t size) {
     aif_dead_bytes += size;
     while (aif_dead_bytes > AIF_QUARANTINE_BYTES) aif_dead_forget_oldest();
 }
+
+#if defined(PRISMIO_AIF_VERIFY) && !defined(AIF_ARENA_GUARD)
+// A popped arena chunk, poisoned and held like a released block.
+static void aif_verify_retire(void* p, size_t size) {
+    memset(p, AIF_VERIFY_POISON, size);
+    aif_ledger_enter();
+    aif_dead_hold(p, size);
+    aif_ledger_leave();
+}
+#endif
 
 // Emitted before every load and store through a typed pointer in a `--verify` build.
 void aif_verify_check_access(const void* p, size_t size) {

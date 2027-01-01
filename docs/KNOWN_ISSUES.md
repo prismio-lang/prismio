@@ -59,6 +59,10 @@ assert the value, after allocating a block of the same size so the freed one is 
 instrumented loads (AddressSanitizer on the emitted IR); poisoning freed blocks changes the bytes read but reports
 nothing.
 
+A released **region** is different: on macOS and Linux its memory is made inaccessible, so any read or write of it
+stops the program (`released_region` in the `aif` suite; run on macOS only so far). On Windows and freestanding
+it is poisoned and held, which changes the bytes read and reports only through a typed pointer.
+
 ### A borrowed value handed back through a function value or a trait object is read after it is freed
 
 2026-12-22. Storing a borrowed value, or a part of a `Vec` element, is refused by name (`P4134`, `P4140`) and after a

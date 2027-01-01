@@ -753,8 +753,13 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
         PirOp.SLICE => {
             if (f.resCount[node] > 0 and f.opCount[node] > 0) {
                 let baseOp = pirOperandAt(f, node, 0)
-                let view = aif_vs_new()
-                aif_vs_view_of(view, pirAifEmpty(st, baseOp))
+                // A slice of a slice views what that one views. A view of the slice itself would name a value
+                // that holds nothing, and the array behind it would be lost.
+                let mut view = pirAifEmpty(st, baseOp)
+                if (program.types.kind[f.valType[baseOp]] != PirTypeKind.SLICE) {
+                    view = aif_vs_new()
+                    aif_vs_view_of(view, pirAifEmpty(st, baseOp))
+                }
                 pirAifSetVal(st, pirResultAt(f, node, 0), view, st.valGlobal[baseOp])
             }
         }

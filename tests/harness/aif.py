@@ -3687,3 +3687,92 @@ def run_string_operator_ledger_test():
           f"{released} released, 0 leaked, 0 violations -- the five lowering "
           f"targets own what they return{RESET}")
     return True
+
+
+# A region's memory touched after the pop, which safe Prismio cannot spell: the C
+# below stands in for a compiler that closed a region too early.
+_RELEASED_REGION_C = """
+#include <stddef.h>
+extern void arena_push(void);
+extern void arena_pop(void);
+extern void* arena_alloc(size_t size);
+
+int touch_region(int after, int writing) {
+    arena_push();
+    volatile int* held = (volatile int*)arena_alloc(sizeof(int));
+    *held = 7;
+    int seen = *held;
+    if (after) {
+        arena_pop();
+        if (writing) *held = 9;
+        else seen = *held;
+        return seen;
+    }
+    arena_pop();
+    return seen;
+}
+"""
+
+_RELEASED_REGION_PSM = """
+import std.io
+
+extern fn touch_region(after: Int, writing: Int) -> Int
+// Named here so that the runtime keeps it for the C file.
+extern fn arena_alloc(size: Usize) -> Ptr
+
+fn main() -> Int {
+    region keep { arena_alloc(8) }
+    for i in 0..<5000 { touch_region(0, 0) }
+    println("inside: ${touch_region(0, 0)}")
+    println("after: ${touch_region(%AFTER%, %WRITING%)}")
+    return 0
+}
+"""
+
+
+@harness_test(suite="aif")
+def run_released_region_test():
+    """`--verify` stops a program at the first read or write of a released region.
+
+    Two early releases went unreported for as long as a popped chunk was pooled:
+    the memory read as whatever the next region put there, and the ledger, which
+    does not count arena blocks, printed 0 violations. The 5000 regions first are
+    the control for the quarantine: it holds 4096, so the oldest must be let go.
+    """
+    print(f"\\n{BLUE}--- Running released_region ---{RESET}")
+    if os.name == "nt":
+        print(f"{YELLOW}[SKIP] released_region: Windows poisons and does not trap{RESET}")
+        return True
+    folder = scratch() / "released_region"
+    folder.mkdir(exist_ok=True)
+    native = folder / "touch_region.c"
+    native.write_text(_RELEASED_REGION_C, encoding="utf-8")
+    problems = []
+    cases = [
+        # (name, after, writing, build flags, whether it must be caught)
+        ("inside", 0, 0, ["--verify"], False),
+        ("read", 1, 0, ["--verify"], True),
+        ("write", 1, 1, ["--verify"], True),
+        ("unverified", 1, 0, [], False),
+    ]
+    for name, after, writing, flags, caught in cases:
+        source = folder / f"{name}.psm"
+        source.write_text(_RELEASED_REGION_PSM.replace("%AFTER%", str(after))
+                          .replace("%WRITING%", str(writing)), encoding="utf-8")
+        binary = folder / name
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "--native", str(native),
+                             *flags, "-o", str(binary)])
+        if built.returncode != 0:
+            problems.append(f"{name}: build exited {built.returncode}: {built.stderr.strip()[-400:]}")
+            continue
+        ran = run_command([str(binary)])
+        reported = "released region" in ran.stderr
+        if caught and (ran.returncode != 134 or not reported):
+            problems.append(f"{name}: exit {ran.returncode}, not stopped: {ran.stderr.strip()[-200:]}")
+        if not caught and (ran.returncode != 0 or reported or "inside: 7" not in ran.stdout):
+            problems.append(f"{name}: exit {ran.returncode}, should run clean: {ran.stderr.strip()[-200:]}")
+    for problem in problems:
+        print(f"{RED}[FAIL] released_region: {problem}{RESET}")
+    if not problems:
+        print(f"{GREEN}[PASS] released_region: a read and a write after the pop both stop{RESET}")
+    return not problems
