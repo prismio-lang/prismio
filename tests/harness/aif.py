@@ -3690,3 +3690,319 @@ def run_string_operator_ledger_test():
           f"{released} released, 0 leaked, 0 violations -- the five lowering "
           f"targets own what they return{RESET}")
     return True
+
+
+# A region's memory touched after the pop, which safe Prismio cannot spell: the C
+# below stands in for a compiler that closed a region too early.
+_RELEASED_REGION_C = """
+#include <stddef.h>
+extern void arena_push(void);
+extern void arena_pop(void);
+extern void* arena_alloc(size_t size);
+
+int touch_region(int after, int writing) {
+    arena_push();
+    volatile int* held = (volatile int*)arena_alloc(sizeof(int));
+    *held = 7;
+    int seen = *held;
+    if (after) {
+        arena_pop();
+        if (writing) *held = 9;
+        else seen = *held;
+        return seen;
+    }
+    arena_pop();
+    return seen;
+}
+"""
+
+_RELEASED_REGION_PSM = """
+import std.io
+
+extern fn touch_region(after: Int, writing: Int) -> Int
+// Named here so that the runtime keeps it for the C file.
+extern fn arena_alloc(size: Usize) -> Ptr
+
+fn main() -> Int {
+    region keep { arena_alloc(8) }
+    for i in 0..<5000 { touch_region(0, 0) }
+    println("inside: ${touch_region(0, 0)}")
+    println("after: ${touch_region(%AFTER%, %WRITING%)}")
+    return 0
+}
+"""
+
+
+@harness_test(suite="aif")
+def run_released_region_test():
+    """`--verify` stops a program at the first read or write of a released region.
+
+    Two early releases went unreported for as long as a popped chunk was pooled:
+    the memory read as whatever the next region put there, and the ledger, which
+    does not count arena blocks, printed 0 violations. The 5000 regions first are
+    the control for the quarantine: it holds 4096, so the oldest must be let go.
+    """
+    print(f"\\n{BLUE}--- Running released_region ---{RESET}")
+    if os.name == "nt":
+        print(f"{YELLOW}[SKIP] released_region: Windows poisons and does not trap{RESET}")
+        return True
+    folder = scratch() / "released_region"
+    folder.mkdir(exist_ok=True)
+    native = folder / "touch_region.c"
+    native.write_text(_RELEASED_REGION_C, encoding="utf-8")
+    problems = []
+    cases = [
+        # (name, after, writing, build flags, whether it must be caught)
+        ("inside", 0, 0, ["--verify"], False),
+        ("read", 1, 0, ["--verify"], True),
+        ("write", 1, 1, ["--verify"], True),
+        ("unverified", 1, 0, [], False),
+    ]
+    for name, after, writing, flags, caught in cases:
+        source = folder / f"{name}.psm"
+        source.write_text(_RELEASED_REGION_PSM.replace("%AFTER%", str(after))
+                          .replace("%WRITING%", str(writing)), encoding="utf-8")
+        binary = folder / name
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "--native", str(native),
+                             *flags, "-o", str(binary)])
+        if built.returncode != 0:
+            problems.append(f"{name}: build exited {built.returncode}: {built.stderr.strip()[-400:]}")
+            continue
+        ran = run_command([str(binary)])
+        reported = "released region" in ran.stderr
+        if caught and (ran.returncode != 134 or not reported):
+            problems.append(f"{name}: exit {ran.returncode}, not stopped: {ran.stderr.strip()[-200:]}")
+        if not caught and (ran.returncode != 0 or reported or "inside: 7" not in ran.stdout):
+            problems.append(f"{name}: exit {ran.returncode}, should run clean: {ran.stderr.strip()[-200:]}")
+    for problem in problems:
+        print(f"{RED}[FAIL] released_region: {problem}{RESET}")
+    if not problems:
+        print(f"{GREEN}[PASS] released_region: a read and a write after the pop both stop{RESET}")
+    return not problems
+
+
+# Byte, number and struct lists, every one of which tears down through `list_release`.
+_ACYCLIC_LISTS_PSM = """
+import std.io
+import std.mem
+
+struct Point { x: Int, y: Int }
+
+fn main() -> Int {
+    let mut buf = Buffer(64)
+    buf.set(1, 2 as U8)
+    let mut numbers: Vec<Int> = []
+    numbers.push(3)
+    let mut points: Vec<Point> = []
+    points.push(Point { x: 4, y: 5 })
+    let mut rows: Vec<Vec<U8>> = []
+    rows.push(Vec<U8>.filled(4, 6 as U8))
+    println("${buf.at(1)} ${numbers[0]} ${points[0].y} ${rows[0][0]}")
+    return 0
+}
+"""
+
+
+@harness_test(suite="aif")
+def run_cycle_collector_link_test():
+    """A program links the cycle collector only if one of its lists is cycle-managed.
+
+    `list_release_element` chose `cyc_release` by a branch, so any list teardown,
+    a `Vec<U8>`'s included, linked the whole collector. The release is now handed
+    to the list where it is stamped. test_52 is the control: it must still link it.
+    """
+    print(f"\\n{BLUE}--- Running cycle_collector_link ---{RESET}")
+    if sys.platform != "darwin":
+        print(f"{YELLOW}[SKIP] cycle_collector_link: reads Mach-O symbols{RESET}")
+        return True
+    folder = scratch() / "cycle_collector_link"
+    folder.mkdir(exist_ok=True)
+    acyclic = folder / "acyclic.psm"
+    acyclic.write_text(_ACYCLIC_LISTS_PSM, encoding="utf-8")
+    problems = []
+    for name, source, wanted in [("acyclic", acyclic, False),
+                                 ("cyclic", TEST_DIR / "test_52_aif_cycle_collector.psm", True)]:
+        binary = folder / name
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "-o", str(binary)])
+        if built.returncode != 0:
+            problems.append(f"{name}: build exited {built.returncode}: {built.stderr.strip()[-400:]}")
+            continue
+        ran = run_command([str(binary)])
+        if ran.returncode != 0:
+            problems.append(f"{name}: exit {ran.returncode}: {ran.stderr.strip()[-200:]}")
+        linked = "cyc_release" in run_command(["nm", str(binary)]).stdout
+        if linked != wanted:
+            problems.append(f"{name}: cyc_release {'is' if linked else 'is not'} in the binary")
+    for problem in problems:
+        print(f"{RED}[FAIL] cycle_collector_link: {problem}{RESET}")
+    if not problems:
+        print(f"{GREEN}[PASS] cycle_collector_link: only the cycle-managed program links it{RESET}")
+    return not problems
+
+
+# Two returns, and a caller that reads the result and drops it. The caller's size is only
+# known at run time, so the loop cannot be computed away with the allocation in it.
+_BOXED_RETURN_PSM = """
+import std.io
+
+struct Done { status: Int, dst: Int }
+
+fn make(k: Int) -> Done {
+    if k % 3 == 0 { return Done { status: 1, dst: 0 } }
+    return Done { status: 0, dst: k + 1 }
+}
+
+fn main() -> Int {
+    let n = readAllBytes().length + 1000
+    let mut sum = 0
+    for k in 0..<n {
+        let d = make(k)
+        sum = sum + d.dst
+    }
+    println("${sum}")
+    return 0
+}
+"""
+
+
+@harness_test(suite="aif")
+def run_boxed_return_test():
+    """A struct returned from two places costs its caller no allocation.
+
+    Inlined, the caller held "one of two allocations" and LLVM removed neither.
+    split_box_returns leaves one. test_881 passes with the split off, so this is
+    what notices it stop happening; the build with it off is the control.
+    """
+    print(f"\\n{BLUE}--- Running boxed_return ---{RESET}")
+    if sys.platform != "darwin":
+        print(f"{YELLOW}[SKIP] boxed_return: reads Mach-O disassembly{RESET}")
+        return True
+    folder = scratch() / "boxed_return"
+    folder.mkdir(exist_ok=True)
+    source = folder / "boxed.psm"
+    source.write_text(_BOXED_RETURN_PSM, encoding="utf-8")
+    problems = []
+    for name, setting, wanted in [("split", "1", False), ("control", "0", True)]:
+        binary = folder / name
+        env = dict(os.environ, PRISMIO_BOX_RETURNS=setting, PRISMIO_BUILD_CACHE="0")
+        built = subprocess.run([str(PRISMIO_EXE), "build", str(source), "-o", str(binary)],
+                               env=env, capture_output=True, text=True)
+        if built.returncode != 0:
+            problems.append(f"{name}: build exited {built.returncode}: {built.stderr.strip()[-400:]}")
+            continue
+        ran = subprocess.run([str(binary)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if ran.stdout.strip() != "333333":
+            problems.append(f"{name}: printed {ran.stdout.strip()!r}, exit {ran.returncode}")
+        listing = run_command(["otool", "-tv", str(binary)]).stdout
+        body = listing.split("\n_main:\n", 1)[-1]
+        body = re.split(r"\n_[A-Za-z0-9_.$]+:\n", body, maxsplit=1)[0]
+        allocates = "_rt_base_alloc" in body
+        if allocates != wanted:
+            problems.append(f"{name}: main {'calls' if allocates else 'does not call'} rt_base_alloc")
+    for problem in problems:
+        print(f"{RED}[FAIL] boxed_return: {problem}{RESET}")
+    if not problems:
+        print(f"{GREEN}[PASS] boxed_return: no allocation in the caller, one without the split{RESET}")
+    return not problems
+
+
+# Two strings that live for one statement: the shape the cost model gives an arena.
+_NOREGION_PSM = """
+extern fn str_concat(a: String, b: String) -> String
+
+%TAG%
+fn parts() -> Int {
+    let p = [str_concat("a", "b"), str_concat("c", "d")]
+    return (p[0]).length
+}
+
+%TAG%
+fn main() -> Int { return parts() }
+"""
+
+
+@harness_test(suite="aif")
+def run_noregion_test():
+    """`@noregion` takes a function's automatic arena away.
+
+    Both functions are tagged: with only the callee tagged, its caller's arena
+    may serve the same strings, which is allowed. The untagged build is the
+    control, since a program that never had an arena would pass by itself.
+    """
+    print(f"\\n{BLUE}--- Running noregion ---{RESET}")
+    folder = scratch() / "noregion"
+    folder.mkdir(exist_ok=True)
+    problems = []
+    for name, tag, wanted in [("tagged", "@noregion", False), ("control", "", True)]:
+        source = folder / f"{name}.psm"
+        source.write_text(_NOREGION_PSM.replace("%TAG%", tag), encoding="utf-8")
+        report = run_command([str(PRISMIO_EXE), "aif", str(source)])
+        if report.returncode != 0:
+            problems.append(f"{name}: aif exited {report.returncode}: {report.stderr.strip()[-300:]}")
+        elif ("arena:auto" in report.stdout) != wanted:
+            problems.append(f"{name}: arena:auto {'missing' if wanted else 'still chosen'}")
+    for problem in problems:
+        print(f"{RED}[FAIL] noregion: {problem}{RESET}")
+    if not problems:
+        print(f"{GREEN}[PASS] noregion: no automatic arena with the tag, one without{RESET}")
+    return not problems
+
+
+_SIZE_REGION_PSM = """
+extern fn str_concat(a: String, b: String) -> String
+
+%WRITTEN%
+
+fn parts() -> Int {
+    let p = [%STRINGS%]
+    return (p[0]).length
+}
+
+fn main() -> Int { return parts() %CALL% }
+"""
+
+_SIZE_REGION_WRITTEN = """fn held() -> Int {
+    let mut t = 0
+    region r {
+        let p = [str_concat("e", "f"), str_concat("g", "h")]
+        t = (p[0]).length
+    }
+    return t
+}"""
+
+
+@harness_test(suite="aif")
+def run_size_region_test():
+    """A size build places no automatic arena when none would serve two allocations.
+
+    The question is about the whole program: one scope serving two, or a written
+    `region`, means the arena runtime is linked anyway, so nothing changes then.
+    """
+    print(f"\n{BLUE}--- Running size_region ---{RESET}")
+    folder = scratch() / "size_region"
+    folder.mkdir(exist_ok=True)
+    one = 'str_concat("a", "b")'
+    two = one + ', str_concat("c", "d")'
+    cases = [("one", one, "", "", [], True),
+             ("one_os", one, "", "", ["-Os"], False),
+             ("one_oz", one, "", "", ["-Oz"], False),
+             ("two_os", two, "", "", ["-Os"], True),
+             ("written_os", one, _SIZE_REGION_WRITTEN, "+ held()", ["-Os"], True)]
+    problems = []
+    for name, strings, written, call, flags, wanted in cases:
+        source = folder / f"{name}.psm"
+        text = _SIZE_REGION_PSM.replace("%STRINGS%", strings)
+        source.write_text(text.replace("%WRITTEN%", written).replace("%CALL%", call), encoding="utf-8")
+        ir = folder / f"{name}.ll"
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "-o", str(ir), *flags])
+        if built.returncode != 0:
+            problems.append(f"{name}: build exited {built.returncode}: {built.stderr.strip()[-300:]}")
+            continue
+        placed = "call void @arena_push" in ir.read_text(encoding="utf-8")
+        if placed != wanted:
+            problems.append(f"{name}: arena {'missing' if wanted else 'still placed'}")
+    for problem in problems:
+        print(f"{RED}[FAIL] size_region: {problem}{RESET}")
+    if not problems:
+        print(f"{GREEN}[PASS] size_region: one-off arenas dropped in size builds only{RESET}")
+    return not problems

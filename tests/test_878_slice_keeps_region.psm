@@ -1,0 +1,159 @@
+// A `Slice` keeps the array it views in use, however far it has travelled: read directly, sliced
+// again, or held in a struct, an array or a closure. The region chosen for the array once closed
+// after its last read by name, and the next region was given the same memory.
+//
+// Each constructor has one call site, which is what lets the caller's region serve it. That
+// includes the list constructor behind the literal, so every case has an element type of its own.
+
+struct Held {
+    code: Int,
+    bytes: Vec<U8>,
+}
+
+struct Box {
+    s: Slice<U16>,
+}
+
+fn heldPlain() -> Vec<Int> {
+    let w: Vec<Int> = [1, 2]
+    return w
+}
+
+fn otherPlain() -> Held {
+    return Held { code: 99, bytes: Vec<U8>.filled(8, 9 as U8) }
+}
+
+fn plain() -> Int {
+    let v = heldPlain()
+    let s = v[0..<2]
+    region scratch {
+        let o = otherPlain()
+        if o.code != 99 { return 0 }
+    }
+    return s[1]
+}
+
+fn heldOfSlice() -> Vec<U8> {
+    let w: Vec<U8> = [1 as U8, 2 as U8]
+    return w
+}
+
+fn otherOfSlice() -> Held {
+    return Held { code: 99, bytes: Vec<U8>.filled(8, 9 as U8) }
+}
+
+fn ofSlice() -> U8 {
+    let v = heldOfSlice()
+    let s = v[0..<2]
+    let t = s[0..<2]
+    region scratch {
+        let o = otherOfSlice()
+        if o.code != 99 { return 0 as U8 }
+    }
+    return t[1]
+}
+
+fn heldStruct() -> Vec<U16> {
+    let w: Vec<U16> = [1 as U16, 2 as U16]
+    return w
+}
+
+fn otherStruct() -> Held {
+    return Held { code: 99, bytes: Vec<U8>.filled(8, 9 as U8) }
+}
+
+fn inStruct() -> U16 {
+    let v = heldStruct()
+    let s = v[0..<2]
+    let b = Box { s: s }
+    region scratch {
+        let o = otherStruct()
+        if o.code != 99 { return 0 as U16 }
+    }
+    return b.s[1]
+}
+
+fn heldArray() -> Vec<I16> {
+    let w: Vec<I16> = [1 as I16, 2 as I16]
+    return w
+}
+
+fn otherArray() -> Held {
+    return Held { code: 99, bytes: Vec<U8>.filled(8, 9 as U8) }
+}
+
+fn inArray() -> I16 {
+    let v = heldArray()
+    let s = v[0..<2]
+    let list = [s]
+    region scratch {
+        let o = otherArray()
+        if o.code != 99 { return 0 as I16 }
+    }
+    return list[0][1]
+}
+
+fn heldClosure() -> Vec<U32> {
+    let w: Vec<U32> = [1 as U32, 2 as U32]
+    return w
+}
+
+fn otherClosure() -> Held {
+    return Held { code: 99, bytes: Vec<U8>.filled(8, 9 as U8) }
+}
+
+fn inClosure() -> U32 {
+    let v = heldClosure()
+    let s = v[0..<2]
+    let second = || s[1]
+    region scratch {
+        let o = otherClosure()
+        if o.code != 99 { return 0 as U32 }
+    }
+    return second()
+}
+
+@test
+fn plainKeepsTheArray() {
+    let mut got = 0
+    region outer {
+        got = plain()
+    }
+    assert(got == 2)
+}
+
+@test
+fn ofSliceKeepsTheArray() {
+    let mut got = 0
+    region outer {
+        got = ofSlice() as Int
+    }
+    assert(got == 2)
+}
+
+@test
+fn inStructKeepsTheArray() {
+    let mut got = 0
+    region outer {
+        got = inStruct() as Int
+    }
+    assert(got == 2)
+}
+
+@test
+fn inArrayKeepsTheArray() {
+    let mut got = 0
+    region outer {
+        got = inArray() as Int
+    }
+    assert(got == 2)
+}
+
+@test
+fn inClosureKeepsTheArray() {
+    let mut got = 0
+    region outer {
+        got = inClosure() as Int
+    }
+    assert(got == 2)
+}

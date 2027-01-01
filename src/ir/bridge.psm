@@ -219,6 +219,8 @@ public extern fn ir_global_stub(name: String, type: String)
 // the LLVM C API backend has no way to honour raw text.
 public extern fn ir_set_pointer_int_type(t: String)
 public extern fn ir_set_opt_level(level: Int)
+// The -O level set so far: -1 when none was.
+public extern fn ir_requested_opt_level() -> Int
 
 // The memory-model seam. Every heap allocation and release codegen emits goes
 // through ir_alloc_object/ir_free_object, which call whichever functions these

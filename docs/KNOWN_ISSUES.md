@@ -59,6 +59,10 @@ assert the value, after allocating a block of the same size so the freed one is 
 instrumented loads (AddressSanitizer on the emitted IR); poisoning freed blocks changes the bytes read but reports
 nothing.
 
+A released **region** is different: on macOS and Linux its memory is made inaccessible, so any read or write of it
+stops the program (`released_region` in the `aif` suite; run on macOS only so far). On Windows and freestanding
+it is poisoned and held, which changes the bytes read and reports only through a typed pointer.
+
 ### A borrowed value handed back through a function value or a trait object is read after it is freed
 
 2026-12-22. Storing a borrowed value, or a part of a `Vec` element, is refused by name (`P4134`, `P4140`) and after a
@@ -204,6 +208,14 @@ A `copyOf` written as `return self` does not copy a plain struct. The compiler c
 field by field and does not call `copyOf` for it.
 
 ## Ownership: leaks
+
+### A struct type with values both in a region and on the heap never releases its `Vec` fields
+
+One value of a struct made inside a written `region` and another of the same type made outside
+it: the heap one's `Vec` field is never released. A loop of three such pairs and one more value
+reports `15 allocated, 7 released, 8 leaked` under `--verify` (2027-01-01). Nothing is read
+after it is freed. Since 2027-01-01 more values reach the heap: a bracketed call gives up its
+region when a region opened further down would have taken its allocations.
 
 ### A payload binder read and then given away leaks
 
@@ -1089,6 +1101,18 @@ rejected.
 
 What systems projects still need from the language and the driver is planned in
 [`FREESTANDING_PLAN.md`](FREESTANDING_PLAN.md). Not repeated here.
+
+### Bare-metal AArch64 needs `+strict-align`, and nothing says so
+
+With the MMU off an unaligned access faults, and `--target aarch64-unknown-none-elf
+--freestanding` emits them. A program that returns a struct of two `Int`s can hang (`stur xzr`
+at offset 4). `--target-features +strict-align`, and `-mstrict-align` for `--native` C, avoid
+it. Either the target defaults to it or the freestanding guide says so.
+
+### The freestanding panic prints its format string
+
+An out-of-range index on bare metal reports `index %d is out of range for a Vec of length %d
+at :0`: the values are never substituted.
 
 ### `edit_distance` still copies its row every iteration
 

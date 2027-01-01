@@ -712,6 +712,77 @@ private fn bracketPlace() {
             siteBracket[s] = r
         }
     }
+    bracketYieldToInnerArenas()
+}
+
+// A bracketed site takes whichever arena is on top when it allocates, and regime (a) looks no further than the
+// calls of the region's own function. An arena opened further down, by a function of the extent, is on top for what
+// it reaches: a site meant for a region outside it would be given that arena's memory and released with it, while
+// still in use.
+//
+// The whole call gives up its bracket, not the one site: a value that may hold an arena block is never released, so
+// its heap neighbours in the same extent would leak.
+//
+// Lexical, and not the narrowed statement range: the range is computed from the sites this leaves.
+private fn bracketYieldToInnerArenas() {
+    bracketIndexBuild()
+    callerEdgesBuild()
+    let mut spoiled = Vec<Bool>.filled(bracketCount, false)
+    let mut any = false
+    for a in 0..<scopeCount {
+        if (scopeArena[a] == 0) { continue }
+        let owner = scopeOwner[a]
+        if (owner < 0 or owner >= fnCount) { continue }
+        // Allocated lexically under `a`, in its own function.
+        for i in fnSiteFirst[owner]..<fnSiteFirst[owner + 1] {
+            let s = fnSiteList[i]
+            let b = siteBracket[s]
+            if (b >= 0 and scopeLca(siteScope[s], a) == a and scopeLca(b, a) != a) {
+                if (bracketSpoil(spoiled, b, owner)) { any = true }
+            }
+        }
+        // And by what is called from under it. A region `b` that is itself under `a`, or in a function reached
+        // from there, was opened after `a` and is still the top.
+        for ei in callerEdgeStart(owner)..<callerEdgeEnd(owner) {
+            let e = callerEdgeAt(ei)
+            if (scopeLca(edgeScope[e], a) != a) { continue }
+            bracketReachable(edgeCallee[e], rangeExtent)
+            for f in 0..<fnCount {
+                if (bitsTest(rangeExtent, f) == false) { continue }
+                for i in fnSiteFirst[f]..<fnSiteFirst[f + 1] {
+                    let b = siteBracket[fnSiteList[i]]
+                    if (b < 0 or b == a or scopeLca(b, a) == a) { continue }
+                    let holder = scopeOwner[b]
+                    if (holder >= 0 and holder < fnCount and bitsTest(rangeExtent, holder)) { continue }
+                    if (bracketSpoil(spoiled, b, f)) { any = true }
+                }
+            }
+        }
+    }
+    if (any == false) { return }
+    for i in 0..<bracketCount {
+        if (spoiled[i] == false) { continue }
+        bracketReachable(brCallee[i], rangeExtent)
+        for s in 0..<siteCount {
+            let f = siteFn[s]
+            if (siteBracket[s] == brScope[i] and f >= 0 and f < fnCount and bitsTest(rangeExtent, f)) {
+                siteBracket[s] = -1
+            }
+        }
+    }
+}
+
+// Marks the brackets that hand region `b` to function `f`. Answers whether there was one.
+private fn bracketSpoil(inout spoiled: Vec<Bool>, b: Int, f: Int) -> Bool {
+    let mut found = false
+    for i in 0..<bracketCount {
+        if (brScope[i] != b) { continue }
+        bracketReachable(brCallee[i], placeConfined)
+        if (bitsTest(placeConfined, f) == false) { continue }
+        spoiled[i] = true
+        found = true
+    }
+    return found
 }
 
 // Runs the placement pass if it has not run since the last invalidation.

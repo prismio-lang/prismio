@@ -1,0 +1,49 @@
+// `@noregion`: the cost model places no arena in the function. A written `region` inside one is
+// still a region, and the program computes the same either way.
+extern fn arena_objects() -> Int
+extern fn str_concat(a: String, b: String) -> String
+
+struct Node { id: Int }
+
+@noregion
+fn gathered(n: Int) -> Int {
+    let mut v = Vec<Node>()
+    for i in 0..<n { v.push(Node { id: i }) }
+    let mut t = 0
+    for i in 0..<v.length { t = t + v[i].id }
+    return t
+}
+
+@noregion
+fn written(n: Int) -> Int {
+    let mut t = 0
+    region r {
+        let p = [str_concat("item ", "a"), str_concat("b", "c")]
+        t = (p[0]).length + n
+    }
+    return t
+}
+
+struct Box { n: Int }
+
+impl Box {
+    @noregion
+    fn total(self) -> Int { return gathered(self.n) }
+}
+
+@noregion
+fn same<T>(x: T) -> T { return x }
+
+@test
+fn taggedFunctionsComputeTheSame() {
+    let b = Box { n: 100 }
+    assert(b.total() == 4950)
+    assert(same(3) == 3)
+}
+
+@test
+fn aWrittenRegionStillServes() {
+    let before = arena_objects()
+    assert(written(1) == 7)
+    assert(arena_objects() > before)
+}

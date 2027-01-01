@@ -64,6 +64,14 @@
 #include <malloc.h>
 #endif
 #endif
+// A `--verify` build on POSIX maps its arena chunks, to take them away at the pop.
+#if defined(PRISMIO_AIF_VERIFY) && !defined(PRISMIO_FREESTANDING) && (defined(__unix__) || defined(__APPLE__)) \
+        && !defined(__wasm__)
+#define AIF_ARENA_GUARD 1
+#include <signal.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #endif
@@ -1550,6 +1558,93 @@ static ArenaState* arena_state(void) {
 // reuse across iterations, and a loop entering one region reuses one chunk.
 #define ARENA_POOL_MAX 8
 
+// A released region under `--verify`
+//
+// An arena pointer used after its region is popped reads whatever the next region wrote there,
+// which is a plausible value and no report. So a verify build never hands a popped chunk out
+// again: on POSIX its pages are made inaccessible, and the first read or write of one stops the
+// program; elsewhere it is filled with AIF_VERIFY_POISON and held with the released heap blocks.
+#ifdef AIF_ARENA_GUARD
+// The newest released chunks, kept inaccessible. 4096 of the default size is 64 MiB of address
+// space and no memory; past that the oldest is unmapped and a stale pointer into it is not seen.
+#define AIF_ARENA_RELEASED 4096
+
+typedef struct {
+    unsigned char* base;
+    size_t length;
+} AifReleased;
+
+static AifReleased aif_released[AIF_ARENA_RELEASED];
+static unsigned long aif_released_next;
+static struct sigaction aif_previous_segv, aif_previous_bus;
+static int aif_guard_installed;
+
+static size_t aif_guard_length(size_t cap) {
+    size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    return (cap + page - 1) / page * page;
+}
+
+// Says what the fault was when it is one of ours, and otherwise puts the previous handler back
+// so that the faulting instruction raises it again.
+static void aif_guard_fault(int signal_number, siginfo_t* info, void* context) {
+    (void)context;
+    const unsigned char* at = (const unsigned char*)info->si_addr;
+    for (int i = 0; i < AIF_ARENA_RELEASED; i++) {
+        const AifReleased* r = &aif_released[i];
+        if (r->base && at >= r->base && at < r->base + r->length) {
+            static const char report[] =
+                "aif-verify: use after free: an access to the memory of a released region\n"
+                "aif-verify: FAILED -- an inferred fact did not hold at run time\n";
+            ssize_t written = write(STDERR_FILENO, report, sizeof(report) - 1);
+            (void)written;
+            _exit(134);
+        }
+    }
+    sigaction(signal_number, signal_number == SIGBUS ? &aif_previous_bus : &aif_previous_segv, NULL);
+}
+
+static void aif_guard_install(void) {
+    if (__atomic_exchange_n(&aif_guard_installed, 1, __ATOMIC_ACQ_REL)) return;
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_sigaction = aif_guard_fault;
+    action.sa_flags = SA_SIGINFO;
+    sigemptyset(&action.sa_mask);
+    // Darwin reports a protected page as SIGBUS, Linux as SIGSEGV.
+    sigaction(SIGSEGV, &action, &aif_previous_segv);
+    sigaction(SIGBUS, &action, &aif_previous_bus);
+}
+
+static unsigned char* arena_block_new(size_t cap) {
+    void* base = mmap(NULL, aif_guard_length(cap), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return base == MAP_FAILED ? NULL : (unsigned char*)base;
+}
+
+// Maps over the chunk rather than protecting it, which also gives its pages back.
+static void arena_chunk_retire(ArenaChunk* c) {
+    size_t length = aif_guard_length(c->cap);
+    unsigned long index = __atomic_fetch_add(&aif_released_next, 1, __ATOMIC_ACQ_REL) % AIF_ARENA_RELEASED;
+    AifReleased* r = &aif_released[index];
+    if (r->base) munmap(r->base, r->length);
+    r->base = c->base;
+    r->length = length;
+    if (mmap(c->base, length, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED) {
+        munmap(c->base, length);
+        r->base = NULL;
+    }
+    tmp_free(c);
+}
+#else
+static unsigned char* arena_block_new(size_t cap) { return (unsigned char*)malloc(cap); }
+#ifdef PRISMIO_AIF_VERIFY
+static void aif_verify_retire(void* p, size_t size);
+static void arena_chunk_retire(ArenaChunk* c) {
+    aif_verify_retire(c->base, c->cap);
+    tmp_free(c);
+}
+#endif
+#endif
+
 static ArenaChunk* arena_chunk_new(ArenaState* state, size_t need) {
     if (need <= ARENA_CHUNK_MIN && state->pool) {
         ArenaChunk* c = state->pool;
@@ -1563,7 +1658,7 @@ static ArenaChunk* arena_chunk_new(ArenaState* state, size_t need) {
     size_t cap = need > ARENA_CHUNK_MIN ? need : ARENA_CHUNK_MIN;
     ArenaChunk* c = (ArenaChunk*)malloc(sizeof(ArenaChunk));
     if (!c) return NULL;
-    c->base = (unsigned char*)malloc(cap);
+    c->base = arena_block_new(cap);
     if (!c->base) { tmp_free(c); return NULL; }
     c->used = 0;
     c->cap = cap;
@@ -1593,6 +1688,9 @@ void arena_push(void) {
 #ifdef PRISMIO_AIF_VERIFY
     aif_verify_arm();
 #endif
+#ifdef AIF_ARENA_GUARD
+    aif_guard_install();
+#endif
     ArenaState* state = arena_state();
     if (state->depth == INT32_MAX) {
         fprintf(stderr, "runtime error: region depth exceeds %d\n", INT32_MAX);
@@ -1614,6 +1712,10 @@ void arena_pop(void) {
     ArenaChunk* c = *slot;
     while (c) {
         ArenaChunk* next = c->next;
+#ifdef PRISMIO_AIF_VERIFY
+        // Never pooled: reuse is what would hide a value still held.
+        arena_chunk_retire(c);
+#else
         if (c->cap == ARENA_CHUNK_MIN && state->pool_count < ARENA_POOL_MAX) {
             c->next = state->pool;
             state->pool = c;
@@ -1622,6 +1724,7 @@ void arena_pop(void) {
             tmp_free(c->base);
             tmp_free(c);
         }
+#endif
         c = next;
     }
     *slot = NULL;
@@ -1724,7 +1827,8 @@ void prismio_memory_thread_cleanup(void) {
 // What it does not cover, and why:
 //   A = Unique / A <= Borrowed  need a count word in the object header, which
 //                               is the same layout change T3 needs.
-//   E = Region(r)               needs arenas; Level 3.
+//   E = Region(r)               partly: a popped region is never reused, and on POSIX an access to
+//                               one stops the program (arena_chunk_retire).
 //   E <= Caller                 needs static-root reachability at return.
 //   T = Isolated / Transferred  vacuous -- the language has no tasks.
 //   C = Acyclic                 needs a periodic heap walk.
@@ -1935,6 +2039,16 @@ static void aif_dead_hold(void* p, size_t size) {
     aif_dead_bytes += size;
     while (aif_dead_bytes > AIF_QUARANTINE_BYTES) aif_dead_forget_oldest();
 }
+
+#if defined(PRISMIO_AIF_VERIFY) && !defined(AIF_ARENA_GUARD)
+// A popped arena chunk, poisoned and held like a released block.
+static void aif_verify_retire(void* p, size_t size) {
+    memset(p, AIF_VERIFY_POISON, size);
+    aif_ledger_enter();
+    aif_dead_hold(p, size);
+    aif_ledger_leave();
+}
+#endif
 
 // Emitted before every load and store through a typed pointer in a `--verify` build.
 void aif_verify_check_access(const void* p, size_t size) {
@@ -3059,8 +3173,23 @@ __attribute__((malloc)) void* list_new_filled_inline(int n, unsigned long long b
     return l;
 }
 
+void cyc_release(void* p);
+void rc_release_atomic(void* p);
+
+void cyc_release_counted_atomic(void* p) {
+    rc_release_atomic(p);
+    cyc_release(p);
+}
+
+// A cycle-managed list is handed its release here, not by a branch in `list_release_element`, so
+// that only a program that has one links the collector: every list's teardown reaches that branch,
+// a `Vec<U8>`'s too. Codegen passes `mode` as a constant and this is inlined, so the others fold away.
 void list_set_elem_owner(void* lp, int mode) {
-    if (lp) ((RtList*)lp)->elem_own = mode;
+    if (!lp) return;
+    RtList* l = (RtList*)lp;
+    l->elem_own = mode;
+    if (mode == AIF_ELEM_CYCLE)        l->elem_release = cyc_release;
+    if (mode == AIF_ELEM_CYCLE_ATOMIC) l->elem_release = cyc_release_counted_atomic;
 }
 
 void list_set_elem_releaser(void* lp, void (*fn)(void*)) {
@@ -3239,9 +3368,9 @@ PRISMIO_NOINLINE void list_inline_grow(void* lp) {
 static void list_release_element(RtList* l, void* e) {
     if (l->elem_own == AIF_ELEM_LIST)              list_release(e);
     else if (l->elem_own == AIF_ELEM_RC)           rc_release(e);
-    else if (l->elem_own == AIF_ELEM_CYCLE)        cyc_release(e);
     else if (l->elem_own == AIF_ELEM_RC_ATOMIC)    rc_release_atomic(e);
-    else if (l->elem_own == AIF_ELEM_CYCLE_ATOMIC) { rc_release_atomic(e); cyc_release(e); }
+    else if (l->elem_own == AIF_ELEM_CYCLE
+             || l->elem_own == AIF_ELEM_CYCLE_ATOMIC) l->elem_release(e);
     else if (l->elem_own == AIF_ELEM_TYPED) {
         // Struct-field ownership. The element owns fields of its own, so
         // rt_free(e) here would reclaim the object and leak everything hanging
@@ -4356,12 +4485,11 @@ int mem_compare(uintptr_t a, uintptr_t b, size_t n) {
 // function here takes the Vec itself, so the bytes are wherever the list keeps
 // them now and a resize cannot leave a stale address behind.
 //
-// **A byte list is checked, not assumed.** A Vec<U8> built in typed code is born
-// inline, one byte per element; one built through a generic `T` is not, and holds
-// each byte in an eight-byte slot. Reading the second as the first would read the
-// slots' padding as data. Buffer's constructors only ever make the first kind,
-// but a struct literal can hand it either, so the check is one load of a field
-// beside `data` and a branch that never fails in a program that used them.
+// **A byte list is one byte per element.** The compiler lays a list out from its
+// element type, through generic code too, and every `Vec<U8>` that reaches these
+// was typed by std. The functions that work on a run of bytes still test it. The
+// per-access one does so only under `--verify`: a field load and a branch on every
+// `Buffer` read and write, for a layout fixed when the program was compiled.
 //
 // `mem_bytes_address` is curated (PRISMIO_CURATED_OPS in build_driver.c), and the
 // load or store after it is std.mem's `__builtin_mem_uload`/`ustore`, an
@@ -4381,13 +4509,17 @@ PRISMIO_NOINLINE __attribute__((noreturn)) void mem_bytes_out_of_range(int offse
     exit(1);
 }
 
-static inline unsigned char* mem_bytes_at(void* lp, int offset, int count) {
-    RtList* l = (RtList*)lp;
-    if (l->elem_size != 1) mem_bytes_not_bytes();
+static inline unsigned char* mem_bytes_in_range(RtList* l, int offset, int count) {
     if (offset < 0 || count < 0 || offset > l->len - count) {
         mem_bytes_out_of_range(offset, count, l->len);
     }
     return (unsigned char*)l->data + offset;
+}
+
+static inline unsigned char* mem_bytes_at(void* lp, int offset, int count) {
+    RtList* l = (RtList*)lp;
+    if (l->elem_size != 1) mem_bytes_not_bytes();
+    return mem_bytes_in_range(l, offset, count);
 }
 
 uintptr_t mem_bytes_data(void* lp) {
@@ -4396,7 +4528,11 @@ uintptr_t mem_bytes_data(void* lp) {
 
 // The address of `count` bytes at `offset`, checked.
 uintptr_t mem_bytes_address(void* lp, int offset, int count) {
+#ifdef PRISMIO_AIF_VERIFY
     return (uintptr_t)mem_bytes_at(lp, offset, count);
+#else
+    return (uintptr_t)mem_bytes_in_range((RtList*)lp, offset, count);
+#endif
 }
 
 // Growth is zero-filled; shrinking keeps the capacity. A byte owns nothing, so

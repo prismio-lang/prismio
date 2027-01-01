@@ -19,6 +19,7 @@ from aifcore import {
     bits,
     brackets,
     call_graph,
+    dispositions,
     constants,
     keys,
     sites,
@@ -51,6 +52,10 @@ private let mut candDirty: Vec<Int>
 private let mut candClearCap = 0
 private let mut rangeKeyMark: Vec<Int>
 private let mut rangeKeyStamp = 0
+// The variables that view something, gathered once: a view holds nothing, so no site -> keys row names it.
+private let mut viewingKeys: Vec<Int>
+private let mut viewedBy: Vec<Int>
+private let mut viewingKeysBuilt = false
 
 // Memoised per scope, and safe to memoise because nothing it reads changes after the solve converges. It has to be:
 // `aif_place_arenas` asks the obligation about every scope in turn while it is setting arena flags, and the placement pass
@@ -71,6 +76,9 @@ internal fn extentsOpen() {
     candAt = []
     candDirty = []
     rangeKeyMark = []
+    viewingKeys = []
+    viewedBy = []
+    viewingKeysBuilt = false
     candRangeLo = []
     candRangeHi = []
     candRangeState = []
@@ -82,6 +90,120 @@ internal fn extentsReset() {
     rangeScratchCap = 0
     candClearCap = 0
     rangeKeyStamp = 0
+}
+
+private let HORIZON_NONE = -1
+private let HORIZON_UNKNOWN = -2
+
+// The statement of `scope` at which `k` is last read: HORIZON_NONE for a key that needs no position here, and
+// HORIZON_UNKNOWN where there is none to give, so the range must not be narrowed.
+private fn keyHorizon(scope: Int, k: Int) -> Int {
+    let mut d = -1
+    if (k < varScope.length) { d = varScope[k] }
+    if (d < 0) { return HORIZON_UNKNOWN }          // no declaration on record
+    // A key belonging to a *different* function needs no position here. It lives in the bracketed extent, and
+    // `regionConfined` already proved every one of those activations is gone before the region exits: that is
+    // the whole content of obligation 3. Declining on it would decline every bracketed region.
+    if (scopeOwner[d] != scopeOwner[scope]) { return HORIZON_NONE }
+    if (d != scope) { return HORIZON_UNKNOWN }     // same function, deeper: position unknown
+    let lu = aif_key_last_stmt(k)
+    if (lu < 0) { return HORIZON_UNKNOWN }         // no use on record
+    return lu
+}
+
+// A view that holds nothing itself, which is what a `Slice` is. Any other reference with provenance holds the sites it
+// reads, and those are counted as held.
+private fn isPureView(k: Int) -> Bool {
+    return k < ptLen and k < keyViews.length and bitsIsEmpty(pt[k]) and bitsIsEmpty(keyViews[k]) == false
+}
+
+// The type ids `k`'s sites can be stored under. Fields are keyed by the type's name with its arguments dropped, and an
+// array's elements by the whole of it.
+private fn heldTypes(k: Int, inout out: Vec<Int>) {
+    let mut held: Vec<Int> = []
+    bitsToVec(pt[k], held)
+    for s in held {
+        out.push(siteType[s])
+        if (baseTypeId(siteType[s]) != siteType[s]) { out.push(baseTypeId(siteType[s])) }
+    }
+}
+
+// What a value of each type views through its fields, at any depth. By type rather than by site, as the field keys
+// themselves are, so this is gathered once instead of once for every variable.
+private fn viewsByType() -> HashMap<Int, Int> {
+    let mut views = HashMap<Int, Int>()
+    let mut fields: Vec<Int> = []
+    let mut any = false
+    for k in 0..<keyCount {
+        if (keyKind[k] != AIF_KEY_FIELD or keyA[k] < 0 or k >= ptLen) { continue }
+        fields.push(k)
+        if (isPureView(k) == false) { continue }
+        if (views.contains(keyA[k]) == false) { views.set(keyA[k], bitsNew()) }
+        bitsOr(views.getOr(keyA[k], -1), keyViews[k])
+        any = true
+    }
+    if (any == false) { return views }
+    let mut changed = true
+    while (changed) {
+        changed = false
+        for k in fields {
+            let mut types: Vec<Int> = []
+            heldTypes(k, types)
+            for t in types {
+                if (views.contains(t) == false or t == keyA[k]) { continue }
+                if (views.contains(keyA[k]) == false) { views.set(keyA[k], bitsNew()) }
+                if (bitsOr(views.getOr(keyA[k], -1), views.getOr(t, -1))) { changed = true }
+            }
+        }
+    }
+    return views
+}
+
+// A variable views a site when it is a view of it, or holds, at any depth, something that is: a struct, an array or a
+// closure with a `Slice` in it keeps the sliced memory in use for as long as it is itself read.
+private fn viewingKeysBuild() {
+    if (viewingKeysBuilt) { return }
+    viewingKeysBuilt = true
+    let byType = viewsByType()
+    let mut hasByType = false
+    for k in 0..<keyCount {
+        if (keyKind[k] == AIF_KEY_FIELD and byType.contains(keyA[k])) {
+            hasByType = true
+            break
+        }
+    }
+    for k in 0..<keyCount {
+        if (keyKind[k] != AIF_KEY_VAR or k >= ptLen or k >= keyViews.length) { continue }
+        let mut views = -1
+        if (isPureView(k)) {
+            views = bitsNew()
+            bitsOr(views, keyViews[k])
+        }
+        if (hasByType) {
+            let mut types: Vec<Int> = []
+            heldTypes(k, types)
+            for t in types {
+                if (byType.contains(t) == false) { continue }
+                if (views < 0) { views = bitsNew() }
+                bitsOr(views, byType.getOr(t, -1))
+            }
+        }
+        if (views < 0) { continue }
+        viewingKeys.push(k)
+        viewedBy.push(views)
+    }
+}
+
+private fn viewsServed(i: Int, served: Vec<Int>) -> Bool {
+    for wi in 0..<bitsWordCount(viewedBy[i]) {
+        let mut x = bitsWord(viewedBy[i], wi)
+        while (x != 0) {
+            let s = wi * BITS_WORD_BITS + x.trailingZeros()
+            x = x & (x - 1)
+            if (s < siteCount and served[s] != 0) { return true }
+        }
+    }
+    return false
 }
 
 // The range over a served set the caller supplies. `served[k]` is 1 for each site the arena takes and `at[k]` is the
@@ -147,18 +269,20 @@ private fn stmtRangeOver(scope: Int, served: Vec<Int>, at: Vec<Int>, useList: Bo
                 wi = wi + 1
             }
             if (holds == false) { continue }
-            let mut d = -1
-            if (k < varScope.length) { d = varScope[k] }
-            if (d < 0) { return false }                // no declaration on record
-            // A key belonging to a *different* function needs no position here. It lives in the bracketed extent, and
-            // `regionConfined` already proved every one of those activations is gone before the region exits: that is
-            // the whole content of obligation 3. Declining on it would decline every bracketed region.
-            if (scopeOwner[d] != scopeOwner[scope]) { continue }
-            if (d != scope) { return false }           // same function, deeper: position unknown
-            let lu = aif_key_last_stmt(k)
-            if (lu < 0) { return false }               // no use on record: do not narrow
-            if (lu > hi) { hi = lu }
+            let last = keyHorizon(scope, k)
+            if (last == HORIZON_UNKNOWN) { return false }
+            if (last > hi) { hi = last }
         }
+    }
+
+    // A view of a served value reads it as much as a holder does, and has to close the region as late.
+    viewingKeysBuild()
+    for i in 0..<viewingKeys.length {
+        let k = viewingKeys[i]
+        if (viewsServed(i, served) == false) { continue }
+        let last = keyHorizon(scope, k)
+        if (last == HORIZON_UNKNOWN) { return false }
+        if (last > hi) { hi = last }
     }
 
     if (hi < lo) { return false }

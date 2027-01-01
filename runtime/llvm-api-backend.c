@@ -8279,6 +8279,7 @@ typedef struct {
     LLVMTypeRef promise, result;
     LLVMBasicBlockRef suspend_ret, cleanup, final;
     LLVMValueRef answer, answered; /* what the ramp returns: the frame, and the result */
+    LLVMValueRef worker;           /* the slot a `pause(0)` reads its thread from, or NULL */
 } Coro;
 
 static void coro_push(CoroList *l, LLVMValueRef v) {
@@ -8642,6 +8643,14 @@ static LLVMValueRef coro_take(Coro *s, LLVMValueRef child, LLVMValueRef theirs, 
     return value;
 }
 
+/* A channel wait is where a task can move to another thread, its own or a child's: what was
+ * remembered of the thread is asked for again. */
+static void coro_here(Coro *s) {
+    if (!s->worker) return;
+    LLVMValueRef here = coro_call(s, coro_declare(s, "prismio_aio_here", s->ptr, NULL, 0), NULL, 0);
+    LLVMBuildStore(s->b, here, s->worker);
+}
+
 /* A call inside a coroutine to another: create the child, run or transfer to it, and take
  * its result once it has ended. */
 static void coro_await(Coro *s, LLVMValueRef call, LLVMValueRef child_fn, LLVMTypeRef result) {
@@ -8681,6 +8690,7 @@ static void coro_await(Coro *s, LLVMValueRef call, LLVMValueRef child_fn, LLVMTy
     LLVMBuildStore(s->b, s->hdl, link);
     coro_suspend(s, eager ? NULL : child, s->identity, 0, resumed);
     LLVMPositionBuilderAtEnd(s->b, resumed);
+    coro_here(s);
     LLVMValueRef value = coro_take(s, child, theirs, result);
     LLVMBuildBr(s->b, after);
     if (value && eager) {
@@ -8695,16 +8705,71 @@ static void coro_await(Coro *s, LLVMValueRef call, LLVMValueRef child_fn, LLVMTy
     LLVMInstructionEraseFromParent(call);
 }
 
+/* Whether running on from `v`, in block `at`, reaches a loop before it next suspends or
+ * returns: a cycle of blocks, or a call to a function that has one. `state` is 1 for a block
+ * on the walk's path, 2 for one done with. */
+static int coro_loops_from(Coro *s, LLVMBasicBlockRef *blocks, unsigned n, char *state,
+                           unsigned at, LLVMValueRef v, int depth) {
+    for (; v; v = LLVMGetNextInstruction(v)) {
+        if (coro_suspends_at(s, v)) return 0;
+        LLVMValueRef f = coro_callee(v);
+        if (!f || depth >= 3 || LLVMIsDeclaration(f)) continue;
+        size_t length;
+        if (strncmp(LLVMGetValueName2(f, &length), "__aif_", 6) == 0) continue; /* a release */
+        unsigned m = LLVMCountBasicBlocks(f);
+        LLVMBasicBlockRef *theirs = (LLVMBasicBlockRef *)malloc(m * sizeof(*theirs));
+        char *seen = (char *)calloc(m, 1);
+        LLVMGetBasicBlocks(f, theirs);
+        seen[0] = 1;
+        int loops = coro_loops_from(s, theirs, m, seen, 0, LLVMGetFirstInstruction(theirs[0]),
+                                    depth + 1);
+        tmp_free(theirs);
+        tmp_free(seen);
+        if (loops) return 1;
+    }
+    LLVMValueRef term = LLVMGetBasicBlockTerminator(blocks[at]);
+    for (unsigned k = 0; term && k < LLVMGetNumSuccessors(term); k++) {
+        LLVMBasicBlockRef succ = LLVMGetSuccessor(term, k);
+        unsigned j = 0;
+        while (j < n && blocks[j] != succ) j++;
+        if (j == n || state[j] == 2) continue;
+        if (state[j] == 1) return 1;
+        state[j] = 1;
+        if (coro_loops_from(s, blocks, n, state, j, LLVMGetFirstInstruction(succ), depth)) return 1;
+        state[j] = 2;
+    }
+    return 0;
+}
+
+/* The hint a channel operation carries: a loop stands between it and the task's next wait, so
+ * there is work to be had by running whoever it wakes on another thread. */
+static int coro_work_follows(Coro *s, LLVMValueRef call) {
+    LLVMBasicBlockRef own = LLVMGetInstructionParent(call);
+    LLVMValueRef fn = LLVMGetBasicBlockParent(own);
+    unsigned n = LLVMCountBasicBlocks(fn), at = 0;
+    LLVMBasicBlockRef *blocks = (LLVMBasicBlockRef *)malloc(n * sizeof(*blocks));
+    char *state = (char *)calloc(n, 1);
+    LLVMGetBasicBlocks(fn, blocks);
+    while (blocks[at] != own) at++;
+    /* The walk starts part way down its own block, which is left unmarked: coming round to
+     * it again meets the operation itself and stops there. */
+    int follows = coro_loops_from(s, blocks, n, state, at, LLVMGetNextInstruction(call), 0);
+    tmp_free(blocks);
+    tmp_free(state);
+    return follows;
+}
+
 /* A channel operation in a task: tried, and tried again after each suspension until it is
- * done. The runtime parks the frame on the channel when it has to wait. */
-static void coro_channel(Coro *s, LLVMValueRef call, const char *name) {
+ * done. The runtime parks the frame on the channel when it has to wait, in the four words of
+ * `co.parked`, the last of which begins with the hint. */
+static void coro_channel(Coro *s, LLVMValueRef call, const char *name, int follows) {
     int receives_pointer = strcmp(name, "prismio_aio_chan_recv") == 0;
     unsigned given = LLVMGetNumArgOperands(call), argc = 0;
     LLVMValueRef args[6];
     LLVMTypeRef params[6];
     /* The frame's own slots go in its first block, where the splitting finds them. */
     LLVMPositionBuilderBefore(s->b, LLVMGetFirstInstruction(LLVMGetEntryBasicBlock(s->fn)));
-    LLVMValueRef parked = LLVMBuildAlloca(s->b, LLVMArrayType2(s->ptr, 2), "co.parked");
+    LLVMValueRef parked = LLVMBuildAlloca(s->b, LLVMArrayType2(s->ptr, 4), "co.parked");
     LLVMValueRef out = receives_pointer ? LLVMBuildAlloca(s->b, s->ptr, "co.received") : NULL;
     args[argc++] = s->hdl;
     args[argc++] = parked;
@@ -8720,6 +8785,9 @@ static void coro_channel(Coro *s, LLVMValueRef call, const char *name) {
     LLVMPositionBuilderAtEnd(s->b, from);
     LLVMBuildBr(s->b, attempt);
     LLVMPositionBuilderAtEnd(s->b, attempt);
+    LLVMValueRef three = LLVMConstInt(LLVMInt64TypeInContext(s->c), 3, 0);
+    LLVMBuildStore(s->b, LLVMConstInt(s->i8, follows, 0),
+                   LLVMBuildGEP2(s->b, s->ptr, parked, &three, 1, "co.follows"));
     LLVMValueRef got = coro_call(s, coro_declare(s, name, s->i32, params, argc), args, argc);
     LLVMInstructionSetDebugLoc(got, LLVMInstructionGetDebugLoc(call));
     LLVMBuildCondBr(s->b, LLVMBuildICmp(s->b, LLVMIntSLT, got, LLVMConstInt(s->i32, 0, 0), "co.waits"),
@@ -8727,10 +8795,20 @@ static void coro_channel(Coro *s, LLVMValueRef call, const char *name) {
     LLVMPositionBuilderAtEnd(s->b, park);
     coro_suspend(s, NULL, NULL, 0, attempt);
     LLVMPositionBuilderAtEnd(s->b, done);
+    coro_here(s);
     LLVMValueRef value = out ? LLVMBuildLoad2(s->b, s->ptr, out, "co.message") : got;
     LLVMBuildBr(s->b, after);
     LLVMReplaceAllUsesWith(call, value);
     LLVMInstructionEraseFromParent(call);
+}
+
+/* Whether a call is `pause(0)`, written as the number. */
+static int coro_yields(LLVMValueRef call) {
+    const char *suspension = coro_suspension(coro_callee(call));
+    if (!suspension || strcmp(suspension, "prismio_aio_suspend_sleep") != 0) return 0;
+    if (LLVMGetNumArgOperands(call) != 1) return 0;
+    LLVMValueRef millis = LLVMGetOperand(call, 0);
+    return LLVMIsAConstantInt(millis) && LLVMConstIntGetZExtValue(millis) == 0;
 }
 
 static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
@@ -8793,13 +8871,32 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
     LLVMPositionBuilderAtEnd(s->b, lazy);
     coro_suspend(s, NULL, NULL, 0, body);
 
+    /* A task that yields remembers which worker it is on: asked where it starts to run, and
+     * again wherever it may have moved (`coro_here`). */
+    LLVMValueRef worker = NULL;
+    s->worker = NULL;
+    char *follows = (char *)calloc(waits.count + 1, 1);
+    for (size_t i = 0; i < waits.count; i++)
+        if (coro_channel_wait(coro_callee(waits.at[i])))
+            follows[i] = (char)coro_work_follows(s, waits.at[i]);
+    for (size_t i = 0; i < waits.count && !worker; i++)
+        if (coro_yields(waits.at[i])) {
+            LLVMPositionBuilderBefore(s->b, LLVMGetFirstInstruction(entry));
+            worker = LLVMBuildAlloca(s->b, s->ptr, "co.worker");
+            LLVMPositionBuilderBefore(s->b, LLVMGetFirstInstruction(body));
+            LLVMValueRef here = coro_call(s,
+                coro_declare(s, "prismio_aio_here", s->ptr, NULL, 0), NULL, 0);
+            LLVMBuildStore(s->b, here, worker);
+            s->worker = worker;
+        }
+
     for (size_t i = 0; i < waits.count; i++) {
         LLVMValueRef call = waits.at[i];
         LLVMValueRef callee = coro_callee(call);
         const char *suspension = coro_suspension(callee);
         const char *channel = coro_channel_wait(callee);
         if (channel) {
-            coro_channel(s, call, channel);
+            coro_channel(s, call, channel, follows[i]);
         } else if (suspension) {
             /* The frame, then what the program passed. */
             LLVMTypeRef params[4] = { s->ptr };
@@ -8809,6 +8906,8 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
                 args[k + 1] = LLVMGetOperand(call, k);
                 params[k + 1] = LLVMTypeOf(args[k + 1]);
             }
+            /* `pause(0)` is a push onto the worker's queue. */
+            int yields = coro_yields(call);
             LLVMBasicBlockRef from = LLVMGetInstructionParent(call);
             LLVMBasicBlockRef after = coro_split_after(s, call);
             /* `pause` answers whether the task may go on; the descriptor wait answers
@@ -8829,8 +8928,15 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
             }
             LLVMInstructionEraseFromParent(call);
             LLVMPositionBuilderAtEnd(s->b, from);
-            coro_call(s, coro_declare(s, suspension, LLVMVoidTypeInContext(s->c), params, argc + 1),
-                      args, argc + 1);
+            if (yields) {
+                LLVMTypeRef two[2] = { s->ptr, s->ptr };
+                LLVMValueRef at[2] = { LLVMBuildLoad2(s->b, s->ptr, worker, "co.on"), s->hdl };
+                coro_call(s, coro_declare(s, "prismio_aio_yield", LLVMVoidTypeInContext(s->c),
+                                          two, 2), at, 2);
+            } else {
+                coro_call(s, coro_declare(s, suspension, LLVMVoidTypeInContext(s->c), params,
+                                          argc + 1), args, argc + 1);
+            }
             coro_suspend(s, NULL, NULL, 0, resumed);
         } else {
             long at = coro_find(&s->plain, callee);
@@ -8922,6 +9028,7 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
     LLVMBuildRet(s->b, both);
 
     tmp_free(rets.at);
+    tmp_free(follows);
     tmp_free(waits.at);
     tmp_free(allocas.at);
 }
@@ -11373,6 +11480,279 @@ static int is_codegen_libcall(const char *name, size_t len) {
     return 0;
 }
 
+// Fresh struct returns, by value
+//
+// A function that returns a struct returns a pointer to a box it allocated. Where it has two
+// `return`s, inlining leaves its caller holding "one of two allocations", and LLVM removes
+// neither. Such a function is split in two: a worker with the body, which hands the fields
+// back in registers, and a wrapper with the old name that calls it and boxes them. Inlined,
+// the wrapper is one allocation next to the caller's release, which LLVM does remove.
+//
+// A function is split only when every pointer it returns is a box nothing else can hold:
+// one it allocated here, or got from another such function, and did nothing with but read
+// and write its fields. The decision is made on the unoptimised module, so it needs nothing
+// from the front end. A `--verify` build allocates through the ledger's pair and has none.
+#define BOX_MAX_LEAVES 8
+#define BOX_MAX_BYTES 64
+
+typedef struct {
+    LLVMValueRef fn;
+    LLVMTypeRef type; // the struct it boxes; NULL while unknown
+    int ok;
+} BoxFn;
+
+static int box_leaves(LLVMTypeRef t) {
+    switch (LLVMGetTypeKind(t)) {
+    case LLVMIntegerTypeKind: case LLVMFloatTypeKind: case LLVMDoubleTypeKind:
+    case LLVMHalfTypeKind: case LLVMPointerTypeKind:
+        return 1;
+    case LLVMStructTypeKind: {
+        if (LLVMIsOpaqueStruct(t)) return BOX_MAX_LEAVES + 1;
+        int n = 0;
+        for (unsigned i = 0; i < LLVMCountStructElementTypes(t); i++) {
+            n += box_leaves(LLVMStructGetTypeAtIndex(t, i));
+            if (n > BOX_MAX_LEAVES) break;
+        }
+        return n;
+    }
+    default:
+        return BOX_MAX_LEAVES + 1;
+    }
+}
+
+static int box_named(LLVMValueRef v, const char *name) {
+    if (!LLVMIsACallInst(v)) return 0;
+    LLVMValueRef callee = LLVMGetCalledValue(v);
+    if (!callee || !LLVMIsAFunction(callee)) return 0;
+    size_t len = 0;
+    return strcmp(LLVMGetValueName2(callee, &len), name) == 0;
+}
+
+static BoxFn *box_find(BoxFn *fns, int count, LLVMValueRef fn) {
+    for (int i = 0; i < count; i++)
+        if (fns[i].fn == fn) return &fns[i];
+    return NULL;
+}
+
+// A field address of the box is only loaded from and stored to.
+static int box_field_uses_ok(LLVMValueRef address) {
+    for (LLVMUseRef u = LLVMGetFirstUse(address); u; u = LLVMGetNextUse(u)) {
+        LLVMValueRef user = LLVMGetUser(u);
+        if (LLVMIsALoadInst(user)) continue;
+        if (LLVMIsAStoreInst(user) && LLVMGetOperand(user, 0) != address) continue;
+        if (LLVMIsAGetElementPtrInst(user) && box_field_uses_ok(user)) continue;
+        return 0;
+    }
+    return 1;
+}
+
+// A release ends the box and keeps no copy of the pointer.
+static int box_released_by(LLVMValueRef call, LLVMValueRef box) {
+    if (!LLVMIsACallInst(call) || LLVMGetNumArgOperands(call) != 1 || LLVMGetOperand(call, 0) != box) return 0;
+    LLVMValueRef callee = LLVMGetCalledValue(call);
+    if (!callee || !LLVMIsAFunction(callee)) return 0;
+    size_t len = 0;
+    const char *name = LLVMGetValueName2(callee, &len);
+    return strcmp(name, "rt_free") == 0 || strncmp(name, "__aif_release_", 14) == 0;
+}
+
+// The box goes nowhere but back to the caller.
+static int box_stays_private(LLVMValueRef box) {
+    for (LLVMUseRef u = LLVMGetFirstUse(box); u; u = LLVMGetNextUse(u)) {
+        LLVMValueRef user = LLVMGetUser(u);
+        if (LLVMIsAReturnInst(user) || box_released_by(user, box)) continue;
+        if (LLVMIsAGetElementPtrInst(user) && LLVMGetOperand(user, 0) == box && box_field_uses_ok(user))
+            continue;
+        return 0;
+    }
+    return 1;
+}
+
+static int box_is_simple_struct(LLVMTypeRef t, LLVMTargetDataRef layout) {
+    return LLVMGetTypeKind(t) == LLVMStructTypeKind && !LLVMIsOpaqueStruct(t)
+        && LLVMCountStructElementTypes(t) > 0 && box_leaves(t) <= BOX_MAX_LEAVES
+        && LLVMABISizeOfType(layout, t) <= BOX_MAX_BYTES;
+}
+
+// Whether every `return` of `f` hands back a private box, learning the struct on the way.
+static int box_check(BoxFn *fns, int count, BoxFn *f, LLVMTargetDataRef layout) {
+    int returns = 0;
+    for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(f->fn); bb; bb = LLVMGetNextBasicBlock(bb)) {
+        LLVMValueRef end = LLVMGetBasicBlockTerminator(bb);
+        if (!end || !LLVMIsAReturnInst(end)) continue;
+        returns++;
+        LLVMValueRef box = LLVMGetOperand(end, 0);
+        if (!LLVMIsACallInst(box) || !box_stays_private(box)) return 0;
+        LLVMTypeRef type = NULL;
+        if (box_named(box, "rt_base_alloc")) {
+            for (LLVMUseRef u = LLVMGetFirstUse(box); u; u = LLVMGetNextUse(u)) {
+                LLVMValueRef user = LLVMGetUser(u);
+                if (!LLVMIsAGetElementPtrInst(user)) continue;
+                LLVMTypeRef seen = LLVMGetGEPSourceElementType(user);
+                if (type && seen != type) return 0;
+                type = seen;
+            }
+            if (!type || !box_is_simple_struct(type, layout)) return 0;
+            LLVMValueRef size = LLVMGetOperand(box, 0);
+            if (size != LLVMSizeOf(type)
+                && !(LLVMIsAConstantInt(size) && LLVMConstIntGetZExtValue(size) == LLVMABISizeOfType(layout, type)))
+                return 0;
+        } else {
+            BoxFn *from = box_find(fns, count, LLVMGetCalledValue(box));
+            if (!from || !from->ok) return 0;
+            type = from->type;
+            if (!type) continue; // recursion, or a callee not yet typed
+        }
+        if (f->type && f->type != type) return 0;
+        f->type = type;
+    }
+    return returns > 0;
+}
+
+static void box_split(LLVMModuleRef m, LLVMBuilderRef b, BoxFn *f, LLVMValueRef alloc_fn, LLVMValueRef free_fn) {
+    LLVMContextRef ctx = LLVMGetModuleContext(m);
+    LLVMValueRef outer = f->fn;
+    size_t len = 0;
+    const char *name = LLVMGetValueName2(outer, &len);
+    char *worker_name = (char *)malloc(len + 8);
+    memcpy(worker_name, name, len);
+    memcpy(worker_name + len, ".value", 7);
+
+    unsigned n = LLVMCountParams(outer);
+    LLVMTypeRef outer_ty = LLVMGlobalGetValueType(outer);
+    LLVMTypeRef *params = (LLVMTypeRef *)malloc(sizeof(LLVMTypeRef) * (n ? n : 1));
+    LLVMValueRef *args = (LLVMValueRef *)malloc(sizeof(LLVMValueRef) * (n ? n : 1));
+    LLVMGetParamTypes(outer_ty, params);
+    LLVMTypeRef worker_ty = LLVMFunctionType(f->type, params, n, 0);
+    LLVMValueRef worker = LLVMAddFunction(m, worker_name, worker_ty);
+    LLVMSetLinkage(worker, LLVMInternalLinkage);
+    LLVMSetFunctionCallConv(worker, LLVMGetFunctionCallConv(outer));
+
+    // The function's and parameters' attributes go with the body; the return's do not, the
+    // worker returning something else. Inlining is decided afresh for it.
+    unsigned always = LLVMGetEnumAttributeKindForName("alwaysinline", 12);
+    unsigned never = LLVMGetEnumAttributeKindForName("noinline", 8);
+    for (unsigned slot = 0; slot <= n; slot++) {
+        LLVMAttributeIndex index = slot == 0 ? ~0U : slot;
+        unsigned count = LLVMGetAttributeCountAtIndex(outer, index);
+        if (!count) continue;
+        LLVMAttributeRef *attrs = (LLVMAttributeRef *)malloc(sizeof(LLVMAttributeRef) * count);
+        LLVMGetAttributesAtIndex(outer, index, attrs);
+        for (unsigned i = 0; i < count; i++) {
+            if (slot == 0 && LLVMIsEnumAttribute(attrs[i]) && LLVMGetEnumAttributeKind(attrs[i]) == always)
+                continue;
+            LLVMAddAttributeAtIndex(worker, index, attrs[i]);
+        }
+        tmp_free(attrs);
+    }
+    if (LLVMHasPersonalityFn(outer)) LLVMSetPersonalityFn(worker, LLVMGetPersonalityFn(outer));
+
+    LLVMBasicBlockRef bb;
+    while ((bb = LLVMGetFirstBasicBlock(outer)) != NULL) {
+        LLVMRemoveBasicBlockFromParent(bb);
+        LLVMAppendExistingBasicBlock(worker, bb);
+    }
+    for (unsigned i = 0; i < n; i++) {
+        args[i] = LLVMGetParam(outer, i);
+        LLVMReplaceAllUsesWith(args[i], LLVMGetParam(worker, i));
+    }
+
+    unsigned fields = LLVMCountStructElementTypes(f->type);
+    for (bb = LLVMGetFirstBasicBlock(worker); bb; bb = LLVMGetNextBasicBlock(bb)) {
+        LLVMValueRef end = LLVMGetBasicBlockTerminator(bb);
+        if (!end || !LLVMIsAReturnInst(end)) continue;
+        LLVMValueRef box = LLVMGetOperand(end, 0);
+        LLVMPositionBuilderBefore(b, end);
+        LLVMValueRef value = LLVMGetUndef(f->type);
+        for (unsigned i = 0; i < fields; i++) {
+            LLVMValueRef at = LLVMBuildStructGEP2(b, f->type, box, i, "");
+            LLVMValueRef field = LLVMBuildLoad2(b, LLVMStructGetTypeAtIndex(f->type, i), at, "");
+            value = LLVMBuildInsertValue(b, value, field, i, "");
+        }
+        LLVMBuildCall2(b, LLVMGlobalGetValueType(free_fn), free_fn, &box, 1, "");
+        LLVMBuildRet(b, value);
+        LLVMInstructionEraseFromParent(end);
+    }
+
+    LLVMPositionBuilderAtEnd(b, LLVMAppendBasicBlockInContext(ctx, outer, "entry"));
+    LLVMValueRef value = LLVMBuildCall2(b, worker_ty, worker, args, n, "");
+    LLVMSetInstructionCallConv(value, LLVMGetFunctionCallConv(worker));
+    LLVMTypeRef word;
+    LLVMGetParamTypes(LLVMGlobalGetValueType(alloc_fn), &word);
+    LLVMValueRef size = LLVMConstInt(word, LLVMABISizeOfType(LLVMGetModuleDataLayout(m), f->type), 0);
+    LLVMValueRef box = LLVMBuildCall2(b, LLVMGlobalGetValueType(alloc_fn), alloc_fn, &size, 1, "");
+    tag_alloc_callsite(box, "rt_base_alloc");
+    for (unsigned i = 0; i < fields; i++) {
+        LLVMValueRef at = LLVMBuildStructGEP2(b, f->type, box, i, "");
+        LLVMBuildStore(b, LLVMBuildExtractValue(b, value, i, ""), at);
+    }
+    LLVMBuildRet(b, box);
+    if (!LLVMGetEnumAttributeAtIndex(outer, ~0U, never))
+        LLVMAddAttributeAtIndex(outer, ~0U, LLVMCreateEnumAttribute(ctx, always, 0));
+
+    tmp_free(worker_name);
+    tmp_free(params);
+    tmp_free(args);
+}
+
+// `PRISMIO_BOX_RETURNS=0` turns it off, the control a measurement compares against.
+static void split_box_returns(LLVMModuleRef m, LLVMTargetMachineRef tm) {
+    const char *off = getenv("PRISMIO_BOX_RETURNS");
+    if (off && off[0] == '0') return;
+    LLVMValueRef alloc_fn = LLVMGetNamedFunction(m, "rt_base_alloc");
+    LLVMValueRef free_fn = LLVMGetNamedFunction(m, "rt_free");
+    if (!alloc_fn || !free_fn) return;
+
+    // `let r = ...; return r` goes through a stack slot until this runs.
+    LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
+    LLVMErrorRef perr = LLVMRunPasses(m, "function(mem2reg)", tm, options);
+    LLVMDisposePassBuilderOptions(options);
+    if (perr) {
+        LLVMConsumeError(perr);
+        return;
+    }
+
+    int count = 0;
+    for (LLVMValueRef fn = LLVMGetFirstFunction(m); fn; fn = LLVMGetNextFunction(fn)) count++;
+    BoxFn *fns = (BoxFn *)malloc(sizeof(BoxFn) * (count ? count : 1));
+    int n = 0;
+    for (LLVMValueRef fn = LLVMGetFirstFunction(m); fn; fn = LLVMGetNextFunction(fn)) {
+        if (LLVMIsDeclaration(fn)) continue;
+        LLVMTypeRef ty = LLVMGlobalGetValueType(fn);
+        if (LLVMGetTypeKind(LLVMGetReturnType(ty)) != LLVMPointerTypeKind || LLVMIsFunctionVarArg(ty)) continue;
+        // Debug info names one body per function; a coroutine's returns are not its caller's values.
+        if (LLVMGetSubprogram(fn) || LLVMGetStringAttributeAtIndex(fn, ~0U, "presplitcoroutine", 17)) continue;
+        if (LLVMGetEnumAttributeAtIndex(fn, ~0U, LLVMGetEnumAttributeKindForName("presplitcoroutine", 17))) continue;
+        fns[n].fn = fn;
+        fns[n].type = NULL;
+        fns[n].ok = 1;
+        n++;
+    }
+
+    // Assume every candidate qualifies and remove those that do not, until nothing changes:
+    // a function that forwards another's box depends on that one.
+    LLVMTargetDataRef layout = LLVMGetModuleDataLayout(m);
+    for (int changed = 1; changed;) {
+        changed = 0;
+        for (int i = 0; i < n; i++) {
+            if (!fns[i].ok) continue;
+            LLVMTypeRef before = fns[i].type;
+            if (!box_check(fns, n, &fns[i], layout)) {
+                fns[i].ok = 0;
+                changed = 1;
+            } else if (fns[i].type != before) {
+                changed = 1;
+            }
+        }
+    }
+
+    LLVMBuilderRef b = LLVMCreateBuilderInContext(LLVMGetModuleContext(m));
+    for (int i = 0; i < n; i++)
+        if (fns[i].ok && fns[i].type) box_split(m, b, &fns[i], alloc_fn, free_fn);
+    LLVMDisposeBuilder(b);
+    tmp_free(fns);
+}
+
 // A closed executable's only root is `main`, so everything else it defines can
 // be internal -- what an LTO link's internalize step does. Before this, every
 // function the program module defined was external: the std functions compiled
@@ -11565,6 +11945,7 @@ int ir_emit_object(const char *ir_path, const char *obj_path, const char *triple
         if (entry && !LLVMIsDeclaration(entry)) LLVMSetValueName2(entry, "__main_argc_argv", 16);
     }
     if (opt_level >= IR_OPT_SIZE) mark_functions_for_size(m, opt_level == IR_OPT_MIN_SIZE);
+    if (opt_level > 0) split_box_returns(m, tm);
     int failed = 0;
     double t_opt = emit_trace_ms();
     // Split only a program that will be partitioned: counted after globaldce,

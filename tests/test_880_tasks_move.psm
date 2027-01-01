@@ -1,0 +1,110 @@
+// test: cache=never
+// expect-output: test_880_tasks_move.out
+// A task woken by a channel may go on with another thread. Messages pass along a light
+// pipeline and one with work at each stage, out to several workers, and through a task that
+// yields after it may have moved: each must arrive once, in order.
+import std.io
+import std.task.runtime
+
+struct Job { n: Int }
+
+fn work(seed: Int, rounds: Int) -> Int {
+    let mut x = seed
+    for k in 0..<rounds { x = (x * 31 + k) % 1000003 }
+    return x
+}
+
+async fn produce(sink out: Channel<Job>, count: Int, rounds: Int) {
+    for i in 0..<count { await out.send(Job { n: work(i, rounds) }) }
+    out.close()
+}
+
+// Nothing but channel operations between its waits, and a yield after each message.
+async fn relay(sink jobs: Channel<Job>, sink notes: Channel<Job>) {
+    while let Result.Ok(job) = await jobs.receive() {
+        await notes.send(Job { n: job.n })
+        await pause(0)
+    }
+    notes.close()
+}
+
+// Work after the receive.
+async fn stage(sink jobs: Channel<Job>, sink notes: Channel<Job>, rounds: Int) {
+    while let Result.Ok(job) = await jobs.receive() {
+        await notes.send(Job { n: work(job.n, rounds) })
+    }
+    notes.close()
+}
+
+async fn next(c: Channel<Job>) -> Int {
+    if let Result.Ok(job) = await c.receive() { return job.n }
+    return -1
+}
+
+// The wait is in a child, and the yield in the task that awaits it.
+async fn collect(sink notes: Channel<Job>, sink total: Channel<Job>) {
+    let mut sum = 0
+    loop {
+        let n = await next(notes)
+        if (n < 0) { break }
+        sum = (sum * 7 + n) % 1000003      // depends on the order
+        await pause(0)
+    }
+    await total.send(Job { n: sum })
+}
+
+async fn consume(sink jobs: Channel<Job>, sink done: Channel<Job>, rounds: Int) {
+    let mut sum = 0
+    while let Result.Ok(job) = await jobs.receive() {
+        sum = (sum + work(job.n, rounds)) % 1000003
+        await pause(0)
+    }
+    await done.send(Job { n: sum })
+}
+
+fn pipeline(threads: Int, count: Int, rounds: Int) -> Int {
+    let runtime = Runtime(threads = threads)
+    let jobs = Channel<Job>(2)
+    let middle = Channel<Job>(1)
+    let notes = Channel<Job>(1)
+    let total = Channel<Job>(1)
+    scope(runtime) {
+        spawn collect(notes.share(), total.share())
+        spawn stage(middle.share(), notes.share(), rounds)
+        spawn relay(jobs.share(), middle.share())
+        spawn produce(jobs.share(), count, rounds)
+    }
+    let mut sum = -1
+    if let Result.Ok(t) = join total.receive() { sum = t.n }
+    jobs.free()
+    middle.free()
+    notes.free()
+    total.free()
+    return sum
+}
+
+fn fan(threads: Int, count: Int, rounds: Int) -> Int {
+    let runtime = Runtime(threads = threads)
+    let jobs = Channel<Job>(8)
+    let done = Channel<Job>(8)
+    scope(runtime) {
+        for i in 0..<6 { spawn consume(jobs.share(), done.share(), rounds) }
+        spawn produce(jobs.share(), count, 0)
+    }
+    let mut sum = 0
+    for i in 0..<6 { if let Result.Ok(d) = join done.receive() { sum = (sum + d.n) % 1000003 } }
+    jobs.free()
+    done.free()
+    return sum
+}
+
+fn main() {
+    // The same on one thread, where nothing moves, as on several.
+    println(pipeline(1, 2000, 0).toString())
+    println(pipeline(4, 2000, 0).toString())
+    println(pipeline(4, 500, 2000).toString())
+    println(pipeline(8, 20000, 0).toString())
+    println(fan(1, 400, 2000).toString())
+    println(fan(4, 400, 2000).toString())
+    println(fan(8, 4000, 0).toString())
+}

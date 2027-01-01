@@ -1,0 +1,39 @@
+// A region opened inside a function that a caller's region already reaches into. What that
+// function's callees allocate for the caller goes to whatever region is on top, so it was given
+// the inner region's memory and released with it, while still in use.
+
+struct Held {
+    code: Int,
+    bytes: Vec<U8>,
+}
+
+struct Other {
+    code: Int,
+    bytes: Vec<U8>,
+}
+
+fn made() -> Held { return Held { code: 7, bytes: Vec<U8>.filled(8, 0 as U8) } }
+
+fn other() -> Other { return Other { code: 99, bytes: Vec<U8>.filled(8, 9 as U8) } }
+
+fn work() -> Int {
+    let mut held = Held { code: 0, bytes: Vec<U8>.filled(8, 0 as U8) }
+    region first {
+        held = made()
+    }
+    let mut seen = 0
+    region second {
+        let o = other()
+        seen = o.code
+    }
+    return held.code * 1000 + seen
+}
+
+@test
+fn aCallersAllocationOutlivesAnInnerRegion() {
+    let mut answer = 0
+    region outer {
+        answer = work()
+    }
+    assert(answer == 7099)
+}

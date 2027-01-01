@@ -1,6 +1,6 @@
 # Explicit async, one networking API
 
-**Status: 2026-12-31. Stages 0 to 3, cancellation and TCP on one thread are in the tree (sections 8 to 11, 13 and 14).** Spellings are sketches and are the
+**Status: 2027-01-01. Stages 0 to 3, several threads, cancellation and TCP are in the tree (sections 8 to 11 and 13 to 15); the blocking pool is not.** Spellings are sketches and are the
 user's to decide (section 7), except `scope(runtime) { }`, which the user chose.
 
 [ASYNC_PLAN.md](ASYNC_PLAN.md) describes what exists: `await` of a held future runs it
@@ -370,7 +370,6 @@ go to the user first.
 - A `limit` on how many tasks a scope runs at once. Cancellation is built (section 14).
 - A `for` over a `Channel` in a task needs a spelling.
 - A pool for blocking work, and how a function says it blocks (spelling open).
-- Several threads per `Runtime` (stage 4), with the frame publication order of section 10.
 - `scope(runtime)` on Windows.
 
 **Docs.** No website page explains `Runtime()`, `scope(runtime)` or task `async fn`;
@@ -436,3 +435,104 @@ recorded before, a switch 2.7 to 3.0 ns against 2.4 to 2.6, 58 bytes a task as b
 many short-lived scopes with long limits keep a record each. Cancelling walks every record, so
 thousands of separate cancels from plain code cost their product. Windows has no tasks, and
 `scope(runtime)` with cancellation is not checked on Linux or WebAssembly.
+
+## 15 · Several threads (2027-01-01)
+
+**Decided 2027-01-01: a task that has started stays on its thread; only a spawn that has not
+started can be taken by another.** Amended the same day: a channel wake may move a task (the end
+of this section). Full stealing, as in Tokio and Go, was the alternative. It
+needs a poller and timers that threads share, atomics on the switch, and the publication order
+of section 10, which pinning makes moot. It can be added later.
+
+**How.** Each worker is the one-thread scheduler of section 9 with its own queue, timers, poller
+and descriptor table. A `Runtime` is a thread count; it is given a group of workers while it has
+a scope open, and an idle group goes to the next Runtime of that size, so threads are made once
+and never stopped. A scope's spawns are claimed under `aio_lock`: one worker takes them straight
+to its queue, several take a share into a list an idle peer can take from. A descriptor notes
+which workers registered it, so a close tells only those.
+
+**Cost** (`benchmarks/net`, Apple M5, 10 processors). A switch among 100 tasks on one thread is
+1.75 ns, 7.7 cycles and 62 instructions; before threads it was 2.66 ns, 11.7 and 79, and the
+first threaded scheduler took 3.0 to 3.3 ns. Spawn is as before: about 10 ns on one thread and
+30 to 60 on several, where a frame is made on one core and freed on another. TCP echo at 100
+and 10,000 connections was the same as the old scheduler in an interleaved run.
+
+What made the switch:
+
+- A task that yields remembers its worker (`prismio_aio_here`, asked again wherever it may
+  have moved), and `pause(0)` is `prismio_aio_yield`, inlined into the task. `going_on` is inlined too. The
+  runtime functions that read a thread-local are `noinline`, so neither reads one.
+- The worker resumes a run of ready tasks in one loop and looks around after 61.
+- The queue block's `begin` and `end` are not adjacent. Side by side one 16-byte load read both,
+  just after separate stores wrote them, and the store forwarding failure made a switch 19
+  cycles.
+
+Tried for spawn on several threads and dropped, none faster than the simple claim: a searching
+worker that stays awake, a spinlock for claims, claiming a full list, stealing half, and
+telling a scope of finished tasks in batches (slower on two threads).
+
+**Passing messages between threads** (2027-01-01). Tasks that hand messages over a small channel
+from different threads paid for the scheduler, not the transfer. What changed, with no task
+moving between workers:
+
+- A worker watches for a wake for 20 µs before it sleeps (`aio_linger`). Without it an
+  8-thread pipeline takes 2.5 s where it takes 0.25 s.
+- A wake from another thread pushes the parked task's own node onto the owner's `woken` stack.
+  It takes `aio_lock` only when the owner is asleep; before, both sides took it for every wake.
+- A worker looks for spawns, under the lock, only after one has set the group's `spawns` flag.
+- A channel's mutex, held for a few instructions, is tried 200 times before sleeping on it.
+
+Medians of 40 interleaved runs, 8 threads, before and after the last three: the channel test
+0.23 s to 0.10 s (one thread 0.11 s to 0.06 s), a fan-out to eight busy consumers unchanged
+within its noise. A three-task pipeline is 0.03 to 0.25 s with eight threads and 0.02 s with
+one, by which threads its tasks start on: a hand-off between cores costs a few hundred
+nanoseconds against about 30 on one. Closing that means moving a started task to the thread
+that wakes it, which the next part does.
+
+Tried and dropped: watching for spawns while waiting, which made spawn and the pipeline worse.
+
+Uneven load, wall time in ms, median of 15 (`balance.py`, 2027-01-01, load average 4.7, before
+the switch work):
+
+| Workload | Threads | Prismio | Go | Tokio |
+| --- | --- | --- | --- | --- |
+| 10,000 tasks, every 100th 1,000 times heavier | 8 | 53 | 52 | 55 |
+| 64 yielding tasks, every 8th 100 times heavier | 8 | 88 | 81 | 84 |
+
+The second is the case pinning loses, by 4 to 9% here.
+
+**A woken task may move** (2027-01-01). A task parked on a channel can go on with the thread
+that woke it. Nothing else moves a started task, so a switch between ready tasks still takes no
+lock.
+
+- *The rule.* A thread holds one woken task to run when its own suspends. The compiler marks each
+  channel operation that has a loop before the task's next wait (`coro_work_follows`). A woken
+  task with such work is handed to a free thread; one without it, woken by a task with work,
+  stays where it was; with work on neither side it is held. An idle thread takes a held task if
+  the holder stays on one task for 3 µs.
+- *Who watches.* One idle thread at a time, napping 30 µs between looks. Signalling a sleeper at
+  each hand-off instead took the light pipeline from 0.025 s to 0.04 s and ten times the CPU.
+- *What stays put.* A task with a handle, or in a scope that can be cancelled: cancellation is
+  sent to its thread. Every task on WebAssembly. Arenas cannot be open across an `await`, and
+  socket registrations and timers are made where the wait is, so neither ties a task down.
+- *Safety.* A waker can see a task before its thread has returned from suspending it, so the
+  parked node says so and another thread waits before resuming. LLVM already re-reads
+  thread-local addresses after a suspension, which the inlined allocator relies on.
+
+| 8 threads, median of 20 | Pinned | Moving |
+| --- | --- | --- |
+| Three-task pipeline | 0.026 to 0.20 s | 0.029 to 0.067 s |
+| The same with work in each stage | 0.41 to 1.06 s | 0.22 to 0.44 s |
+| Fan-out to eight busy consumers | 0.48 to 1.36 s | 0.22 to 0.57 s |
+
+On one thread the pipeline is 0.025 to 0.059 s. The ranges are rounds on one machine, the slower end
+under a load average above 18. Switch, await, spawn and the uneven-load runs are unchanged. Left: the hint
+sees only loops, in the task or what it calls three deep, before the next wait; a loop it does
+not see costs the 3 µs grace, and a trivial loop costs a hand-off between cores.
+
+**Checked:** the task, channel, socket and cancellation fixtures at 2, 4 and 8 threads with
+`--verify`, `tests/test_875_runtime_threads`, ThreadSanitizer over the runtime (compiled task
+bodies are not instrumented), and WebAssembly under wasmtime. Not Linux or Windows.
+
+**Open.** A cancel wakes every worker, and each reads every record. A worker's spare queue
+blocks and timer storage are kept while its group is idle.

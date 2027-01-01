@@ -10,8 +10,8 @@
 // the extern spelling linked on macOS and Linux and left an undefined symbol in
 // every Windows program that printed. The name and both word widths are picked
 // from the target triple in the backend, exactly as `__builtin_errno`'s accessor
-// is, and the program still links its C library's own entry point directly --
-// there is no runtime shim in front of it.
+// is. Strings and integers go through the runtime's `prismio_console_text` and
+// `prismio_console_integer`, which need no allocation; the rest use the builtin.
 //
 // The count and the result are `Int` on every target. That is not a narrowing of
 // the POSIX signature: a String's length is an i32, so no console write can ask
@@ -29,6 +29,8 @@ import __builtin
 import std.internal.format.float
 
 internal extern fn str_with_capacity(length: Int) -> String produce(rt_free)
+private extern fn prismio_console_text(fd: Int, text: String bytes, length: Int, terminator: Int) -> Int
+private extern fn prismio_console_integer(fd: Int, magnitude: U64, negative: Int, terminator: Int) -> Int
 
 // A String of twelve bytes or fewer is the inline form: the bytes live in the
 // pair rather than behind the pointer, so there is nothing to offset and
@@ -96,67 +98,8 @@ private fn prismioStdIoErr(text: String) {
     prismioStdIoWriteAll(2, text)
 }
 
-// Formatting stays native and local for that same reason. Each formatter
-// allocates in its own frame; delegating through a String-returning wrapper
-// would be an unowned pass-through under the current ownership analysis.
-//
-// `terminator` is written into the same allocation as the digits, so `println`
-// of a formatted value costs one `write` rather than two. `'\0'` means "no
-// terminator", the convention prismioStdIoChar already used for an empty
-// result.
-private fn prismioStdIoDigitCount(value: U64) -> Int {
-    let mut digits = 1
-    let mut remaining = value
-    while (remaining >= 10) {
-        remaining = remaining / 10
-        digits = digits + 1
-    }
-    return digits
-}
-
-private fn prismioStdIoUnsignedInteger(value: U64, terminator: Char) -> String {
-    let digits = prismioStdIoDigitCount(value)
-    let mut width = digits
-    if (terminator != '\0') { width = digits + 1 }
-    let out = str_with_capacity(width)
-    if (terminator != '\0') { __builtin_string_put_byte(out, digits, terminator) }
-
-    let mut remaining = value
-    let mut at = digits - 1
-    loop {
-        __builtin_string_put_byte(out, at, (48 + (remaining % 10) as Int) as Char)
-        if (at == 0) { break }
-        remaining = remaining / 10
-        at = at - 1
-    }
-    return out
-}
-
-private fn prismioStdIoSignedInteger(value: I64, terminator: Char) -> String {
-    let negative = value < 0
-    let mut magnitude = value as U64
-    if (negative) { magnitude = (0 as U64) - (value as U64) }
-
-    let digits = prismioStdIoDigitCount(magnitude)
-    let mut offset = 0
-    if (negative) { offset = 1 }
-    let mut width = digits + offset
-    if (terminator != '\0') { width = width + 1 }
-    let out = str_with_capacity(width)
-    if (negative) { __builtin_string_put_byte(out, 0, '-') }
-    if (terminator != '\0') { __builtin_string_put_byte(out, digits + offset, terminator) }
-
-    let mut remaining = magnitude
-    let mut at = digits + offset - 1
-    loop {
-        __builtin_string_put_byte(out, at, (48 + (remaining % 10) as Int) as Char)
-        if (at == offset) { break }
-        remaining = remaining / 10
-        at = at - 1
-    }
-    return out
-}
-
+// Strings, integers and characters are written by the runtime from the stack, so printing them
+// allocates nothing. A Float and a Char are the exceptions: each builds a short String first. `'\0'` as a terminator means none.
 private fn prismioStdIoChar(value: Char, terminator: Char) -> String {
     let mut width = 1
     if (value == '\0') { width = 0 }
@@ -169,8 +112,7 @@ private fn prismioStdIoChar(value: Char, terminator: Char) -> String {
 
 // The same text `Float.toString` gives, because it is the same function:
 // a value that reaches the console and one converted to a String must not
-// disagree. `terminator` rides in the same allocation, as it does for the
-// integers, so `println` is one `write`.
+// disagree. `terminator` is written into the same allocation, so `println` is one `write`.
 private fn prismioStdIoFloat(value: Float, terminator: Char) -> String {
     let mut buffer: Array<U8, 32>
     let n = floatFormat(value, buffer)
@@ -195,79 +137,59 @@ private typelist ConsoleText {
 }
 
 // One value to one descriptor. `terminator` is `'\0'` for none or `'\n'` for the line's end, and
-// travels in the formatter's own allocation, so a `println` of one value is one `write`.
-//
-// The text is bound to a local and then written, as it always was: a String-returning wrapper
-// around the formatter would be an unowned pass-through under the ownership analysis.
+// leaves in the same `write` as the value.
 private fn prismioStdIoEmit(fd: Int, value: String, terminator: Char) {
-    if (terminator == '\0') {
-        prismioStdIoWriteAll(fd, value)
-        return
+    prismio_console_text(fd, value, __builtin_string_len(value), terminator as Int)
+}
+
+private fn prismioStdIoEmitSigned(fd: Int, value: I64, terminator: Char) {
+    let mut magnitude = value as U64
+    let mut negative = 0
+    if (value < 0) {
+        magnitude = (0 as U64) - (value as U64)
+        negative = 1
     }
-    // The argument is borrowed, so the line must be copied before it can carry a newline. The
-    // copy is the cheap half: over 300k lines to /dev/null, against the `printf("%s\n")` this
-    // replaced, a copy and one write was 0.93x and two writes 1.80x.
-    let width = __builtin_string_len(value)
-    // `width + 1` would wrap, and the copy below would write past the block.
-    if (width == 2147483647) { panic("String length exceeds 2147483647 bytes") }
-    let out = str_with_capacity(width + 1)
-    let mut at = 0
-    while (at < width) {
-        __builtin_string_put_byte(out, at, __builtin_string_byte_at(value, at))
-        at = at + 1
-    }
-    __builtin_string_put_byte(out, width, terminator)
-    prismioStdIoWriteAll(fd, out)
+    prismio_console_integer(fd, magnitude, negative, terminator as Int)
 }
 
 private fn prismioStdIoEmit(fd: Int, value: Int, terminator: Char) {
-    let text = prismioStdIoSignedInteger(value as I64, terminator)
-    prismioStdIoWriteAll(fd, text)
+    prismioStdIoEmitSigned(fd, value as I64, terminator)
 }
 
 private fn prismioStdIoEmit(fd: Int, value: I8, terminator: Char) {
-    let text = prismioStdIoSignedInteger(value as I64, terminator)
-    prismioStdIoWriteAll(fd, text)
+    prismioStdIoEmitSigned(fd, value as I64, terminator)
 }
 
 private fn prismioStdIoEmit(fd: Int, value: I16, terminator: Char) {
-    let text = prismioStdIoSignedInteger(value as I64, terminator)
-    prismioStdIoWriteAll(fd, text)
+    prismioStdIoEmitSigned(fd, value as I64, terminator)
 }
 
 private fn prismioStdIoEmit(fd: Int, value: I64, terminator: Char) {
-    let text = prismioStdIoSignedInteger(value, terminator)
-    prismioStdIoWriteAll(fd, text)
+    prismioStdIoEmitSigned(fd, value, terminator)
 }
 
 private fn prismioStdIoEmit(fd: Int, value: Isize, terminator: Char) {
-    let text = prismioStdIoSignedInteger(value as I64, terminator)
-    prismioStdIoWriteAll(fd, text)
+    prismioStdIoEmitSigned(fd, value as I64, terminator)
 }
 
 private fn prismioStdIoEmit(fd: Int, value: U8, terminator: Char) {
-    let text = prismioStdIoUnsignedInteger(value as U64, terminator)
-    prismioStdIoWriteAll(fd, text)
+    prismio_console_integer(fd, value as U64, 0, terminator as Int)
 }
 
 private fn prismioStdIoEmit(fd: Int, value: U16, terminator: Char) {
-    let text = prismioStdIoUnsignedInteger(value as U64, terminator)
-    prismioStdIoWriteAll(fd, text)
+    prismio_console_integer(fd, value as U64, 0, terminator as Int)
 }
 
 private fn prismioStdIoEmit(fd: Int, value: U32, terminator: Char) {
-    let text = prismioStdIoUnsignedInteger(value as U64, terminator)
-    prismioStdIoWriteAll(fd, text)
+    prismio_console_integer(fd, value as U64, 0, terminator as Int)
 }
 
 private fn prismioStdIoEmit(fd: Int, value: U64, terminator: Char) {
-    let text = prismioStdIoUnsignedInteger(value, terminator)
-    prismioStdIoWriteAll(fd, text)
+    prismio_console_integer(fd, value, 0, terminator as Int)
 }
 
 private fn prismioStdIoEmit(fd: Int, value: Usize, terminator: Char) {
-    let text = prismioStdIoUnsignedInteger(value as U64, terminator)
-    prismioStdIoWriteAll(fd, text)
+    prismio_console_integer(fd, value as U64, 0, terminator as Int)
 }
 
 private fn prismioStdIoEmit(fd: Int, value: Float, terminator: Char) {
@@ -292,6 +214,10 @@ private fn prismioStdIoEmit(fd: Int, value: Bool, terminator: Char) {
 }
 
 private fn prismioStdIoEmit(fd: Int, value: Char, terminator: Char) {
+    if (value == '\0') {
+        prismio_console_text(fd, "", 0, terminator as Int)
+        return
+    }
     let text = prismioStdIoChar(value, terminator)
     prismioStdIoWriteAll(fd, text)
 }
@@ -434,7 +360,7 @@ public fn eprintln() {
 // **Any number of values, space separated.** The function is made once per call shape, `for` over
 // the arguments is unrolled, and `args.length` is a constant, so `println(n)` is the one formatter
 // and the one `write` it was when this was an overload per type. The last value carries the newline
-// in its own allocation, as it did.
+// in the same write, as it did.
 @lang("print")
 public fn print<Ts: ConsoleText>(...args: Ts) {
     let mut first = true

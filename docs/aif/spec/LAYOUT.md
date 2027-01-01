@@ -425,6 +425,10 @@ remove it. It does not supply the escape fact — the analysis already has that.
 
 Ties break by scope node order (§9).
 
+**A build for size MAY decline every automatic arena** when none would serve more than one allocation
+and no `region` is written: the arena runtime is then not linked at all. The test is over the whole
+program, not per scope, since a declined scope's sites are otherwise scored again by an enclosing one.
+
 **`allocs_in(s)` counts only sites the code generator will actually route to `s`, and the two
 predicates SHALL be the same one.** *(Added in 1.2.1, from a measured defect.)* A site excluded from
 arena placement for a codegen reason — an element a container reclaims, a value an explicit `drop`

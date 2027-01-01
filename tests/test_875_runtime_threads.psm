@@ -1,0 +1,127 @@
+// test: cache=never
+// expect-output: test_875_runtime_threads.out
+// A Runtime with several threads: every task runs once, channels carry between them, a cancel
+// reaches all of them, and a wake-up is never lost.
+import std.io
+import std.mem
+import std.net
+import std.task.runtime
+import std.time
+
+struct Number { value: Int }
+
+async fn count(sink out: Channel<Number>, value: Int) {
+    await pause(0)
+    await out.send(Number { value: value })
+}
+
+async fn add(sink from: Channel<Number>, sink total: Channel<Number>) {
+    let mut sum = 0
+    while (true) {
+        match (await from.receive()) {
+            Result.Ok(n) => { sum = sum + n.value }
+            Result.Err(e) => { break }
+        }
+    }
+    await total.send(Number { value: sum })
+}
+
+async fn sleeper() {
+    await pause(60000)
+}
+
+async fn blocked(sink c: Channel<Number>) {
+    match (await c.receive()) {
+        Result.Ok(n) => { println("received") }
+        Result.Err(e) => {}
+    }
+}
+
+async fn nothing() { }
+
+async fn echo(sink conn: TcpStream) {
+    let mut buffer = Buffer(64)
+    while let Result.Ok(n) = await conn.read(buffer) {
+        if (n == 0) { break }
+        if let Result.Err(_) = await conn.writeAll(buffer, n) { break }
+    }
+    conn.close()
+}
+
+async fn client(port: Int, id: Int) {
+    if let Result.Ok(conn) = await TcpStream.connect("127.0.0.1", port) {
+        let mut out = Buffer(32)
+        let mut back = Buffer(32)
+        for round in 0..<20 {
+            for i in 0..<out.length { out.set(i, ((id + round + i) % 251) as U8) }
+            if let Result.Err(_) = await conn.writeAll(out, out.length) { println("write failed") }
+            let mut got = 0
+            while (got < out.length) {
+                if let Result.Ok(n) = await conn.read(back) {
+                    if (n == 0) { break }
+                    for i in 0..<n {
+                        if (back.at(i) != out.at(got + i)) { println("wrong byte") }
+                    }
+                    got = got + n
+                } else { break }
+            }
+            if (got != out.length) { println("short read") }
+        }
+        conn.close()
+    } else { println("connect failed") }
+}
+
+fn main() {
+    let runtime = Runtime(threads = 4)
+    let numbers = Channel<Number>(8)
+    let totals = Channel<Number>(4)
+    scope(runtime) {
+        for i in 0..<4 { spawn add(numbers.share(), totals.share()) }
+        // A second Runtime, open at the same time, has threads of its own.
+        let other = Runtime(threads = 2)
+        scope(other) {
+            for i in 1..1000 { spawn count(numbers.share(), i) }
+        }
+        numbers.close()
+    }
+    let mut sum = 0
+    for i in 0..<4 {
+        match (join totals.receive()) {
+            Result.Ok(n) => { sum = sum + n.value }
+            Result.Err(e) => {}
+        }
+    }
+    println("sum ".concat(sum.toString()))
+
+    for round in 0..<20 {
+        let quiet = Channel<Number>(1)
+        scope(runtime) as tasks {
+            for i in 0..<12 { spawn sleeper() }
+            for i in 0..<12 { spawn blocked(quiet.share()) }
+            tasks.cancel()
+        }
+    }
+    scope(runtime, timeout = Duration.fromMillis(20)) {
+        for i in 0..<200 { spawn sleeper() }
+    }
+    println("cancelled")
+
+    for i in 0..<5000 { scope(runtime) { spawn nothing() } }
+    for i in 0..<500 {
+        let made = Runtime(threads = 3)
+        scope(made) { spawn nothing() }
+    }
+    println("scopes")
+
+    if let Result.Ok(server) = TcpListener.bind("127.0.0.1", 0) {
+        let port = server.port()
+        scope(runtime) {
+            for i in 0..<40 { spawn client(port, i) }
+            for i in 0..<40 {
+                if let Result.Ok(conn) = join server.accept() { spawn echo(conn) }
+            }
+        }
+        server.close()
+        println("echoed")
+    } else { println("bind failed") }
+}

@@ -2,6 +2,7 @@
 // (docs/spec/PIR.md §8.3), keeping one location per global (`fnId = -1`).
 
 import ast.vtables
+import ast.tags
 import std.string
 import std.sys
 import ast.nodes
@@ -756,8 +757,13 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
         PirOp.SLICE => {
             if (f.resCount[node] > 0 and f.opCount[node] > 0) {
                 let baseOp = pirOperandAt(f, node, 0)
-                let view = aif_vs_new()
-                aif_vs_view_of(view, pirAifEmpty(st, baseOp))
+                // A slice of a slice views what that one views. A view of the slice itself would name a value
+                // that holds nothing, and the array behind it would be lost.
+                let mut view = pirAifEmpty(st, baseOp)
+                if (program.types.kind[f.valType[baseOp]] != PirTypeKind.SLICE) {
+                    view = aif_vs_new()
+                    aif_vs_view_of(view, pirAifEmpty(st, baseOp))
+                }
                 pirAifSetVal(st, pirResultAt(f, node, 0), view, st.valGlobal[baseOp])
             }
         }
@@ -1145,12 +1151,18 @@ private fn pirAifWalkRegion(program: PirProgram, f: PirFunc, st: PirAifState,
             let outer = f.nodeRegion[f.regNode[reg]]
             st.regScope[reg] = st.regScope[outer]
             st.regDepth[reg] = st.regDepth[outer]
+            // The cursor goes with the scope: an `and` or `or` in the condition walks regions
+            // that take it from this one, and the loop's own would become the statement the
+            // enclosing scope is at, so that a later use looked earlier than it is.
+            let within = st.regCursor[reg]
+            st.regCursor[reg] = st.regCursor[outer]
             aif_stmt_at(st.regScope[reg], st.regCursor[outer])
             aif_traversal_suspend()
             pirAifEmitNode(program, f, st, reg, node)
             aif_traversal_resume()
             st.regScope[reg] = inner
             st.regDepth[reg] = depth
+            st.regCursor[reg] = within
         } else {
             pirAifEmitNode(program, f, st, reg, node)
         }
@@ -1159,6 +1171,7 @@ private fn pirAifWalkRegion(program: PirProgram, f: PirFunc, st: PirAifState,
 }
 
 private fn pirAifEmitFunc(program: PirProgram, f: PirFunc, decl: ASTNode, fid: Int) {
+    if (nodeExists(tagOf(tagKeyAt(tagKeyFunction(), decl), "noregion"))) { aif_fn_no_region(fid) }
     let root = aif_scope_new(0 - 1, fid)
     if (nodeExists(decl.child2)) {
         aif_scope_note_node(root, decl.child2)

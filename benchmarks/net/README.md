@@ -57,6 +57,17 @@ Read them with the differences above in mind:
   1,000 different lengths a task takes about 65 bytes.
 - `spawn 10,000` varies too much between runs to compare.
 
+## Uneven load on several threads
+
+```bash
+python3 benchmarks/net/balance.py
+```
+
+`burst` starts 10,000 tasks of which every 100th does 1,000 times the work. `skewed` starts 64
+tasks that each work and yield 200 times, every 8th 100 times heavier: a task that has started
+cannot be moved in Prismio, so this is its bad case. Each runs on 1 and 8 threads against Go and
+Tokio. Results are in docs/ASYNC_SUSPEND_PLAN.md section 15.
+
 ## TCP echo
 
 ```bash

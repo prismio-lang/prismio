@@ -1,0 +1,6 @@
+// `@noregion` goes above a function with a body.
+@expect("P4121", message: "cannot tag a struct")
+@noregion
+struct Node { id: Int }
+
+fn main() -> Int { return 0 }

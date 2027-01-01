@@ -4,6 +4,8 @@
 //     tasks switch <tasks> <rounds>     every task pauses `rounds` times
 //     tasks await  <children>           one task awaits children that answer at once
 //     tasks hold   <tasks> <millis>     keep them all asleep at the same time
+//     tasks burst  <tasks> <threads>    every 100th task is 1,000 times the work of the others
+//     tasks skewed <tasks> <threads>    long-lived tasks that yield; every 8th is 100 times heavier
 //
 // Prints `count:` (the operations done) and `elapsed_ns:`.
 import std.io
@@ -32,6 +34,24 @@ async fn parent(children: Int) {
 
 async fn hold(milliseconds: Int) {
     await pause(milliseconds as I64)
+}
+
+// Work that the compiler cannot drop: the answer is read.
+fn burn(steps: Int) -> Int {
+    let mut x = 1
+    for i in 0..<steps { x = (x * 31 + i) % 1000003 }
+    return x
+}
+
+async fn job(steps: Int) {
+    if (burn(steps) < 0) { println("never") }
+}
+
+async fn worker(steps: Int) {
+    for round in 0..<200 {
+        if (burn(steps) < 0) { println("never") }
+        await pause(0)
+    }
 }
 
 fn number(at: Int) -> Int {
@@ -64,6 +84,20 @@ fn main() -> Int {
     } else if (workload.equals("hold")) {
         scope(runtime) {
             for i in 1..n { spawn hold(m) }
+        }
+    } else if (workload.equals("burst")) {
+        let many = Runtime(threads = m)
+        scope(many) {
+            for i in 0..<n {
+                if (i % 100 == 0) { spawn job(1000000) } else { spawn job(1000) }
+            }
+        }
+    } else if (workload.equals("skewed")) {
+        let many = Runtime(threads = m)
+        scope(many) {
+            for i in 0..<n {
+                if (i % 8 == 0) { spawn worker(100000) } else { spawn worker(1000) }
+            }
         }
     } else {
         return 2

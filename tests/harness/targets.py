@@ -487,8 +487,9 @@ def run_wasi_test():
             failures.append(f"std.platform answered {run.stdout!r} on wasi")
 
     # A browser module from the same toolchain: its C runtime is already compiled and its
-    # linker is beside the compiler, so nothing on PATH is needed.
-    bare = dict(env, PATH=str(out_dir / "nothing"))
+    # linker is beside the compiler, so nothing on PATH is needed. The object cache is off, so
+    # that a copy of that C compiled earlier with clang cannot stand in for the shipped one.
+    bare = dict(env, PATH=str(out_dir / "nothing"), PRISMIO_OBJ_CACHE="0")
     built = subprocess.run([compiler, "build", str(TEST_DIR / "freestanding" / "wasm_vec.psm"), "--freestanding",
                             "--target", "wasm32-unknown-unknown", "-o", str(out_dir / "vec.wasm")],
                            cwd=str(out_dir), env=bare, capture_output=True, text=True,

@@ -2376,7 +2376,7 @@ static int prismio_task_begin(PrismioTask* t) {
     // Publish the switch before the OS can run the new thread. Programs that
     // never spawn retain the direct process-local arena fast path.
     prismio_memory_threads_enable();
-    io_stdin_threaded = 1;
+    if (!io_stdin_threaded) io_stdin_threaded = 1;  /* first set before a second thread */
 #ifdef PRISMIO_AIF_VERIFY
     t->spawner = aif_verify_spawner();
 #endif
@@ -2696,8 +2696,15 @@ static int chan_claim(PrismioChan* c, int (*claim)(PrismioChan*, uint64_t*), uin
 }
 
 /* A task waiting on a channel: a link in the channel's list, kept in the task's own frame. */
-typedef struct AioParked { struct AioParked* next; void* frame; } AioParked;
-static void aio_wake_frame(void* frame);
+struct AioWorker;
+typedef struct AioParked {
+    struct AioParked* next;
+    void* frame;
+    struct AioWorker* worker;   /* where it parked */
+    unsigned char follows;      /* the compiler's: a loop comes before the task's next wait */
+    unsigned char leaving;      /* `worker` has not yet returned from suspending it */
+} AioParked;
+static void aio_wake_parked(struct AioParked* task);
 
 /* Takes one parked task off the channel and queues it. Under the channel's lock. */
 static void chan_unpark(PrismioChan* c, int sending) {
@@ -2705,14 +2712,26 @@ static void chan_unpark(PrismioChan* c, int sending) {
     if (!task) return;
     c->parked[sending] = task->next;
     __atomic_sub_fetch(sending ? &c->senders_waiting : &c->receivers_waiting, 1, __ATOMIC_SEQ_CST);
-    aio_wake_frame(task->frame);
+    aio_wake_parked(task);
+}
+
+/* The lock a task parks and is woken under, held for a few instructions: tried for a while
+ * before sleeping on it, which costs far more than the wait. */
+static inline void chan_lock(PrismioChan* c) {
+#ifndef _WIN32
+    for (int i = 0; i < 200; i++) {
+        if (pthread_mutex_trylock(&c->lock) == 0) return;
+        chan_relax();
+    }
+#endif
+    PRISMIO_MUTEX_LOCK(&c->lock);
 }
 
 // A message just went in or came out: wakes one sleeper it lets go, if there is one. Under
 // the lock, so a sleeper that looked before the publish is in its wait by now.
 static void chan_wake(PrismioChan* c, int* waiting, PRISMIO_COND_T* cond) {
     if (__atomic_load_n(waiting, __ATOMIC_SEQ_CST) == 0) return;
-    PRISMIO_MUTEX_LOCK(&c->lock);
+    chan_lock(c);
     chan_unpark(c, cond == &c->not_full);
     PRISMIO_COND_SIGNAL(cond);
     PRISMIO_MUTEX_UNLOCK(&c->lock);
@@ -3093,8 +3112,8 @@ int proc_cpu_count(void) {
 typedef void (*PrismioCoroFn)(void *);
 /* `spawned` is the opening thread's alone. `left` is that count, once the scope ends, less the
  * tasks that finished; it is negative until then. */
-/* A scope's spawns, one writer (the thread that opened it) and one reader (the worker): a frame
- * is there once `end` says so, and neither side takes a lock. */
+/* A scope's spawns: one writer (the thread that opened it), and the threads of its Runtime
+ * reading under `aio_lock`. A frame is there once `end` says so, and the writer takes no lock. */
 #define AIO_SPAWNS 509
 typedef struct AioSpawns { struct AioSpawns *_Atomic next; atomic_uint end; void *at[AIO_SPAWNS]; } AioSpawns;
 typedef struct PrismioAioScope {
@@ -3108,14 +3127,18 @@ typedef struct PrismioAioScope {
     struct PrismioAioScope *outer;
     struct AioRecord *record;
     long long last;
-    _Alignas(128) atomic_llong left;    /* from here on the worker's */
+    struct AioGroup *group;             /* the threads that run its tasks */
+    int runtime;
+    _Alignas(128) atomic_llong left;    /* from here on the workers' */
     AioSpawns *head;
     unsigned begin;
     struct PrismioAioScope *next;       /* under aio_lock */
 } PrismioAioScope;
 /* Frames in order, a block at a time; a block that has been read is used again. */
 #define AIO_CHUNK 509
-typedef struct AioChunk { struct AioChunk *next; unsigned begin, end; void *at[AIO_CHUNK]; } AioChunk;
+/* `begin` and `end` are kept apart so that no one load takes both: a pop reads them just after
+ * a push wrote one and a pop the other, and two stores do not forward into one load. */
+typedef struct AioChunk { struct AioChunk *next; size_t begin, apart, end; void *at[AIO_CHUNK]; } AioChunk;
 typedef struct { AioChunk *head, *tail; } AioQueue;
 /* Timers of one length are due in the order they were set, so they need no heap. */
 #define AIO_LANES 16
@@ -3124,50 +3147,140 @@ typedef struct { long long deadline; void *frame; } PrismioAioTimer;
 typedef struct AioLaneChunk { struct AioLaneChunk *next; unsigned begin, end; PrismioAioTimer at[AIO_LANE_CHUNK]; } AioLaneChunk;
 typedef struct { long long millis; AioLaneChunk *head, *tail; } AioLane;
 
-/* The ready queue, the timers and the finished list belong to the worker, which is the only
- * thread that resumes a task, so a switch takes no lock. What crosses threads is each scope's
- * blocks of spawns and its count. */
-#define AIO_ASLEEP 1            /* the worker waits on `aio_work` */
-#define AIO_ASLEEP_IN_POLLER 2  /* or in the poller, for a socket too */
+/* A Runtime has `threads` workers, each a scheduler of its own: ready queue, timers and
+ * poller. **A task leaves the thread it parked on only when a channel wakes it**, so a switch
+ * between ready tasks takes no lock. What crosses threads is each scope's blocks of spawns and
+ * its count, the spawns a worker has claimed and not started and the one woken task it holds,
+ * either of which an idle one takes, and the lists that wake a worker. */
+#define AIO_ASLEEP 1            /* the worker waits on its `work` */
+#define AIO_ASLEEP_IN_POLLER 2  /* or in its poller, for a socket too */
 #define AIO_CHECK_EVERY 61 /* resumes between looks at the spawns and the clock */
+#define AIO_FRESH 64       /* spawns claimed at once, where there are several workers */
+#define AIO_THREADS 1024
 
-/* What a spawn writes and what the worker writes are on different cache lines. */
+#ifndef __wasi__
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <sys/event.h>
+#else
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#endif
+#endif
+
+/* A worker's record of a descriptor. It is registered once for each direction and hears of
+ * changes only (edge-triggered, as mio and Tokio register), so what arrives with nobody
+ * waiting is remembered in `ready`. Bits: 1 for reading, 2 for writing. */
+typedef struct {
+    void *frame[2];
+    int at[2];             /* one past the wait's place in the deadline heap, 0 with none */
+    unsigned char registered, ready;
+    unsigned char ended;   /* the peer closed or the socket failed: a read has something */
+    unsigned char drained; /* the last read took all there was */
+} AioFd;
+typedef struct { long long deadline; int key; } AioDue; /* key: descriptor * 2 + writing */
+
+struct AioRecord;
+typedef struct { struct AioRecord *record; long long deadline; } AioArm;
+typedef struct AioGroup AioGroup;
+
+typedef struct AioWorker {
+    /* The worker's alone, up to `group`. */
+    AioQueue ready;
+    AioChunk *spare;                /* blocks of the queue not in use */
+    AioLane lanes[AIO_LANES];
+    unsigned lanes_used;
+    AioLaneChunk *lane_spare;
+    PrismioAioTimer *timers;
+    size_t timer_count, timer_cap;
+    /* The task that reached its end during a resume. One resume ends at most one, since only
+     * a spawned task has a scope to tell. */
+    void *done_frame;
+    PrismioAioScope *done_scope;
+    struct AioRecord *current;      /* the running task's record, NULL for one with none */
+    unsigned cancels_seen;
+    AioFd *fds;
+    size_t fd_cap;
+    AioDue *due;
+    size_t due_count, due_cap;
+    int io_waiting;
+    int poller;
+#ifndef __wasi__
+#ifdef __APPLE__
+    /* Registrations go in with the next wait, so that making one costs no call of its own. */
+    struct kevent changes[64];
+    int change_count;
+#else
+    int signal_fd;
+#endif
+#endif
+    /* Set before the thread starts. */
+    AioGroup *group;
+    struct AioWorker *next;         /* every worker there is */
+    unsigned long long bit;         /* its place in a descriptor's `owners` */
+    pthread_cond_t work;
+    /* Written by others, the lists under `aio_lock`. */
+    _Alignas(128) atomic_int asleep; /* set by the worker, cleared by who wakes it */
+    atomic_int requests, closed_any;
+    /* Parked tasks another thread let go on, newest first, through their own nodes. */
+    _Alignas(128) _Atomic(struct AioParked *) woken;
+    AioArm *arms;                   /* scope limits it has yet to set */
+    size_t arm_count, arm_cap;
+    int *closed;                    /* descriptors another thread closed */
+    size_t closed_count, closed_cap;
+    /* A woken task this thread holds, to run next or to lose to an idle one: an `AioParked`,
+     * with bit 0 set when a peer may take it at once. Only its thread fills it. */
+    _Alignas(128) _Atomic(uintptr_t) held;
+    atomic_uint steps;              /* tasks resumed, which a peer watches */
+    struct AioParked *parking;      /* parked by the task that is running */
+    unsigned char follows;          /* the hint of the channel operation that is running */
+    unsigned char watches;          /* it is the group's watcher */
+    unsigned quiet;                 /* naps it has taken that found nothing held */
+    /* Spawns claimed and not started, under `fresh_lock`: its own, and an idle peer's. */
+    _Alignas(128) atomic_int fresh_lock;
+    atomic_uint fresh_count;
+    unsigned fresh_begin;
+    void *fresh[AIO_FRESH];
+} AioWorker;
+
+/* The workers of one Runtime. It is a Runtime's only while that has a scope open, and then
+ * the next one's of the same size, so a program that makes many makes no more threads. */
+struct AioGroup {
+    int threads;
+    AioWorker **workers;
+    PrismioAioScope *scopes;        /* the open ones, under aio_lock */
+    AioGroup *idle_next;
+    atomic_int spawns;              /* set by a spawn, cleared by who looks */
+    _Alignas(128) atomic_int watching;  /* set while one idle worker naps over what peers hold */
+    _Alignas(128) atomic_int sleepers;
+};
+typedef struct { int threads, open; AioGroup *group; } AioRuntime;
+
+/* What a spawn reads and what the workers write are on different cache lines. */
 static _Alignas(128) pthread_mutex_t aio_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t aio_work = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t aio_finished = PTHREAD_COND_INITIALIZER;
-static int aio_started;
 static PrismioCoroFn aio_resume, aio_destroy;
-static PrismioAioScope *aio_scopes;     /* the open ones, under aio_lock */
-static _Alignas(128) atomic_int aio_asleep; /* set by the worker, cleared by who wakes it */
-static _Alignas(128) AioQueue aio_ready;
-static AioChunk *aio_free;              /* the worker's own spare blocks */
-static AioLane aio_lanes[AIO_LANES];
-static unsigned aio_lanes_used;
-static AioLaneChunk *aio_lane_spare;
-static PrismioAioTimer *aio_timers;
-static size_t aio_timer_count, aio_timer_cap;
-/* Touched by the worker alone: the task that reached its end during a resume. One resume
- * ends at most one, since only a spawned task has a scope to tell. */
-static void *aio_done_frame;
-static PrismioAioScope *aio_done_scope;
-
-/* Tasks that another thread woke from a channel, for the worker to queue. Under aio_lock. */
-static void** aio_woken;
-static size_t aio_woken_count, aio_woken_cap;
-static atomic_int aio_woken_any;
-static void aio_take_woken(void);
+static AioWorker *aio_workers;          /* these four under aio_lock */
+static unsigned aio_worker_count;
+static AioGroup *aio_idle_groups;
+static AioRuntime *aio_runtimes;
+static size_t aio_runtime_count, aio_runtime_cap;
 
 /* Set while plain code drives a suspending function to completion on its own thread. */
 /* `descriptor` is -1 when the wait is for the deadline alone. */
 typedef struct { void *frame; long long deadline; int descriptor, writing; } PrismioAioSync;
 static _Thread_local PrismioAioSync *aio_sync;
-static _Thread_local int aio_on_worker;
+static _Thread_local AioWorker *aio_me; /* NULL on a thread that is no worker */
 static atomic_int aio_syncs;            /* threads with `aio_sync` set */
 
 static void *aio_grow(void *block, size_t *cap, size_t item);
 static void *aio_block(size_t size);
-static void aio_take_requests(void);
-static void aio_fire(void *item);
+static void aio_fire(AioWorker *w, void *item);
+static void aio_wake_locked(AioWorker *w);
 
 /* ---- Cancellation ------------------------------------------------------------ */
 
@@ -3186,7 +3299,8 @@ typedef struct AioRecord {
     unsigned generation, index;
     int refs;                   /* its owner and each timer that names it; under aio_lock */
     int live, is_scope;
-    /* The worker's: where its wait is. */
+    _Atomic(AioWorker *) worker; /* where the task started, NULL until it has */
+    /* That worker's: where its wait is. */
     int wait, descriptor, writing;
     PrismioChan *channel;
     AioParked *parked;
@@ -3194,13 +3308,8 @@ typedef struct AioRecord {
 static AioRecord **aio_records;             /* under aio_lock, as are the three below */
 static size_t aio_record_count, aio_record_cap;
 static AioRecord *aio_record_free;
-typedef struct { AioRecord *record; long long deadline; } AioArm;
-static AioArm *aio_arms;                    /* scope limits the worker has yet to set */
-static size_t aio_arm_count, aio_arm_cap;
-static int aio_cancels;                     /* something was cancelled since the last look */
-static atomic_int aio_requests;             /* either of the two, for the worker */
-/* The worker's alone: the record of the task it is running, NULL for one with none. */
-static AioRecord *aio_current;
+static atomic_uint aio_cancel_epoch;        /* bumped by every cancel */
+static atomic_int aio_recorded;             /* set once any record has been made */
 static _Thread_local PrismioAioScope *aio_innermost;
 
 static int aio_is_cancelled(const AioRecord *r) {
@@ -3209,10 +3318,10 @@ static int aio_is_cancelled(const AioRecord *r) {
 }
 
 /* What a wait by the running task is to hold. */
-static inline void *aio_mark(void *frame) {
-    if (__builtin_expect(!aio_current, 1)) return frame;
-    aio_current->frame = frame;
-    return (void *)((uintptr_t)aio_current | 1);
+static inline void *aio_mark(AioWorker *w, void *frame) {
+    if (__builtin_expect(!w->current, 1)) return frame;
+    w->current->frame = frame;
+    return (void *)((uintptr_t)w->current | 1);
 }
 
 static AioRecord *aio_record_new(int is_scope, AioRecord *parent) {
@@ -3234,6 +3343,8 @@ static AioRecord *aio_record_new(int is_scope, AioRecord *parent) {
     r->live = 1;
     r->is_scope = is_scope;
     r->wait = AIO_WAIT_NONE;
+    atomic_store_explicit(&r->worker, NULL, memory_order_relaxed);
+    atomic_store_explicit(&aio_recorded, 1, memory_order_relaxed);
     pthread_mutex_unlock(&aio_lock);
     return r;
 }
@@ -3261,7 +3372,7 @@ static void aio_record_end(AioRecord *r) {
 /* A scope opened by code a task called would wait for tasks on the thread that has
  * to run them. */
 static void aio_refuse_on_worker(void) {
-    if (!aio_on_worker) return;
+    if (!aio_me) return;
     fputs("runtime error: `scope(runtime)` cannot be opened from inside a task yet\n", stderr);
     exit(1);
 }
@@ -3292,43 +3403,48 @@ static void *aio_block(size_t size) {
     return made;
 }
 
-/* Puts a frame at the end of a queue, taking a block from `spare` when the last is full. */
+/* A new last block, from `spare` when it has one. */
+static __attribute__((noinline)) AioChunk *aio_extend(AioQueue *q, AioChunk **spare) {
+    AioChunk *made = *spare;
+    if (made) *spare = made->next;
+    else made = aio_block(sizeof(*made));
+    made->next = NULL;
+    made->begin = made->end = 0;
+    if (q->tail) q->tail->next = made;
+    else q->head = made;
+    q->tail = made;
+    return made;
+}
+
+/* Puts a frame at the end of a queue. */
 static inline void aio_put(AioQueue *q, AioChunk **spare, void *frame) {
     AioChunk *last = q->tail;
-    if (__builtin_expect(!last || last->end == AIO_CHUNK, 0)) {
-        AioChunk *made = *spare;
-        if (made) *spare = made->next;
-        else made = aio_block(sizeof(*made));
-        made->next = NULL;
-        made->begin = made->end = 0;
-        if (last) last->next = made;
-        else q->head = made;
-        q->tail = last = made;
-    }
+    if (__builtin_expect(!last || last->end == AIO_CHUNK, 0)) last = aio_extend(q, spare);
     last->at[last->end++] = frame;
 }
 
 /* A block that has been read. A few are kept; the rest go back, so that a burst does not
  * hold its memory. */
-static void aio_drained(AioChunk *old) {
-    unsigned kept = aio_free ? aio_free->begin : 0;
+static void aio_drained(AioWorker *w, AioChunk *old) {
+    unsigned kept = w->spare ? w->spare->begin : 0;
     if (kept >= 8) { tmp_free(old); return; }
     old->begin = kept + 1;
-    old->next = aio_free;
-    aio_free = old;
+    old->next = w->spare;
+    w->spare = old;
 }
 
-static inline void *aio_take(AioQueue *q) {
+static inline void *aio_take(AioWorker *w) {
+    AioQueue *q = &w->ready;
     AioChunk *first = q->head;
-    if (!first) return NULL;
+    if (__builtin_expect(!first || first->begin == first->end, 0)) return NULL;
     void *frame = first->at[first->begin++];
-    if (first->begin == first->end) {
+    if (__builtin_expect(first->begin == first->end, 0)) {
         if (first->next) {
             q->head = first->next;
-            aio_drained(first);
+            aio_drained(w, first);
         } else if (first->end == AIO_CHUNK) {
             q->head = q->tail = NULL;
-            aio_drained(first);
+            aio_drained(w, first);
         }
     }
     return frame;
@@ -3338,55 +3454,55 @@ static inline int aio_none(const AioQueue *q) {
     return !q->head || q->head->begin == q->head->end;
 }
 
-static void aio_push_ready(void *frame) { aio_put(&aio_ready, &aio_free, frame); }
+static void aio_push_ready(AioWorker *w, void *frame) { aio_put(&w->ready, &w->spare, frame); }
 
 /* A binary min-heap on the deadline. */
-static void aio_push_timer(long long deadline, void *frame) {
-    if (aio_timer_count == aio_timer_cap)
-        aio_timers = aio_grow(aio_timers, &aio_timer_cap, sizeof(*aio_timers));
-    size_t i = aio_timer_count++;
-    while (i > 0 && aio_timers[(i - 1) / 2].deadline > deadline) {
-        aio_timers[i] = aio_timers[(i - 1) / 2];
+static void aio_push_timer(AioWorker *w, long long deadline, void *frame) {
+    if (w->timer_count == w->timer_cap)
+        w->timers = aio_grow(w->timers, &w->timer_cap, sizeof(*w->timers));
+    size_t i = w->timer_count++;
+    while (i > 0 && w->timers[(i - 1) / 2].deadline > deadline) {
+        w->timers[i] = w->timers[(i - 1) / 2];
         i = (i - 1) / 2;
     }
-    aio_timers[i] = (PrismioAioTimer){ deadline, frame };
+    w->timers[i] = (PrismioAioTimer){ deadline, frame };
 }
 
-static void *aio_pop_timer(void) {
-    void *frame = aio_timers[0].frame;
-    PrismioAioTimer last = aio_timers[--aio_timer_count];
+static void *aio_pop_timer(AioWorker *w) {
+    void *frame = w->timers[0].frame;
+    PrismioAioTimer last = w->timers[--w->timer_count];
     size_t i = 0;
     for (;;) {
         size_t child = 2 * i + 1;
-        if (child >= aio_timer_count) break;
-        if (child + 1 < aio_timer_count && aio_timers[child + 1].deadline < aio_timers[child].deadline)
+        if (child >= w->timer_count) break;
+        if (child + 1 < w->timer_count && w->timers[child + 1].deadline < w->timers[child].deadline)
             child++;
-        if (last.deadline <= aio_timers[child].deadline) break;
-        aio_timers[i] = aio_timers[child];
+        if (last.deadline <= w->timers[child].deadline) break;
+        w->timers[i] = w->timers[child];
         i = child;
     }
-    if (aio_timer_count) aio_timers[i] = last;
+    if (w->timer_count) w->timers[i] = last;
     return frame;
 }
 
 /* Whether a timer of this length found a lane of its own. */
-static int aio_push_lane(long long millis, long long deadline, void *frame) {
+static int aio_push_lane(AioWorker *w, long long millis, long long deadline, void *frame) {
     AioLane *lane = NULL;
-    for (unsigned i = 0; i < aio_lanes_used; i++)
-        if (aio_lanes[i].millis == millis) { lane = &aio_lanes[i]; break; }
+    for (unsigned i = 0; i < w->lanes_used; i++)
+        if (w->lanes[i].millis == millis) { lane = &w->lanes[i]; break; }
     if (!lane) {
-        for (unsigned i = 0; i < aio_lanes_used; i++)
-            if (!aio_lanes[i].head) { lane = &aio_lanes[i]; break; }
+        for (unsigned i = 0; i < w->lanes_used; i++)
+            if (!w->lanes[i].head) { lane = &w->lanes[i]; break; }
         if (!lane) {
-            if (aio_lanes_used == AIO_LANES) return 0;
-            lane = &aio_lanes[aio_lanes_used++];
+            if (w->lanes_used == AIO_LANES) return 0;
+            lane = &w->lanes[w->lanes_used++];
         }
         lane->millis = millis;
     }
     AioLaneChunk *last = lane->tail;
     if (!last || last->end == AIO_LANE_CHUNK) {
-        AioLaneChunk *made = aio_lane_spare;
-        if (made) aio_lane_spare = NULL;
+        AioLaneChunk *made = w->lane_spare;
+        if (made) w->lane_spare = NULL;
         else made = aio_block(sizeof(*made));
         made->next = NULL;
         made->begin = made->end = 0;
@@ -3399,11 +3515,11 @@ static int aio_push_lane(long long millis, long long deadline, void *frame) {
 }
 
 /* Which timer is next: its lane, or AIO_LANES for the heap; -1 with none set. */
-static int aio_next_timer(long long *deadline) {
+static int aio_next_timer(AioWorker *w, long long *deadline) {
     int best = -1;
-    if (aio_timer_count) { best = AIO_LANES; *deadline = aio_timers[0].deadline; }
-    for (unsigned i = 0; i < aio_lanes_used; i++) {
-        AioLaneChunk *c = aio_lanes[i].head;
+    if (w->timer_count) { best = AIO_LANES; *deadline = w->timers[0].deadline; }
+    for (unsigned i = 0; i < w->lanes_used; i++) {
+        AioLaneChunk *c = w->lanes[i].head;
         if (c && (best < 0 || c->at[c->begin].deadline < *deadline)) {
             best = (int)i;
             *deadline = c->at[c->begin].deadline;
@@ -3412,16 +3528,16 @@ static int aio_next_timer(long long *deadline) {
     return best;
 }
 
-static void *aio_take_timer(int from) {
-    if (from == AIO_LANES) return aio_pop_timer();
-    AioLane *lane = &aio_lanes[from];
+static void *aio_take_timer(AioWorker *w, int from) {
+    if (from == AIO_LANES) return aio_pop_timer(w);
+    AioLane *lane = &w->lanes[from];
     AioLaneChunk *c = lane->head;
     void *frame = c->at[c->begin++].frame;
     if (c->begin == c->end) {
         lane->head = c->next;
         if (!c->next) lane->tail = NULL;
-        if (aio_lane_spare) tmp_free(c);
-        else aio_lane_spare = c;
+        if (w->lane_spare) tmp_free(c);
+        else w->lane_spare = c;
     }
     return frame;
 }
@@ -3452,60 +3568,18 @@ int prismio_aio_should_yield(void) {
 
 #ifndef __wasi__
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#ifdef __APPLE__
-#include <sys/event.h>
-#else
-#include <sys/epoll.h>
-#include <sys/eventfd.h>
-#endif
-
-/* The worker's record of a descriptor. It is registered once for each direction and hears of
- * changes only (edge-triggered, as mio and Tokio register), so what arrives with nobody
- * waiting is remembered in `ready`. Bits: 1 for reading, 2 for writing. */
-typedef struct {
-    void *frame[2];
-    int at[2];             /* one past the wait's place in the deadline heap, 0 with none */
-    unsigned char registered, ready;
-    unsigned char ended;   /* the peer closed or the socket failed: a read has something */
-    unsigned char drained; /* the last read took all there was */
-} AioFd;
-typedef struct { long long deadline; int key; } AioDue; /* key: descriptor * 2 + writing */
-static AioFd *aio_fds;
-static size_t aio_fd_cap;
-static AioDue *aio_due;
-static size_t aio_due_count, aio_due_cap;
-static int aio_io_waiting;
-static int aio_poller = -1;
-#ifdef __APPLE__
-/* Registrations go in with the next wait, so that making one costs no call of its own. */
-static struct kevent aio_changes[64];
-static int aio_change_count;
-#else
-static int aio_signal_fd = -1;
-#endif
-
-/* Descriptors closed by another thread, whose records the worker has yet to drop. A number
- * is reused only after its close, which comes after its entry here. */
-static int *aio_closed; /* under aio_lock */
-static size_t aio_closed_count, aio_closed_cap;
-static atomic_int aio_closed_any;
-
 /* How many times each number has been closed, so that a wait can tell that the socket it
  * was for is gone and the number may be somebody else's. Pages of 1024, made on demand. */
 #define AIO_STAMP_PAGES 1024
-static _Atomic(atomic_uint *) aio_stamps[AIO_STAMP_PAGES];
+typedef struct { atomic_uint stamp; atomic_ullong owners; } AioSeen; /* owners: workers */
+static _Atomic(AioSeen *) aio_seen[AIO_STAMP_PAGES];
 
-static atomic_uint *aio_stamp(int descriptor) {
+static AioSeen *aio_seen_at(int descriptor) {
     if (descriptor < 0 || descriptor >= AIO_STAMP_PAGES * 1024) return NULL;
-    _Atomic(atomic_uint *) *held = &aio_stamps[descriptor / 1024];
-    atomic_uint *page = atomic_load_explicit(held, memory_order_acquire);
+    _Atomic(AioSeen *) *held = &aio_seen[descriptor / 1024];
+    AioSeen *page = atomic_load_explicit(held, memory_order_acquire);
     if (!page) {
-        atomic_uint *made = calloc(1024, sizeof(*made));
+        AioSeen *made = calloc(1024, sizeof(*made));
         if (!made) return NULL;
         if (atomic_compare_exchange_strong(held, &page, made)) page = made;
         else tmp_free(made);
@@ -3514,168 +3588,172 @@ static atomic_uint *aio_stamp(int descriptor) {
 }
 
 int prismio_net_stamp(int descriptor) {
-    atomic_uint *stamp = aio_stamp(descriptor);
-    return stamp ? (int)atomic_load_explicit(stamp, memory_order_acquire) : 0;
+    AioSeen *seen = aio_seen_at(descriptor);
+    return seen ? (int)atomic_load_explicit(&seen->stamp, memory_order_acquire) : 0;
 }
 
 
-static void aio_due_set(size_t i, AioDue due) {
-    aio_due[i] = due;
-    aio_fds[due.key >> 1].at[due.key & 1] = (int)i + 1;
+static void aio_due_set(AioWorker *w, size_t i, AioDue due) {
+    w->due[i] = due;
+    w->fds[due.key >> 1].at[due.key & 1] = (int)i + 1;
 }
 
 /* A binary min-heap on the deadline whose entries know where they are, so that a wait that
  * ends early leaves nothing behind. */
-static void aio_due_place(size_t i, AioDue due) {
-    while (i && aio_due[(i - 1) / 2].deadline > due.deadline) {
-        aio_due_set(i, aio_due[(i - 1) / 2]);
+static void aio_due_place(AioWorker *w, size_t i, AioDue due) {
+    while (i && w->due[(i - 1) / 2].deadline > due.deadline) {
+        aio_due_set(w, i, w->due[(i - 1) / 2]);
         i = (i - 1) / 2;
     }
     for (;;) {
         size_t child = i * 2 + 1;
-        if (child >= aio_due_count) break;
-        if (child + 1 < aio_due_count && aio_due[child + 1].deadline < aio_due[child].deadline)
+        if (child >= w->due_count) break;
+        if (child + 1 < w->due_count && w->due[child + 1].deadline < w->due[child].deadline)
             child++;
-        if (due.deadline <= aio_due[child].deadline) break;
-        aio_due_set(i, aio_due[child]);
+        if (due.deadline <= w->due[child].deadline) break;
+        aio_due_set(w, i, w->due[child]);
         i = child;
     }
-    aio_due_set(i, due);
+    aio_due_set(w, i, due);
 }
 
-static void aio_due_remove(size_t i) {
-    aio_fds[aio_due[i].key >> 1].at[aio_due[i].key & 1] = 0;
-    AioDue last = aio_due[--aio_due_count];
-    if (i < aio_due_count) aio_due_place(i, last);
+static void aio_due_remove(AioWorker *w, size_t i) {
+    w->fds[w->due[i].key >> 1].at[w->due[i].key & 1] = 0;
+    AioDue last = w->due[--w->due_count];
+    if (i < w->due_count) aio_due_place(w, i, last);
 }
 
-static void aio_wake_io(int descriptor, int writing) {
-    AioFd *slot = &aio_fds[descriptor];
+static void aio_wake_io(AioWorker *w, int descriptor, int writing) {
+    if ((size_t)descriptor >= w->fd_cap) return;
+    AioFd *slot = &w->fds[descriptor];
     void *frame = slot->frame[writing];
     if (!frame) return;
     slot->frame[writing] = NULL;
-    if (slot->at[writing]) aio_due_remove((size_t)slot->at[writing] - 1);
-    aio_io_waiting--;
-    aio_push_ready(frame);
+    if (slot->at[writing]) aio_due_remove(w, (size_t)slot->at[writing] - 1);
+    w->io_waiting--;
+    aio_push_ready(w, frame);
 }
 
-/* On the worker: whoever waits on a number another thread closed goes on, and the record
- * is cleared for the number's next owner. */
-static void aio_drop_closed(void) {
-    for (size_t i = 0; i < aio_closed_count; i++) {
-        int descriptor = aio_closed[i];
-        if ((size_t)descriptor >= aio_fd_cap) continue;
-        aio_wake_io(descriptor, 0);
-        aio_wake_io(descriptor, 1);
-        memset(&aio_fds[descriptor], 0, sizeof(AioFd));
-    }
-    aio_closed_count = 0;
-    atomic_store_explicit(&aio_closed_any, 0, memory_order_relaxed);
+/* Whoever waits on a closed number goes on, and the record is cleared for its next owner. */
+static void aio_drop_record(AioWorker *w, int descriptor) {
+    if ((size_t)descriptor >= w->fd_cap) return;
+    aio_wake_io(w, descriptor, 0);
+    aio_wake_io(w, descriptor, 1);
+    memset(&w->fds[descriptor], 0, sizeof(AioFd));
 }
 
-static void aio_forget_closed(void) {
-    if (__builtin_expect(!atomic_load_explicit(&aio_closed_any, memory_order_acquire), 1)) return;
+/* Under aio_lock, on the worker: the numbers other threads closed. */
+static void aio_drop_closed(AioWorker *w) {
+    for (size_t i = 0; i < w->closed_count; i++) aio_drop_record(w, w->closed[i]);
+    w->closed_count = 0;
+    atomic_store_explicit(&w->closed_any, 0, memory_order_relaxed);
+}
+
+static void aio_forget_closed(AioWorker *w) {
+    if (__builtin_expect(!atomic_load_explicit(&w->closed_any, memory_order_acquire), 1)) return;
     pthread_mutex_lock(&aio_lock);
-    aio_drop_closed();
+    aio_drop_closed(w);
     pthread_mutex_unlock(&aio_lock);
 }
 
 /* What the poller says of a descriptor: whoever waits goes on, or the next to wait will. */
-static void aio_event(int descriptor, int writing, int ended) {
-    if ((size_t)descriptor >= aio_fd_cap) return;
-    AioFd *slot = &aio_fds[descriptor];
+static void aio_event(AioWorker *w, int descriptor, int writing, int ended) {
+    if ((size_t)descriptor >= w->fd_cap) return;
+    AioFd *slot = &w->fds[descriptor];
     if (ended && !writing) slot->ended = 1;
-    if (slot->frame[writing]) aio_wake_io(descriptor, writing);
+    if (slot->frame[writing]) aio_wake_io(w, descriptor, writing);
     else slot->ready |= (unsigned char)(1 << writing);
 }
 
-static void aio_poller_open(void) {
-    if (aio_poller >= 0) return;
+/* Made with the worker, so that another thread can end its wait. */
+static void aio_poller_open(AioWorker *w) {
     int ok;
 #ifdef __APPLE__
-    aio_poller = kqueue();
+    w->poller = kqueue();
     struct kevent ev;
     EV_SET(&ev, 0, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
-    ok = aio_poller >= 0 && kevent(aio_poller, &ev, 1, NULL, 0, NULL) == 0;
+    ok = w->poller >= 0 && kevent(w->poller, &ev, 1, NULL, 0, NULL) == 0;
 #else
-    aio_poller = epoll_create1(EPOLL_CLOEXEC);
-    aio_signal_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    w->poller = epoll_create1(EPOLL_CLOEXEC);
+    w->signal_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     struct epoll_event ev = { .events = EPOLLIN, .data.fd = -1 };
-    ok = aio_poller >= 0 && aio_signal_fd >= 0 &&
-         epoll_ctl(aio_poller, EPOLL_CTL_ADD, aio_signal_fd, &ev) == 0;
+    ok = w->poller >= 0 && w->signal_fd >= 0 &&
+         epoll_ctl(w->poller, EPOLL_CTL_ADD, w->signal_fd, &ev) == 0;
 #endif
     if (!ok) { fputs("runtime error: cannot wait on sockets\n", stderr); exit(1); }
 }
 
-/* Ends a wait in the poller, from a spawning thread. */
-static void aio_poller_signal(void) {
+/* Ends a wait in the poller, from another thread. */
+static void aio_poller_signal(AioWorker *w) {
 #ifdef __APPLE__
     struct kevent ev;
     EV_SET(&ev, 0, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
-    (void)kevent(aio_poller, &ev, 1, NULL, 0, NULL);
+    (void)kevent(w->poller, &ev, 1, NULL, 0, NULL);
 #else
     uint64_t one = 1;
-    ssize_t wrote = write(aio_signal_fd, &one, sizeof(one));
+    ssize_t wrote = write(w->signal_fd, &one, sizeof(one));
     (void)wrote;
 #endif
 }
 
-static void aio_poll(long long nanos);
+static void aio_poll(AioWorker *w, long long nanos);
 
 /* Asks to hear of one direction of `descriptor`, from now until it is closed. */
-static void aio_register(int descriptor, int writing) {
-    AioFd *slot = &aio_fds[descriptor];
+static void aio_register(AioWorker *w, int descriptor, int writing) {
+    AioFd *slot = &w->fds[descriptor];
     slot->registered |= (unsigned char)(1 << writing);
+    AioSeen *seen = aio_seen_at(descriptor);
+    if (seen) atomic_fetch_or_explicit(&seen->owners, w->bit, memory_order_relaxed);
 #ifdef __APPLE__
-    if (aio_change_count == 64) aio_poll(0);
-    EV_SET(&aio_changes[aio_change_count++], (uintptr_t)descriptor,
+    if (w->change_count == 64) aio_poll(w, 0);
+    EV_SET(&w->changes[w->change_count++], (uintptr_t)descriptor,
            writing ? EVFILT_WRITE : EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
 #else
     struct epoll_event ev = { .events = EPOLLET, .data.fd = descriptor };
     if (slot->registered & 1) ev.events |= EPOLLIN | EPOLLRDHUP;
     if (slot->registered & 2) ev.events |= EPOLLOUT;
-    if (epoll_ctl(aio_poller, EPOLL_CTL_MOD, descriptor, &ev) != 0 &&
-        epoll_ctl(aio_poller, EPOLL_CTL_ADD, descriptor, &ev) != 0)
-        aio_event(descriptor, writing, 1); /* the operation will say what is wrong */
+    if (epoll_ctl(w->poller, EPOLL_CTL_MOD, descriptor, &ev) != 0 &&
+        epoll_ctl(w->poller, EPOLL_CTL_ADD, descriptor, &ev) != 0)
+        aio_event(w, descriptor, writing, 1); /* the operation will say what is wrong */
 #endif
 }
 
 /* Wakes the waiters whose descriptor is ready or whose time is up, waiting at most `nanos`
  * for one; negative waits for as long as it takes. A wake that was not owed only makes the
  * task try again. */
-static void aio_poll(long long nanos) {
+static void aio_poll(AioWorker *w, long long nanos) {
 #ifdef __APPLE__
     struct kevent events[64];
     struct timespec ts = { (time_t)(nanos / 1000000000LL), (long)(nanos % 1000000000LL) };
-    int changes = aio_change_count;
-    aio_change_count = 0;
-    int n = kevent(aio_poller, aio_changes, changes, events, 64, nanos < 0 ? NULL : &ts);
+    int changes = w->change_count;
+    w->change_count = 0;
+    int n = kevent(w->poller, w->changes, changes, events, 64, nanos < 0 ? NULL : &ts);
     for (int i = 0; i < n; i++)
         if (events[i].filter != EVFILT_USER)
-            aio_event((int)events[i].ident, events[i].filter == EVFILT_WRITE,
+            aio_event(w, (int)events[i].ident, events[i].filter == EVFILT_WRITE,
                       (events[i].flags & (EV_EOF | EV_ERROR)) != 0);
 #else
     struct epoll_event events[64];
     long long millis = nanos < 0 ? -1 : (nanos + 999999) / 1000000;
-    int n = epoll_wait(aio_poller, events, 64, millis > INT_MAX ? INT_MAX : (int)millis);
+    int n = epoll_wait(w->poller, events, 64, millis > INT_MAX ? INT_MAX : (int)millis);
     for (int i = 0; i < n; i++) {
         int descriptor = events[i].data.fd;
         if (descriptor < 0) {
             uint64_t drained;
-            ssize_t got = read(aio_signal_fd, &drained, sizeof(drained));
+            ssize_t got = read(w->signal_fd, &drained, sizeof(drained));
             (void)got;
             continue;
         }
         uint32_t got = events[i].events;
         int ended = (got & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)) != 0;
-        if ((got & EPOLLIN) || ended) aio_event(descriptor, 0, ended);
-        if (got & (EPOLLOUT | EPOLLHUP | EPOLLERR)) aio_event(descriptor, 1, ended);
+        if ((got & EPOLLIN) || ended) aio_event(w, descriptor, 0, ended);
+        if (got & (EPOLLOUT | EPOLLHUP | EPOLLERR)) aio_event(w, descriptor, 1, ended);
     }
 #endif
-    if (aio_due_count) {
+    if (w->due_count) {
         long long now = aio_now();
-        while (aio_due_count && aio_due[0].deadline <= now)
-            aio_wake_io(aio_due[0].key >> 1, aio_due[0].key & 1);
+        while (w->due_count && w->due[0].deadline <= now)
+            aio_wake_io(w, w->due[0].key >> 1, w->due[0].key & 1);
     }
 }
 
@@ -3700,51 +3778,53 @@ void prismio_aio_ready(int descriptor, int writing, long long millis) {
 /* `readiness` in a coroutine: the frame suspends right after this call. */
 void prismio_aio_suspend_ready(void *frame, int descriptor, int writing, long long millis) {
     long long deadline = millis < 0 ? -1 : aio_now() + millis * 1000000LL;
-    PrismioAioSync *sync = atomic_load_explicit(&aio_syncs, memory_order_relaxed) ? aio_sync : NULL;
-    if (sync) {
-        sync->frame = frame;
-        sync->deadline = deadline;
-        sync->descriptor = descriptor;
-        sync->writing = writing;
+    AioWorker *w = aio_me;
+    if (!w) {
+        PrismioAioSync *sync = aio_sync;
+        if (sync) {
+            sync->frame = frame;
+            sync->deadline = deadline;
+            sync->descriptor = descriptor;
+            sync->writing = writing;
+        }
         return;
     }
     writing = writing != 0;
-    aio_forget_closed();
-    if (aio_current && aio_is_cancelled(aio_current)) {
-        aio_push_ready(aio_mark(frame));
+    aio_forget_closed(w);
+    if (w->current && aio_is_cancelled(w->current)) {
+        aio_push_ready(w, aio_mark(w, frame));
         return;
     }
     /* A second waiter for one direction takes its turn in the queue instead. */
-    if (descriptor < 0 || ((size_t)descriptor < aio_fd_cap && aio_fds[descriptor].frame[writing])) {
-        aio_push_ready(aio_mark(frame));
+    if (descriptor < 0 || ((size_t)descriptor < w->fd_cap && w->fds[descriptor].frame[writing])) {
+        aio_push_ready(w, aio_mark(w, frame));
         return;
     }
-    aio_poller_open();
-    while ((size_t)descriptor >= aio_fd_cap) {
-        size_t had = aio_fd_cap;
-        aio_fds = aio_grow(aio_fds, &aio_fd_cap, sizeof(*aio_fds));
-        memset(aio_fds + had, 0, (aio_fd_cap - had) * sizeof(*aio_fds));
+    while ((size_t)descriptor >= w->fd_cap) {
+        size_t had = w->fd_cap;
+        w->fds = aio_grow(w->fds, &w->fd_cap, sizeof(*w->fds));
+        memset(w->fds + had, 0, (w->fd_cap - had) * sizeof(*w->fds));
     }
-    AioFd *slot = &aio_fds[descriptor];
+    AioFd *slot = &w->fds[descriptor];
     if (slot->ready & (1 << writing)) { /* it changed since the operation was tried */
         slot->ready &= (unsigned char)~(1 << writing);
-        aio_push_ready(aio_mark(frame));
+        aio_push_ready(w, aio_mark(w, frame));
         return;
     }
-    slot->frame[writing] = aio_mark(frame);
-    if (aio_current) {
-        aio_current->wait = AIO_WAIT_FD;
-        aio_current->descriptor = descriptor;
-        aio_current->writing = writing;
+    slot->frame[writing] = aio_mark(w, frame);
+    if (w->current) {
+        w->current->wait = AIO_WAIT_FD;
+        w->current->descriptor = descriptor;
+        w->current->writing = writing;
     }
-    aio_io_waiting++;
+    w->io_waiting++;
     if (deadline >= 0) {
-        if (aio_due_count == aio_due_cap)
-            aio_due = aio_grow(aio_due, &aio_due_cap, sizeof(*aio_due));
-        aio_due_count++;
-        aio_due_place(aio_due_count - 1, (AioDue){ deadline, descriptor * 2 + writing });
+        if (w->due_count == w->due_cap)
+            w->due = aio_grow(w->due, &w->due_cap, sizeof(*w->due));
+        w->due_count++;
+        aio_due_place(w, w->due_count - 1, (AioDue){ deadline, descriptor * 2 + writing });
     }
-    if (!(slot->registered & (1 << writing))) aio_register(descriptor, writing);
+    if (!(slot->registered & (1 << writing))) aio_register(w, descriptor, writing);
 }
 
 static int aio_net_error(int error) {
@@ -3868,10 +3948,11 @@ int prismio_net_connected(int descriptor) {
 
 int prismio_net_read(int descriptor, size_t address, int count) {
     AioFd *slot = NULL;
-    if (aio_on_worker) {
-        aio_forget_closed();
-        if ((size_t)descriptor < aio_fd_cap && (aio_fds[descriptor].registered & 1))
-            slot = &aio_fds[descriptor];
+    AioWorker *w = aio_me;
+    if (w) {
+        aio_forget_closed(w);
+        if ((size_t)descriptor < w->fd_cap && (w->fds[descriptor].registered & 1))
+            slot = &w->fds[descriptor];
     }
     /* A short read leaves the socket empty, so the next one would only be told to wait:
      * wait at once, as Tokio does. Not once the peer has closed, which no event repeats. */
@@ -3900,39 +3981,39 @@ int prismio_net_write(int descriptor, size_t address, int count) {
     return sent < 0 ? aio_net_error(errno) : (int)sent;
 }
 
-static __attribute__((noinline)) void aio_wake(void);
-
 void prismio_net_close(int descriptor) {
     if (descriptor < 0) return;
-    atomic_uint *stamp = aio_stamp(descriptor);
-    if (stamp) atomic_fetch_add_explicit(stamp, 1, memory_order_release);
-    if (aio_on_worker) {
-        if ((size_t)descriptor < aio_fd_cap) {
+    AioSeen *seen = aio_seen_at(descriptor);
+    unsigned long long owners = ~0ULL;
+    if (seen) {
+        atomic_fetch_add_explicit(&seen->stamp, 1, memory_order_release);
+        owners = atomic_exchange_explicit(&seen->owners, 0, memory_order_acq_rel);
+    }
+    AioWorker *me = aio_me;
+    if (me) {
+        if ((size_t)descriptor < me->fd_cap) {
             /* A registration still to go in must not name the number's next owner. */
 #ifdef __APPLE__
-            if (aio_change_count) aio_poll(0);
+            if (me->change_count) aio_poll(me, 0);
 #endif
-            /* Whoever waits on it finds it closed. */
-            aio_wake_io(descriptor, 0);
-            aio_wake_io(descriptor, 1);
-            memset(&aio_fds[descriptor], 0, sizeof(AioFd));
+            aio_drop_record(me, descriptor);
         }
-        close(descriptor);
-        return;
+        owners &= ~me->bit;
     }
-    /* Listed and closed under one lock, so the worker cannot drop the record in between
+    if (!owners) { close(descriptor); return; }
+    /* Listed and closed under one lock, so that no worker can drop its record in between
      * and then register a number that is about to close. */
     pthread_mutex_lock(&aio_lock);
-    int told = aio_started; /* with no worker yet there is no record to drop */
-    if (told) {
-        if (aio_closed_count == aio_closed_cap)
-            aio_closed = aio_grow(aio_closed, &aio_closed_cap, sizeof(*aio_closed));
-        aio_closed[aio_closed_count++] = descriptor;
-        atomic_store_explicit(&aio_closed_any, 1, memory_order_release);
+    for (AioWorker *w = aio_workers; w; w = w->next) {
+        if (w == me || !(owners & w->bit)) continue;
+        if (w->closed_count == w->closed_cap)
+            w->closed = aio_grow(w->closed, &w->closed_cap, sizeof(*w->closed));
+        w->closed[w->closed_count++] = descriptor;
+        atomic_store_explicit(&w->closed_any, 1, memory_order_release);
+        aio_wake_locked(w);
     }
     close(descriptor);
     pthread_mutex_unlock(&aio_lock);
-    if (told && atomic_load(&aio_asleep)) aio_wake();
 }
 
 int prismio_net_port(int descriptor) {
@@ -3951,7 +4032,7 @@ void prismio_aio_ready(int descriptor, int writing, long long millis) {
 }
 void prismio_aio_suspend_ready(void *frame, int descriptor, int writing, long long millis) {
     (void)descriptor; (void)writing; (void)millis;
-    aio_push_ready(frame);
+    if (aio_me) aio_push_ready(aio_me, frame);
 }
 int prismio_net_listen(const char *host, int port, int backlog) {
     (void)host; (void)port; (void)backlog; return AIO_NET_UNSUPPORTED;
@@ -3973,93 +4054,223 @@ int prismio_net_port(int descriptor) { (void)descriptor; return AIO_NET_UNSUPPOR
 
 #endif
 
-/* Whether a scope has a spawn the worker has not taken. Under aio_lock. */
-static int aio_spawn_waits(void) {
-    for (PrismioAioScope *s = aio_scopes; s; s = s->next)
-        if (s->begin != atomic_load(&s->head->end) || (s->begin == AIO_SPAWNS && atomic_load(&s->head->next)))
-            return 1;
-    return 0;
+/* Under aio_lock: ends a worker's wait, if it is in one. */
+static void aio_wake_locked(AioWorker *w) {
+    int how = atomic_load(&w->asleep);
+    if (!how) return;
+    atomic_store(&w->asleep, 0);
+    atomic_fetch_sub(&w->group->sleepers, 1);
+#ifndef __wasi__
+    if (how == AIO_ASLEEP_IN_POLLER) aio_poller_signal(w);
+    else
+#endif
+        pthread_cond_signal(&w->work);
 }
 
-/* Moves some spawns of each scope to the ready queue; the rest wait where they are. */
-static void aio_take_spawns(void) {
+/* One sleeper of the group, for work any of them can do. */
+static __attribute__((noinline)) void aio_wake_one(AioGroup *g) {
     pthread_mutex_lock(&aio_lock);
-    for (PrismioAioScope *s = aio_scopes; s; s = s->next)
-        for (int n = 0; n < AIO_CHECK_EVERY;) {
-            unsigned end = atomic_load_explicit(&s->head->end, memory_order_acquire);
-            while (s->begin < end && n < AIO_CHECK_EVERY) {
-                aio_push_ready(s->head->at[s->begin++]);
-                n++;
-            }
-            if (s->begin < AIO_SPAWNS) break;
-            AioSpawns *next = atomic_load_explicit(&s->head->next, memory_order_acquire);
-            if (!next) break;
-            tmp_free(s->head);
-            s->head = next;
-            s->begin = 0;
+    for (int i = 0; i < g->threads; i++)
+        if (atomic_load_explicit(&g->workers[i]->asleep, memory_order_relaxed)) {
+            aio_wake_locked(g->workers[i]);
+            break;
         }
     pthread_mutex_unlock(&aio_lock);
 }
 
+static inline void aio_fresh_lock(AioWorker *w) {
+    for (int spins = 0; atomic_exchange_explicit(&w->fresh_lock, 1, memory_order_acquire); spins++) {
+        if (spins < 64) chan_relax();
+        else sched_yield();
+    }
+}
+
+static inline void aio_fresh_unlock(AioWorker *w) {
+    atomic_store_explicit(&w->fresh_lock, 0, memory_order_release);
+}
+
+/* A spawn `from` claimed and has not started, or NULL. */
+static void *aio_fresh_take(AioWorker *from) {
+    if (!atomic_load(&from->fresh_count)) return NULL;
+    void *item = NULL;
+    aio_fresh_lock(from);
+    unsigned count = atomic_load_explicit(&from->fresh_count, memory_order_relaxed);
+    if (count) {
+        item = from->fresh[from->fresh_begin++];
+        atomic_store(&from->fresh_count, count - 1);
+    }
+    aio_fresh_unlock(from);
+    return item;
+}
+
+static void *aio_steal(AioWorker *w) {
+    AioGroup *g = w->group;
+    for (int i = 0; i < g->threads; i++) {
+        if (g->workers[i] == w) continue;
+        void *item = aio_fresh_take(g->workers[i]);
+        if (!item) continue;
+        /* More where that came from: the next sleeper comes for one too. */
+        if (atomic_load(&g->workers[i]->fresh_count) && atomic_load(&g->sleepers)) aio_wake_one(g);
+        return item;
+    }
+    return NULL;
+}
+
+/* How many of a scope's spawns are waiting to be claimed, in its first block. Under
+ * aio_lock. */
+static unsigned aio_spawns_waiting(PrismioAioScope *s) {
+    unsigned end = atomic_load(&s->head->end);
+    if (s->begin < end) return end - s->begin;
+    return s->begin == AIO_SPAWNS && atomic_load(&s->head->next) ? 1 : 0;
+}
+
+/* Claims up to `most` of a scope's spawns into `into`. Under aio_lock. */
+static unsigned aio_claim(PrismioAioScope *s, void **into, unsigned most) {
+    unsigned n = 0;
+    for (;;) {
+        unsigned end = atomic_load_explicit(&s->head->end, memory_order_acquire);
+        while (s->begin < end && n < most) into[n++] = s->head->at[s->begin++];
+        if (s->begin < AIO_SPAWNS) break;
+        AioSpawns *next = atomic_load_explicit(&s->head->next, memory_order_acquire);
+        if (!next) break;
+        tmp_free(s->head);
+        s->head = next;
+        s->begin = 0;
+    }
+    return n;
+}
+
+/* With one worker, some spawns of each scope go to its ready queue. With several, a worker
+ * with none claimed takes its share of what waits, where an idle one can take it back. */
+static void aio_take_spawns(AioWorker *w) {
+    AioGroup *g = w->group;
+    if (!atomic_load_explicit(&g->spawns, memory_order_relaxed)) return;
+    if (g->threads == 1) {
+        void *taken[AIO_CHECK_EVERY];
+        pthread_mutex_lock(&aio_lock);
+        atomic_store(&g->spawns, 0);
+        for (PrismioAioScope *s = g->scopes; s; s = s->next) {
+            unsigned n = aio_claim(s, taken, AIO_CHECK_EVERY);
+            for (unsigned i = 0; i < n; i++) aio_push_ready(w, taken[i]);
+            if (aio_spawns_waiting(s)) atomic_store(&g->spawns, 1);
+        }
+        pthread_mutex_unlock(&aio_lock);
+        return;
+    }
+    if (atomic_load_explicit(&w->fresh_count, memory_order_relaxed)) return;
+    void *taken[AIO_FRESH];
+    unsigned count = 0;
+    pthread_mutex_lock(&aio_lock);
+    unsigned long long waiting = 0;
+    atomic_store(&g->spawns, 0);
+    for (PrismioAioScope *s = g->scopes; s; s = s->next) waiting += aio_spawns_waiting(s);
+    unsigned long long share = waiting / (unsigned)g->threads;
+    unsigned most = share > AIO_FRESH ? AIO_FRESH : share ? (unsigned)share : 1;
+    for (PrismioAioScope *s = g->scopes; s && count < most; s = s->next)
+        count += aio_claim(s, taken + count, most - count);
+    for (PrismioAioScope *s = g->scopes; s; s = s->next)
+        if (aio_spawns_waiting(s)) { atomic_store(&g->spawns, 1); break; }
+    pthread_mutex_unlock(&aio_lock);
+    if (!count) return;
+    aio_fresh_lock(w);
+    memcpy(w->fresh, taken, count * sizeof(*taken));
+    w->fresh_begin = 0;
+    atomic_store(&w->fresh_count, count);
+    aio_fresh_unlock(w);
+    if (count > 1 && atomic_load(&g->sleepers)) aio_wake_one(g);
+}
+
+static int aio_any_held(AioGroup *g) {
+    for (int i = 0; i < g->threads; i++)
+        if (atomic_load(&g->workers[i]->held)) return 1;
+    return 0;
+}
+
+/* A task being handed over, or one merely held with no watcher to mind it. */
+static int aio_held_waits(AioGroup *g) {
+    for (int i = 0; i < g->threads; i++) {
+        uintptr_t bits = atomic_load(&g->workers[i]->held);
+        if (bits && ((bits & 1) || !atomic_load(&g->watching))) return 1;
+    }
+    return 0;
+}
+
+/* Whether there is anything for a worker about to sleep. Under aio_lock. */
+static int aio_work_waits(AioWorker *w) {
+    AioGroup *g = w->group;
+    if (atomic_load(&w->woken) || atomic_load(&w->requests)) return 1;
+    if (aio_held_waits(g)) return 1;
+    for (PrismioAioScope *s = g->scopes; s; s = s->next)
+        if (aio_spawns_waiting(s)) return 1;
+    for (int i = 0; i < g->threads; i++)
+        if (atomic_load(&g->workers[i]->fresh_count)) return 1;
+    return 0;
+}
+
 /* Nothing is ready: waits for a spawn, a socket or the earliest deadline. */
-static void aio_idle(void) {
+static void aio_idle(AioWorker *w) {
     pthread_mutex_lock(&aio_lock);
     /* Sequentially consistent, as in a spawn: one of the two sees the other. */
 #ifdef __wasi__
     int polling = 0;
 #else
-    int polling = aio_io_waiting != 0;
+    int polling = w->io_waiting != 0;
 #endif
-    atomic_store(&aio_asleep, polling ? AIO_ASLEEP_IN_POLLER : AIO_ASLEEP);
+    atomic_store(&w->asleep, polling ? AIO_ASLEEP_IN_POLLER : AIO_ASLEEP);
+    atomic_fetch_add(&w->group->sleepers, 1);
 #ifndef __wasi__
-    if (atomic_load_explicit(&aio_closed_any, memory_order_relaxed)) aio_drop_closed();
+    if (atomic_load_explicit(&w->closed_any, memory_order_relaxed)) aio_drop_closed(w);
     else
 #endif
-    if (!aio_spawn_waits() && !atomic_load(&aio_woken_any) && !atomic_load(&aio_requests)) {
+    if (!aio_work_waits(w)) {
         long long due;
-        int timed = aio_next_timer(&due) >= 0;
+        int timed = aio_next_timer(w, &due) >= 0;
 #ifndef __wasi__
         if (polling) {
-            if (aio_due_count && (!timed || aio_due[0].deadline < due)) {
+            if (w->due_count && (!timed || w->due[0].deadline < due)) {
                 timed = 1;
-                due = aio_due[0].deadline;
+                due = w->due[0].deadline;
             }
             pthread_mutex_unlock(&aio_lock);
             long long wait = timed ? due - aio_now() : -1;
-            aio_poll(timed && wait < 0 ? 0 : wait);
+            aio_poll(w, timed && wait < 0 ? 0 : wait);
             pthread_mutex_lock(&aio_lock);
         } else
 #endif
         if (!timed) {
-            while (atomic_load_explicit(&aio_asleep, memory_order_relaxed))
-                pthread_cond_wait(&aio_work, &aio_lock);
+            while (atomic_load_explicit(&w->asleep, memory_order_relaxed))
+                pthread_cond_wait(&w->work, &aio_lock);
         } else {
             long long wait = due - aio_now();
             if (wait < 0) wait = 0;
 #if defined(__APPLE__)
             struct timespec ts = { (time_t)(wait / 1000000000LL), (long)(wait % 1000000000LL) };
-            pthread_cond_timedwait_relative_np(&aio_work, &aio_lock, &ts);
+            pthread_cond_timedwait_relative_np(&w->work, &aio_lock, &ts);
 #else
             struct timespec ts;
             clock_gettime(CLOCK_REALTIME, &ts);
             long long at = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec + wait;
             ts.tv_sec = (time_t)(at / 1000000000LL);
             ts.tv_nsec = (long)(at % 1000000000LL);
-            pthread_cond_timedwait(&aio_work, &aio_lock, &ts);
+            pthread_cond_timedwait(&w->work, &aio_lock, &ts);
 #endif
         }
     }
-    atomic_store(&aio_asleep, 0);
+    /* Unless whoever woke it has done this. */
+    if (atomic_load(&w->asleep)) {
+        atomic_store(&w->asleep, 0);
+        atomic_fetch_sub(&w->group->sleepers, 1);
+    }
     pthread_mutex_unlock(&aio_lock);
 }
 
-static void aio_finish_done(void) {
-    PrismioAioScope *scope = aio_done_scope;
-    aio_done_scope = NULL;
-    aio_destroy(aio_done_frame);
+static void aio_finish_done(AioWorker *w) {
+    PrismioAioScope *scope = w->done_scope;
+    w->done_scope = NULL;
+    aio_destroy(w->done_frame);
     /* The one that ended is the one that was resumed. Before the scope is told: its record
      * is the task's parent. */
-    if (aio_current) aio_record_end(aio_current);
+    if (w->current) aio_record_end(w->current);
     /* The scope is the waiter's to free once this reaches zero. The lock keeps the
      * broadcast from falling between its test and its wait. */
     if (atomic_fetch_sub_explicit(&scope->left, 1, memory_order_acq_rel) == 1) {
@@ -4069,79 +4280,269 @@ static void aio_finish_done(void) {
     }
 }
 
-static void *aio_worker(void *unused) {
-    (void)unused;
-    aio_on_worker = 1;
-    prismio_memory_thread_enter();
-    unsigned since = 0;
-    for (;;) {
-        /* Also on a count, so that tasks that keep yielding starve neither. */
-        if (aio_none(&aio_ready) || ++since >= AIO_CHECK_EVERY) {
-            since = 0;
+static void aio_take_woken(AioWorker *w);
+static void aio_take_requests(AioWorker *w);
+
+/* ---- Moving a woken task ----------------------------------------------------- */
+
+/* A task parked on a channel may go on with another thread than the one it parked on: that
+ * keeps tasks that pass messages on one thread, and spreads them where there is work for
+ * several. One with a record (a handle, or a scope that can be cancelled) stays where it is,
+ * and so does every task on WebAssembly. Nothing else a suspended task holds belongs to a
+ * thread: an arena cannot be open across an `await`, and socket registrations and timers are
+ * made where the wait is. */
 #ifdef __wasi__
-            sched_yield();          /* threads are cooperative: let the spawner run */
+#define AIO_MOVES 0
+#else
+#define AIO_MOVES 1
 #endif
-            aio_take_spawns();
-            aio_take_woken();
-            aio_take_requests();
-#ifndef __wasi__
-            aio_forget_closed();
-            /* With nothing ready, the wait below is the look. */
-            if (aio_io_waiting && !aio_none(&aio_ready)) aio_poll(0);
-#endif
-            /* No more at a time than are resumed before the next look, so that many due at
-             * once wait where they are and not in the queue as well. */
-            long long due;
-            int from = aio_next_timer(&due);
-            if (from >= 0) {
-                long long now = aio_now();
-                for (int n = 0; n < AIO_CHECK_EVERY && from >= 0 && due <= now; n++) {
-                    aio_fire(aio_take_timer(from));
-                    from = aio_next_timer(&due);
-                }
-            }
+/* How long a thread may be on one task before an idle one takes what it holds, how long the
+ * watcher naps between looks, and how many looks find nothing before it sleeps. */
+#define AIO_GRACE_NS 3000
+#define AIO_NAP_NS 30000
+#define AIO_QUIET_NAPS 32
+#define AIO_HELD(bits) ((AioParked *)((bits) & ~(uintptr_t)1))
+
+/* The frame of a woken task, once the thread that parked it has left it. `w` is the thread
+ * that is to queue or run it: on its own, that is already so. */
+static void *aio_woken_frame(AioWorker *w, AioParked *task) {
+    if (task->worker != w)
+        while (__atomic_load_n(&task->leaving, __ATOMIC_ACQUIRE)) chan_relax();
+    return task->frame;
+}
+
+/* The running task has suspended: one it parked may now be resumed elsewhere. */
+static inline void aio_left(AioWorker *w) {
+    if (__builtin_expect(!w->parking, 1)) return;
+    __atomic_store_n(&w->parking->leaving, 0, __ATOMIC_RELEASE);
+    w->parking = NULL;
+}
+
+static void *aio_take_held(AioWorker *w) {
+    if (!atomic_load_explicit(&w->held, memory_order_relaxed)) return NULL;
+    uintptr_t bits = atomic_exchange_explicit(&w->held, 0, memory_order_acquire);
+    return bits ? aio_woken_frame(w, AIO_HELD(bits)) : NULL;
+}
+
+/* A task a peer holds and is not about to run: at once when it says so, else once the peer
+ * has stayed on one task for the grace time. */
+static __attribute__((noinline)) void *aio_steal_held(AioWorker *w) {
+    AioGroup *g = w->group;
+    for (int i = 0; i < g->threads; i++) {
+        AioWorker *peer = g->workers[i];
+        if (peer == w) continue;
+        uintptr_t bits = atomic_load_explicit(&peer->held, memory_order_relaxed);
+        if (!bits) continue;
+        if (!(bits & 1)) {
+            unsigned steps = atomic_load_explicit(&peer->steps, memory_order_relaxed);
+            for (long long until = aio_now() + AIO_GRACE_NS; aio_now() < until;) chan_relax();
+            if (atomic_load_explicit(&peer->steps, memory_order_relaxed) != steps) continue;
         }
-        if (aio_none(&aio_ready)) {
-            aio_idle();
-            continue;
-        }
-        void *item = aio_take(&aio_ready);
-        /* A task with no record writes nothing here: the line is read by every spawn. */
-        if (__builtin_expect((uintptr_t)item & 1, 0)) {
-            aio_current = (AioRecord *)((uintptr_t)item & ~(uintptr_t)1);
-            aio_current->wait = AIO_WAIT_NONE;
-            aio_resume(aio_current->frame);
-            if (aio_done_scope) aio_finish_done();
-            aio_current = NULL;
-        } else {
-            aio_resume(item);
-            if (aio_done_scope) aio_finish_done();
-        }
+        if (atomic_compare_exchange_strong(&peer->held, &bits, 0))
+            return aio_woken_frame(w, AIO_HELD(bits));
     }
     return NULL;
 }
 
-int prismio_aio_runtime_new(int threads) {
-    if (threads != 1) {
-        fputs("runtime error: a Runtime has one thread until more are supported\n", stderr);
-        exit(1);
+/* Runs a task until it next suspends or ends. */
+static inline void aio_step(AioWorker *w, void *item) {
+    atomic_store_explicit(&w->steps, atomic_load_explicit(&w->steps, memory_order_relaxed) + 1,
+                          memory_order_relaxed);
+    /* A task with no record writes nothing here. */
+    if (__builtin_expect((uintptr_t)item & 1, 0)) {
+        AioRecord *r = (AioRecord *)((uintptr_t)item & ~(uintptr_t)1);
+        w->current = r;
+        atomic_store_explicit(&r->worker, w, memory_order_relaxed);
+        r->wait = AIO_WAIT_NONE;
+        aio_resume(r->frame);
+        if (w->done_scope) aio_finish_done(w);
+        w->current = NULL;
+    } else {
+        aio_resume(item);
+        aio_left(w);
+        if (__builtin_expect(w->done_scope != NULL, 0)) aio_finish_done(w);
     }
-    pthread_mutex_lock(&aio_lock);
-    if (!aio_started) {
+}
+
+/* Looks at what a running queue does not bring: spawns, wakes, requests, sockets, the clock. */
+static __attribute__((noinline)) void aio_look(AioWorker *w) {
+#ifdef __wasi__
+    sched_yield();          /* threads are cooperative: let the spawner run */
+#endif
+    aio_take_spawns(w);
+    /* Behind tasks that keep yielding, one unstarted task gets its turn. */
+    if (!aio_none(&w->ready)) {
+        void *started = aio_fresh_take(w);
+        if (started) aio_push_ready(w, started);
+    }
+    aio_take_woken(w);
+    /* Behind a queue that never empties, the held task joins it. */
+    void *held = aio_take_held(w);
+    if (held) aio_push_ready(w, held);
+    aio_take_requests(w);
+#ifndef __wasi__
+    aio_forget_closed(w);
+    /* With nothing ready, the wait for something is the look. */
+    if (w->io_waiting && !aio_none(&w->ready)) aio_poll(w, 0);
+#endif
+    /* No more at a time than are resumed before the next look, so that many due at once wait
+     * where they are and not in the queue as well. */
+    long long due;
+    int from = aio_next_timer(w, &due);
+    if (from >= 0) {
+        long long now = aio_now();
+        for (int n = 0; n < AIO_CHECK_EVERY && from >= 0 && due <= now; n++) {
+            aio_fire(w, aio_take_timer(w, from));
+            from = aio_next_timer(w, &due);
+        }
+    }
+}
+
+/* A wake that arrives within this long costs neither side a system call. A task that hands
+ * messages to one on another thread waits about this long for each, many times over. */
+#define AIO_LINGER_NS 20000
+
+/* Watches for a wake before sleeping: 1 if one came, or a task a peer is handing over. */
+static __attribute__((noinline)) int aio_linger(AioWorker *w) {
+    if (w->io_waiting) return 0;        /* a socket is only seen from the poller */
+    long long until = aio_now() + AIO_LINGER_NS;
+    do {
+        for (int i = 0; i < 64; i++) {
+            if (atomic_load_explicit(&w->woken, memory_order_relaxed)
+                || atomic_load_explicit(&w->requests, memory_order_relaxed)) return 1;
+            chan_relax();
+        }
+        for (int i = 0; i < w->group->threads; i++)
+            if (atomic_load_explicit(&w->group->workers[i]->held, memory_order_relaxed) & 1) return 1;
+    } while (aio_now() < until);
+    return 0;
+}
+
+/* Gives the watch up, to a sleeper if something is still held. */
+static void aio_unwatch(AioWorker *w) {
+    AioGroup *g = w->group;
+    w->watches = 0;
+    atomic_store(&g->watching, 0);
+    if (atomic_load(&g->sleepers) && aio_any_held(g)) aio_wake_one(g);
+}
+
+/* A task a thread holds without handing it over is looked after by one idle thread, which
+ * naps between looks: signalling a sleeper at each hand-off would cost the busy thread a
+ * system call every few microseconds. 1 once it has napped, 0 when this thread is to sleep. */
+static __attribute__((noinline)) int aio_nap(AioWorker *w) {
+    AioGroup *g = w->group;
+    if (!AIO_MOVES || g->threads == 1 || w->io_waiting) {
+        if (w->watches) aio_unwatch(w);
+        return 0;
+    }
+    if (!w->watches) {
+        if (!aio_any_held(g) || atomic_exchange(&g->watching, 1)) return 0;
+        w->watches = 1;
+        w->quiet = 0;
+    }
+    if (aio_any_held(g)) w->quiet = 0;
+    else if (++w->quiet > AIO_QUIET_NAPS) {
+        aio_unwatch(w);
+        return 0;
+    }
+#ifndef _WIN32
+    struct timespec nap = { 0, AIO_NAP_NS };
+    nanosleep(&nap, NULL);
+#endif
+    return 1;
+}
+
+static void *aio_worker(void *made) {
+    AioWorker *w = made;
+    aio_me = w;
+    prismio_memory_thread_enter();
+    for (;;) {
+        /* A run of ready tasks, up to the next look, with nothing else asked in between. */
+        void *item;
+        int left = AIO_CHECK_EVERY;
+        if (__builtin_expect(w->watches, 0) && !aio_none(&w->ready)) aio_unwatch(w);
+        while (left && ((item = aio_take(w)) || (item = aio_take_held(w)))) {
+            aio_step(w, item);
+            left--;
+        }
+        /* Also on a count, so that tasks that keep yielding starve nothing. With spawns still
+         * claimed and unstarted there is work in hand. */
+        if (!left || !atomic_load_explicit(&w->fresh_count, memory_order_relaxed)) aio_look(w);
+        if (!(item = aio_take(w))) item = aio_fresh_take(w);
+        if (!item) item = aio_take_held(w);
+        if (!item && w->group->threads > 1) {
+            item = aio_steal(w);
+            if (!item) item = aio_steal_held(w);
+        }
+        if (item) {
+            if (w->watches) aio_unwatch(w);
+            aio_step(w, item);
+            continue;
+        }
+        if (!aio_linger(w) && !aio_nap(w)) aio_idle(w);
+    }
+    return NULL;
+}
+
+/* Under aio_lock. The threads never end: an idle group waits for its next Runtime. */
+static AioGroup *aio_group_new(int threads) {
+    for (AioGroup **at = &aio_idle_groups; *at; at = &(*at)->idle_next)
+        if ((*at)->threads == threads) {
+            AioGroup *kept = *at;
+            *at = kept->idle_next;
+            return kept;
+        }
+    AioGroup *g = aligned_alloc(_Alignof(AioGroup), sizeof(*g));
+    AioWorker **workers = g ? aio_block((size_t)threads * sizeof(*workers)) : NULL;
+    if (!g) { fputs("runtime error: out of memory for tasks\n", stderr); exit(1); }
+    memset(g, 0, sizeof(*g));
+    g->threads = threads;
+    g->workers = workers;
+    atomic_init(&g->sleepers, 0);
+    atomic_init(&g->spawns, 0);
+    for (int i = 0; i < threads; i++) {
+        AioWorker *w = aligned_alloc(_Alignof(AioWorker), sizeof(*w));
+        if (!w) { fputs("runtime error: out of memory for tasks\n", stderr); exit(1); }
+        memset(w, 0, sizeof(*w));
+        w->group = g;
+        w->bit = 1ULL << (aio_worker_count++ % 64);
+        pthread_cond_init(&w->work, NULL);
+#ifndef __wasi__
+        aio_poller_open(w);
+#endif
+        w->next = aio_workers;
+        aio_workers = w;
+        workers[i] = w;
+    }
+    /* Before a thread can run, as for a `spawn`: the allocator and stdin take their locked
+     * paths only once told there is a second thread. */
+    prismio_memory_threads_enable();
+    if (!io_stdin_threaded) io_stdin_threaded = 1;  /* first set before a second thread */
+    /* Once every worker is listed: each looks at its peers. They wait for the lock. */
+    for (int i = 0; i < threads; i++) {
         pthread_t thread;
-        /* Before the thread can run, as for a `spawn`: the allocator and stdin take
-         * their locked paths only once told there is a second thread. */
-        prismio_memory_threads_enable();
-        io_stdin_threaded = 1;
-        if (pthread_create(&thread, NULL, aio_worker, NULL) != 0) {
+        if (pthread_create(&thread, NULL, aio_worker, workers[i]) != 0) {
             fputs("runtime error: could not start the Runtime's thread\n", stderr);
             exit(1);
         }
         pthread_detach(thread);
-        aio_started = 1;
     }
+    return g;
+}
+
+int prismio_aio_runtime_new(int threads) {
+    if (threads < 1 || threads > AIO_THREADS) {
+        fprintf(stderr, "runtime error: a Runtime has 1 to %d threads, not %d\n", AIO_THREADS,
+                threads);
+        exit(1);
+    }
+    pthread_mutex_lock(&aio_lock);
+    if (aio_runtime_count == aio_runtime_cap)
+        aio_runtimes = aio_grow(aio_runtimes, &aio_runtime_cap, sizeof(*aio_runtimes));
+    aio_runtimes[aio_runtime_count] = (AioRuntime){ threads, 0, NULL };
+    int slot = (int)++aio_runtime_count;
     pthread_mutex_unlock(&aio_lock);
-    return 1;
+    return slot;
 }
 
 static AioSpawns *aio_new_spawns(void) {
@@ -4151,7 +4552,7 @@ static AioSpawns *aio_new_spawns(void) {
     return made;
 }
 
-void *prismio_aio_scope_new(void) {
+void *prismio_aio_scope_new(int runtime) {
     aio_refuse_on_worker();
     PrismioAioScope *scope = aligned_alloc(_Alignof(PrismioAioScope), sizeof(*scope));
     if (!scope) { fputs("runtime error: out of memory for tasks\n", stderr); exit(1); }
@@ -4165,23 +4566,18 @@ void *prismio_aio_scope_new(void) {
     scope->outer = aio_innermost;
     aio_innermost = scope;
     pthread_mutex_lock(&aio_lock);
-    scope->next = aio_scopes;
-    aio_scopes = scope;
+    if (runtime < 1 || (size_t)runtime > aio_runtime_count) {
+        fputs("runtime error: not a Runtime\n", stderr);
+        exit(1);
+    }
+    AioRuntime *on = &aio_runtimes[runtime - 1];
+    if (!on->open++) on->group = aio_group_new(on->threads);
+    scope->runtime = runtime;
+    scope->group = on->group;
+    scope->next = on->group->scopes;
+    on->group->scopes = scope;
     pthread_mutex_unlock(&aio_lock);
     return scope;
-}
-
-static __attribute__((noinline)) void aio_wake(void) {
-    pthread_mutex_lock(&aio_lock);
-    int how = atomic_load_explicit(&aio_asleep, memory_order_relaxed);
-    atomic_store_explicit(&aio_asleep, 0, memory_order_relaxed);
-#ifndef __wasi__
-    if (how == AIO_ASLEEP_IN_POLLER) aio_poller_signal();
-    else
-#endif
-        pthread_cond_signal(&aio_work);
-    (void)how;
-    pthread_mutex_unlock(&aio_lock);
 }
 
 void prismio_aio_spawn(void *scope, void *frame, PrismioCoroFn resume, PrismioCoroFn destroy) {
@@ -4208,14 +4604,17 @@ void prismio_aio_spawn(void *scope, void *frame, PrismioCoroFn resume, PrismioCo
     AioSpawns *tail = s->tail;
     tail->at[s->filled] = item;
     atomic_store(&tail->end, ++s->filled);
-    if (__builtin_expect(atomic_load(&aio_asleep), 0)) aio_wake();
+    /* After the end: a worker that clears this first sees the spawn, or is told of it. */
+    if (!atomic_load(&s->group->spawns)) atomic_store(&s->group->spawns, 1);
+    if (__builtin_expect(atomic_load(&s->group->sleepers), 0)) aio_wake_one(s->group);
 }
 
 /* Called by a spawned task as it reaches its end; the frame is destroyed once it has
  * suspended for the last time. */
 void prismio_aio_task_done(void *scope, void *frame) {
-    aio_done_frame = frame;
-    aio_done_scope = scope;
+    AioWorker *w = aio_me;
+    w->done_frame = frame;
+    w->done_scope = scope;
 }
 
 void prismio_aio_scope_wait(void *scope) {
@@ -4228,26 +4627,20 @@ void prismio_aio_scope_wait(void *scope) {
         pthread_mutex_unlock(&aio_lock);
     }
     pthread_mutex_lock(&aio_lock);
-    PrismioAioScope **at = &aio_scopes;
+    PrismioAioScope **at = &s->group->scopes;
     while (*at != s) at = &(*at)->next;
     *at = s->next;
+    AioRuntime *on = &aio_runtimes[s->runtime - 1];
+    if (!--on->open) {
+        s->group->idle_next = aio_idle_groups;
+        aio_idle_groups = s->group;
+        on->group = NULL;
+    }
     pthread_mutex_unlock(&aio_lock);
     aio_innermost = s->outer;
     if (s->record) aio_record_end(s->record);
     tmp_free(s->head);
     tmp_free(s);
-}
-
-/* Wakes the worker for what `aio_requests` announces. Under aio_lock. */
-static void aio_request(void) {
-    atomic_store(&aio_requests, 1);
-    int how = atomic_load(&aio_asleep);
-    atomic_store(&aio_asleep, 0);
-#ifndef __wasi__
-    if (how == AIO_ASLEEP_IN_POLLER) aio_poller_signal();
-    else
-#endif
-    if (how) pthread_cond_signal(&aio_work);
 }
 
 /* The innermost `scope(runtime)` of this thread can be cancelled from here on. Called
@@ -4264,12 +4657,14 @@ long long prismio_aio_scope_handle(void) { return aio_record_id(aio_scope_record
 void prismio_aio_scope_limit(long long millis) {
     AioRecord *r = aio_scope_record();
     long long deadline = aio_now() + (millis > 0 ? millis : 0) * 1000000LL;
+    AioWorker *w = aio_innermost->group->workers[0];
     pthread_mutex_lock(&aio_lock);
-    if (aio_arm_count == aio_arm_cap)
-        aio_arms = aio_grow(aio_arms, &aio_arm_cap, sizeof(*aio_arms));
+    if (w->arm_count == w->arm_cap)
+        w->arms = aio_grow(w->arms, &w->arm_cap, sizeof(*w->arms));
     r->refs++;
-    aio_arms[aio_arm_count++] = (AioArm){ r, deadline };
-    aio_request();
+    w->arms[w->arm_count++] = (AioArm){ r, deadline };
+    atomic_store(&w->requests, 1);
+    aio_wake_locked(w);
     pthread_mutex_unlock(&aio_lock);
 }
 
@@ -4280,8 +4675,12 @@ long long prismio_aio_handle_spawned(void) { return aio_innermost ? aio_innermos
 /* Under aio_lock. */
 static void aio_cancel_record(AioRecord *r) {
     atomic_store_explicit(&r->cancelled, 1, memory_order_release);
-    aio_cancels = 1;
-    aio_request();
+    atomic_fetch_add_explicit(&aio_cancel_epoch, 1, memory_order_release);
+    /* A scope's tasks may be on any worker. */
+    for (AioWorker *w = aio_workers; w; w = w->next) {
+        atomic_store(&w->requests, 1);
+        aio_wake_locked(w);
+    }
 }
 
 void prismio_aio_cancel(long long id) {
@@ -4296,38 +4695,44 @@ void prismio_aio_cancel(long long id) {
 
 /* Whether the running task has been cancelled; plain code never is. */
 int prismio_aio_cancelled(void) {
-    return aio_on_worker && aio_current && aio_is_cancelled(aio_current);
+    AioWorker *w = aio_me;
+    return w && w->current && aio_is_cancelled(w->current);
 }
 
-/* Asked as a `pause` resumes: false for a cancelled task. No thread-local is read unless
- * the worker's record is set. */
-int prismio_aio_going_on(void) {
-    if (__builtin_expect(!aio_current, 1)) return 1;
-    if (atomic_load_explicit(&aio_syncs, memory_order_relaxed) && aio_sync) return 1;
-    return !aio_is_cancelled(aio_current);
+/* Reads a thread-local, which keeps a function from being inlined, so it is apart. */
+static __attribute__((noinline)) int aio_still_wanted(void) {
+    AioWorker *w = aio_me;
+    return !w || !w->current || !aio_is_cancelled(w->current);
+}
+
+/* Asked as a `pause` resumes: false for a cancelled task. Part of its caller, and no call is
+ * made unless there are records to be cancelled. */
+__attribute__((always_inline)) int prismio_aio_going_on(void) {
+    if (__builtin_expect(!atomic_load_explicit(&aio_recorded, memory_order_relaxed), 1)) return 1;
+    return aio_still_wanted();
 }
 
 /* A timer is due. One that names a record may be for a wait that has ended already. */
-static void aio_fire(void *item) {
-    if (__builtin_expect(!((uintptr_t)item & 1), 1)) { aio_push_ready(item); return; }
+static void aio_fire(AioWorker *w, void *item) {
+    if (__builtin_expect(!((uintptr_t)item & 1), 1)) { aio_push_ready(w, item); return; }
     AioRecord *r = (AioRecord *)((uintptr_t)item & ~(uintptr_t)1);
     pthread_mutex_lock(&aio_lock);
     if (r->live && r->is_scope) aio_cancel_record(r);
     else if (r->live && r->wait == AIO_WAIT_TIMER) {
         r->wait = AIO_WAIT_NONE;
-        aio_push_ready(item);
+        aio_push_ready(w, item);
     }
     aio_record_drop(r);
     pthread_mutex_unlock(&aio_lock);
 }
 
-/* On the worker: ends the wait of a cancelled task, so that it goes on and hears of it. */
-static void aio_interrupt(AioRecord *r) {
+/* On its worker: ends the wait of a cancelled task, so that it goes on and hears of it. */
+static void aio_interrupt(AioWorker *w, AioRecord *r) {
     void *item = (void *)((uintptr_t)r | 1);
     int wait = r->wait;
     r->wait = AIO_WAIT_NONE;
     if (wait == AIO_WAIT_TIMER) {
-        aio_push_ready(item);
+        aio_push_ready(w, item);
     } else if (wait == AIO_WAIT_CHAN) {
         /* Not on the list once someone has woken it. */
         PrismioChan *c = r->channel;
@@ -4338,93 +4743,144 @@ static void aio_interrupt(AioRecord *r) {
             *at = r->parked->next;
             __atomic_sub_fetch(r->writing ? &c->senders_waiting : &c->receivers_waiting, 1,
                                __ATOMIC_SEQ_CST);
-            aio_push_ready(item);
+            aio_push_ready(w, item);
         }
         PRISMIO_MUTEX_UNLOCK(&c->lock);
     }
 #ifndef __wasi__
     else if (wait == AIO_WAIT_FD) {
-        if ((size_t)r->descriptor < aio_fd_cap && aio_fds[r->descriptor].frame[r->writing] == item)
-            aio_wake_io(r->descriptor, r->writing);
+        if ((size_t)r->descriptor < w->fd_cap && w->fds[r->descriptor].frame[r->writing] == item)
+            aio_wake_io(w, r->descriptor, r->writing);
     }
 #endif
 }
 
-/* Sets the limits other threads asked for and wakes what was cancelled. */
-static void aio_take_requests(void) {
-    if (!atomic_load_explicit(&aio_requests, memory_order_acquire)) return;
-    static AioRecord **woken;
-    static size_t woken_cap;
-    size_t count = 0;
+/* Sets the limits other threads asked for and wakes what of its own was cancelled. */
+static void aio_take_requests(AioWorker *w) {
+    if (!atomic_load_explicit(&w->requests, memory_order_acquire)) return;
+    AioRecord **woken = NULL;
+    size_t count = 0, cap = 0;
     pthread_mutex_lock(&aio_lock);
-    atomic_store(&aio_requests, 0);
-    for (size_t i = 0; i < aio_arm_count; i++)
-        aio_push_timer(aio_arms[i].deadline, (void *)((uintptr_t)aio_arms[i].record | 1));
-    aio_arm_count = 0;
-    if (aio_cancels) {
-        aio_cancels = 0;
+    atomic_store(&w->requests, 0);
+    for (size_t i = 0; i < w->arm_count; i++)
+        aio_push_timer(w, w->arms[i].deadline, (void *)((uintptr_t)w->arms[i].record | 1));
+    w->arm_count = 0;
+    unsigned epoch = atomic_load_explicit(&aio_cancel_epoch, memory_order_acquire);
+    if (epoch != w->cancels_seen) {
+        w->cancels_seen = epoch;
         for (size_t i = 0; i < aio_record_count; i++) {
             AioRecord *r = aio_records[i];
+            if (atomic_load_explicit(&r->worker, memory_order_relaxed) != w) continue;
             if (!r->live || r->is_scope || r->wait == AIO_WAIT_NONE || !aio_is_cancelled(r)) continue;
-            if (count == woken_cap) woken = aio_grow(woken, &woken_cap, sizeof(*woken));
+            if (count == cap) woken = aio_grow(woken, &cap, sizeof(*woken));
             woken[count++] = r;
         }
     }
     pthread_mutex_unlock(&aio_lock);
     /* Outside the lock: a channel's lock is taken first by whoever wakes from outside. */
-    for (size_t i = 0; i < count; i++) aio_interrupt(woken[i]);
+    for (size_t i = 0; i < count; i++) aio_interrupt(w, woken[i]);
+    tmp_free(woken);
 }
 
-/* Queues a task that was parked on a channel. The worker queues its own; any other thread
- * leaves it where the worker looks, and wakes the worker. */
-static void aio_wake_frame(void* frame) {
-    if (aio_on_worker) { aio_push_ready(frame); return; }
+/* Leaves a task where its worker looks, and wakes that worker. From any other thread. */
+static void aio_send_home(AioParked *task) {
+    AioWorker *owner = task->worker;
+    AioParked *top = atomic_load_explicit(&owner->woken, memory_order_relaxed);
+    do task->next = top;
+    while (!atomic_compare_exchange_weak(&owner->woken, &top, task));
+    /* Sequentially consistent, as the sleeper's store and look: one of the two sees the
+     * other, so the lock is only taken for a worker that is asleep. */
+    if (!atomic_load(&owner->asleep)) return;
     pthread_mutex_lock(&aio_lock);
-    if (aio_woken_count == aio_woken_cap)
-        aio_woken = aio_grow(aio_woken, &aio_woken_cap, sizeof(*aio_woken));
-    aio_woken[aio_woken_count++] = frame;
-    atomic_store(&aio_woken_any, 1);
-    int how = atomic_load(&aio_asleep);
-    atomic_store(&aio_asleep, 0);
-#ifndef __wasi__
-    if (how == AIO_ASLEEP_IN_POLLER) aio_poller_signal();
-    else
-#endif
-    if (how) pthread_cond_signal(&aio_work);
+    aio_wake_locked(owner);
     pthread_mutex_unlock(&aio_lock);
 }
 
-static void aio_take_woken(void) {
-    if (!atomic_load_explicit(&aio_woken_any, memory_order_acquire)) return;
-    pthread_mutex_lock(&aio_lock);
-    for (size_t i = 0; i < aio_woken_count; i++) aio_push_ready(aio_woken[i]);
-    aio_woken_count = 0;
-    atomic_store(&aio_woken_any, 0);
-    pthread_mutex_unlock(&aio_lock);
+/* Takes over a task that `me` woke, if this thread is where it had better be: 0 otherwise. */
+static int aio_hold(AioWorker *me, AioParked *task) {
+    AioGroup *g = me->group;
+    uintptr_t bits = (uintptr_t)task;
+    if (task->follows || me->follows) {
+        /* Work ahead. A woken task with none of its own stays where it was; one with work
+         * goes to a thread that is free: its own if that is asleep, else whoever takes it. */
+        if (!task->follows) return 0;
+        if (task->worker != me && atomic_load(&task->worker->asleep)) return 0;
+        if (!atomic_load(&g->sleepers) && !atomic_load(&g->watching)) return 0; /* none free */
+        bits |= 1;
+    }
+    uintptr_t old = atomic_exchange(&me->held, bits);
+    if (old) {
+        /* One at a time: the one before runs here only if nothing else is waiting to. */
+        AioParked *before = AIO_HELD(old);
+        if (aio_none(&me->ready)) aio_push_ready(me, aio_woken_frame(me, before));
+        else if (before->worker == me) aio_push_ready(me, before->frame);
+        else aio_send_home(before);
+    }
+    if (atomic_load(&g->sleepers) && ((bits & 1) || !atomic_load(&g->watching))) aio_wake_one(g);
+    return 1;
+}
+
+/* Queues a task that was parked on a channel: with the thread that woke it, or back where it
+ * parked. */
+static void aio_wake_parked(AioParked *task) {
+    AioWorker *owner = task->worker;
+    AioWorker *me = aio_me;
+    if (AIO_MOVES && me && me->group == owner->group && me->group->threads > 1
+        && !((uintptr_t)task->frame & 1) && aio_hold(me, task))
+        return;
+    if (me == owner) { aio_push_ready(owner, task->frame); return; }
+    aio_send_home(task);
+}
+
+static void aio_take_woken(AioWorker *w) {
+    if (!atomic_load_explicit(&w->woken, memory_order_relaxed)) return;
+    AioParked *task = atomic_exchange_explicit(&w->woken, NULL, memory_order_acquire);
+    AioParked *first = NULL;
+    while (task) {
+        AioParked *next = task->next;
+        task->next = first;
+        first = task;
+        task = next;
+    }
+    /* Each node is its task's again once the task is on the queue: read first. */
+    while (first) {
+        AioParked *next = first->next;
+        aio_push_ready(w, first->frame);
+        first = next;
+    }
 }
 
 /* Claims a position for a task: 1 with it in `pos`, 0 when the channel is closed, -1 when
  * the task has to suspend, parked on the channel or at the back of the ready queue. */
 static int aio_chan_claim(PrismioChan* c, int sending, uint64_t* pos, void* frame, AioParked* task) {
     int (*claim)(PrismioChan*, uint64_t*) = sending ? chan_claim_send : chan_claim_recv;
+    AioWorker* w = aio_me;
+    int* waiting = sending ? &c->senders_waiting : &c->receivers_waiting;
+    w->follows = task->follows;
+    if (w->current && aio_is_cancelled(w->current)) {
+        /* It may have been woken for a message it will not take: another waiter is. */
+        chan_wake(c, waiting, sending ? &c->not_full : &c->not_empty);
+        return 0; /* as closed: the caller asks which */
+    }
     /* A channel that never makes a task wait must still not keep the thread. */
-    if (aio_current && aio_is_cancelled(aio_current)) return 0; /* as closed: the caller asks which */
-    if (prismio_aio_should_yield()) { aio_push_ready(aio_mark(frame)); return -1; }
+    if (prismio_aio_should_yield()) { aio_push_ready(w, aio_mark(w, frame)); return -1; }
     int got = claim(c, pos);
     if (got != 0) return got > 0;
-    int* waiting = sending ? &c->senders_waiting : &c->receivers_waiting;
-    PRISMIO_MUTEX_LOCK(&c->lock);
+    chan_lock(c);
     __atomic_add_fetch(waiting, 1, __ATOMIC_SEQ_CST);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     got = claim(c, pos);
     if (got == 0 && !chan_in_flight(c, sending)) {
-        task->frame = aio_mark(frame);
+        task->frame = aio_mark(w, frame);
+        task->worker = w;
         task->next = NULL;
-        if (aio_current) {
-            aio_current->wait = AIO_WAIT_CHAN;
-            aio_current->channel = c;
-            aio_current->writing = sending;
-            aio_current->parked = task;
+        task->leaving = AIO_MOVES && !w->current && w->group->threads > 1;
+        if (task->leaving) w->parking = task;
+        if (w->current) {
+            w->current->wait = AIO_WAIT_CHAN;
+            w->current->channel = c;
+            w->current->writing = sending;
+            w->current->parked = task;
         }
         AioParked** at = &c->parked[sending];
         while (*at) at = &(*at)->next;
@@ -4435,7 +4891,7 @@ static int aio_chan_claim(PrismioChan* c, int sending, uint64_t* pos, void* fram
     __atomic_sub_fetch(waiting, 1, __ATOMIC_SEQ_CST);
     PRISMIO_MUTEX_UNLOCK(&c->lock);
     if (got != 0) return got > 0;
-    aio_push_ready(aio_mark(frame)); /* the message is on its way: try again shortly */
+    aio_push_ready(w, aio_mark(w, frame)); /* the message is on its way: try again shortly */
     return -1;
 }
 
@@ -4504,33 +4960,49 @@ void prismio_aio_sleep(long long millis) {
     aio_nanosleep(millis * 1000000LL);
 }
 
-static __attribute__((noinline)) void aio_sleep_task(void *frame, long long millis) {
+static __attribute__((noinline)) void aio_sleep_task(AioWorker *w, void *frame, long long millis) {
     long long deadline = aio_now() + millis * 1000000LL;
-    /* The count first: a thread-local read is a call on Darwin. */
-    PrismioAioSync *sync = atomic_load_explicit(&aio_syncs, memory_order_relaxed) ? aio_sync : NULL;
-    if (sync) {
-        sync->frame = frame;
-        sync->deadline = deadline;
-        return;
-    }
-    if (__builtin_expect(aio_current != NULL, 0)) {
-        if (aio_is_cancelled(aio_current)) { aio_push_ready(aio_mark(frame)); return; }
-        frame = aio_mark(frame);
-        aio_current->wait = AIO_WAIT_TIMER;
+    if (__builtin_expect(w->current != NULL, 0)) {
+        if (aio_is_cancelled(w->current)) { aio_push_ready(w, aio_mark(w, frame)); return; }
+        frame = aio_mark(w, frame);
+        w->current->wait = AIO_WAIT_TIMER;
         pthread_mutex_lock(&aio_lock);
-        aio_current->refs++;
+        w->current->refs++;
         pthread_mutex_unlock(&aio_lock);
     }
-    if (!aio_push_lane(millis, deadline, frame)) aio_push_timer(deadline, frame);
+    if (!aio_push_lane(w, millis, deadline, frame)) aio_push_timer(w, deadline, frame);
+}
+
+/* The worker running this thread, NULL on any other. A coroutine that yields asks as it
+ * starts and again after each channel wait or `await`, where it may have moved, so its
+ * yields read no thread-local. */
+void *prismio_aio_here(void) { return aio_me; }
+
+void prismio_aio_suspend_sleep(void *frame, long long millis);
+static __attribute__((noinline)) void aio_yield_driven(void *frame) {
+    prismio_aio_suspend_sleep(frame, 0);
+}
+
+/* `pause(0)` in a coroutine: to the back of the queue. Part of its caller. */
+__attribute__((always_inline)) void prismio_aio_yield(void *worker, void *frame) {
+    AioWorker *w = worker;
+    if (__builtin_expect(!w, 0)) { aio_yield_driven(frame); return; }
+    aio_push_ready(w, aio_mark(w, frame));
 }
 
 /* `pause` in a coroutine: the frame suspends right after this call. */
 void prismio_aio_suspend_sleep(void *frame, long long millis) {
-    /* The count before the thread-local, which is a call on Darwin. */
-    if (millis <= 0 && (!atomic_load_explicit(&aio_syncs, memory_order_relaxed) || !aio_sync))
-        aio_push_ready(aio_mark(frame));      /* a yield: to the back of the queue */
-    else
-        aio_sleep_task(frame, millis);
+    AioWorker *w = aio_me;
+    if (__builtin_expect(!w, 0)) {
+        PrismioAioSync *sync = aio_sync;
+        if (sync) {
+            sync->frame = frame;
+            sync->deadline = aio_now() + millis * 1000000LL;
+        }
+        return;
+    }
+    if (millis <= 0) aio_push_ready(w, aio_mark(w, frame)); /* a yield: to the back */
+    else aio_sleep_task(w, frame, millis);
 }
 
 void prismio_aio_run_sync(void *root, PrismioCoroFn resume) {
@@ -4582,7 +5054,7 @@ static void aio_unsupported(void) {
     fputs("runtime error: tasks on a Runtime are not supported on Windows yet\n", stderr);
     exit(1);
 }
-static void aio_wake_frame(void* frame) { (void)frame; }
+static void aio_wake_parked(struct AioParked* task) { (void)task; }
 int prismio_aio_chan_send(void* f, void* p, void* c, void* m) {
     (void)f; (void)p; (void)c; (void)m; aio_unsupported(); return 0;
 }
@@ -4596,7 +5068,7 @@ int prismio_aio_chan_recv_copy(void* f, void* p, void* c, void* d, int n) {
     (void)f; (void)p; (void)c; (void)d; (void)n; aio_unsupported(); return 0;
 }
 int prismio_aio_runtime_new(int threads) { (void)threads; aio_unsupported(); return 0; }
-void *prismio_aio_scope_new(void) { aio_unsupported(); return 0; }
+void *prismio_aio_scope_new(int r) { (void)r; aio_unsupported(); return 0; }
 void prismio_aio_spawn(void *s, void *f, void (*r)(void *), void (*d)(void *)) {
     (void)s; (void)f; (void)r; (void)d; aio_unsupported();
 }
@@ -4607,6 +5079,8 @@ void prismio_aio_suspend_ready(void *frame, int descriptor, int writing, long lo
 }
 void prismio_aio_sleep(long long millis) { Sleep(millis > 0 ? (DWORD)millis : 0); }
 void prismio_aio_suspend_sleep(void *f, long long m) { (void)f; (void)m; aio_unsupported(); }
+void *prismio_aio_here(void) { return 0; }
+void prismio_aio_yield(void *w, void *f) { (void)w; (void)f; aio_unsupported(); }
 void prismio_aio_run_sync(void *r, void (*fn)(void *)) { (void)r; (void)fn; aio_unsupported(); }
 long long prismio_aio_scope_handle(void) { aio_unsupported(); return 0; }
 void prismio_aio_scope_limit(long long millis) { (void)millis; aio_unsupported(); }
@@ -4616,3 +5090,56 @@ void prismio_aio_cancel(long long id) { (void)id; }
 int prismio_aio_cancelled(void) { return 0; }
 int prismio_aio_going_on(void) { return 1; }
 #endif
+
+// Console output that allocates nothing (std.io). `terminator` is 0 for none.
+#ifndef _WIN32
+#include <sys/uio.h>
+#endif
+
+// A --verify run reports even when printing is all it did, so each entry arms the report.
+static void console_armed(void) {
+#ifdef PRISMIO_AIF_VERIFY
+    aif_verify_arm();
+#endif
+}
+
+int prismio_console_text(int fd, const char* text, int length, int terminator) {
+    console_armed();
+    if (terminator == 0) return file_write_all(fd, text, length);
+    // Text and newline leave in one write.
+    char line[4096];
+    if (length < (int)sizeof(line)) {
+        memcpy(line, text, (size_t)length);
+        line[length] = (char)terminator;
+        return file_write_all(fd, line, length + 1);
+    }
+    char end = (char)terminator;
+    int written = 0;
+#ifndef _WIN32
+    // Too long to copy: hand the kernel both pieces at once. Windows has no writev.
+    struct iovec parts[2] = { { (void*)text, (size_t)length }, { &end, 1 } };
+    ssize_t n;
+    do {
+        n = writev(fd, parts, 2);
+    } while (n < 0 && errno == EINTR);
+    if (n < 0) return -1;
+    written = (int)n;
+#endif
+    if (written < length && file_write_all(fd, text + written, length - written) < 0) return -1;
+    if (written <= length && file_write_all(fd, &end, 1) < 0) return -1;
+    return length + 1;
+}
+
+int prismio_console_integer(int fd, unsigned long long magnitude, int negative, int terminator) {
+    console_armed();
+    char buffer[24];   // sign, 20 digits, terminator
+    int end = (int)sizeof(buffer);
+    int at = end;
+    if (terminator != 0) buffer[--at] = (char)terminator;
+    do {
+        buffer[--at] = (char)('0' + magnitude % 10);
+        magnitude /= 10;
+    } while (magnitude != 0);
+    if (negative) buffer[--at] = '-';
+    return file_write_all(fd, buffer + at, end - at);
+}
