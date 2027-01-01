@@ -5075,3 +5075,56 @@ void prismio_aio_cancel(long long id) { (void)id; }
 int prismio_aio_cancelled(void) { return 0; }
 int prismio_aio_going_on(void) { return 1; }
 #endif
+
+// Console output that allocates nothing (std.io). `terminator` is 0 for none.
+#ifndef _WIN32
+#include <sys/uio.h>
+#endif
+
+// A --verify run reports even when printing is all it did, so each entry arms the report.
+static void console_armed(void) {
+#ifdef PRISMIO_AIF_VERIFY
+    aif_verify_arm();
+#endif
+}
+
+int prismio_console_text(int fd, const char* text, int length, int terminator) {
+    console_armed();
+    if (terminator == 0) return file_write_all(fd, text, length);
+    // Text and newline leave in one write.
+    char line[4096];
+    if (length < (int)sizeof(line)) {
+        memcpy(line, text, (size_t)length);
+        line[length] = (char)terminator;
+        return file_write_all(fd, line, length + 1);
+    }
+    char end = (char)terminator;
+    int written = 0;
+#ifndef _WIN32
+    // Too long to copy: hand the kernel both pieces at once. Windows has no writev.
+    struct iovec parts[2] = { { (void*)text, (size_t)length }, { &end, 1 } };
+    ssize_t n;
+    do {
+        n = writev(fd, parts, 2);
+    } while (n < 0 && errno == EINTR);
+    if (n < 0) return -1;
+    written = (int)n;
+#endif
+    if (written < length && file_write_all(fd, text + written, length - written) < 0) return -1;
+    if (written <= length && file_write_all(fd, &end, 1) < 0) return -1;
+    return length + 1;
+}
+
+int prismio_console_integer(int fd, unsigned long long magnitude, int negative, int terminator) {
+    console_armed();
+    char buffer[24];   // sign, 20 digits, terminator
+    int end = (int)sizeof(buffer);
+    int at = end;
+    if (terminator != 0) buffer[--at] = (char)terminator;
+    do {
+        buffer[--at] = (char)('0' + magnitude % 10);
+        magnitude /= 10;
+    } while (magnitude != 0);
+    if (negative) buffer[--at] = '-';
+    return file_write_all(fd, buffer + at, end - at);
+}

@@ -28,7 +28,7 @@ public enum PirBuiltin {
     PANIC, UNREACHABLE_CODE, ASSERT, EXIT, ASSUME, STEP_CHECK, TARGET_OS, TARGET_ARCH, TARGET_ENV,
     FLOAT_BITS, FLOAT_FROM_BITS, COUNT_ONES, LEADING_ZEROS, TRAILING_ZEROS, ROTATE_LEFT,
     ROTATE_RIGHT, SWAP_BYTES, MINIMUM, MAXIMUM, ABSOLUTE, RANGE_COUNT, RANGE_AT, INDEX_INT,
-    ARRAY_LEN
+    ARRAY_LEN, CONSOLE_TEXT, CONSOLE_INTEGER
 }
 
 // The ids of the `__builtin_f64_*` family start here, by their table's position.
@@ -62,6 +62,8 @@ private fn pirBuiltinName(builtin: String) -> Int {
     if (builtin.equals("__builtin_string_from_int")) { return PirBuiltin.FROM_INT as Int }
     if (builtin.equals("__builtin_cstring_at")) { return PirBuiltin.CSTRING_AT as Int }
     if (builtin.equals("__builtin_console_write")) { return PirBuiltin.CONSOLE_WRITE as Int }
+    if (builtin.equals("prismio_console_text")) { return PirBuiltin.CONSOLE_TEXT as Int }
+    if (builtin.equals("prismio_console_integer")) { return PirBuiltin.CONSOLE_INTEGER as Int }
     if (builtin.equals("__builtin_errno")) { return PirBuiltin.ERRNO as Int }
     if (builtin.equals("__builtin_errno_intr")) { return PirBuiltin.ERRNO_INTR as Int }
     if (builtin.equals("str_find_byte")) { return PirBuiltin.FIND_BYTE as Int }
@@ -168,9 +170,7 @@ private fn pirFind(heap: PirHeap, text: I64, from: Int, length: Int, needle: I64
     return -1
 }
 
-private fn pirWrite(m: PirMachine, heap: PirHeap, fd: Int, text: I64, count: Int) {
-    let range = pirStringRange(heap, text, 0, count, -1)
-    let native = pirStringText(heap, range)
+private fn pirWriteNative(m: PirMachine, fd: Int, native: String) {
     if (fd == 1) {
         print(native)
     } else if (fd == 2) {
@@ -178,6 +178,11 @@ private fn pirWrite(m: PirMachine, heap: PirHeap, fd: Int, text: I64, count: Int
     } else {
         pirStop(m, "write to descriptor ".concat(fd.toString()))
     }
+}
+
+private fn pirWrite(m: PirMachine, heap: PirHeap, fd: Int, text: I64, count: Int) {
+    let range = pirStringRange(heap, text, 0, count, -1)
+    pirWriteNative(m, fd, pirStringText(heap, range))
 }
 
 // Runs builtin `id` for call `node` of `f`, whose registers start at `base`.
@@ -210,6 +215,15 @@ public fn pirRunBuiltin(program: PirProgram, shapes: PirShapes, heap: PirHeap, m
     } else if (id == PirBuiltin.CONSOLE_WRITE as Int) {
         pirWrite(m, heap, a as Int, b, c as Int)
         value = c
+    } else if (id == PirBuiltin.CONSOLE_TEXT as Int) {
+        pirWrite(m, heap, a as Int, b, c as Int)
+        if (m.regs[base + pirOperandAt(f, node, 3)] != 0 as I64) { pirWriteNative(m, a as Int, "\n") }
+        value = c
+    } else if (id == PirBuiltin.CONSOLE_INTEGER as Int) {
+        let mut text = (b as U64).toString()
+        if (c != 0 as I64) { text = "-".concat(text) }
+        if (m.regs[base + pirOperandAt(f, node, 3)] != 0 as I64) { text = text.concat("\n") }
+        pirWriteNative(m, a as Int, text)
     } else if (id == PirBuiltin.ERRNO as Int) {
         value = 0 as I64
     } else if (id == PirBuiltin.ERRNO_INTR as Int) {
