@@ -20,6 +20,15 @@ func child(value int) int {
 	return value + 1
 }
 
+//go:noinline
+func burn(steps int) int {
+	x := 1
+	for i := 0; i < steps; i++ {
+		x = (x*31 + i) % 1000003
+	}
+	return x
+}
+
 func main() {
 	if len(os.Args) < 3 {
 		os.Exit(2)
@@ -69,6 +78,39 @@ func main() {
 		for i := 0; i < n; i++ {
 			go func() {
 				time.Sleep(time.Duration(m) * time.Millisecond)
+				group.Done()
+			}()
+		}
+	case "burst":
+		runtime.GOMAXPROCS(m)
+		group.Add(n)
+		for i := 0; i < n; i++ {
+			steps := 1000
+			if i%100 == 0 {
+				steps = 1000000
+			}
+			go func() {
+				if burn(steps) < 0 {
+					fmt.Println("never")
+				}
+				group.Done()
+			}()
+		}
+	case "skewed":
+		runtime.GOMAXPROCS(m)
+		group.Add(n)
+		for i := 0; i < n; i++ {
+			steps := 1000
+			if i%8 == 0 {
+				steps = 100000
+			}
+			go func() {
+				for k := 0; k < 200; k++ {
+					if burn(steps) < 0 {
+						fmt.Println("never")
+					}
+					runtime.Gosched()
+				}
 				group.Done()
 			}()
 		}

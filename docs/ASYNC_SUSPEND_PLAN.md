@@ -1,6 +1,6 @@
 # Explicit async, one networking API
 
-**Status: 2026-12-31. Stages 0 to 3, cancellation and TCP on one thread are in the tree (sections 8 to 11, 13 and 14).** Spellings are sketches and are the
+**Status: 2027-01-01. Stages 0 to 3, several threads, cancellation and TCP are in the tree (sections 8 to 11 and 13 to 15); the blocking pool is not.** Spellings are sketches and are the
 user's to decide (section 7), except `scope(runtime) { }`, which the user chose.
 
 [ASYNC_PLAN.md](ASYNC_PLAN.md) describes what exists: `await` of a held future runs it
@@ -370,7 +370,7 @@ go to the user first.
 - A `limit` on how many tasks a scope runs at once. Cancellation is built (section 14).
 - A `for` over a `Channel` in a task needs a spelling.
 - A pool for blocking work, and how a function says it blocks (spelling open).
-- Several threads per `Runtime` (stage 4), with the frame publication order of section 10.
+- Moving a task that has started to another thread (section 15).
 - `scope(runtime)` on Windows.
 
 **Docs.** No website page explains `Runtime()`, `scope(runtime)` or task `async fn`;
@@ -436,3 +436,54 @@ recorded before, a switch 2.7 to 3.0 ns against 2.4 to 2.6, 58 bytes a task as b
 many short-lived scopes with long limits keep a record each. Cancelling walks every record, so
 thousands of separate cancels from plain code cost their product. Windows has no tasks, and
 `scope(runtime)` with cancellation is not checked on Linux or WebAssembly.
+
+## 15 · Several threads (2027-01-01)
+
+**Decided 2027-01-01: a task that has started stays on its thread; only a spawn that has not
+started can be taken by another.** Full stealing, as in Tokio and Go, was the alternative. It
+needs a poller and timers that threads share, atomics on the switch, and the publication order
+of section 10, which pinning makes moot. It can be added later.
+
+**How.** Each worker is the one-thread scheduler of section 9 with its own queue, timers, poller
+and descriptor table. A `Runtime` is a thread count; it is given a group of workers while it has
+a scope open, and an idle group goes to the next Runtime of that size, so threads are made once
+and never stopped. A scope's spawns are claimed under `aio_lock`: one worker takes them straight
+to its queue, several take a share into a list an idle peer can take from. A descriptor notes
+which workers registered it, so a close tells only those.
+
+**Cost** (`benchmarks/net`, Apple M5, 10 processors). A switch among 100 tasks on one thread is
+1.75 ns, 7.7 cycles and 62 instructions; before threads it was 2.66 ns, 11.7 and 79, and the
+first threaded scheduler took 3.0 to 3.3 ns. Spawn is as before: about 10 ns on one thread and
+30 to 60 on several, where a frame is made on one core and freed on another. TCP echo at 100
+and 10,000 connections was the same as the old scheduler in an interleaved run.
+
+What made the switch:
+
+- A task never changes worker, so one that yields asks which it is on once (`prismio_aio_here`)
+  and `pause(0)` is `prismio_aio_yield`, inlined into the task. `going_on` is inlined too. The
+  runtime functions that read a thread-local are `noinline`, so neither reads one.
+- The worker resumes a run of ready tasks in one loop and looks around after 61.
+- The queue block's `begin` and `end` are not adjacent. Side by side one 16-byte load read both,
+  just after separate stores wrote them, and the store forwarding failure made a switch 19
+  cycles.
+
+Tried for spawn on several threads and dropped, none faster than the simple claim: a searching
+worker that stays awake, a spinlock for claims, claiming a full list, stealing half, and
+telling a scope of finished tasks in batches (slower on two threads).
+
+Uneven load, wall time in ms, median of 15 (`balance.py`, 2027-01-01, load average 4.7, before
+the switch work):
+
+| Workload | Threads | Prismio | Go | Tokio |
+| --- | --- | --- | --- | --- |
+| 10,000 tasks, every 100th 1,000 times heavier | 8 | 53 | 52 | 55 |
+| 64 yielding tasks, every 8th 100 times heavier | 8 | 88 | 81 | 84 |
+
+The second is the case pinning loses, by 4 to 9% here.
+
+**Checked:** the task, channel, socket and cancellation fixtures at 2, 4 and 8 threads with
+`--verify`, `tests/test_875_runtime_threads`, ThreadSanitizer over the runtime (compiled task
+bodies are not instrumented), and WebAssembly under wasmtime. Not Linux or Windows.
+
+**Open.** A cancel wakes every worker, and each reads every record. A worker's spare queue
+blocks and timer storage are kept while its group is idle.

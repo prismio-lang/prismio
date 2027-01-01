@@ -3674,9 +3674,10 @@ static int find_prebuilt_freestanding(char* out, size_t size, const char* file) 
             || (g_native_flags && g_native_flags[0])) {
         return 0;
     }
+    // Installed under `lib/runtime/`, as every other prebuilt runtime file is.
     char entry[300];
-    snprintf(entry, sizeof(entry), "freestanding/%s/%s", ir_target_triple(), file);
-    return find_toolchain_entry(out, size, "runtime", entry);
+    snprintf(entry, sizeof(entry), "runtime/freestanding/%s/%s", ir_target_triple(), file);
+    return find_in_lib_dir(out, (int)size, entry);
 }
 
 static int compile_native_source(const char* source, const char* flags, int index,

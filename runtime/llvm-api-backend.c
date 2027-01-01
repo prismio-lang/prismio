@@ -8567,7 +8567,7 @@ static void coro_channel(Coro *s, LLVMValueRef call, const char *name) {
     LLVMTypeRef params[6];
     /* The frame's own slots go in its first block, where the splitting finds them. */
     LLVMPositionBuilderBefore(s->b, LLVMGetFirstInstruction(LLVMGetEntryBasicBlock(s->fn)));
-    LLVMValueRef parked = LLVMBuildAlloca(s->b, LLVMArrayType2(s->ptr, 2), "co.parked");
+    LLVMValueRef parked = LLVMBuildAlloca(s->b, LLVMArrayType2(s->ptr, 3), "co.parked");
     LLVMValueRef out = receives_pointer ? LLVMBuildAlloca(s->b, s->ptr, "co.received") : NULL;
     args[argc++] = s->hdl;
     args[argc++] = parked;
@@ -8594,6 +8594,15 @@ static void coro_channel(Coro *s, LLVMValueRef call, const char *name) {
     LLVMBuildBr(s->b, after);
     LLVMReplaceAllUsesWith(call, value);
     LLVMInstructionEraseFromParent(call);
+}
+
+/* Whether a call is `pause(0)`, written as the number. */
+static int coro_yields(LLVMValueRef call) {
+    const char *suspension = coro_suspension(coro_callee(call));
+    if (!suspension || strcmp(suspension, "prismio_aio_suspend_sleep") != 0) return 0;
+    if (LLVMGetNumArgOperands(call) != 1) return 0;
+    LLVMValueRef millis = LLVMGetOperand(call, 0);
+    return LLVMIsAConstantInt(millis) && LLVMConstIntGetZExtValue(millis) == 0;
 }
 
 static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
@@ -8656,6 +8665,19 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
     LLVMPositionBuilderAtEnd(s->b, lazy);
     coro_suspend(s, NULL, NULL, 0, body);
 
+    /* A task never changes worker, so one that yields asks which it is on once, here where
+     * it starts to run. */
+    LLVMValueRef worker = NULL;
+    for (size_t i = 0; i < waits.count && !worker; i++)
+        if (coro_yields(waits.at[i])) {
+            LLVMPositionBuilderBefore(s->b, LLVMGetFirstInstruction(entry));
+            worker = LLVMBuildAlloca(s->b, s->ptr, "co.worker");
+            LLVMPositionBuilderBefore(s->b, LLVMGetFirstInstruction(body));
+            LLVMValueRef here = coro_call(s,
+                coro_declare(s, "prismio_aio_here", s->ptr, NULL, 0), NULL, 0);
+            LLVMBuildStore(s->b, here, worker);
+        }
+
     for (size_t i = 0; i < waits.count; i++) {
         LLVMValueRef call = waits.at[i];
         LLVMValueRef callee = coro_callee(call);
@@ -8672,6 +8694,8 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
                 args[k + 1] = LLVMGetOperand(call, k);
                 params[k + 1] = LLVMTypeOf(args[k + 1]);
             }
+            /* `pause(0)` is a push onto the worker's queue. */
+            int yields = coro_yields(call);
             LLVMBasicBlockRef from = LLVMGetInstructionParent(call);
             LLVMBasicBlockRef after = coro_split_after(s, call);
             /* `pause` answers whether the task may go on; the descriptor wait answers
@@ -8692,8 +8716,15 @@ static void coro_build(Coro *s, LLVMValueRef fn, LLVMTypeRef result) {
             }
             LLVMInstructionEraseFromParent(call);
             LLVMPositionBuilderAtEnd(s->b, from);
-            coro_call(s, coro_declare(s, suspension, LLVMVoidTypeInContext(s->c), params, argc + 1),
-                      args, argc + 1);
+            if (yields) {
+                LLVMTypeRef two[2] = { s->ptr, s->ptr };
+                LLVMValueRef at[2] = { LLVMBuildLoad2(s->b, s->ptr, worker, "co.on"), s->hdl };
+                coro_call(s, coro_declare(s, "prismio_aio_yield", LLVMVoidTypeInContext(s->c),
+                                          two, 2), at, 2);
+            } else {
+                coro_call(s, coro_declare(s, suspension, LLVMVoidTypeInContext(s->c), params,
+                                          argc + 1), args, argc + 1);
+            }
             coro_suspend(s, NULL, NULL, 0, resumed);
         } else {
             long at = coro_find(&s->plain, callee);

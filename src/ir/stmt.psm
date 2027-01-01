@@ -1696,7 +1696,11 @@ internal fn irTaskScopeBegin(stmt: ASTNode) -> TaskScopeState {
         opener = "prismio_aio_scope_new"
         prefix = "aioscope."
     }
+    // A scope on a Runtime is opened with the Runtime's `slot`.
+    let mut runtime = ""
+    if (nodeExists(stmt.child2)) { runtime = generateExpression(ptr_to_node(stmt.child2)) }
     ir_call_begin()
+    if (nodeExists(stmt.child2)) { ir_call_arg("i32", runtime) }
     let scopeHandle = ir_get_temp_name(ir_call_end("ptr", opener))
     let name = prefix.concat(irTaskScopeCounter.toString())
     irTaskScopeCounter = irTaskScopeCounter + 1
