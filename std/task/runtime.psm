@@ -40,7 +40,8 @@ public struct Runtime {
 }
 
 // `threads` worker threads, started when a scope first opens on it. A task is started by any
-// of them and stays on that one, so tasks of a one-thread Runtime never run at the same time.
+// of them, and one woken by a channel may go on with another, unless it has a handle or a
+// scope that can cancel it. Tasks of a one-thread Runtime never run at the same time.
 public fn Runtime(threads: Int = 1) -> Runtime {
     return Runtime { slot: prismio_aio_runtime_new(threads), threads: threads }
 }

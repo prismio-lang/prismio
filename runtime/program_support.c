@@ -2364,7 +2364,7 @@ static int prismio_task_begin(PrismioTask* t) {
     // Publish the switch before the OS can run the new thread. Programs that
     // never spawn retain the direct process-local arena fast path.
     prismio_memory_threads_enable();
-    io_stdin_threaded = 1;
+    if (!io_stdin_threaded) io_stdin_threaded = 1;  /* first set before a second thread */
 
 #ifdef _WIN32
     t->thread = CreateThread(NULL, 0, prismio_task_entry, t, 0, NULL);
@@ -2682,8 +2682,14 @@ static int chan_claim(PrismioChan* c, int (*claim)(PrismioChan*, uint64_t*), uin
 
 /* A task waiting on a channel: a link in the channel's list, kept in the task's own frame. */
 struct AioWorker;
-typedef struct AioParked { struct AioParked* next; void* frame; struct AioWorker* worker; } AioParked;
-static void aio_wake_parked(struct AioWorker* owner, void* frame);
+typedef struct AioParked {
+    struct AioParked* next;
+    void* frame;
+    struct AioWorker* worker;   /* where it parked */
+    unsigned char follows;      /* the compiler's: a loop comes before the task's next wait */
+    unsigned char leaving;      /* `worker` has not yet returned from suspending it */
+} AioParked;
+static void aio_wake_parked(struct AioParked* task);
 
 /* Takes one parked task off the channel and queues it. Under the channel's lock. */
 static void chan_unpark(PrismioChan* c, int sending) {
@@ -2691,14 +2697,26 @@ static void chan_unpark(PrismioChan* c, int sending) {
     if (!task) return;
     c->parked[sending] = task->next;
     __atomic_sub_fetch(sending ? &c->senders_waiting : &c->receivers_waiting, 1, __ATOMIC_SEQ_CST);
-    aio_wake_parked(task->worker, task->frame);
+    aio_wake_parked(task);
+}
+
+/* The lock a task parks and is woken under, held for a few instructions: tried for a while
+ * before sleeping on it, which costs far more than the wait. */
+static inline void chan_lock(PrismioChan* c) {
+#ifndef _WIN32
+    for (int i = 0; i < 200; i++) {
+        if (pthread_mutex_trylock(&c->lock) == 0) return;
+        chan_relax();
+    }
+#endif
+    PRISMIO_MUTEX_LOCK(&c->lock);
 }
 
 // A message just went in or came out: wakes one sleeper it lets go, if there is one. Under
 // the lock, so a sleeper that looked before the publish is in its wait by now.
 static void chan_wake(PrismioChan* c, int* waiting, PRISMIO_COND_T* cond) {
     if (__atomic_load_n(waiting, __ATOMIC_SEQ_CST) == 0) return;
-    PRISMIO_MUTEX_LOCK(&c->lock);
+    chan_lock(c);
     chan_unpark(c, cond == &c->not_full);
     PRISMIO_COND_SIGNAL(cond);
     PRISMIO_MUTEX_UNLOCK(&c->lock);
@@ -3115,10 +3133,10 @@ typedef struct AioLaneChunk { struct AioLaneChunk *next; unsigned begin, end; Pr
 typedef struct { long long millis; AioLaneChunk *head, *tail; } AioLane;
 
 /* A Runtime has `threads` workers, each a scheduler of its own: ready queue, timers and
- * poller. **A task that has started stays on its worker**, so a switch takes no lock and
- * nothing it is suspended on is published to another thread. What crosses threads is each
- * scope's blocks of spawns and its count, the spawns a worker has claimed and not started,
- * which an idle one takes, and the lists that wake a worker. */
+ * poller. **A task leaves the thread it parked on only when a channel wakes it**, so a switch
+ * between ready tasks takes no lock. What crosses threads is each scope's blocks of spawns and
+ * its count, the spawns a worker has claimed and not started and the one woken task it holds,
+ * either of which an idle one takes, and the lists that wake a worker. */
 #define AIO_ASLEEP 1            /* the worker waits on its `work` */
 #define AIO_ASLEEP_IN_POLLER 2  /* or in its poller, for a socket too */
 #define AIO_CHECK_EVERY 61 /* resumes between looks at the spawns and the clock */
@@ -3192,13 +3210,21 @@ typedef struct AioWorker {
     pthread_cond_t work;
     /* Written by others, the lists under `aio_lock`. */
     _Alignas(128) atomic_int asleep; /* set by the worker, cleared by who wakes it */
-    atomic_int woken_any, requests, closed_any;
-    void **woken;                   /* parked tasks another thread let go on */
-    size_t woken_count, woken_cap;
+    atomic_int requests, closed_any;
+    /* Parked tasks another thread let go on, newest first, through their own nodes. */
+    _Alignas(128) _Atomic(struct AioParked *) woken;
     AioArm *arms;                   /* scope limits it has yet to set */
     size_t arm_count, arm_cap;
     int *closed;                    /* descriptors another thread closed */
     size_t closed_count, closed_cap;
+    /* A woken task this thread holds, to run next or to lose to an idle one: an `AioParked`,
+     * with bit 0 set when a peer may take it at once. Only its thread fills it. */
+    _Alignas(128) _Atomic(uintptr_t) held;
+    atomic_uint steps;              /* tasks resumed, which a peer watches */
+    struct AioParked *parking;      /* parked by the task that is running */
+    unsigned char follows;          /* the hint of the channel operation that is running */
+    unsigned char watches;          /* it is the group's watcher */
+    unsigned quiet;                 /* naps it has taken that found nothing held */
     /* Spawns claimed and not started, under `fresh_lock`: its own, and an idle peer's. */
     _Alignas(128) atomic_int fresh_lock;
     atomic_uint fresh_count;
@@ -3213,6 +3239,8 @@ struct AioGroup {
     AioWorker **workers;
     PrismioAioScope *scopes;        /* the open ones, under aio_lock */
     AioGroup *idle_next;
+    atomic_int spawns;              /* set by a spawn, cleared by who looks */
+    _Alignas(128) atomic_int watching;  /* set while one idle worker naps over what peers hold */
     _Alignas(128) atomic_int sleepers;
 };
 typedef struct { int threads, open; AioGroup *group; } AioRuntime;
@@ -4101,12 +4129,15 @@ static unsigned aio_claim(PrismioAioScope *s, void **into, unsigned most) {
  * with none claimed takes its share of what waits, where an idle one can take it back. */
 static void aio_take_spawns(AioWorker *w) {
     AioGroup *g = w->group;
+    if (!atomic_load_explicit(&g->spawns, memory_order_relaxed)) return;
     if (g->threads == 1) {
         void *taken[AIO_CHECK_EVERY];
         pthread_mutex_lock(&aio_lock);
+        atomic_store(&g->spawns, 0);
         for (PrismioAioScope *s = g->scopes; s; s = s->next) {
             unsigned n = aio_claim(s, taken, AIO_CHECK_EVERY);
             for (unsigned i = 0; i < n; i++) aio_push_ready(w, taken[i]);
+            if (aio_spawns_waiting(s)) atomic_store(&g->spawns, 1);
         }
         pthread_mutex_unlock(&aio_lock);
         return;
@@ -4116,11 +4147,14 @@ static void aio_take_spawns(AioWorker *w) {
     unsigned count = 0;
     pthread_mutex_lock(&aio_lock);
     unsigned long long waiting = 0;
+    atomic_store(&g->spawns, 0);
     for (PrismioAioScope *s = g->scopes; s; s = s->next) waiting += aio_spawns_waiting(s);
     unsigned long long share = waiting / (unsigned)g->threads;
     unsigned most = share > AIO_FRESH ? AIO_FRESH : share ? (unsigned)share : 1;
     for (PrismioAioScope *s = g->scopes; s && count < most; s = s->next)
         count += aio_claim(s, taken + count, most - count);
+    for (PrismioAioScope *s = g->scopes; s; s = s->next)
+        if (aio_spawns_waiting(s)) { atomic_store(&g->spawns, 1); break; }
     pthread_mutex_unlock(&aio_lock);
     if (!count) return;
     aio_fresh_lock(w);
@@ -4131,10 +4165,26 @@ static void aio_take_spawns(AioWorker *w) {
     if (count > 1 && atomic_load(&g->sleepers)) aio_wake_one(g);
 }
 
+static int aio_any_held(AioGroup *g) {
+    for (int i = 0; i < g->threads; i++)
+        if (atomic_load(&g->workers[i]->held)) return 1;
+    return 0;
+}
+
+/* A task being handed over, or one merely held with no watcher to mind it. */
+static int aio_held_waits(AioGroup *g) {
+    for (int i = 0; i < g->threads; i++) {
+        uintptr_t bits = atomic_load(&g->workers[i]->held);
+        if (bits && ((bits & 1) || !atomic_load(&g->watching))) return 1;
+    }
+    return 0;
+}
+
 /* Whether there is anything for a worker about to sleep. Under aio_lock. */
 static int aio_work_waits(AioWorker *w) {
     AioGroup *g = w->group;
-    if (atomic_load(&w->woken_any) || atomic_load(&w->requests)) return 1;
+    if (atomic_load(&w->woken) || atomic_load(&w->requests)) return 1;
+    if (aio_held_waits(g)) return 1;
     for (PrismioAioScope *s = g->scopes; s; s = s->next)
         if (aio_spawns_waiting(s)) return 1;
     for (int i = 0; i < g->threads; i++)
@@ -4218,8 +4268,71 @@ static void aio_finish_done(AioWorker *w) {
 static void aio_take_woken(AioWorker *w);
 static void aio_take_requests(AioWorker *w);
 
+/* ---- Moving a woken task ----------------------------------------------------- */
+
+/* A task parked on a channel may go on with another thread than the one it parked on: that
+ * keeps tasks that pass messages on one thread, and spreads them where there is work for
+ * several. One with a record (a handle, or a scope that can be cancelled) stays where it is,
+ * and so does every task on WebAssembly. Nothing else a suspended task holds belongs to a
+ * thread: an arena cannot be open across an `await`, and socket registrations and timers are
+ * made where the wait is. */
+#ifdef __wasi__
+#define AIO_MOVES 0
+#else
+#define AIO_MOVES 1
+#endif
+/* How long a thread may be on one task before an idle one takes what it holds, how long the
+ * watcher naps between looks, and how many looks find nothing before it sleeps. */
+#define AIO_GRACE_NS 3000
+#define AIO_NAP_NS 30000
+#define AIO_QUIET_NAPS 32
+#define AIO_HELD(bits) ((AioParked *)((bits) & ~(uintptr_t)1))
+
+/* The frame of a woken task, once the thread that parked it has left it. `w` is the thread
+ * that is to queue or run it: on its own, that is already so. */
+static void *aio_woken_frame(AioWorker *w, AioParked *task) {
+    if (task->worker != w)
+        while (__atomic_load_n(&task->leaving, __ATOMIC_ACQUIRE)) chan_relax();
+    return task->frame;
+}
+
+/* The running task has suspended: one it parked may now be resumed elsewhere. */
+static inline void aio_left(AioWorker *w) {
+    if (__builtin_expect(!w->parking, 1)) return;
+    __atomic_store_n(&w->parking->leaving, 0, __ATOMIC_RELEASE);
+    w->parking = NULL;
+}
+
+static void *aio_take_held(AioWorker *w) {
+    if (!atomic_load_explicit(&w->held, memory_order_relaxed)) return NULL;
+    uintptr_t bits = atomic_exchange_explicit(&w->held, 0, memory_order_acquire);
+    return bits ? aio_woken_frame(w, AIO_HELD(bits)) : NULL;
+}
+
+/* A task a peer holds and is not about to run: at once when it says so, else once the peer
+ * has stayed on one task for the grace time. */
+static __attribute__((noinline)) void *aio_steal_held(AioWorker *w) {
+    AioGroup *g = w->group;
+    for (int i = 0; i < g->threads; i++) {
+        AioWorker *peer = g->workers[i];
+        if (peer == w) continue;
+        uintptr_t bits = atomic_load_explicit(&peer->held, memory_order_relaxed);
+        if (!bits) continue;
+        if (!(bits & 1)) {
+            unsigned steps = atomic_load_explicit(&peer->steps, memory_order_relaxed);
+            for (long long until = aio_now() + AIO_GRACE_NS; aio_now() < until;) chan_relax();
+            if (atomic_load_explicit(&peer->steps, memory_order_relaxed) != steps) continue;
+        }
+        if (atomic_compare_exchange_strong(&peer->held, &bits, 0))
+            return aio_woken_frame(w, AIO_HELD(bits));
+    }
+    return NULL;
+}
+
 /* Runs a task until it next suspends or ends. */
 static inline void aio_step(AioWorker *w, void *item) {
+    atomic_store_explicit(&w->steps, atomic_load_explicit(&w->steps, memory_order_relaxed) + 1,
+                          memory_order_relaxed);
     /* A task with no record writes nothing here. */
     if (__builtin_expect((uintptr_t)item & 1, 0)) {
         AioRecord *r = (AioRecord *)((uintptr_t)item & ~(uintptr_t)1);
@@ -4231,6 +4344,7 @@ static inline void aio_step(AioWorker *w, void *item) {
         w->current = NULL;
     } else {
         aio_resume(item);
+        aio_left(w);
         if (__builtin_expect(w->done_scope != NULL, 0)) aio_finish_done(w);
     }
 }
@@ -4247,6 +4361,9 @@ static __attribute__((noinline)) void aio_look(AioWorker *w) {
         if (started) aio_push_ready(w, started);
     }
     aio_take_woken(w);
+    /* Behind a queue that never empties, the held task joins it. */
+    void *held = aio_take_held(w);
+    if (held) aio_push_ready(w, held);
     aio_take_requests(w);
 #ifndef __wasi__
     aio_forget_closed(w);
@@ -4266,6 +4383,60 @@ static __attribute__((noinline)) void aio_look(AioWorker *w) {
     }
 }
 
+/* A wake that arrives within this long costs neither side a system call. A task that hands
+ * messages to one on another thread waits about this long for each, many times over. */
+#define AIO_LINGER_NS 20000
+
+/* Watches for a wake before sleeping: 1 if one came, or a task a peer is handing over. */
+static __attribute__((noinline)) int aio_linger(AioWorker *w) {
+    if (w->io_waiting) return 0;        /* a socket is only seen from the poller */
+    long long until = aio_now() + AIO_LINGER_NS;
+    do {
+        for (int i = 0; i < 64; i++) {
+            if (atomic_load_explicit(&w->woken, memory_order_relaxed)
+                || atomic_load_explicit(&w->requests, memory_order_relaxed)) return 1;
+            chan_relax();
+        }
+        for (int i = 0; i < w->group->threads; i++)
+            if (atomic_load_explicit(&w->group->workers[i]->held, memory_order_relaxed) & 1) return 1;
+    } while (aio_now() < until);
+    return 0;
+}
+
+/* Gives the watch up, to a sleeper if something is still held. */
+static void aio_unwatch(AioWorker *w) {
+    AioGroup *g = w->group;
+    w->watches = 0;
+    atomic_store(&g->watching, 0);
+    if (atomic_load(&g->sleepers) && aio_any_held(g)) aio_wake_one(g);
+}
+
+/* A task a thread holds without handing it over is looked after by one idle thread, which
+ * naps between looks: signalling a sleeper at each hand-off would cost the busy thread a
+ * system call every few microseconds. 1 once it has napped, 0 when this thread is to sleep. */
+static __attribute__((noinline)) int aio_nap(AioWorker *w) {
+    AioGroup *g = w->group;
+    if (!AIO_MOVES || g->threads == 1 || w->io_waiting) {
+        if (w->watches) aio_unwatch(w);
+        return 0;
+    }
+    if (!w->watches) {
+        if (!aio_any_held(g) || atomic_exchange(&g->watching, 1)) return 0;
+        w->watches = 1;
+        w->quiet = 0;
+    }
+    if (aio_any_held(g)) w->quiet = 0;
+    else if (++w->quiet > AIO_QUIET_NAPS) {
+        aio_unwatch(w);
+        return 0;
+    }
+#ifndef _WIN32
+    struct timespec nap = { 0, AIO_NAP_NS };
+    nanosleep(&nap, NULL);
+#endif
+    return 1;
+}
+
 static void *aio_worker(void *made) {
     AioWorker *w = made;
     aio_me = w;
@@ -4274,7 +4445,8 @@ static void *aio_worker(void *made) {
         /* A run of ready tasks, up to the next look, with nothing else asked in between. */
         void *item;
         int left = AIO_CHECK_EVERY;
-        while (left && (item = aio_take(w))) {
+        if (__builtin_expect(w->watches, 0) && !aio_none(&w->ready)) aio_unwatch(w);
+        while (left && ((item = aio_take(w)) || (item = aio_take_held(w)))) {
             aio_step(w, item);
             left--;
         }
@@ -4282,9 +4454,17 @@ static void *aio_worker(void *made) {
          * claimed and unstarted there is work in hand. */
         if (!left || !atomic_load_explicit(&w->fresh_count, memory_order_relaxed)) aio_look(w);
         if (!(item = aio_take(w))) item = aio_fresh_take(w);
-        if (!item && w->group->threads > 1) item = aio_steal(w);
-        if (item) aio_step(w, item);
-        else aio_idle(w);
+        if (!item) item = aio_take_held(w);
+        if (!item && w->group->threads > 1) {
+            item = aio_steal(w);
+            if (!item) item = aio_steal_held(w);
+        }
+        if (item) {
+            if (w->watches) aio_unwatch(w);
+            aio_step(w, item);
+            continue;
+        }
+        if (!aio_linger(w) && !aio_nap(w)) aio_idle(w);
     }
     return NULL;
 }
@@ -4304,6 +4484,7 @@ static AioGroup *aio_group_new(int threads) {
     g->threads = threads;
     g->workers = workers;
     atomic_init(&g->sleepers, 0);
+    atomic_init(&g->spawns, 0);
     for (int i = 0; i < threads; i++) {
         AioWorker *w = aligned_alloc(_Alignof(AioWorker), sizeof(*w));
         if (!w) { fputs("runtime error: out of memory for tasks\n", stderr); exit(1); }
@@ -4321,7 +4502,7 @@ static AioGroup *aio_group_new(int threads) {
     /* Before a thread can run, as for a `spawn`: the allocator and stdin take their locked
      * paths only once told there is a second thread. */
     prismio_memory_threads_enable();
-    io_stdin_threaded = 1;
+    if (!io_stdin_threaded) io_stdin_threaded = 1;  /* first set before a second thread */
     /* Once every worker is listed: each looks at its peers. They wait for the lock. */
     for (int i = 0; i < threads; i++) {
         pthread_t thread;
@@ -4408,6 +4589,8 @@ void prismio_aio_spawn(void *scope, void *frame, PrismioCoroFn resume, PrismioCo
     AioSpawns *tail = s->tail;
     tail->at[s->filled] = item;
     atomic_store(&tail->end, ++s->filled);
+    /* After the end: a worker that clears this first sees the spawn, or is told of it. */
+    if (!atomic_load(&s->group->spawns)) atomic_store(&s->group->spawns, 1);
     if (__builtin_expect(atomic_load(&s->group->sleepers), 0)) aio_wake_one(s->group);
 }
 
@@ -4584,26 +4767,72 @@ static void aio_take_requests(AioWorker *w) {
     tmp_free(woken);
 }
 
-/* Queues a task that was parked on a channel. Its worker queues its own; any other thread
- * leaves it where that worker looks, and wakes it. */
-static void aio_wake_parked(AioWorker *owner, void *frame) {
-    if (aio_me == owner) { aio_push_ready(owner, frame); return; }
+/* Leaves a task where its worker looks, and wakes that worker. From any other thread. */
+static void aio_send_home(AioParked *task) {
+    AioWorker *owner = task->worker;
+    AioParked *top = atomic_load_explicit(&owner->woken, memory_order_relaxed);
+    do task->next = top;
+    while (!atomic_compare_exchange_weak(&owner->woken, &top, task));
+    /* Sequentially consistent, as the sleeper's store and look: one of the two sees the
+     * other, so the lock is only taken for a worker that is asleep. */
+    if (!atomic_load(&owner->asleep)) return;
     pthread_mutex_lock(&aio_lock);
-    if (owner->woken_count == owner->woken_cap)
-        owner->woken = aio_grow(owner->woken, &owner->woken_cap, sizeof(*owner->woken));
-    owner->woken[owner->woken_count++] = frame;
-    atomic_store(&owner->woken_any, 1);
     aio_wake_locked(owner);
     pthread_mutex_unlock(&aio_lock);
 }
 
+/* Takes over a task that `me` woke, if this thread is where it had better be: 0 otherwise. */
+static int aio_hold(AioWorker *me, AioParked *task) {
+    AioGroup *g = me->group;
+    uintptr_t bits = (uintptr_t)task;
+    if (task->follows || me->follows) {
+        /* Work ahead. A woken task with none of its own stays where it was; one with work
+         * goes to a thread that is free: its own if that is asleep, else whoever takes it. */
+        if (!task->follows) return 0;
+        if (task->worker != me && atomic_load(&task->worker->asleep)) return 0;
+        if (!atomic_load(&g->sleepers) && !atomic_load(&g->watching)) return 0; /* none free */
+        bits |= 1;
+    }
+    uintptr_t old = atomic_exchange(&me->held, bits);
+    if (old) {
+        /* One at a time: the one before runs here only if nothing else is waiting to. */
+        AioParked *before = AIO_HELD(old);
+        if (aio_none(&me->ready)) aio_push_ready(me, aio_woken_frame(me, before));
+        else if (before->worker == me) aio_push_ready(me, before->frame);
+        else aio_send_home(before);
+    }
+    if (atomic_load(&g->sleepers) && ((bits & 1) || !atomic_load(&g->watching))) aio_wake_one(g);
+    return 1;
+}
+
+/* Queues a task that was parked on a channel: with the thread that woke it, or back where it
+ * parked. */
+static void aio_wake_parked(AioParked *task) {
+    AioWorker *owner = task->worker;
+    AioWorker *me = aio_me;
+    if (AIO_MOVES && me && me->group == owner->group && me->group->threads > 1
+        && !((uintptr_t)task->frame & 1) && aio_hold(me, task))
+        return;
+    if (me == owner) { aio_push_ready(owner, task->frame); return; }
+    aio_send_home(task);
+}
+
 static void aio_take_woken(AioWorker *w) {
-    if (!atomic_load_explicit(&w->woken_any, memory_order_acquire)) return;
-    pthread_mutex_lock(&aio_lock);
-    for (size_t i = 0; i < w->woken_count; i++) aio_push_ready(w, w->woken[i]);
-    w->woken_count = 0;
-    atomic_store(&w->woken_any, 0);
-    pthread_mutex_unlock(&aio_lock);
+    if (!atomic_load_explicit(&w->woken, memory_order_relaxed)) return;
+    AioParked *task = atomic_exchange_explicit(&w->woken, NULL, memory_order_acquire);
+    AioParked *first = NULL;
+    while (task) {
+        AioParked *next = task->next;
+        task->next = first;
+        first = task;
+        task = next;
+    }
+    /* Each node is its task's again once the task is on the queue: read first. */
+    while (first) {
+        AioParked *next = first->next;
+        aio_push_ready(w, first->frame);
+        first = next;
+    }
 }
 
 /* Claims a position for a task: 1 with it in `pos`, 0 when the channel is closed, -1 when
@@ -4612,6 +4841,7 @@ static int aio_chan_claim(PrismioChan* c, int sending, uint64_t* pos, void* fram
     int (*claim)(PrismioChan*, uint64_t*) = sending ? chan_claim_send : chan_claim_recv;
     AioWorker* w = aio_me;
     int* waiting = sending ? &c->senders_waiting : &c->receivers_waiting;
+    w->follows = task->follows;
     if (w->current && aio_is_cancelled(w->current)) {
         /* It may have been woken for a message it will not take: another waiter is. */
         chan_wake(c, waiting, sending ? &c->not_full : &c->not_empty);
@@ -4621,7 +4851,7 @@ static int aio_chan_claim(PrismioChan* c, int sending, uint64_t* pos, void* fram
     if (prismio_aio_should_yield()) { aio_push_ready(w, aio_mark(w, frame)); return -1; }
     int got = claim(c, pos);
     if (got != 0) return got > 0;
-    PRISMIO_MUTEX_LOCK(&c->lock);
+    chan_lock(c);
     __atomic_add_fetch(waiting, 1, __ATOMIC_SEQ_CST);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     got = claim(c, pos);
@@ -4629,6 +4859,8 @@ static int aio_chan_claim(PrismioChan* c, int sending, uint64_t* pos, void* fram
         task->frame = aio_mark(w, frame);
         task->worker = w;
         task->next = NULL;
+        task->leaving = AIO_MOVES && !w->current && w->group->threads > 1;
+        if (task->leaving) w->parking = task;
         if (w->current) {
             w->current->wait = AIO_WAIT_CHAN;
             w->current->channel = c;
@@ -4726,8 +4958,9 @@ static __attribute__((noinline)) void aio_sleep_task(AioWorker *w, void *frame, 
     if (!aio_push_lane(w, millis, deadline, frame)) aio_push_timer(w, deadline, frame);
 }
 
-/* The worker running this thread, NULL on any other. A coroutine that yields asks once, as it
- * starts: **a task never changes worker**, so its yields need no thread-local. */
+/* The worker running this thread, NULL on any other. A coroutine that yields asks as it
+ * starts and again after each channel wait or `await`, where it may have moved, so its
+ * yields read no thread-local. */
 void *prismio_aio_here(void) { return aio_me; }
 
 void prismio_aio_suspend_sleep(void *frame, long long millis);
@@ -4806,7 +5039,7 @@ static void aio_unsupported(void) {
     fputs("runtime error: tasks on a Runtime are not supported on Windows yet\n", stderr);
     exit(1);
 }
-static void aio_wake_parked(struct AioWorker* w, void* frame) { (void)w; (void)frame; }
+static void aio_wake_parked(struct AioParked* task) { (void)task; }
 int prismio_aio_chan_send(void* f, void* p, void* c, void* m) {
     (void)f; (void)p; (void)c; (void)m; aio_unsupported(); return 0;
 }
