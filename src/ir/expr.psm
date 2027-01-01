@@ -36,6 +36,10 @@ import aifcore.structure
 import common.builtin_names
 import common.lang_items
 import pir.plan
+import pir.ends
+import pir.signatures
+import pir.objects
+import pir.releases
 import std.sys
 
 // `and` / `or` with the right-hand side evaluated only when it can change the
@@ -343,6 +347,22 @@ internal fn irOwningAccumulator(name: String) -> Bool {
     return aif_binding_value_held(functionSymbolName(ptr_to_node(irFunctionDecl)), name) == 0
 }
 
+// Why no binding of `name` releases what the expression at `init` makes, for the leak list
+// (pir.leaks): the questions generateVariableDecl and irOwningAccumulator ask, first `no` first.
+internal fn irNameDeclines(name: String) -> String {
+    if (chainDropsName(irFunctionBody, name)) { return "its name is dropped explicitly on some path" }
+    if (chainReturnsAliasBeyondBare(irFunctionBody, name)) { return "a part of it, or another name for it, may be returned" }
+    if (chainAssignsAliasOf(irFunctionBody, name)) { return "it may be given to another name" }
+    if (chainRetainsAliasOf(irFunctionBody, name)) { return "a call may keep a part of it" }
+    if (irPartLeaves(name)) { return "a part of it may be used after it" }
+    if (chainAssignsName(irFunctionBody, name) == false) { return "" }
+    if (chainLendsToTask(irFunctionBody, name)) { return "its name is lent to a task and assigned again" }
+    if (chainTakesAddress(irFunctionBody, name)) { return "its name's address is taken and it is assigned again" }
+    if (chainAssignsUnowned(irFunctionBody, name)) { return "its name is also given a value it does not own" }
+    if (chainOutlivesAssignment(irFunctionBody, name)) { return "a view of it may outlive the next assignment" }
+    return "its name is assigned again, and what it held is not released"
+}
+
 // Whether some `spawn` in these statements is handed `name`, or anything read from it.
 private fn chainLendsToTask(head: Ptr, name: String) -> Bool {
     let mut p = head
@@ -481,6 +501,7 @@ private fn irViewedLocal(value: ASTNode) -> String {
 
 // `read`, copied where it views a local this function releases on its way out.
 internal fn irReturnedText(value: ASTNode, read: String) -> String {
+    if (pirOwnedCopies(node_to_ptr(value))) { return generateStringCopy(read) }
     let viewed = irViewedLocal(value)
     if (viewed.equals("") or ir_has_var_type(viewed) == 0 or ir_var_is_global(viewed) == 1
             or ir_binding_is_droppable(viewed) == 0) {
@@ -1518,6 +1539,7 @@ private fn irOwnedTemporaryKind(argNode: ASTNode) -> Int {
 }
 
 private fn generateOwnedTemporaryRelease(value: String, kind: Int, declType: String) {
+    releasesValue(value)
     // Released here already, so its arm must not release it again.
     for i in 0..<irArmCount {
         if (irArmValues[i].equals(value)) { irArmValues[i] = "".clone() }
@@ -1527,7 +1549,7 @@ private fn generateOwnedTemporaryRelease(value: String, kind: Int, declType: Str
     } else if (kind == IR_DROP_DATAVIEW) {
         ir_free_data_view(value)
     } else if (kind == IR_DROP_TYPED) {
-        ir_free_typed(value, releaseFnName(structTypeName(declType)))
+        ir_free_typed(value, releaseFnUsed(structTypeName(declType)))
     } else {
         ir_free_object(value)
     }
@@ -2094,10 +2116,11 @@ private fn generateHandedBackSinks(call: ASTNode, funcName: String, symbol: Stri
 // Whether a `sink` parameter is given a String read out of a field or an element, whose holder
 // still releases that text.
 private fn irGivesHeldText(param: ASTNode, value: ASTNode) -> Bool {
-    if (param.s2.equals("sink") == false or nodeHasType(value) == false
-            or nodeGetType(value).kind != TypeKind.STRING) {
-        return false
-    }
+    return param.s2.equals("sink") and irIsHeldText(value)
+}
+
+private fn irIsHeldText(value: ASTNode) -> Bool {
+    if (nodeHasType(value) == false or nodeGetType(value).kind != TypeKind.STRING) { return false }
     return value.kind == NodeKind.MEMBER_ACCESS_EXPR or value.kind == NodeKind.INDEX_EXPR
         or semaIsElementRead(value)
 }
@@ -4139,6 +4162,7 @@ internal fn spillOwnedFieldTemporary(init: ASTNode, value: String) -> String {
     ir_alloca(store, slot)
     ir_store(store, value, slot)
     ir_mark_droppable(name, kind)
+    releasesHeld(slot, node_to_ptr(init))
     return slot.clone()
 }
 
@@ -4157,8 +4181,9 @@ private fn irCopyFieldSource(init: ASTNode, structName: String, dest: String) {
     let src = generateExpression(init)
     ir_copy_struct(structName, dest, src)
     let owned = aif_owns_call_result_at_node(node_to_ptr(init))
+    if (owned != AIF_ELEM_NONE) { releasesValue(src) }
     if (owned == AIF_ELEM_TYPED) {
-        ir_free_typed(src, releaseFnName(structName))
+        ir_free_typed(src, releaseFnUsed(structName))
     } else if (owned != AIF_ELEM_NONE) {
         ir_free_object(src)
     }
@@ -4376,7 +4401,7 @@ private fn registerCyclicStruct(site: Ptr, structName: String, memName: String) 
     ir_call_arg("ptr", memName)
     ir_call_arg("ptr", ir_get_temp_name(childrenPtr))
     if (aif_type_releases(structName) == 1) {
-        let releasePtr = ir_func_addr(releaseFnName(structName))
+        let releasePtr = ir_func_addr(releaseFnUsed(structName))
         ir_call_arg("ptr", ir_get_temp_name(releasePtr))
     } else {
         ir_call_arg("ptr", "null")
@@ -5278,6 +5303,7 @@ private fn coalesceSpillFor(call: ASTNode, side: String) -> String {
         ir_store(key, "null", slot)
     }
     ir_mark_droppable(name, irOwnedTemporaryKind(node))
+    releasesHeld(slot, nodePtr)
     noteOptionalDropType(name, node)
     let spill = slot.concat("|", key)
     irCoalesceSpills = irCoalesceSpills.concat(id, "=", spill, ";")
@@ -5539,6 +5565,7 @@ private fn generateSpawn(expr: ASTNode) -> String {
             ir_alloca(store, slot)
             ir_store(store, argVal, slot)
             ir_mark_droppable(name, irOwnedTemporaryKind(argNode))
+            releasesHeld(slot, node_to_ptr(argNode))
             noteOptionalDropType(name, argNode)
             passTaskReference(store, ir_get_temp_name(ir_load(store, slot)))
         } else {
@@ -5921,7 +5948,7 @@ private fn generateUndeliveredRelease(call: ASTNode, status: String, message: St
     } else if (kind == IR_DROP_DATAVIEW) {
         ir_free_data_view(message)
     } else if (kind == IR_DROP_TYPED) {
-        ir_free_typed(message, releaseFnName(elemT.name))
+        ir_free_typed(message, releaseFnUsed(elemT.name))
     } else {
         ir_free_object(message)
     }
@@ -6164,7 +6191,7 @@ private fn generateCallCoreBuiltin(expr: ASTNode, funcName: String) -> String {
             } else if (kind == IR_DROP_DATAVIEW) {
                 ir_free_data_view(value)
             } else if (kind == IR_DROP_TYPED) {
-                ir_free_typed(value, releaseFnName(structTypeName(getExprType(argNode))))
+                ir_free_typed(value, releaseFnUsed(structTypeName(getExprType(argNode))))
             } else {
                 ir_free_object(value)
             }
@@ -7265,7 +7292,11 @@ private fn irHandedBackString(value: ASTNode) -> String {
 // `read`, copied where it leaves for somewhere its owner's release does not reach: a result,
 // a field, or a binding of an outer block.
 internal fn irKeptString(value: ASTNode, read: String) -> String {
-    if (irStringDiesWith(value) == false) { return read }
+    if (irStringDiesWith(value) == false) {
+        // What it is read out of is released by PIR alone (ir.objects).
+        if (pirOwnedCopies(node_to_ptr(value))) { return generateStringCopy(read) }
+        return read
+    }
     return irDetachedString(value, read)
 }
 
@@ -7712,7 +7743,10 @@ private fn generateCall(expr: ASTNode) -> String {
             ownedTempArgs.push(argIndex)
         }
         if (nodeExists(param) and irGivesHeldText(ptr_to_node(param), argNode)) {
-            if (irHandsTextBack(expr, calledSymbol)) {
+            if (aif_param_key_at(param) >= 0) {
+                // The callee releases what it is given, and the holder still has its own.
+                if (pirPlanIsTake(argPtr) == false) { argVal = generateStringCopy(argVal.clone()) }
+            } else if (irHandsTextBack(expr, calledSymbol)) {
                 handedTexts.push(argVal.clone())
             } else if (aif_fn_may_return_param(calledSymbol) == 0
                     and aif_call_arg_escapes(node_to_ptr(expr), argIndex) == 1) {
@@ -7743,7 +7777,7 @@ private fn generateCall(expr: ASTNode) -> String {
                 let mut element = argVal.clone()
                 if (nodeIsStringLiteralExpr(argPtr)) {
                     element = generateOwnedStringLiteral(element, argPtr)
-                } else if (aif_arg_copies_view(node_to_ptr(expr), argIndex) == 1) {
+                } else if (aif_arg_copies_view(node_to_ptr(expr), argIndex) == 1 or pirOwnedCopies(argPtr)) {
                     // An element read pushed as it is would put the block it read
                     // under a second owner, and both containers release theirs.
                     // Marked a view, it is copied into a block of its own on the
@@ -8151,6 +8185,7 @@ private fn generateCall(expr: ASTNode) -> String {
         elemOwn = AIF_ELEM_OBJECT
     }
     if (elemOwn != AIF_ELEM_NONE) {
+        releasesElements(node_to_ptr(expr))
         // A `List<String>` owns pairs rather than pointers: AIF_ELEM_STRING.
         let mut stampedOwn = elemOwn
         if (elemOwn == AIF_ELEM_OBJECT and listHoldsStrings(expr)) {
@@ -8167,7 +8202,7 @@ private fn generateCall(expr: ASTNode) -> String {
         if (elemOwn == AIF_ELEM_TYPED) {
             let etype = aif_elem_type_at_node(node_to_ptr(expr))
             if (etype.equals("") == false) {
-                let fnPtr = ir_func_addr(releaseFnName(etype))
+                let fnPtr = ir_func_addr(releaseFnUsed(etype))
                 ir_call_begin()
                 ir_call_arg("ptr", result)
                 ir_call_arg("ptr", ir_get_temp_name(fnPtr))
@@ -8202,6 +8237,16 @@ internal fn generateExpression(expr: ASTNode) -> String {
             return handed
         }
     }
+    let value = generateMadeExpression(expr)
+    if (releasesLogged() and (expr.kind == NodeKind.CALL_EXPR or expr.kind == NodeKind.STRUCT_LITERAL_EXPR
+            or expr.kind == NodeKind.DYN_CALL)) {
+        releasesMade(node_to_ptr(expr), value)
+        irObjectMade(expr, value)
+    }
+    return value
+}
+
+private fn generateMadeExpression(expr: ASTNode) -> String {
     match (expr.kind) {
         NodeKind.LITERAL_EXPR => { return generateLiteral(expr) }
 
@@ -8268,6 +8313,7 @@ private fn generateDynCall(e: ASTNode) -> String {
     let method = ir_get_temp_name(ir_ptr_slot(table, e.i1))
 
     let holds = ArgumentHolds { elements: [], modes: [] }
+    let held = pirMethodHeld(vtableDispatchName(vtableCallTrait(e), e.i1))
     ir_call_begin()
     ir_call_arg("ptr", value)
     let mut argPtr = e.child2
@@ -8283,6 +8329,9 @@ private fn generateDynCall(e: ASTNode) -> String {
             argVal = irGenerateHeldArgument(argNode, kept, holds)
         } else {
             argVal = generateExpression(argNode)
+            if (pirParamIn(held, position + 1) and irIsHeldText(argNode) and pirPlanIsTake(argPtr) == false) {
+                argVal = generateStringCopy(argVal.clone())
+            }
         }
         // `e.i2` marks the parameters that are `[T]` views (semaDynDispatch).
         if (position < 31 and (e.i2 & (1 << position)) != 0 and irIsSizedArray(argNode)) {

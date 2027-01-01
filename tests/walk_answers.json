@@ -97,7 +97,7 @@
  "owned test_783_pir_dispatch.psm []": [0, "971\nonly small at 1\nit is large at 9\n", null],
  "remainder forms": [[0, 24, 0], [0, 6, 0]],
  "return paths ledger": ["75", "44", "31", "0"],
- "stored test_824_pir_stored_values.psm": [0, ["38", "110", "251", "true a name longer than twelve bytes yes z f l r", "false a name longer than twelve bytes", "expected an error saying `c`, and nothing said it", "expected b saying `d` here", "37", "20", "69", "274", "a value longer than twelve", "0"], ["72", "70", "2", "0"]],
+ "stored test_824_pir_stored_values.psm": [0, ["38", "110", "251", "true a name longer than twelve bytes yes z f l r", "false a name longer than twelve bytes", "expected an error saying `c`, and nothing said it", "expected b saying `d` here", "37", "20", "69", "274", "a value longer than twelve", "0"], ["72", "72", "0", "0"]],
  "stored test_825_pir_nullable_pointers.psm": [0, ["11", "100", "101"], ["8", "8", "0", "0"]],
  "stored test_826_pir_copied_struct.psm": [0, ["55", "103103"], ["19", "19", "0", "0"]],
  "stored test_827_pir_optional_questions.psm": [0, ["110", "101", "12045", "33", "339"], ["11", "11", "0", "0"]],

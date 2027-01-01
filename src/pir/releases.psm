@@ -1,0 +1,174 @@
+// What codegen really released, by the expression that made each value: the record the leak list
+// (pir.leaks) reads. Kept only for `--pir-coverage`; every other build leaves it off, and each
+// function here then returns at once.
+//
+// A value is known by the name codegen gave it, or by the slot it was stored in. Both are names
+// within one function, so they are forgotten as the next one begins.
+
+import std.map
+import std.string
+import std.sys
+import ast.nodes
+
+private let mut logging = false
+private let mut explaining = false
+private let mut madeBy: HashMap<String, U64>
+private let mut nodes: HashMap<U64, Ptr>
+private let mut slots: Vec<String>
+private let mut slotHolds: Vec<U64>
+private let mut released: HashMap<U64, Int>
+// The collections told how to release their elements.
+private let mut owning: HashMap<U64, Int>
+// The struct types some release runs the fields of.
+private let mut types: HashMap<String, Int>
+// The functions whose `return` copies a String out of a value they release.
+private let mut copying: HashMap<String, Int>
+// Why codegen left a binding or a store alone.
+private let mut declined: HashMap<U64, String>
+// Each release emitted: what made the value it ends, any of several where one name was given more
+// than one, and the jump it is emitted for (0 for a release where control goes on).
+private let mut events: Vec<PirReleased>
+private let mut jump: U64
+private let mut jumpLine = 0
+// The releases of something no expression of the program is known to have made.
+private let mut unnamed: Vec<String>
+
+public struct PirReleased {
+    public made: Vec<U64>,
+    // The first of them.
+    public first: Ptr,
+    public jump: U64,
+    public line: Int
+}
+
+// Starts the record. `explained` adds what only `--pir-coverage` reads and is costly to ask: why
+// codegen declined what it did.
+public fn releasesLog(explained: Bool) {
+    logging = true
+    explaining = explained
+    nodes = HashMap<U64, Ptr>()
+    madeBy = HashMap<String, U64>()
+    slots = []
+    slotHolds = []
+    released = HashMap<U64, Int>()
+    owning = HashMap<U64, Int>()
+    declined = HashMap<U64, String>()
+    types = HashMap<String, Int>()
+    copying = HashMap<String, Int>()
+    events = []
+    unnamed = []
+    jump = 0
+}
+
+public fn releasesLogged() -> Bool { return logging }
+
+public fn releasesExplained() -> Bool { return explaining }
+
+public fn releasesFunction() {
+    if (logging == false) { return }
+    madeBy = HashMap<String, U64>()
+    slots = []
+    slotHolds = []
+    jump = 0
+}
+
+// The step being emitted belongs to the statement at `at`.
+public fn releasesAt(at: Ptr) {
+    if (logging == false) { return }
+    jump = 0
+    if (nodeIsNull(at)) { return }
+    let kind = ptr_to_node(at).kind
+    if (kind == NodeKind.RETURN_STATEMENT or kind == NodeKind.BREAK_STATEMENT or kind == NodeKind.CONTINUE_STATEMENT) {
+        jump = addressOf(at) as U64
+        jumpLine = ptr_to_node(at).line
+    }
+}
+
+// `value` is what the expression at `node` made.
+public fn releasesMade(node: Ptr, value: String) {
+    if (logging == false or value.length == 0) { return }
+    madeBy.set(value.clone(), addressOf(node) as U64)
+    nodes.set(addressOf(node) as U64, node)
+}
+
+// The binding in `slot` is given what the expression at `node` makes.
+public fn releasesHeld(slot: String, node: Ptr) {
+    if (logging == false or nodeIsNull(node)) { return }
+    slots.push(slot.clone())
+    slotHolds.push(addressOf(node) as U64)
+    nodes.set(addressOf(node) as U64, node)
+}
+
+public fn releasesValue(value: String) {
+    if (logging == false) { return }
+    let node = madeBy.getOr(value.clone(), 0)
+    if (node == 0) {
+        unnamed.push(value.clone())
+        return
+    }
+    released.set(node, 1)
+    if (explaining) { events.push(PirReleased { made: [node], first: nodes.getOr(node, ptr_null()), jump: 0, line: 0 }) }
+}
+
+public fn releasesSlot(slot: String) {
+    if (logging == false) { return }
+    let mut made: Vec<U64> = []
+    for i in 0..<slots.length {
+        if (slots[i].equals(slot) == false) { continue }
+        released.set(slotHolds[i], 1)
+        made.push(slotHolds[i])
+    }
+    if (made.length == 0) {
+        // A loop's cache for a list it never makes again is empty.
+        if (slot.startsWith("$reuse.") == false) { unnamed.push(slot.clone()) }
+    } else if (explaining) {
+        let first = nodes.getOr(made[0], ptr_null())
+        events.push(PirReleased { made: made, first: first, jump: jump, line: jumpLine })
+    }
+}
+
+public fn releasesElements(node: Ptr) {
+    if (logging) { owning.set(addressOf(node) as U64, 1) }
+}
+
+public fn releasesDeclined(node: Ptr, why: String) {
+    if (logging) { declined.set(addressOf(node) as U64, why.clone()) }
+}
+
+// What the field store to `target` overwrites is released.
+public fn releasesDisplacedAt(target: Ptr) {
+    if (logging) { released.set(addressOf(target) as U64, 1) }
+}
+
+public fn releasesType(name: String) {
+    if (logging) { types.set(name.clone(), 1) }
+}
+
+public fn releasesCopiedBy(symbol: String) {
+    if (logging) { copying.set(symbol.clone(), 1) }
+}
+
+public fn releasesEventCount() -> Int { return events.length }
+
+public fn releasesEvent(at: Int) -> PirReleased {
+    let event = events[at]
+    return PirReleased { made: event.made.clone(), first: event.first, jump: event.jump, line: event.line }
+}
+
+public fn releasesUnnamedCount() -> Int { return unnamed.length }
+
+public fn releasesUnnamed() -> Vec<String> { return unnamed.clone() }
+
+public fn releasesHasType(name: String) -> Bool { return types.contains(name.clone()) }
+
+public fn releasesHasCopiedBy(symbol: String) -> Bool { return copying.contains(symbol.clone()) }
+
+// What the expression at `node` makes is released where PIR put it (ir.objects).
+public fn releasesPlacedFor(node: Ptr) { if (logging) { released.set(addressOf(node) as U64, 1) } }
+
+public fn releasesHas(node: Ptr) -> Bool { return released.contains(addressOf(node) as U64) }
+
+public fn releasesHasElements(node: Ptr) -> Bool { return owning.contains(addressOf(node) as U64) }
+
+// "" where codegen gave no reason.
+public fn releasesWhyNot(node: Ptr) -> String { return declined.getOr(addressOf(node) as U64, "") }

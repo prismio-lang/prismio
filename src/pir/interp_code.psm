@@ -14,6 +14,7 @@ import pir.interp_views
 import pir.types
 import pir.graph
 import pir.builder
+import pir.elaborate
 import pir.interp_types
 import pir.interp_heap
 import pir.interp_ops
@@ -37,7 +38,9 @@ public enum PirStep {
     // Go to `x` unless registers `node` and `y` hold the same.
     CASE_VALUE,
     RETURN,
-    UNREACHED
+    UNREACHED,
+    // Register `x` ends here (pir.elaborate), at node `node`.
+    END
 }
 
 public struct PirCode {
@@ -65,7 +68,9 @@ private struct PirLayout {
     head: Vec<Int>,
     // Jumps waiting for the end of the branch or loop node they leave.
     waiting: Vec<Int>,
-    waitingFor: Vec<Int>
+    waitingFor: Vec<Int>,
+    // Per node: the values that end before it, when it is an exit, or after it.
+    ending: Vec<Vec<Int>>
 }
 
 // What the interpreter knows beyond one function.
@@ -75,11 +80,38 @@ public struct PirTables {
     public literals: Vec<I64>,
     public reasons: Vec<String>,
     // Immutable strings the program's literals stand for, by text.
-    public strings: HashMap<String, I64>
+    public strings: HashMap<String, I64>,
+    // Each function's ends, when the run applies them; empty otherwise.
+    public ends: Vec<Vec<PirEnd>>
 }
 
 private fn pirCodeNew() -> PirCode {
     return PirCode { step: [], node: [], x: [], y: [], pool: [], lastPin: [], frame: [] }
+}
+
+// Which values end at each node. A String is left out, since a copy the compiled program makes of
+// one is the same object here, and so is an end that takes a flag.
+private fn pirEndingAt(program: PirProgram, tables: PirTables, index: Int) -> Vec<Vec<Int>> {
+    let mut ending: Vec<Vec<Int>> = []
+    if (tables.ends.length == 0) { return ending }
+    let f = program.funcs[index]
+    repeat(f.op.length) {
+        let list: Vec<Int> = []
+        ending.push(list)
+    }
+    for end in tables.ends[index] {
+        if (end.why.equals("") == false or pirIsText(program.types, f.valType[end.value])) { continue }
+        let dropped = end.kind == PirEndKind.PLANNED and f.op[end.node] == PirOp.CALL
+        if (end.kind == PirEndKind.LEAVING or end.kind == PirEndKind.PAST or end.kind == PirEndKind.GIVEN_BACK or dropped) {
+            ending[end.node].push(end.value)
+        }
+    }
+    return ending
+}
+
+private fn pirLayEnds(code: PirCode, layout: PirLayout, node: Int) {
+    if (layout.ending.length == 0) { return }
+    for value in layout.ending[node] { pirEmit(code, PirStep.END, node, value, 0) }
 }
 
 private fn pirEmit(code: PirCode, step: PirStep, node: Int, x: Int, y: Int) -> Int {
@@ -114,7 +146,7 @@ public fn pirCompileFunction(program: PirProgram, shapes: PirShapes, heap: PirHe
     for value in 0..<f.valDef.length { code.frame.push(0 as I64) }
     pirShapesClassify(shapes, program.types)
 
-    let layout = PirLayout { trapStart: [], trapCount: [], trapPlaced: [], traps: [], copied: [], head: [], waiting: [], waitingFor: [] }
+    let layout = PirLayout { trapStart: [], trapCount: [], trapPlaced: [], traps: [], copied: [], head: [], waiting: [], waitingFor: [], ending: pirEndingAt(program, tables, index) }
     for r in 0..<f.regKind.length {
         layout.trapStart.push(0)
         layout.trapCount.push(0)
@@ -273,7 +305,10 @@ private fn pirLayNode(program: PirProgram, shapes: PirShapes, tables: PirTables,
             pirLand(code, layout, node)
         }
         PirOp.EXIT => { pirLayExit(f, code, layout, node) }
-        PirOp.CALL => { pirLayCall(program, tables, f, code, node) }
+        PirOp.CALL => {
+            pirLayCall(program, tables, f, code, node)
+            pirLayEnds(code, layout, node)
+        }
         PirOp.CONST => { }
         PirOp.ENUM_CONST => {
             if (shapes.enumValues.contains(f.nodeName[node].clone()) == false) {
@@ -371,6 +406,7 @@ private fn pirLayCall(program: PirProgram, tables: PirTables, f: PirFunc, code: 
 
 private fn pirLayExit(f: PirFunc, code: PirCode, layout: PirLayout, node: Int) {
     pirLayTraps(f, code, layout, f.nodeRegion[node], node)
+    pirLayEnds(code, layout, node)
     let port = f.nodePort[node]
     let target = f.nodeTarget[node]
     if (port == PirPort.RETURN as Int) {
@@ -394,7 +430,7 @@ private fn pirLayBranch(program: PirProgram, shapes: PirShapes, tables: PirTable
     let selectorType = f.valType[selector]
     let branch = f.nodeTarget[node]
     let mut open = true
-    for arm in (branch + 1)..<f.regKind.length {
+    for arm in (branch + 1)..<f.regEnd[branch] {
         if (f.regParent[arm] != branch) { continue }
         let label = f.regLabel[arm].clone()
         let mut test = -1

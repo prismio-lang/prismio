@@ -1,13 +1,15 @@
-// pir_verify (docs/spec/PIR.md §16.3), for what stage P0 builds: the region tree, the
+// pir_verify (docs/spec/PIR.md §16.3): the region tree, the
 // spine as a total order that defines every value before its use, exits that target an
 // ancestor's port with matching arguments, owned values crossing regions only through
 // ports (§4.5), no owned value made from a borrowed one, and (pir.verify_state) state
 // versions in a linear chain per place. A1, one consumer per owned value, and A4 are
-// counted and not enforced: no drops exist until P2, so most owned values have none yet.
+// counted and not enforced: PIR adds only the drops it can prove (§7.3), so most owned values have
+// no consumer. What the program itself reads after a call ended it is pir.verify_ends'.
 //
 // A finding is a compiler bug. It names the function and the source line.
 
 import std.string
+import ast.nodes
 import common.source_files
 import pir.types
 import pir.graph
@@ -24,6 +26,8 @@ public struct PirReport {
     public consumedMore: Int,
     // Operands that read an owned value after the spine entry that consumed it.
     public readAfterConsume: Int,
+    // Where a value has two consumers or is read after one: `file:line: in function: what`.
+    public broken: Vec<String>,
     // Owned values a loop's `next` passes that something else also consumed (A4).
     public carriedConsumed: Int,
     // `own ?w` values (§7.5).
@@ -31,7 +35,7 @@ public struct PirReport {
 }
 
 public fn pirVerifyProgram(program: PirProgram) -> PirReport {
-    let report = PirReport { findings: [], owned: 0, unconsumed: 0, consumedOnce: 0, consumedMore: 0,
+    let report = PirReport { findings: [], broken: [], owned: 0, unconsumed: 0, consumedOnce: 0, consumedMore: 0,
         readAfterConsume: 0, carriedConsumed: 0, witnessed: 0 }
     for i in 0..<program.funcs.length {
         if (program.funcs[i].refusal.equals("") == false) { continue }
@@ -47,14 +51,9 @@ internal fn pirFinding(f: PirFunc, report: PirReport, node: Int, message: String
     report.findings.push(place.concat(": in ", f.name, ": ", message))
 }
 
-// Whether `region` is `ancestor` or lies under it.
-private fn pirRegionWithin(f: PirFunc, reg: Int, ancestor: Int) -> Bool {
-    let mut r = reg
-    while (r >= 0) {
-        if (r == ancestor) { return true }
-        r = f.regParent[r]
-    }
-    return false
+private fn pirBroken(f: PirFunc, report: PirReport, node: Int, value: Int, what: String) {
+    report.broken.push(diag_file_path(f.file).concat(":", f.nodeLine[node].toString(), ": in ", f.name)
+        .concat(": %", value.toString(), " ", f.valName[value], " ", what))
 }
 
 private fn pirVerifyRegions(f: PirFunc, report: PirReport) {
@@ -69,6 +68,10 @@ private fn pirVerifyRegions(f: PirFunc, report: PirReport) {
             pirFinding(f, report, f.regNode[r], "region ".concat(r.toString(), " has no earlier parent"))
             continue
         }
+        // Depth-first numbering (`regEnd`): the region before is the parent or inside it.
+        let mut before = r - 1
+        while (before > parent) { before = f.regParent[before] }
+        if (before != parent) { pirFinding(f, report, f.regNode[r], "region ".concat(r.toString(), " is numbered out of order")) }
         if (f.regKind[r] == PirRegionKind.ARM and f.regKind[parent] != PirRegionKind.BRANCH) {
             pirFinding(f, report, f.regNode[r], "an arm is not inside a branch")
         }
@@ -151,7 +154,7 @@ private fn pirVisible(f: PirFunc, positions: Vec<Int>, value: Int, reg: Int, pos
         // A pure value is wherever its operands are. They are older than it, so this ends.
         let node = f.valDef[value]
         // A node that may trap is never lifted out of the region it sits in (§5).
-        if (f.nodeTarget[node] >= 0 and pirRegionWithin(f, reg, f.nodeTarget[node]) == false) { return false }
+        if (f.nodeTarget[node] >= 0 and pirWithin(f, reg, f.nodeTarget[node]) == false) { return false }
         for i in 0..<f.opCount[node] {
             let operand = pirOperandAt(f, node, i)
             if (operand >= value) { return false }
@@ -258,7 +261,7 @@ private fn pirVerifyPassed(f: PirFunc, report: PirReport, node: Int, value: Int,
 private fn pirVerifyExit(types: PirTypes, f: PirFunc, report: PirReport, node: Int) {
     let target = f.nodeTarget[node]
     let port = f.nodePort[node]
-    if (target < 0 or target >= f.regKind.length or pirRegionWithin(f, f.nodeRegion[node], target) == false) {
+    if (target < 0 or target >= f.regKind.length or pirWithin(f, f.nodeRegion[node], target) == false) {
         pirFinding(f, report, node, "an exit targets a region that does not enclose it")
         return
     }
@@ -347,7 +350,7 @@ private fn pirVerifyBranch(types: PirTypes, f: PirFunc, report: PirReport, node:
     }
     if (f.regParent[reg] != f.nodeRegion[node]) { pirFinding(f, report, node, "a branch region is nested elsewhere") }
     let mut arms = 0
-    for r in (reg + 1)..<f.regKind.length {
+    for r in (reg + 1)..<f.regEnd[reg] {
         if (f.regParent[r] != reg) { continue }
         arms = arms + 1
         if (f.regPortCount[r] != f.opCount[node] - 1) {
@@ -416,22 +419,37 @@ private fn pirCountConsumers(f: PirFunc, report: PirReport, positions: Vec<Int>)
     let mut consumers: Vec<Int> = Vec<Int>.filled(f.valDef.length, 0)
     // The spine position of an owned value's consumer, in the region that defines it.
     let mut consumedAt: Vec<Int> = Vec<Int>.filled(f.valDef.length, -1)
+    let mut consumedBy: Vec<Int> = Vec<Int>.filled(f.valDef.length, -1)
     for node in 0..<f.op.length {
         for i in 0..<f.opCount[node] {
             if (f.operandUse[f.opStart[node] + i] == PirUse.BORROW) { continue }
             let value = pirOperandAt(f, node, i)
+            // One object may be given as two `inout` arguments, which is one handing on.
+            let mut again = false
+            for earlier in 0..<i {
+                if (f.operandUse[f.opStart[node] + i] == PirUse.INOUT and pirOperandAt(f, node, earlier) == value) { again = true }
+            }
+            if (again) { continue }
             if (value >= 0 and value < f.valDef.length) {
                 consumers[value] = consumers[value] + 1
                 consumedAt[value] = positions[node]
+                consumedBy[value] = node
             }
         }
     }
     for node in 0..<f.op.length {
+        // It names what its struct was just given, and reads nothing.
+        if (f.op[node] == PirOp.DELEGATE) { continue }
         for i in 0..<f.opCount[node] {
             let value = pirOperandAt(f, node, i)
             if (value < 0 or value >= f.valDef.length or consumedAt[value] < 0) { continue }
             if (f.valMode[value] != PirMode.OWN or f.valRegion[value] != f.nodeRegion[node]) { continue }
-            if (positions[node] > consumedAt[value]) { report.readAfterConsume = report.readAfterConsume + 1 }
+            // So does a `spawn`, of what its call was.
+            if (f.op[node] == PirOp.SPAWN and ptr_to_node(f.nodeAst[node]).child1 == f.nodeAst[consumedBy[value]]) { continue }
+            if (positions[node] > consumedAt[value]) {
+                report.readAfterConsume = report.readAfterConsume + 1
+                pirBroken(f, report, node, value, "is read after it was consumed")
+            }
         }
     }
     for node in 0..<f.op.length {
@@ -453,6 +471,12 @@ private fn pirCountConsumers(f: PirFunc, report: PirReport, positions: Vec<Int>)
             report.consumedOnce = report.consumedOnce + 1
         } else {
             report.consumedMore = report.consumedMore + 1
+            for node in 0..<f.op.length {
+                for i in 0..<f.opCount[node] {
+                    if (pirOperandAt(f, node, i) != value or f.operandUse[f.opStart[node] + i] == PirUse.BORROW) { continue }
+                    pirBroken(f, report, node, value, "has another consumer besides this")
+                }
+            }
         }
     }
 }

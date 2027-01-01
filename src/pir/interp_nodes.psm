@@ -8,6 +8,7 @@ import common.source_files
 import pir.types
 import pir.graph
 import pir.builder
+import pir.elaborate
 import pir.interp_types
 import pir.interp_heap
 import pir.interp_views
@@ -354,11 +355,36 @@ internal fn pirUsesEnded(program: PirProgram, shapes: PirShapes, heap: PirHeap, 
         if (class != PirClass.REF and class != PirClass.OPT_REF) { continue }
         let object = m.regs[base + value] as Int
         if (object <= 0 or object >= heap.objects.length or heap.objects[object].state != PirObjectState.DROPPED) {
+            if (f.valMode[value] != PirMode.VIEW or f.valWitness[value]) { continue }
+            // Text is copied on its way out of a function that ends what holds it.
+            if (f.op[node] == PirOp.EXIT and pirIsText(program.types, f.valType[value])) { continue }
+            // What it was read out of may have ended.
+            let mut pin = m.pins[base + value]
+            while (pin != 0) {
+                let from = heap.pins.object[pin]
+                if (from > 0 and heap.objects[from].state == PirObjectState.DROPPED) {
+                    return pirEnded(program, heap, m, f, node, from, -1)
+                }
+                pin = heap.pins.parent[pin]
+            }
             continue
         }
         return pirEnded(program, heap, m, f, node, object, -1)
     }
     return false
+}
+
+// Ends `value` at `node`, where pir.elaborate placed it.
+internal fn pirEndValue(program: PirProgram, shapes: PirShapes, heap: PirHeap, m: PirMachine, f: PirFunc, base: Int, value: Int, node: Int, site: Int) {
+    let class = shapes.class[f.valType[value]]
+    if (class != PirClass.REF and class != PirClass.OPT_REF) { return }
+    let object = m.regs[base + value] as Int
+    if (object <= 0 or object >= heap.objects.length or heap.objects[object].site < 0) { return }
+    if (heap.objects[object].state == PirObjectState.DELEGATED) { return }
+    if (pirEnded(program, heap, m, f, node, object, -1)) { return }
+    heap.objects[object].state = PirObjectState.DROPPED
+    heap.objects[object].endedAt = site
+    heap.ends = heap.ends + 1
 }
 
 // What `pin`, a view of a boxed element or of a struct held inside one, reads now: the

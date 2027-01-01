@@ -1,153 +1,426 @@
-// A static estimate of what drop elaboration could release and today's code does not
-// (`--pir-coverage`). It decides nothing and changes nothing.
+// The leak list (`--pir-coverage`): every owned value the program makes that nothing releases, and
+// why (docs/PIR_RELEASES_PLAN.md, stage 1). It decides nothing and changes nothing.
 //
-// An allocation here is an owned value a call answered or a struct literal made. PIR
-// would drop it where some value it is renamed to -- itself, a port it enters, a merge
-// it leaves by -- has no consumer. Today's code releases it where the analysis answers
-// one of the questions codegen asks: its arena, its frame, a count, the end of its
-// binding's scope, or the call that produced it. The questions codegen asks on top can
-// only decline, so what is counted as unreleased is a lower bound; and a release
-// codegen reaches by another route is counted against it.
+// What was released is what codegen says it emitted (pir.releases). What had to be is the graph's:
+// a value, under every name it is renamed to, ends where something takes it over -- a `return`, a
+// container, a field, a callee that keeps or ends it -- and a name nothing takes must be released.
+// Where a holder takes it, the holder has to release what it holds.
+//
+// Listed only for the program's own functions that something runs, and on every path through them,
+// taken or not. A holder that leaks is listed itself, and what it holds goes with it unlisted.
 
+import std.map
 import std.string
+import ast.fn_attrs
+import ast.nodes
+import ast.types
 import common.source_files
-import aifcore.ownership
 import aifcore.arenas
-import aifcore.dispositions
 import aifcore.call_results
 import aifcore.constants
+import aifcore.dispositions
+import aifcore.nominals
+import aifcore.ownership
 import pir.types
 import pir.graph
 import pir.builder
+import pir.ends
+import pir.plan
+import pir.releases
+import pir.signatures
+import pir.sources
 
 public struct PirLeaks {
-    // Owned allocations in covered functions, and those PIR would drop somewhere.
-    public allocations: Int,
-    public dropped: Int,
-    // Of those, the ones some release of today's reaches, and the ones none does.
-    public released: Int,
-    public unreleased: Int,
-    public unreleasedOwn: Int,
-    // Displaced elements and fields nothing in the function consumes.
-    public displaced: Int,
-    // `file:line: function: callee`, for the program's own functions.
-    public examples: Vec<String>
+    // Owned values the program's own functions make, and those something releases or takes over.
+    public made: Int,
+    public ended: Int,
+    // `file:line: function: what: why`.
+    public found: Vec<String>
 }
 
-// Where each value goes under another name.
-private fn pirRenames(f: PirFunc) -> Vec<Vec<Int>> {
+// One function being read: where each value goes under another name, and what takes it over.
+private struct PirFates {
+    into: Vec<Vec<Int>>,
+    takers: Vec<Vec<Int>>,
+    takenBy: Vec<Vec<Int>>
+}
+
+private fn pirFatesOf(f: PirFunc) -> PirFates {
     let mut into: Vec<Vec<Int>> = []
+    let mut takers: Vec<Vec<Int>> = []
+    let mut takenBy: Vec<Vec<Int>> = []
     repeat(f.valDef.length) {
-        let targets: Vec<Int> = []
-        into.push(targets)
+        let a: Vec<Int> = []
+        let b: Vec<Int> = []
+        let c: Vec<Int> = []
+        into.push(a)
+        takers.push(b)
+        takenBy.push(c)
     }
     for node in 0..<f.op.length {
         let op = f.op[node]
-        if (op == PirOp.BRANCH) {
-            let reg = f.nodeTarget[node]
-            for r in (reg + 1)..<f.regKind.length {
-                if (f.regParent[r] != reg) { continue }
-                for i in 0..<f.regPortCount[r] { into[pirOperandAt(f, node, i + 1)].push(pirPortAt(f, r, i)) }
-            }
-        } else if (op == PirOp.LOOP) {
-            for i in 0..<f.opCount[node] { into[pirOperandAt(f, node, i)].push(pirPortAt(f, f.nodeTarget[node], i)) }
-        } else if (op == PirOp.EXIT) {
-            let port = f.nodePort[node]
-            let target = f.nodeTarget[node]
-            for i in 0..<f.opCount[node] {
-                if (f.operandUse[f.opStart[node] + i] != PirUse.CONSUME) { continue }
-                if (port == PirPort.MERGE as Int) {
-                    into[pirOperandAt(f, node, i)].push(pirResultAt(f, f.regNode[target], i))
-                } else if (port == PirPort.BREAK as Int) {
-                    into[pirOperandAt(f, node, i)].push(pirResultAt(f, f.regNode[target], i))
-                } else if (port == PirPort.NEXT as Int) {
-                    into[pirOperandAt(f, node, i)].push(pirPortAt(f, target, i))
+        for i in 0..<f.opCount[node] {
+            let value = pirOperandAt(f, node, i)
+            if (f.operandUse[f.opStart[node] + i] == PirUse.BORROW) { continue }
+            takers[value].push(node)
+            takenBy[value].push(i)
+            let mut named = -1
+            if (op == PirOp.EXIT) {
+                let port = f.nodePort[node]
+                let target = f.nodeTarget[node]
+                let leaves = port == PirPort.MERGE as Int or port == PirPort.BREAK as Int
+                if (leaves and i < f.resCount[f.regNode[target]]) {
+                    named = pirResultAt(f, f.regNode[target], i)
+                } else if (port == PirPort.NEXT as Int and i < f.regPortCount[target]) {
+                    named = pirPortAt(f, target, i)
                 }
+            } else if (op == PirOp.BRANCH) {
+                for arm in (f.nodeTarget[node] + 1)..<f.regEnd[f.nodeTarget[node]] {
+                    if (f.regParent[arm] != f.nodeTarget[node]) { continue }
+                    if (i > 0 and i - 1 < f.regPortCount[arm]) { into[value].push(pirPortAt(f, arm, i - 1)) }
+                }
+            } else if (op == PirOp.LOOP) {
+                if (i < f.regPortCount[f.nodeTarget[node]]) { named = pirPortAt(f, f.nodeTarget[node], i) }
+            } else if (pirRenamesOperand(op) and f.opCount[node] == 1 and f.resCount[node] == 1) {
+                named = pirResultAt(f, node, 0)
             }
-        } else if (op == PirOp.CAST or op == PirOp.WRAP or op == PirOp.EXPECT) {
-            if (f.opCount[node] == 1 and f.resCount[node] == 1 and f.operandUse[f.opStart[node]] == PirUse.CONSUME) {
-                into[pirOperandAt(f, node, 0)].push(pirResultAt(f, node, 0))
+            if (named >= 0) { into[value].push(named) }
+        }
+    }
+    return PirFates { into: into, takers: takers, takenBy: takenBy }
+}
+
+private fn pirRenamesOperand(op: PirOp) -> Bool {
+    return op == PirOp.CAST or op == PirOp.WRAP or op == PirOp.EXPECT or op == PirOp.UNWRAP
+}
+
+private fn pirNamesOf(fates: PirFates, start: Int) -> Vec<Int> {
+    let mut names: Vec<Int> = [start]
+    let mut at = 0
+    while (at < names.length) {
+        for next in fates.into[names[at]] {
+            if (names.contains(next) == false) { names.push(next) }
+        }
+        at = at + 1
+    }
+    return names
+}
+
+private fn pirQuoted(name: String) -> String { return "`".concat(name, "`") }
+
+private fn pirFieldNameAt(literal: ASTNode, position: Int) -> String {
+    let field = chainAt(literal.child1, position)
+    if (nodeIsNull(field)) { return "" }
+    return ptr_to_node(field).s1.clone()
+}
+
+// Why the field a value is stored in never releases it, or "".
+private fn pirFieldKeepsLeak(typeName: String, field: String) -> String {
+    if (typeName.equals("") or field.equals("") or aif_field_borrows(typeName, field)) { return "" }
+    if (aif_field_is_inline(typeName, field) == 1) { return "" }
+    if (pirPlanFieldDelegated(typeName, field)) {
+        if (releasesHasType(typeName)) { return "" }
+        return pirQuoted(typeName.concat(".", field)).concat(" is left to its holder, and nothing releases a ", typeName, " by its fields")
+    }
+    if (aif_field_is_counted(typeName, field) == 1 or aif_field_is_cyclic(typeName, field) == 1) { return "" }
+    if (aif_field_release(typeName, field) != AIF_ELEM_NONE) { return "" }
+    return pirQuoted(typeName.concat(".", field)).concat(" never releases what it holds")
+}
+
+// Why what took the value over never releases it, or "". `made` is the value's own expression.
+private fn pirTakerLeaks(program: PirProgram, sigs: PirSignatures, ends: PirEnds, f: PirFunc,
+                         node: Int, position: Int, made: Ptr) -> String {
+    let op = f.op[node]
+    let at = ptr_to_node(f.nodeAst[node])
+    if (op == PirOp.GLOBAL_SET) { return "a global never releases what it holds" }
+    if (op == PirOp.ARRAY) {
+        if (program.types.kind[f.valType[pirResultAt(f, node, 0)]] != PirTypeKind.ARRAY or releasesHas(made)) { return "" }
+        return "an array never releases its elements"
+    }
+    if (op == PirOp.STRUCT) {
+        if (at.kind != NodeKind.STRUCT_LITERAL_EXPR or releasesHas(made)) { return "" }
+        let field = pirFieldNameAt(at, position)
+        if (aif_arena_at_node(f.nodeAst[node]) != 0) {
+            if (aif_arena_at_node(made) != 0 or aif_field_is_inline(at.s1, field) == 1
+                    or aif_field_borrows(at.s1, field)) { return "" }
+            return pirQuoted(at.s1.concat(".", field)).concat(" is in an arena, which ends without releasing its fields")
+        }
+        if (aif_tier_at_node(f.nodeAst[node]) != 0) { return pirFieldKeepsLeak(at.s1, field) }
+        // On the frame, its own release is the only one its fields have.
+        if ((releasesHas(f.nodeAst[node]) and releasesHasType(at.s1)) or aif_field_is_inline(at.s1, field) == 1
+                or aif_field_borrows(at.s1, field)) { return "" }
+        return pirQuoted(at.s1.concat(".", field)).concat(" is in the frame, which releases no field of it")
+    }
+    if (op == PirOp.FIELD_SET and nodeExists(at.child1)) {
+        let holder = ptr_to_node(at.child1)
+        if (nodeHasType(holder) == false) { return "" }
+        return pirFieldKeepsLeak(nodeGetType(holder).name, at.s1)
+    }
+    if (op == PirOp.PUSH or op == PirOp.ELEM_SET) {
+        let def = f.valDef[pirOperandAt(f, node, 0)]
+        if (def >= 0 and f.op[def] == PirOp.GLOBAL) { return "a global never releases what it holds" }
+        return ""
+    }
+    if (op != PirOp.CALL or releasesHas(made)) { return "" }
+    let name = f.nodeName[node]
+    if (name.equals("drop") or name.equals("chan_send") or pirIsElementCallName(name)) { return "" }
+    let callee = pirSignatureIndex(sigs, name)
+    if (pirParamIn(pirCallEnds(ends, f, node), position) and callee >= 0
+            and pirEndsOnSomePaths(program.funcs[callee], position)
+            and releasesHas(chainAt(ptr_to_node(program.sources[callee]).child1, position)) == false) {
+        return pirQuoted(pirWrittenName(name)).concat(" releases it on some paths only, and this call never does")
+    }
+    if (callee < 0 or pirParamIn(sigs.keeps[callee], position) or pirParamIn(sigs.answers[callee], position)
+            or pirParamIn(pirCallEnds(ends, f, node), position)) { return "" }
+    return pirQuoted(pirWrittenName(name)).concat(" neither keeps nor releases it, and this call does not either")
+}
+
+private fn pirIsElementCallName(name: String) -> Bool { return name.startsWith("list_") }
+
+// The name a mangled symbol was written under.
+private fn pirWrittenName(symbol: String) -> String {
+    let at = symbol.indexOf("__")
+    if (at <= 0) { return symbol.clone() }
+    return symbol.substring(0, at)
+}
+
+// For each function, whether all it can answer is a literal, which no one has to release: every
+// `return` of it leads back to a constant or to a call of another such function. One wrapped in an
+// optional is not one: it is given a block of its own.
+private fn pirLiteralAnswers(program: PirProgram, sigs: PirSignatures) -> Vec<Bool> {
+    let mut literal: Vec<Bool> = []
+    for f in program.funcs { literal.push(f.refusal.equals("") and f.op.length > 0) }
+    let mut moved = true
+    while (moved) {
+        moved = false
+        for i in 0..<program.funcs.length {
+            if (literal[i] and pirAnswersLiteral(program.funcs[i], sigs, literal) == false) {
+                literal[i] = false
+                moved = true
             }
         }
     }
-    return into
+    return literal
 }
 
-private fn pirNeedsDrop(f: PirFunc, into: Vec<Vec<Int>>, consumed: Vec<Bool>, start: Int) -> Bool {
-    let mut seen: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
-    let mut work: Vec<Int> = [start]
-    seen[start] = true
-    let mut at = 0
-    while (at < work.length) {
-        let value = work[at]
-        at = at + 1
-        if (f.valMode[value] != PirMode.OWN) { continue }
-        if (consumed[value] == false) { return true }
-        for i in 0..<into[value].length {
-            let next = into[value][i]
-            if (seen[next]) { continue }
-            seen[next] = true
-            work.push(next)
+private fn pirAnswersLiteral(f: PirFunc, sigs: PirSignatures, literal: Vec<Bool>) -> Bool {
+    let sources = pirSourcesOf(f)
+    for node in 0..<f.op.length {
+        if (f.op[node] != PirOp.EXIT or f.nodePort[node] != PirPort.RETURN as Int or f.opCount[node] == 0) { continue }
+        let behind = pirNamesBehind(f, sources, pirOperandAt(f, node, 0))
+        for value in 0..<behind.length {
+            if (behind[value] == false) { continue }
+            let def = f.valDef[value]
+            if (def >= 0 and f.op[def] == PirOp.WRAP) { return false }
+            if (sources.renames[value].length > 0) { continue }
+            if (def < 0) { return false }
+            if (f.op[def] == PirOp.CONST) { continue }
+            if (f.op[def] != PirOp.CALL) { return false }
+            let callee = pirSignatureIndex(sigs, f.nodeName[def])
+            if (callee < 0 or literal[callee] == false) { return false }
         }
+    }
+    return true
+}
+
+// What takes over the value `node` makes, under any of its names: `taken by STRUCT, line 12`.
+internal fn pirTakenText(f: PirFunc, node: Int) -> String {
+    let fates = pirFatesOf(f)
+    let value = pirResultAt(f, node, 0)
+    let mut text = pirModeText(f.valMode[value]).concat(" value, taken by nothing")
+    for name in pirNamesOf(fates, value) {
+        for taker in fates.takers[name] {
+            let op = f.op[taker]
+            if (op == PirOp.BRANCH or op == PirOp.LOOP or pirRenamesOperand(op)) { continue }
+            if (op == PirOp.EXIT and f.nodePort[taker] != PirPort.RETURN as Int) { continue }
+            let mut by = f.nodeName[taker].clone()
+            if (op != PirOp.CALL) { by = "node kind ".concat((op as Int).toString()) }
+            text = pirModeText(f.valMode[name]).concat(" value, taken by ", by, ", line ").concat(f.nodeLine[taker].toString())
+        }
+    }
+    return text
+}
+
+private fn pirWhyUnreleased(f: PirFunc, node: Int, some: Bool) -> String {
+    let made = f.nodeAst[node]
+    if (f.op[node] == PirOp.JOIN) { return "what a task answers is never released" }
+    if (some) { return "it is given away on some paths, and never released on the others" }
+    let declined = releasesWhyNot(made)
+    if (f.op[node] == PirOp.CALL and ptr_to_node(made).kind == NodeKind.CALL_EXPR) {
+        if (aif_owns_call_result_at_node(made) == AIF_ELEM_NONE) { return aif_call_declined_why() }
+        if (declined.equals("")) { return "it has no name, and nothing releases it where it is used" }
+    }
+    if (declined.equals("")) { return "the analysis cannot say it ends here" }
+    return declined
+}
+
+private fn pirAdd(leaks: PirLeaks, f: PirFunc, line: Int, what: String, why: String) {
+    let text = diag_file_path(f.file).concat(":", line.toString(), ": ").concat(f.name, ": ", what).concat(": ", why)
+    if (leaks.found.contains(text) == false) { leaks.found.push(text) }
+}
+
+// A value that lives outside the heap has no release of its own.
+internal fn pirHasNoBlock(f: PirFunc, node: Int) -> Bool {
+    let at = f.nodeAst[node]
+    return aif_arena_at_node(at) != 0 or (f.op[node] == PirOp.STRUCT and aif_tier_at_node(at) == 0)
+}
+
+// What an owning field held before a store into it: nothing else names it. A String is left out,
+// since what it held may be a literal.
+private fn pirDisplacedLeak(f: PirFunc, node: Int, leaks: PirLeaks) {
+    let target = ptr_to_node(f.nodeAst[node])
+    if (target.kind != NodeKind.MEMBER_ACCESS_EXPR or releasesHas(f.nodeAst[node])) { return }
+    let holder = ptr_to_node(target.child1)
+    if (nodeHasType(holder) == false or nodeHasType(target) == false) { return }
+    let owner = nodeGetType(holder).name
+    let kind = nodeGetType(target).kind
+    if (owner.equals("") or (kind != TypeKind.LIST and kind != TypeKind.STRUCT) or aif_field_borrows(owner, target.s1)
+            or aif_field_is_inline(owner, target.s1) == 1 or aif_field_is_counted(owner, target.s1) == 1
+            or aif_field_release(owner, target.s1) == AIF_ELEM_NONE) { return }
+    pirAdd(leaks, f, f.nodeLine[node], pirQuoted(owner.concat(".", target.s1)),
+        "what it held before this store is not released")
+}
+
+private fn pirLeaksIn(program: PirProgram, index: Int, sigs: PirSignatures, ends: PirEnds,
+                      literal: Vec<Bool>, leaks: PirLeaks) {
+    let f = program.funcs[index]
+    let fates = pirFatesOf(f)
+    for node in 0..<f.op.length {
+        let op = f.op[node]
+        if (op == PirOp.FIELD_SET) { pirDisplacedLeak(f, node, leaks) }
+        if ((op != PirOp.CALL and op != PirOp.STRUCT and op != PirOp.JOIN) or f.resCount[node] == 0) { continue }
+        let value = pirResultAt(f, node, 0)
+        // A result with a name is an `inout` local given back.
+        if (f.valName[value].equals("") == false) { continue }
+        // What the graph calls a view is a new String where the callee copied it on its way out.
+        if (op == PirOp.CALL and f.valMode[value] == PirMode.VIEW and releasesHasCopiedBy(f.nodeName[node])
+                and releasesHas(f.nodeAst[node]) == false) {
+            pirAdd(leaks, f, f.nodeLine[node], pirQuoted(pirWrittenName(f.nodeName[node])),
+                "it copies the text it answers, and nothing owns the copy")
+        }
+        if (op == PirOp.CALL and f.valMode[value] == PirMode.VIEW and releasesHas(f.nodeAst[node]) == false) {
+            let callee = pirSignatureIndex(sigs, f.nodeName[node])
+            if (callee >= 0 and pirAnswersEither(program.funcs[callee])) {
+                pirAdd(leaks, f, f.nodeLine[node], pirQuoted(pirWrittenName(f.nodeName[node])),
+                    "it answers something new on some paths and its argument on others, and nothing tells which")
+            }
+        }
+        if (f.valMode[value] != PirMode.OWN) { continue }
+        if (op == PirOp.CALL) {
+            let callee = pirSignatureIndex(sigs, f.nodeName[node])
+            if (callee >= 0 and literal[callee]) { continue }
+        }
+        leaks.made = leaks.made + 1
+        let mut what = pirWrittenName(f.nodeName[node])
+        if (op == PirOp.STRUCT) { what = ptr_to_node(f.nodeAst[node]).s1.clone() }
+        if (op == PirOp.JOIN) { what = "join" }
+        if (what.equals("list_new")) { what = "Vec" }
+        let before = leaks.found.length
+        pirLeakOf(program, f, sigs, ends, fates, node, value, pirQuoted(what), leaks)
+        if (leaks.found.length == before) { leaks.ended = leaks.ended + 1 }
+    }
+}
+
+// Whether `f` returns an object it made at one `return` and something it was only lent at another.
+private fn pirAnswersEither(f: PirFunc) -> Bool {
+    if (f.refusal.equals("") == false or f.hasResult == false) { return false }
+    let mut made = false
+    let mut lent = false
+    for exit in 0..<f.op.length {
+        if (f.op[exit] != PirOp.EXIT or f.nodePort[exit] != PirPort.RETURN as Int or f.opCount[exit] == 0) { continue }
+        let value = pirOperandAt(f, exit, 0)
+        if (f.valMode[value] == PirMode.VIEW) { lent = true }
+        if (f.valMode[value] == PirMode.OWN and (f.valDef[value] < 0 or f.op[f.valDef[value]] != PirOp.CONST)) { made = true }
+    }
+    return made and lent
+}
+
+private fn pirLeakOf(program: PirProgram, f: PirFunc, sigs: PirSignatures, ends: PirEnds, fates: PirFates,
+                     node: Int, value: Int, what: String, leaks: PirLeaks) {
+    let made = f.nodeAst[node]
+    let mut left = false
+    let mut taken = false
+    for name in pirNamesOf(fates, value) {
+        if (f.valMode[name] != PirMode.OWN) { continue }
+        if (fates.takers[name].length == 0) { left = true }
+        for i in 0..<fates.takers[name].length {
+            let taker = fates.takers[name][i]
+            if (f.op[taker] == PirOp.BRANCH or f.op[taker] == PirOp.LOOP or pirRenamesOperand(f.op[taker])) { continue }
+            if (f.op[taker] == PirOp.EXIT and f.nodePort[taker] != PirPort.RETURN as Int) { continue }
+            taken = true
+            let why = pirTakerLeaks(program, sigs, ends, f, taker, fates.takenBy[name][i], made)
+            if (why.equals("") == false) { pirAdd(leaks, f, f.nodeLine[node], what, why) }
+        }
+    }
+    if (left and releasesHas(made) == false and pirHasNoBlock(f, node) == false and aif_rc_at_node(made) == 0) {
+        pirAdd(leaks, f, f.nodeLine[node], what, pirWhyUnreleased(f, node, taken))
+    }
+    if (f.op[node] == PirOp.CALL and f.nodeName[node].equals("list_new") and releasesHasElements(made) == false
+            and aif_elements_unreleased_at_node(made) == 1) {
+        pirAdd(leaks, f, f.nodeLine[node], what, "this Vec never releases its elements")
+    }
+}
+
+// Whether a parameter `f` ends on one path is left on another: its caller counts on the end.
+private fn pirEndsOnSomePaths(f: PirFunc, parameter: Int) -> Bool {
+    if (f.refusal.equals("") == false or parameter >= f.regPortCount[0]) { return false }
+    let fates = pirFatesOf(f)
+    for name in pirNamesOf(fates, pirPortAt(f, 0, parameter)) {
+        if (f.valMode[name] == PirMode.OWN and fates.takers[name].length == 0) { return true }
     }
     return false
 }
 
-private fn pirReleasedToday(f: PirFunc, node: Int, value: Int) -> Bool {
-    let ast = f.nodeAst[node]
-    if (aif_arena_at_node(ast) != 0 or aif_tier_at_node(ast) == 0 or aif_rc_at_node(ast) != 0) { return true }
-    if (aif_frees_at_scope_node(ast) != 0) { return true }
-    if (f.valBinding[value].equals("") == false and aif_frees_unless_returned_node(ast, f.valBinding[value]) != 0) {
-        return true
-    }
-    return f.op[node] == PirOp.CALL and aif_owns_call_result_at_node(ast) != AIF_ELEM_NONE
+// Which of the program's functions something may run: what `main` and the exports lead to, by any
+// mention of a name. A method is always one, since a trait object reaches it with none.
+// Public because a closure below holds one: a private struct is refused there (docs/KNOWN_ISSUES.md).
+public struct PirCalled {
+    byName: HashMap<String, Int>,
+    reached: Vec<Bool>,
+    work: Vec<Int>
 }
 
-private fn pirLeaksIn(program: PirProgram, f: PirFunc, leaks: PirLeaks) {
-    let into = pirRenames(f)
-    let mut consumed: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
-    for node in 0..<f.op.length {
-        for i in 0..<f.opCount[node] {
-            if (f.operandUse[f.opStart[node] + i] != PirUse.BORROW) { consumed[pirOperandAt(f, node, i)] = true }
-        }
+private fn pirCallNamed(r: PirCalled, name: String) -> Bool {
+    let index = r.byName.getOr(name.clone(), -1)
+    if (index >= 0 and r.reached[index] == false) {
+        r.reached[index] = true
+        r.work.push(index)
     }
-    for node in 0..<f.op.length {
-        let op = f.op[node]
-        if (op == PirOp.ELEM_SET or op == PirOp.FIELD_SET or op == PirOp.GLOBAL_SET) {
-            if (f.resCount[node] == 1 and consumed[pirResultAt(f, node, 0)] == false) {
-                leaks.displaced = leaks.displaced + 1
-            }
-            continue
-        }
-        if (op != PirOp.CALL and op != PirOp.STRUCT) { continue }
-        if (f.resCount[node] == 0) { continue }
-        // A result with a name is an `inout` local given back.
-        let value = pirResultAt(f, node, 0)
-        if (f.valName[value].equals("") == false or f.valMode[value] != PirMode.OWN or f.valWitness[value]) { continue }
-        leaks.allocations = leaks.allocations + 1
-        if (pirNeedsDrop(f, into, consumed, value) == false) { continue }
-        leaks.dropped = leaks.dropped + 1
-        if (pirReleasedToday(f, node, value)) {
-            leaks.released = leaks.released + 1
-            continue
-        }
-        leaks.unreleased = leaks.unreleased + 1
-        if (f.library == false) {
-            leaks.unreleasedOwn = leaks.unreleasedOwn + 1
-            let place = diag_file_path(f.file).concat(":", f.nodeLine[node].toString())
-            let mut what = f.nodeName[node].clone()
-            leaks.examples.push(place.concat(": ", f.name, ": ", what))
-        }
-    }
+    return false
 }
 
-// The analysis must have run on the module the program was built from.
-public fn pirEstimateLeaks(program: PirProgram) -> PirLeaks {
-    let leaks = PirLeaks { allocations: 0, dropped: 0, released: 0, unreleased: 0, unreleasedOwn: 0,
-        displaced: 0, examples: [] }
+private fn pirCallsIn(r: PirCalled, at: Ptr) {
+    let _ = astAny(at, |n: ASTNode| pirCallNamed(r, n.s1) or pirCallNamed(r, n.s2))
+}
+
+private fn pirCalledIn(program: PirProgram) -> Vec<Bool> {
+    let r = PirCalled { byName: HashMap<String, Int>(), reached: Vec<Bool>.filled(program.funcs.length, false), work: [] }
+    for i in 0..<program.funcs.length { r.byName.set(program.funcs[i].name.clone(), i) }
+    if (r.byName.contains("main") == false) { return Vec<Bool>.filled(program.funcs.length, true) }
     for i in 0..<program.funcs.length {
-        if (program.funcs[i].refusal.equals("") == false) { continue }
-        pirLeaksIn(program, program.funcs[i], leaks)
+        let func = ptr_to_node(program.sources[i])
+        let method = nodeExists(func.child1) and ptr_to_node(func.child1).s1.equals("self")
+        if (method or nodeIsExported(func) or func.s1.equals("main") or func.s1.startsWith("__prismio")) {
+            let _ = pirCallNamed(r, program.funcs[i].name)
+        }
+    }
+    while (r.work.length > 0) {
+        let next = r.work.pop() ?? 0
+        pirCallsIn(r, ptr_to_node(program.sources[next]).child2)
+    }
+    return r.reached.clone()
+}
+
+// Once codegen has run over the module `program` was built from, with the log on.
+public fn pirLeaksOf(program: PirProgram) -> PirLeaks {
+    let leaks = PirLeaks { made: 0, ended: 0, found: [] }
+    let sigs = pirSignaturesOf(program)
+    let ends = pirEndsOf(program, sigs)
+    let reached = pirCalledIn(program)
+    let literal = pirLiteralAnswers(program, sigs)
+    for i in 0..<program.funcs.length {
+        if (program.funcs[i].refusal.equals("") == false or program.funcs[i].library or reached[i] == false) { continue }
+        pirLeaksIn(program, i, sigs, ends, literal, leaks)
     }
     return leaks
 }

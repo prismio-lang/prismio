@@ -497,7 +497,7 @@ private fn pirScanUses(l: PirLowering, node: Ptr) {
         }
     }
     if (n.kind == NodeKind.DYN_MAKE and nodeExists(n.child1)) { l.lentAt.insert(addressOf(n.child1) as U64, 1) }
-    if (n.kind == NodeKind.CALL_EXPR) {
+    if (n.kind == NodeKind.CALL_EXPR or n.kind == NodeKind.DYN_CALL) {
         let mut arg = n.child2
         while (nodeExists(arg)) {
             l.lentAt.insert(addressOf(arg) as U64, 1)

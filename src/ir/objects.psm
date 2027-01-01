@@ -1,0 +1,265 @@
+// The releases PIR places for what codegen's own leave (pir.objects): each object's slot, written
+// into the function once the rest of it is there and every other release is known.
+//
+// So a function that leaks nothing is the function it was, and an object codegen released somewhere
+// is never given a second owner.
+
+import std.io
+import std.string
+import std.map
+import std.sys
+import ast.fn_attrs
+import ast.nodes
+import ast.types
+import symbols.bindings
+import symbols.type_registry
+import pir.objects
+import pir.plan
+import pir.releases
+import aifcore.arenas
+import aifcore.call_results
+import aifcore.constants
+import aifcore.dispositions
+import ir.bridge
+import ir.context
+import ir.types
+
+// Where the function being emitted makes something, passes something, or returns.
+private let mut madeAt: HashMap<U64, String>
+private let mut passedAt: HashMap<U64, String>
+// Where control goes on after a branch or a loop.
+private let mut afterAt: HashMap<U64, String>
+private let mut returnMarks: Vec<Int>
+private let mut returnNodes: Vec<Ptr>
+private let mut watched = false
+private let mut unnamedBefore = 0
+private let mut slotCounter = 0
+public let mut irObjectsPlaced = 0
+public let mut irObjectsDeclined: HashMap<String, Int>
+
+public fn irObjectsReset() { irObjectsDeclined = HashMap<String, Int>() }
+
+// One line of `--pir-coverage`, and one for each reason an object has no slot.
+public fn irPrintObjects() {
+    println("  ", irObjectsPlaced, " objects released by PIR alone")
+    for why in irObjectsDeclined.keys() { println("    ", irObjectsDeclined.getOr(why.clone(), 0), " left: ", why) }
+}
+
+private fn irDecline(why: String) { irObjectsDeclined.set(why.clone(), irObjectsDeclined.getOr(why.clone(), 0) + 1) }
+
+// The struct a value of `t` is a reference to, or "".
+private fn irObjectStruct(t: TypeInfo) -> String {
+    if (t.kind == TypeKind.OPTIONAL) { return irObjectStruct(typeOptionalInner(t)) }
+    let key = typeIrKey(t)
+    if (isStructTypeKey(key) == false or isValueStructKey(key)) { return "" }
+    return structTypeName(key)
+}
+
+// Why what `at` makes is not a block one release gives back, or "".
+public fn irObjectNotBlock(at: Ptr, literal: Bool) -> String {
+    let expr = ptr_to_node(at)
+    if (nodeHasType(expr) == false) { return "it has no type".clone() }
+    if (expr.kind == NodeKind.FUNCTION_PARAMETER) { return aif_param_not_block(at) }
+    if (aif_rc_at_node(at) != 0) { return "it is counted".clone() }
+    if (aif_arena_at_node(at) != 0) { return "an arena holds it".clone() }
+    let kind = nodeGetType(expr).kind
+    if (kind != TypeKind.STRING and kind != TypeKind.LIST and irObjectStruct(nodeGetType(expr)).equals("")) { return "nothing of its type is released".clone() }
+    if (literal) {
+        if (expr.kind != NodeKind.STRUCT_LITERAL_EXPR) { return "it is not a literal".clone() }
+        return aif_literal_not_block(at)
+    }
+    if (expr.kind != NodeKind.CALL_EXPR and expr.kind != NodeKind.DYN_CALL) { return "it is not a call".clone() }
+    return aif_call_not_block(at)
+}
+
+// Whether nothing releases what the struct literal `at` makes, nor what its fields are given: it is in
+// an arena, and its type is released nowhere.
+public fn irObjectIsHollow(at: Ptr) -> Bool {
+    let expr = ptr_to_node(at)
+    if (expr.kind != NodeKind.STRUCT_LITERAL_EXPR or nodeHasType(expr) == false or aif_arena_at_node(at) == 0) { return false }
+    let name = irObjectStruct(nodeGetType(expr))
+    return name.equals("") == false and aif_type_is_reclaimed(name) == 0
+}
+
+internal fn irObjectsBegin(func: ASTNode) {
+    watched = pirOwnedCount(node_to_ptr(func)) > 0 and nodeIsAsync(func) == false
+    if (watched == false) { return }
+    ir_marks_clear()
+    madeAt = HashMap<U64, String>()
+    passedAt = HashMap<U64, String>()
+    afterAt = HashMap<U64, String>()
+    returnMarks = []
+    returnNodes = []
+    unnamedBefore = releasesUnnamedCount()
+    let mut p = func.child1
+    while (nodeExists(p)) {
+        let param = ptr_to_node(p)
+        if (param.s2.equals("sink")) { irNote(madeAt, p, ir_mark().toString().concat(" ", ir_get_var_slot(param.s1))) }
+        p = param.next
+    }
+}
+
+private fn irNote(table: HashMap<U64, String>, at: Ptr, text: String) {
+    let key = addressOf(at) as U64
+    let before = table.getOr(key, "")
+    // Two places with nothing between them are one.
+    if (before.equals(text.concat(",")) or before.endsWith(",".concat(text, ","))) { return }
+    table.set(key, before.concat(text, ","))
+}
+
+internal fn irObjectMade(expr: ASTNode, value: String) {
+    if (watched == false or value.equals("") or value.startsWith("$$v") == false) { return }
+    let mark = ir_mark()
+    if (mark < 0) { return }
+    irNote(madeAt, node_to_ptr(expr), mark.toString().concat(" ", value))
+    irNote(passedAt, node_to_ptr(expr), mark.toString())
+}
+
+// The step for `at` has run; `closes` where it is the one that ends a branch or a loop.
+internal fn irObjectPassed(at: Ptr, closes: Bool) {
+    if (watched == false or nodeIsNull(at)) { return }
+    let mark = ir_mark()
+    if (mark < 0) { return }
+    irNote(passedAt, at, mark.toString())
+    if (closes) { irNote(afterAt, at, mark.toString()) }
+}
+
+// The function is about to return, by the statement `at` or, where that is null, at its end.
+internal fn irObjectReturns(at: Ptr) {
+    if (watched == false) { return }
+    let mark = ir_mark()
+    if (mark < 0) { return }
+    returnMarks.push(mark)
+    returnNodes.push(at)
+}
+
+private fn irPassed(at: Ptr) -> String { return passedAt.getOr(addressOf(at) as U64, "") }
+
+private fn irFreeSlot(type: TypeInfo, store: String, slot: String) { irFree(type, ir_get_temp_name(ir_load(store, slot))) }
+
+private fn irFree(type: TypeInfo, value: String) {
+    if (type.kind == TypeKind.LIST) {
+        ir_free_list(value)
+        return
+    }
+    let name = irObjectStruct(type)
+    // Its fields are released by it only where the analysis took every other owner from them.
+    if (name.equals("") == false and aif_type_is_reclaimed(name) == 1
+            and (aif_type_releases(name) == 1 or pirPlanTypeHasDelegatedField(name))) {
+        ir_free_typed(value, releaseFnUsed(name))
+    } else {
+        ir_free_object(value)
+    }
+}
+
+private fn irEmptyAt(marks: String, store: String, slots: Vec<String>) {
+    for text in marks.split(",") {
+        if (text.equals("")) { continue }
+        let mark = text.parseInt() ?? 0
+        ir_mark_enter(mark)
+        for slot in slots { ir_empty_store(store, slot) }
+        ir_mark_leave(mark)
+    }
+}
+
+// `last` where the function is about to return, and nothing looks at the slots again.
+private fn irReleaseAt(mark: Int, type: TypeInfo, store: String, slots: Vec<String>, last: Bool) {
+    ir_mark_enter(mark)
+    for slot in slots {
+        irFreeSlot(type, store, slot)
+        if (last == false) { ir_empty_store(store, slot) }
+    }
+    ir_mark_leave(mark)
+}
+
+private fn irReleaseAtAll(marks: String, type: TypeInfo, store: String, slots: Vec<String>) {
+    for text in marks.split(",") {
+        if (text.equals("") == false) { irReleaseAt(text.parseInt() ?? 0, type, store, slots, false) }
+    }
+}
+
+// The end of a function that returns nothing has no statement of its own, and may be any of them.
+private fn irIsOneOf(at: Ptr, nodes: Vec<Ptr>) -> Bool {
+    for node in nodes {
+        if (node == at) { return true }
+    }
+    return false
+}
+
+private fn irPlace(o: PirOwned) {
+    if (releasesHas(o.maker)) { return }
+    for call in o.answers {
+        if (releasesHas(call)) { return }
+    }
+    let made = madeAt.getOr(addressOf(o.maker) as U64, "")
+    if (made.equals("")) {
+        irDecline("made where nothing was noted")
+        return
+    }
+    for given in o.gives {
+        if (nodeExists(given) and irPassed(given).equals("")) {
+            irDecline("given away where nothing was noted, kind ".concat((ptr_to_node(given).kind as Int).toString()))
+            return
+        }
+    }
+    let type = nodeGetType(ptr_to_node(o.maker))
+    let store = storageType(typeIrKey(type))
+    if (o.plain and made.indexOf(",") == made.length - 1) {
+        let value = made.substring(made.indexOf(" ") + 1, made.length - 1)
+        for i in 0..<returnMarks.length {
+            if (irIsOneOf(returnNodes[i], o.leaves) == false) { continue }
+            ir_mark_enter(returnMarks[i])
+            irFree(type, value)
+            ir_mark_leave(returnMarks[i])
+        }
+        irObjectsPlaced = irObjectsPlaced + 1
+        releasesPlacedFor(o.maker)
+        return
+    }
+    slotCounter = slotCounter + 1
+    let name = "owned.".concat(slotCounter.toString())
+    let mut slots = [name.clone()].toVec()
+    if (o.carried) { slots.push(name.concat(".before")) }
+    for slot in slots { ir_empty_slot(store, slot) }
+    for entry in made.split(",") {
+        if (entry.equals("")) { continue }
+        let mark = entry.substring(0, entry.indexOf(" ")).parseInt() ?? 0
+        let mut value = entry.substring(entry.indexOf(" ") + 1, entry.length)
+        ir_mark_enter(mark)
+        // A parameter is where it was put as the function began.
+        if (ptr_to_node(o.maker).kind == NodeKind.FUNCTION_PARAMETER) { value = ir_get_temp_name(ir_load(store, value)) }
+        if (o.carried) {
+            irFreeSlot(type, store, slots[1])
+            ir_store(store, ir_get_temp_name(ir_load(store, slots[0])), slots[1])
+        } else if (nodeExists(o.round)) {
+            irFreeSlot(type, store, slots[0])
+        }
+        ir_store(store, value, slots[0])
+        ir_mark_leave(mark)
+    }
+    for given in o.gives {
+        if (nodeExists(given)) { irEmptyAt(irPassed(given), store, slots) }
+    }
+    if (nodeExists(o.after)) { irReleaseAtAll(afterAt.getOr(addressOf(o.after) as U64, ""), type, store, slots) }
+    // Where its branch or loop closes nowhere that is noted, every `return` may find it still there.
+    let closes = nodeIsNull(o.after) or afterAt.contains(addressOf(o.after) as U64)
+    for i in 0..<returnMarks.length {
+        if (irIsOneOf(returnNodes[i], o.returns) or (closes and nodeExists(returnNodes[i])
+                and irIsOneOf(returnNodes[i], o.leaves) == false)) { continue }
+        irReleaseAt(returnMarks[i], type, store, slots, true)
+    }
+    irObjectsPlaced = irObjectsPlaced + 1
+    releasesPlacedFor(o.maker)
+}
+
+internal fn irObjectsEnd(func: ASTNode) {
+    if (watched == false) { return }
+    if (ir_has_returned() == 0) { irObjectReturns(ptr_null()) }
+    watched = false
+    // A release the record cannot place may be of anything here.
+    if (releasesUnnamedCount() != unnamedBefore) {
+        irDecline("the function has a release with no name")
+        return
+    }
+    for i in 0..<pirOwnedCount(node_to_ptr(func)) { irPlace(pirOwnedAt(node_to_ptr(func), i)) }
+}

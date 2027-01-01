@@ -1,0 +1,202 @@
+// One object followed through a function: which nodes, on some path, use it after the node that
+// ends it. The function is run forward from its head; at each point every value carries whether
+// it may name the object while it lives, and whether it may name it once it is gone.
+//
+// The two are kept apart because they meet: after `if c { best = a } else { drop(a) }` the name
+// `best` is `a` on one path, and on the other, where `a` is gone, it is something else.
+
+import std.string
+import ast.nodes
+import pir.graph
+
+private const PIR_NAMES_LIVE = 1
+private const PIR_NAMES_GONE = 2
+
+// The object followed, and what was found.
+internal struct PirFollowed {
+    // The node that ends the object, and which operand of it does.
+    internal site: Int,
+    internal siteOperand: Int,
+    // The values that may name the object or view it, and those that may name what holds it.
+    internal member: Vec<Bool>,
+    internal holder: Vec<Bool>,
+    // The values whose definition makes the object, and the nodes that store another where the
+    // ended one was held.
+    internal made: Vec<Bool>,
+    internal restored: Vec<Bool>,
+    // Whether such a store may follow the end: nothing here releases what it displaces a second time.
+    internal refilled: Bool,
+    // For each node, the operand by which it uses the object once it is gone; -1 for none.
+    internal used: Vec<Int>,
+    // The values of `made` already reached. A loop's next iteration makes another object, and
+    // the one followed is the first.
+    seen: Vec<Bool>,
+    // The exits reached, and what every value named at each.
+    exits: Vec<Int>,
+    states: Vec<Vec<Int>>
+}
+
+internal fn pirFollowedNew(f: PirFunc, site: Int, siteOperand: Int, sink member: Vec<Bool>,
+                           sink holder: Vec<Bool>, sink made: Vec<Bool>) -> PirFollowed {
+    return PirFollowed { site: site, siteOperand: siteOperand, member: member, holder: holder, made: made,
+        restored: Vec<Bool>.filled(f.op.length, false), refilled: false, used: Vec<Int>.filled(f.op.length, -1),
+        seen: Vec<Bool>.filled(f.valDef.length, false), exits: [], states: [] }
+}
+
+// Fills `o.used`.
+internal fn pirFollow(f: PirFunc, o: PirFollowed) {
+    let mut state: Vec<Int> = Vec<Int>.filled(f.valDef.length, 0)
+    for i in 0..<f.regPortCount[0] {
+        if (o.made[pirPortAt(f, 0, i)]) { state[pirPortAt(f, 0, i)] = PIR_NAMES_LIVE }
+    }
+    pirFollowRegion(f, o, 0, state)
+}
+
+// Whether `node` only passes its operands on under other names, or is a release the compiler
+// planned, which codegen asks about again before it emits it.
+private fn pirPassesOn(f: PirFunc, node: Int) -> Bool {
+    let op = f.op[node]
+    if (op == PirOp.EXIT) { return f.nodePort[node] != PirPort.RETURN as Int }
+    return op == PirOp.BRANCH or op == PirOp.LOOP or op == PirOp.DELEGATE or op == PirOp.SETTLE
+        or op == PirOp.DROP
+}
+
+// Whether `node` only looks inside its operand: what it reads there is a value of its own.
+private fn pirLooksInside(op: PirOp) -> Bool {
+    return op == PirOp.FIELD or op == PirOp.ELEM or op == PirOp.LENGTH or op == PirOp.IS_SOME
+        or op == PirOp.UNWRAP or op == PirOp.EXPECT or op == PirOp.CAST or op == PirOp.WRAP
+}
+
+// Notes `node` where an operand other than `skip` names the object in the way `bit` says.
+private fn pirNoteUse(f: PirFunc, o: PirFollowed, state: Vec<Int>, node: Int, bit: Int, skip: Int) {
+    if (o.used[node] >= 0 or pirPassesOn(f, node)) { return }
+    // A task is given what its own call is, and a store over the part that is gone does not read it.
+    if (f.op[node] == PirOp.SPAWN and ptr_to_node(f.nodeAst[node]).child1 == f.nodeAst[o.site]) { return }
+    let inside = pirLooksInside(f.op[node])
+    for i in 0..<f.opCount[node] {
+        let value = pirOperandAt(f, node, i)
+        if (i == skip or (state[value] & bit) == 0 or (o.member[value] == false and inside)) { continue }
+        o.used[node] = i
+        return
+    }
+}
+
+// What every value named at the exits by `port` for `target` reached since `first`, joined. What
+// an exit passes is made anew there, so what it named in an earlier round is not joined in.
+private fn pirJoinExits(f: PirFunc, o: PirFollowed, first: Int, target: Int, port: Int) -> Vec<Int> {
+    let mut joined: Vec<Int> = Vec<Int>.filled(f.valDef.length, 0)
+    let mut passed: Vec<Int> = Vec<Int>.filled(f.valDef.length, 0)
+    let mut defined: Vec<Int> = []
+    for i in first..<o.exits.length {
+        let exit = o.exits[i]
+        if (f.nodeTarget[exit] != target or f.nodePort[exit] != port) { continue }
+        for value in 0..<joined.length { joined[value] = joined[value] | o.states[i][value] }
+        for at in 0..<f.opCount[exit] {
+            let into = pirPassedTo(f, target, port, at)
+            if (into < 0) { continue }
+            passed[into] = passed[into] | o.states[i][pirOperandAt(f, exit, at)]
+            defined.push(into)
+        }
+    }
+    for value in defined { joined[value] = passed[value] }
+    return joined
+}
+
+// The value an exit's operand `at` becomes: a loop's port, or a result of the region's node.
+private fn pirPassedTo(f: PirFunc, target: Int, port: Int, at: Int) -> Int {
+    if (port == PirPort.NEXT as Int) {
+        if (at < f.regPortCount[target]) { return pirPortAt(f, target, at) }
+        return -1
+    }
+    if (at < f.resCount[f.regNode[target]]) { return pirResultAt(f, f.regNode[target], at) }
+    return -1
+}
+
+private fn pirFollowBranch(f: PirFunc, o: PirFollowed, node: Int, state: Vec<Int>) -> Vec<Int> {
+    let branch = f.nodeTarget[node]
+    let first = o.exits.length
+    for r in (branch + 1)..<f.regEnd[branch] {
+        if (f.regParent[r] != branch) { continue }
+        let mut inner = state.clone()
+        for i in 0..<f.regPortCount[r] { inner[pirPortAt(f, r, i)] = state[pirOperandAt(f, node, i + 1)] }
+        pirFollowRegion(f, o, r, inner)
+    }
+    return pirJoinExits(f, o, first, branch, PirPort.MERGE as Int)
+}
+
+// The body is walked until what it hands its next iteration adds nothing.
+private fn pirFollowLoop(f: PirFunc, o: PirFollowed, node: Int, state: Vec<Int>) -> Vec<Int> {
+    let body = f.nodeTarget[node]
+    let first = o.exits.length
+    let mut entry = state.clone()
+    for i in 0..<f.regPortCount[body] { entry[pirPortAt(f, body, i)] = state[pirOperandAt(f, node, i)] }
+    let mut grew = true
+    while (grew) {
+        grew = false
+        pirFollowRegion(f, o, body, entry)
+        let next = pirJoinExits(f, o, first, body, PirPort.NEXT as Int)
+        for value in 0..<entry.length {
+            let both = entry[value] | next[value]
+            if (both == entry[value]) { continue }
+            entry[value] = both
+            grew = true
+        }
+    }
+    return pirJoinExits(f, o, first, body, PirPort.BREAK as Int)
+}
+
+// The object ends at the node being run, where the operand it ends may be it.
+private fn pirEndHere(f: PirFunc, o: PirFollowed, inout state: Vec<Int>) {
+    if ((state[pirOperandAt(f, o.site, o.siteOperand)] & PIR_NAMES_LIVE) == 0) { return }
+    // The other operands are read beside the one this node ends.
+    pirNoteUse(f, o, state, o.site, PIR_NAMES_LIVE, o.siteOperand)
+    for value in 0..<state.length {
+        if (state[value] != 0) { state[value] = PIR_NAMES_GONE }
+    }
+}
+
+// What the results of `node` name, by what it was given.
+private fn pirNameResults(f: PirFunc, o: PirFollowed, node: Int, inout state: Vec<Int>) {
+    let mut given = 0
+    for i in 0..<f.opCount[node] { given = given | state[pirOperandAt(f, node, i)] }
+    for i in 0..<f.resCount[node] {
+        let result = pirResultAt(f, node, i)
+        state[result] = 0
+        if (node == o.site and f.valFrom[result] < 0) {
+            // What it answers of the argument it ends it did not release on that path.
+            continue
+        }
+        if (o.made[result]) {
+            if (o.seen[result] == false) { state[result] = PIR_NAMES_LIVE }
+            o.seen[result] = true
+        } else if (o.member[result] or o.holder[result]) {
+            state[result] = given
+        }
+    }
+}
+
+private fn pirFollowRegion(f: PirFunc, o: PirFollowed, reg: Int, entered: Vec<Int>) {
+    let mut state = entered.clone()
+    let mut node = f.regHead[reg]
+    while (node >= 0) {
+        pirNoteUse(f, o, state, node, PIR_NAMES_GONE, if (o.refilled and o.restored[node]) { 0 } else { -1 })
+        let op = f.op[node]
+        if (op == PirOp.EXIT) {
+            o.exits.push(node)
+            o.states.push(state.clone())
+        } else if (op == PirOp.BRANCH) {
+            state = pirFollowBranch(f, o, node, state)
+        } else if (op == PirOp.LOOP) {
+            state = pirFollowLoop(f, o, node, state)
+        } else {
+            if (node == o.site) { pirEndHere(f, o, state) }
+            if (o.restored[node]) {
+                for value in 0..<state.length {
+                    if (o.holder[value]) { state[value] = state[value] & PIR_NAMES_LIVE }
+                }
+            }
+            pirNameResults(f, o, node, state)
+        }
+        node = f.nodeNext[node]
+    }
+}

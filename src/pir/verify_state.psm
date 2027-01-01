@@ -160,7 +160,7 @@ private fn pirWalkRegion(f: PirFunc, report: PirReport, reg: Int, sim: PirSim, a
             arrived.states.push(pirSimCopy(f, sim))
         } else if (f.op[node] == PirOp.BRANCH) {
             let branch = f.nodeTarget[node]
-            for r in (branch + 1)..<f.regKind.length {
+            for r in (branch + 1)..<f.regEnd[branch] {
                 if (f.regParent[r] != branch) { continue }
                 pirWalkRegion(f, report, r, pirSimCopy(f, sim), arrived)
             }

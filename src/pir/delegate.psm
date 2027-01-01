@@ -9,6 +9,7 @@ import ast.nodes
 import pir.types
 import pir.graph
 import pir.builder
+import pir.sources
 import pir.take
 import pir.signatures
 

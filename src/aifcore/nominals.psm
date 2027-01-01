@@ -226,6 +226,23 @@ internal fn fieldIsInline(typeName: Int, name: Int) -> Int {
     return 0
 }
 
+public fn aif_field_is_inline(type: String, field: String) -> Int {
+    return fieldIsInline(irNameId(type), irNameId(field))
+}
+
+// Whether a struct is numbers and nothing else, its inline structs' included: a copy of one shares
+// nothing with what it was copied from.
+public fn aif_struct_is_numbers(name: String) -> Bool {
+    let id = nominalFind(name)
+    if (id < 0 or nominalIsEnum[id] != 0) { return false }
+    for i in 0..<nominalNFields[id] {
+        let type = irNameText(fieldType[id][i])
+        if (["Int", "Bool", "Char", "Float", "F32", "F64", "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64"].contains(type)) { continue }
+        if (fieldInline[id][i] == 0 or aif_struct_is_numbers(type) == false) { return false }
+    }
+    return true
+}
+
 public fn aif_struct_field_borrows(name: String, field: String) {
     let id = nominalFind(name)
     if (id < 0) { return }

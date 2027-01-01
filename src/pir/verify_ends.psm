@@ -1,0 +1,243 @@
+// A5 at calls (docs/spec/PIR.md §7.2): once a call ends a value, nothing on any path may use
+// it, a view of it, or whatever still holds it. pir.verify_take asks the same of a `take`,
+// which the compiler chose; this asks it of what the program wrote, so a finding here is a
+// use after free in the program, not a compiler bug. pir.ends_errors reports it.
+//
+// The value ended may be a part: `match e { B(s) => gone(s) }` ends what `e` still holds. Then
+// reading the same part again is a use, and so is giving the holder away whole. The path to
+// the part is followed through fields, constant indexes and globals. An element at a changing
+// index is taken to be another one each time, so reading it twice is not seen.
+//
+// Two more findings need no later use. Ending a part of a borrowed value or a global leaves its
+// holder, out of sight here, with what was released. And a view given to a parameter that owns
+// what it is given, and keeps it, has two owners (`shared`).
+
+import std.string
+import ast.nodes
+import common.source_files
+import pir.graph
+import pir.builder
+import pir.ends
+import pir.gone
+import pir.signatures
+import pir.sources
+import pir.types
+
+// One read of freed memory: in function `func`, the call `site` ends its operand `ended`, and
+// `use` reads it by operand `by`. `use` is -1 where what was ended is a part of something held
+// out of sight. `holder` says that `use` is given not what was ended but what still holds it.
+public struct PirAfterEnd {
+    public func: Int,
+    public site: Int,
+    public ended: Int,
+    public use: Int,
+    public by: Int,
+    public holder: Bool
+}
+
+public struct PirEndings {
+    public findings: Vec<PirAfterEnd>,
+    public shared: Vec<String>
+}
+
+// The way to an ended part: `levels[0]` names the part and `levels[k + 1]` what `reads[k]`
+// reads to get to `levels[k]`. The read of a global has no level above it.
+private struct PirPart {
+    levels: Vec<Vec<Bool>>,
+    reads: Vec<Int>
+}
+
+// The constant index an element read or store names, or "".
+private fn pirConstantIndex(f: PirFunc, node: Int) -> String {
+    let def = f.valDef[pirOperandAt(f, node, 1)]
+    if (def < 0 or f.op[def] != PirOp.CONST) { return "" }
+    return f.nodeName[def]
+}
+
+// The read `member` came from, or -1 where it was made here or its way in cannot be followed.
+private fn pirReadBehind(f: PirFunc, sources: PirSources, member: Vec<Bool>) -> Int {
+    for value in 0..<f.valDef.length {
+        if (member[value] == false or sources.renames[value].length > 0 or f.valDef[value] < 0) { continue }
+        let node = f.valDef[value]
+        let op = f.op[node]
+        if (op == PirOp.GLOBAL) { return node }
+        if (op != PirOp.FIELD and op != PirOp.ELEM) { continue }
+        if (f.valMode[pirOperandAt(f, node, 0)] == PirMode.COPY) { continue }
+        if (op == PirOp.ELEM and pirConstantIndex(f, node).equals("")) { continue }
+        return node
+    }
+    return -1
+}
+
+private fn pirPartOf(f: PirFunc, sources: PirSources, value: Int) -> PirPart {
+    let part = PirPart { levels: [], reads: [] }
+    part.levels.push(pirObjectOf(f, sources, value))
+    loop {
+        let read = pirReadBehind(f, sources, part.levels[part.levels.length - 1])
+        if (read < 0 or part.reads.contains(read)) { break }
+        part.reads.push(read)
+        if (f.op[read] == PirOp.GLOBAL) { break }
+        part.levels.push(pirNamesBehind(f, sources, pirOperandAt(f, read, 0)))
+    }
+    return part
+}
+
+// Whether `node`, a read or a store, names the part `reads[level]` reads.
+private fn pirSamePart(f: PirFunc, part: PirPart, level: Int, node: Int) -> Bool {
+    let read = part.reads[level]
+    if (f.op[read] == PirOp.GLOBAL) { return f.nodeName[node].equals(f.nodeName[read]) }
+    if (part.levels[level + 1][pirOperandAt(f, node, 0)] == false) { return false }
+    if (f.op[read] == PirOp.FIELD) { return f.nodeName[node].equals(f.nodeName[read]) }
+    return pirConstantIndex(f, node).equals(pirConstantIndex(f, read))
+}
+
+// Whether `value` may view one of `member`. What a known callee answers views only the
+// arguments its record says.
+private fn pirViewsMember(f: PirFunc, sigs: PirSignatures, sources: PirSources, member: Vec<Bool>, value: Int) -> Bool {
+    if (pirAnyMember(member, sources.views[value]) == false) { return false }
+    let node = f.valDef[value]
+    if (f.op[node] != PirOp.CALL) { return true }
+    let callee = sigs.index.getOr(f.nodeName[node].clone(), -1)
+    if (callee < 0) { return true }
+    for i in 0..<f.opCount[node] {
+        if (member[pirOperandAt(f, node, i)] == false) { continue }
+        if (pirParamIn(sigs.answers[callee], i) or pirParamIn(sigs.keeps[callee], i)) { return true }
+    }
+    return false
+}
+
+// Every other name for the part and what holds it, and every view of the part.
+private fn pirSpread(f: PirFunc, sigs: PirSignatures, sources: PirSources, part: PirPart) {
+    let mut changed = true
+    while (changed) {
+        changed = false
+        for level in 0..<part.levels.length {
+            for value in 0..<f.valDef.length {
+                if (part.levels[level][value]) { continue }
+                let mut joins = pirAnyMember(part.levels[level], sources.renames[value])
+                let node = f.valDef[value]
+                if (joins == false and node >= 0 and level < part.reads.length
+                        and f.op[node] == f.op[part.reads[level]]) {
+                    joins = pirSamePart(f, part, level, node)
+                }
+                if (joins == false and level == 0) { joins = pirViewsMember(f, sigs, sources, part.levels[0], value) }
+                if (joins == false) { continue }
+                part.levels[level][value] = true
+                changed = true
+            }
+        }
+    }
+}
+
+// The op that stores where `read` reads.
+private fn pirStoreFor(read: PirOp) -> PirOp {
+    if (read == PirOp.FIELD) { return PirOp.FIELD_SET }
+    return PirOp.ELEM_SET
+}
+
+// Whether the part is held by something this function does not own: a global, or what a
+// parameter borrows.
+private fn pirHeldElsewhere(f: PirFunc, part: PirPart) -> Bool {
+    if (part.reads.length == 0) { return false }
+    if (part.reads.length == part.levels.length) { return true }
+    for i in 0..<f.regPortCount[0] {
+        let port = pirPortAt(f, 0, i)
+        if (f.valMode[port] == PirMode.VIEW and part.levels[part.levels.length - 1][port]) { return true }
+    }
+    return false
+}
+
+private fn pirEndedBy(f: PirFunc, sigs: PirSignatures, sources: PirSources, part: PirPart, site: Int, operand: Int) -> PirFollowed {
+    // Where the object, or what holds the part, comes into being: names with none behind them.
+    let mut made = Vec<Bool>.filled(f.valDef.length, false)
+    for value in 0..<f.valDef.length {
+        made[value] = part.levels[part.levels.length - 1][value] and sources.renames[value].length == 0
+    }
+    pirSpread(f, sigs, sources, part)
+    let mut holder = Vec<Bool>.filled(f.valDef.length, false)
+    for level in 1..<part.levels.length {
+        for value in 0..<f.valDef.length {
+            if (part.levels[level][value]) { holder[value] = true }
+        }
+    }
+    let followed = pirFollowedNew(f, site, operand, part.levels[0].clone(), holder, made)
+    for level in 0..<part.reads.length {
+        let store = pirStoreFor(f.op[part.reads[level]])
+        for node in 0..<f.op.length {
+            if (f.op[node] == store and pirSamePart(f, part, level, node)) { followed.restored[node] = true }
+        }
+    }
+    return followed
+}
+
+private fn pirAt(f: PirFunc, node: Int) -> String {
+    return diag_file_path(f.file).concat(":", f.nodeLine[node].toString(), ": in ", f.name, ": ")
+}
+
+// The first use after each call that ends something: what follows from it says nothing new.
+private fn pirEndsInFunc(program: PirProgram, index: Int, sigs: PirSignatures, ends: PirEnds, written: PirEnds, found: PirEndings) {
+    let f = program.funcs[index]
+    let mut sources: Vec<PirSources> = []
+    for site in 0..<f.op.length {
+        let ended = pirCallEnds(ends, f, site)
+        if (ended == 0) { continue }
+        if (sources.length == 0) { sources.push(pirSourcesThroughCalls(f, sigs)) }
+        for i in 0..<f.opCount[site] {
+            if (pirParamIn(ended, i) == false or f.valMode[pirOperandAt(f, site, i)] == PirMode.COPY) { continue }
+            let part = pirPartOf(f, sources[0], pirOperandAt(f, site, i))
+            if (pirHeldElsewhere(f, part)) {
+                found.findings.push(PirAfterEnd { func: index, site: site, ended: i, use: -1, by: -1, holder: false })
+                continue
+            }
+            let followed = pirEndedBy(f, sigs, sources[0], part, site, i)
+            // `h.t = mirror(h.t)`: what only its contract releases, the store that replaces it does.
+            followed.refilled = pirParamIn(pirCallEnds(written, f, site), i) == false
+            pirFollow(f, followed)
+            for node in 0..<f.op.length {
+                if (followed.used[node] < 0) { continue }
+                let by = followed.used[node]
+                found.findings.push(PirAfterEnd { func: index, site: site, ended: i, use: node, by: by,
+                    holder: followed.member[pirOperandAt(f, node, by)] == false })
+                break
+            }
+        }
+    }
+}
+
+// The views this function gives to `sink` parameters that keep them. One the callee may end is
+// judged above. A String is left out, since codegen copies one it stores; so is a task's entry,
+// which hands on what the task was given. What is counted is listed too, and is sound.
+private fn pirSharedIn(program: PirProgram, f: PirFunc, sigs: PirSignatures, ends: PirEnds, found: PirEndings) {
+    if (f.name.startsWith("Task$")) { return }
+    for node in 0..<f.op.length {
+        if (f.op[node] != PirOp.CALL) { continue }
+        let callee = sigs.index.getOr(f.nodeName[node].clone(), -1)
+        if (callee < 0 or program.funcs[callee].refusal.equals("") == false) { continue }
+        let taken = pirSinkParams(ptr_to_node(program.sources[callee]))
+        let ended = pirCallEnds(ends, f, node)
+        for i in 0..<f.opCount[node] {
+            let given = pirOperandAt(f, node, i)
+            if (pirParamIn(taken, i) == false or program.types.kind[f.valType[given]] == PirTypeKind.STRING) { continue }
+            if (f.valMode[given] != PirMode.VIEW or pirParamIn(sigs.keeps[callee], i) == false
+                    or pirParamIn(ended, i)) {
+                continue
+            }
+            let shown = pirTypeText(program.types, f.valType[given])
+            found.shared.push(pirAt(f, node).concat("a borrowed `", shown, "` is given to `", f.nodeName[node], "`, which keeps it"))
+        }
+    }
+}
+
+public fn pirCheckEnds(program: PirProgram) -> PirEndings {
+    let found = PirEndings { findings: [], shared: [] }
+    let sigs = pirSignaturesOf(program)
+    let ends = pirTakenOf(program, sigs)
+    let written = pirEndsOf(program, sigs)
+    for i in 0..<program.funcs.length {
+        let f = program.funcs[i]
+        if (f.refusal.equals("") == false or f.library) { continue }
+        pirEndsInFunc(program, i, sigs, ends, written, found)
+        pirSharedIn(program, f, sigs, ends, found)
+    }
+    return found
+}

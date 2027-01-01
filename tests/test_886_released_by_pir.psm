@@ -1,0 +1,129 @@
+// What PIR alone releases (pir.objects): each object is released once, after its last reader, and
+// never while something else holds it. The wrong release here is a use after free or a double one,
+// so each check makes new Strings of the same size before it reads: `reused`.
+
+import std.string
+
+struct Name { text: String }
+struct Pair { a: Int, b: Int }
+enum Shape { Empty, Named(String) }
+
+fn text(n: Int) -> String { return "a string longer than twelve bytes ".concat(n.toString()) }
+
+fn reused(t: String, n: Int) -> Bool {
+    let other = text(n + 7)
+    let more = text(n + 8)
+    return t.equals("a string longer than twelve bytes ".concat(n.toString())) and other.length > 0 and more.length > 0
+}
+
+fn named(n: Int) -> Name { return Name { text: text(n) } }
+fn same(t: String) -> String { return t }
+fn holds(t: String) -> Shape { return Shape.Named(t) }
+fn wraps(sink n: Name, m: Int) -> Name { return if m > 0 { n } else { named(m) } }
+fn ends(sink t: String) -> Int { return t.length }
+fn fits(n: Int, p: Pair) -> Pair {
+    if p.a > n { return p }
+    return Pair { a: 0, b: n }
+}
+
+// A view of a part leaves, so it is copied and the whole released.
+fn partOf(n: Int) -> String {
+    let whole = named(n)
+    return same(whole.text)
+}
+
+fn chosen(n: Int) -> Int {
+    let mut value = Pair { a: n, b: n }
+    if n == 1 { value = Pair { a: 1, b: 2 } } else {
+        let p = Pair { a: n, b: 9 }
+        value = fits(3, p)
+    }
+    let other = Pair { a: 100, b: 200 }
+    return value.a + value.b + other.a - 100
+}
+
+// Out of a loop with the value of an earlier turn in hand.
+fn leaves(stop: Int) -> String {
+    let mut last = text(0)
+    for i in 1..<10 {
+        let next = text(i)
+        if i == stop { return last }
+        last = next
+    }
+    return last
+}
+
+@test
+fn eachIsWholeWhereItIsRead() {
+    assert(reused(partOf(1), 1))
+    assert(reused(same(text(2)), 2))
+    assert(chosen(1) == 3 and chosen(2) == 3 and chosen(8) == 17)
+    assert(reused(leaves(4), 3) and reused(leaves(99), 9))
+}
+
+@test
+fn whatIsGivenAwayIsNotReleased() {
+    let mut kept: Vec<String> = []
+    for i in 0..<6 {
+        let t = text(i)
+        if i % 2 == 0 { kept.push(t) }
+    }
+    assert(reused(kept[0], 0) and reused(kept[2], 4))
+    let t = text(5)
+    assert(ends(same(t)) == 35)
+    let n = wraps(named(1), 1)
+    let m = wraps(named(1), 0)
+    assert(reused(n.text, 1) and reused(m.text, 0))
+}
+
+@test
+fn aHolderKeepsWhatItWasLent() {
+    for i in 0..<4 {
+        let shape = holds(text(i))
+        match shape {
+            Shape.Named(t) => { assert(reused(t, i)) }
+            Shape.Empty => { assert(false) }
+        }
+    }
+    let mut names: Vec<String> = []
+    for i in 0..<4 {
+        let shape = Shape.Named(text(i))
+        match shape {
+            Shape.Named(t) => {
+                let n = t.length
+                names.push(t)
+                assert(n == 35)
+            }
+            Shape.Empty => {}
+        }
+    }
+    assert(reused(names[3], 3))
+}
+
+@test
+fn whatAnArrayHoldsLastsAsLong() {
+    let mut first = text(50)
+    for i in 0..<4 {
+        let both = [text(i), text(i + 1)]
+        assert(reused(both[0], i) and reused(both[1], i + 1))
+        first = both[1].clone()
+    }
+    assert(reused(first, 4))
+}
+
+@test
+fn theOneBeforeGoesWhenTheNextIsMade() {
+    let mut shape = Shape.Empty
+    for i in 0..<5 {
+        shape = Shape.Named(text(i))
+        let now = match shape {
+            Shape.Named(t) => t.length
+            Shape.Empty => 0
+        }
+        assert(now == 35)
+    }
+    match shape {
+        Shape.Named(t) => { assert(reused(t, 4)) }
+        Shape.Empty => { assert(false) }
+    }
+}

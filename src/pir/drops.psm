@@ -18,26 +18,8 @@ import std.string
 import ast.nodes
 import pir.graph
 import pir.builder
+import pir.sources
 import pir.take
-
-// The values that name the same object as `root`.
-private fn pirNamesOf(f: PirFunc, same: Vec<Vec<Int>>, root: Int) -> Vec<Bool> {
-    let mut member: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
-    let mut work: Vec<Int> = [root]
-    member[root] = true
-    let mut at = 0
-    while (at < work.length) {
-        let value = work[at]
-        at = at + 1
-        for i in 0..<same[value].length {
-            let other = same[value][i]
-            if (member[other]) { continue }
-            member[other] = true
-            work.push(other)
-        }
-    }
-    return member
-}
 
 // Whether every name is the value itself or a rename of it. A merge that joins another
 // object in makes the name stand for either, and a drop of it could end the other.
@@ -71,7 +53,7 @@ private fn pirOnlyRenames(f: PirFunc, member: Vec<Bool>, root: Int) -> Bool {
 
 // Whether a view of any name is returned, stored or consumed; with `anyExit`, whether
 // one leaves its region at all.
-private fn pirViewsEscape(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, member: Vec<Bool>, anyExit: Bool) -> Bool {
+private fn pirViewsEscape(f: PirFunc, users: PirUsers, same: PirSame, member: Vec<Bool>, anyExit: Bool) -> Bool {
     let mut seen: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
     let mut work: Vec<Int> = []
     for value in 0..<f.valDef.length {
@@ -86,8 +68,10 @@ private fn pirViewsEscape(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, memb
         at = at + 1
         let derived = member[value] == false
         if (derived) {
-            for i in 0..<same[value].length {
-                let other = same[value][i]
+            let mut pair = same.first[value]
+            while (pair >= 0) {
+                let other = same.other[pair]
+                pair = same.next[pair]
                 if (seen[other]) { continue }
                 seen[other] = true
                 work.push(other)
@@ -152,7 +136,7 @@ private fn pirShortCircuitArm(f: PirFunc, reg: Int) -> Bool {
 // The returns that carry the value dropped by `drop` out, under any of its names.
 public fn pirPathKeeps(f: PirFunc, drop: Int) -> Vec<Int> {
     let same = pirSameObject(f)
-    let member = pirNamesOf(f, same, pirOperandAt(f, drop, 0))
+    let member = pirObjectNames(f, same, pirOperandAt(f, drop, 0), -1)
     let mut keeps: Vec<Int> = []
     for node in 0..<f.op.length {
         if (f.op[node] != PirOp.EXIT or f.nodePort[node] != PirPort.RETURN as Int) { continue }
@@ -176,21 +160,21 @@ private fn pirCandidate(f: PirFunc, call: Int) -> Bool {
 }
 
 // True when it added a drop.
-private fn pirTryDrop(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, call: Int) -> Bool {
+private fn pirTryDrop(f: PirFunc, users: PirUsers, same: PirSame, call: Int) -> Bool {
     let value = pirResultAt(f, call, 0)
 
     if (f.valBinding[value].equals("")) {
         if (pirConsumed(f, users, value)) { return false }
         let mut alone: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
         alone[value] = true
-        if (same[value].length > 0 or pirExitReads(f, f.valRegion[value], value)) { return false }
+        if (same.first[value] >= 0 or pirExitReads(f, f.valRegion[value], value)) { return false }
         if (pirViewsEscape(f, users, same, alone, true)) { return false }
         pirDropAtEnd(f, value, "arm", f.nodeAst[call])
         return true
     }
 
     // A binding nothing consumes is no per-path one, which is most of them.
-    let member = pirNamesOf(f, same, value)
+    let member = pirObjectNames(f, same, value, -1)
     if (pirOnlyRenames(f, member, value) == false) { return false }
     let mut returned = false
     let mut ends: Vec<Int> = []
@@ -215,6 +199,8 @@ private fn pirTryDrop(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, call: In
                 }
                 consumed = true
             }
+            // What an `inout` argument held goes on as the call's result.
+            if (f.operandUse[use] == PirUse.INOUT) { consumed = true }
             use = users.next[use]
         }
         if (consumed == false) {
@@ -236,12 +222,11 @@ public fn pirDropAtLastUse(program: PirProgram, f: PirFunc) {
         if (f.op[node] == PirOp.CALL and pirCandidate(f, node)) { calls.push(node) }
     }
     if (calls.length == 0) { return }
-    let mut same = pirSameObject(f)
+    let same = pirSameObject(f)
     let mut users = pirUsersOf(f)
     for call in calls {
         if (pirTryDrop(f, users, same, call) == false) { continue }
-        // A drop adds an operand, so the lists are rebuilt for the next value.
-        same = pirSameObject(f)
+        // A drop adds a use, and no name.
         users = pirUsersOf(f)
     }
 }

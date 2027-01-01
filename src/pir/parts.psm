@@ -8,6 +8,7 @@ import ast.nodes
 import pir.types
 import pir.graph
 import pir.builder
+import pir.sources
 import pir.take
 import pir.signatures
 import pir.plan
@@ -44,7 +45,7 @@ private fn pirPartAllowedOp(op: PirOp) -> Bool {
 
 // Whether any part read out of a value bound to `binding` in `f` leaves it.
 private fn pirBindingPartLeaves(program: PirProgram, f: PirFunc, sigs: PirSignatures,
-                                users: PirUsers, same: Vec<Vec<Int>>, binding: String) -> Bool {
+                                users: PirUsers, same: PirSame, binding: String) -> Bool {
     let count = f.valDef.length
     let mut roots: Vec<Bool> = Vec<Bool>.filled(count, false)
     let mut parts: Vec<Bool> = Vec<Bool>.filled(count, false)
@@ -65,8 +66,10 @@ private fn pirBindingPartLeaves(program: PirProgram, f: PirFunc, sigs: PirSignat
     while (at < work.length) {
         let value = work[at]
         at = at + 1
-        for i in 0..<same[value].length {
-            let other = same[value][i]
+        let mut pair = same.first[value]
+        while (pair >= 0) {
+            let other = same.other[pair]
+            pair = same.next[pair]
             if (roots[other]) { continue }
             roots[other] = true
             work.push(other)
@@ -103,8 +106,10 @@ private fn pirBindingPartLeaves(program: PirProgram, f: PirFunc, sigs: PirSignat
     while (at < partWork.length) {
         let value = partWork[at]
         at = at + 1
-        for i in 0..<same[value].length {
-            let other = same[value][i]
+        let mut pair = same.first[value]
+        while (pair >= 0) {
+            let other = same.other[pair]
+            pair = same.next[pair]
             if (parts[other]) { continue }
             parts[other] = true
             partWork.push(other)

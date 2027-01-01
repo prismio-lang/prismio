@@ -13,12 +13,13 @@ import ast.nodes
 import pir.types
 import pir.graph
 import pir.builder
+import pir.sources
 import pir.take
 import pir.signatures
 
 // Whether `value` is a fresh local struct built in `call`'s region, with a single
 // `STRUCT` origin and no reassignment recorded in `f.stores`.
-private fn pirSettleLocalOrigin(program: PirProgram, f: PirFunc, same: Vec<Vec<Int>>,
+private fn pirSettleLocalOrigin(program: PirProgram, f: PirFunc, same: PirSame,
                                 call: Int, value: Int) -> Int {
     if (f.valMode[value] != PirMode.OWN or f.valWitness[value]) { return -1 }
     if (program.types.kind[f.valType[value]] != PirTypeKind.STRUCT) { return -1 }
@@ -27,7 +28,7 @@ private fn pirSettleLocalOrigin(program: PirProgram, f: PirFunc, same: Vec<Vec<I
     let def = f.valDef[value]
     if (def < 0 or f.op[def] != PirOp.STRUCT) { return -1 }
     // Any join or alias with another value could hide a second definition or a store.
-    if (same[value].length > 0) { return -1 }
+    if (same.first[value] >= 0) { return -1 }
     return def
 }
 
@@ -46,7 +47,7 @@ private fn pirSettleStoreTouches(f: PirFunc, value: Int) -> Bool {
 
 // Whether `candidate` and every view derived from it are dead after `call`, unconsumed
 // anywhere else, and never handed to another call (same reachability as pirBaseDecline).
-private fn pirSettleArgDead(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>,
+private fn pirSettleArgDead(f: PirFunc, users: PirUsers, same: PirSame,
                             call: Int, candidate: Int) -> Bool {
     let mut alias: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
     let mut derived: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
@@ -57,8 +58,10 @@ private fn pirSettleArgDead(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>,
         let value = work[at]
         at = at + 1
         if (derived[value]) {
-            for i in 0..<same[value].length {
-                let other = same[value][i]
+            let mut pair = same.first[value]
+            while (pair >= 0) {
+                let other = same.other[pair]
+                pair = same.next[pair]
                 if (alias[other] or derived[other]) { continue }
                 derived[other] = true
                 work.push(other)

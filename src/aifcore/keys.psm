@@ -12,6 +12,8 @@ import aifcore.constraints
 import aifcore.sites
 import aifcore.structure
 import std.io
+import std.map
+import std.sys
 import std.core.option
 import std.process
 import std.string
@@ -52,6 +54,7 @@ private let mut externContract: Vec<Int>
 // not ask. A `sink` parameter is a **move**, enforced by sema, so a callee handing a consuming parameter back
 // is ownership returning to a caller that no longer has it, not the double free the guard exists to prevent.
 internal let mut paramConsuming = -1
+private let mut paramAt: HashMap<Usize, Int>
 
 private let mut elemBase: Vec<Int>
 private let mut elemFull: Vec<Int>
@@ -82,6 +85,7 @@ internal fn keysOpen() {
     elemBase = []
     elemFull = []
     paramConsuming = bitsNew()
+    paramAt = HashMap<Usize, Int>()
     takeKeys = bitsNew()
     stringTakeKeys = bitsNew()
     takeCount = 0
@@ -243,6 +247,14 @@ public fn aif_note_param_consuming(fnId: Int, index: Int) {
     if (fnId < 0 or index < 0) { return }
     bitsSet(paramConsuming, keyIntern(AIF_KEY_PARAM, fnId, index))
 }
+
+// The key of the parameter declared at `node`, for a question asked by its declaration.
+public fn aif_note_param_at(node: Ptr, fnId: Int, index: Int) {
+    keysOpen()
+    paramAt.set(addressOf(node), keyIntern(AIF_KEY_PARAM, fnId, index))
+}
+
+public fn aif_param_key_at(node: Ptr) -> Int { return paramAt.getOr(addressOf(node), -1) }
 
 public fn aif_extern_contract_set(fnId: String, index: Int, contract: String) {
     let key = keyIntern(AIF_KEY_EXTERN, irNameId(fnId), index)

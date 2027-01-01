@@ -1,0 +1,12 @@
+// One leak shape of docs/PIR_RELEASES_PLAN.md §2, ten turns. Measured with `--verify`.
+import std.io
+import std.string
+struct N { name: String, x: Int }
+struct B { n: N, k: Int }
+enum E { A, P(String) }
+fn text(n: Int) -> String { return "text that is too long to be inline ".concat(n.toString()) }
+fn mk(n: Int) -> N { return N { name: text(n), x: n } }
+fn same(s: String) -> String { return s }
+fn some(a: N, b: N, f: Bool) -> N { if f { return a } return b }
+fn len(s: String) -> Int { return s.length }
+fn main() -> Int { let mut t = 0  for i in 0..<10 { if i > 100 or text(i).length > 3 { t = t + 1 } }  return t - 10 }

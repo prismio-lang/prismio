@@ -241,6 +241,8 @@ public const DIAG_SEMA_FUNCTION_MODE = "P4141"
 public const DIAG_SEMA_FREESTANDING_DEPENDENCY = "P4142"
 public const DIAG_SEMA_FUNCTION_MODE_UNAVAILABLE = "P4143"
 public const DIAG_SEMA_MACHO_SECTION_NAME = "P4144"
+// A value read after a call released it, or released out of something that still holds it.
+public const DIAG_SEMA_READ_AFTER_RELEASE = "P4145"
 // --- P5xxx: the memory analysis (AIF) --------------------------------------
 
 public const DIAG_AIF_PROFILE_MATCHED_NOTHING = "P5001"

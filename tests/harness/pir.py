@@ -1,4 +1,5 @@
 """The `pir` suite's harness tests (the design record, section 4; see tools/testkit/__init__.py)."""
+import itertools
 import os
 import platform
 import re
@@ -26,7 +27,7 @@ def run_pir_plan_test():
         ("test_399_move_at_last_use.psm", "PASS: move at last use", 0),
         ("test_205_return_on_one_path.psm", "return on one path: ok", 0),
         ("test_406_drops_on_exit_edges.psm", "PASS: drops on exit edges", 0),
-        ("test_407_drops_declined.psm", "PASS: drops declined", 146),
+        ("test_407_drops_declined.psm", "PASS: drops declined", 53),
     )
     problems = []
     exe_suffix = ".exe" if platform.system() == "Windows" else ""
@@ -112,8 +113,9 @@ fn main() -> Int { return 0 }
     if reported.returncode != 0 or "  signatures:\n" not in out:
         problems.append(f"no signatures: {elide_middle(out + (reported.stderr or ''))}")
     else:
-        got = [line.strip() for line in out.split("  signatures:\n", 1)[1].splitlines()
-               if line.startswith("    ")]
+        section = itertools.takewhile(lambda line: line.startswith("    "),
+                                      out.split("  signatures:\n", 1)[1].splitlines())
+        got = [line.strip() for line in section]
         if got != want:
             problems.append(f"signatures were {got}, wanted {want}")
     if problems:
@@ -224,7 +226,7 @@ fn main() -> Int {
                 problems.append(f"{name} interpreted failed ({interpreted.returncode}): "
                                 f"{elide_middle((interpreted.stdout or '') + (interpreted.stderr or ''))}")
         t269 = str(TEST_DIR / "test_269_struct_pass_through_escapes.psm")
-        for label, flags, want in (("plan", [], " 13 allocated, 6 released, 7 leaked, 0 violation(s)"),):
+        for label, flags, want in (("plan", [], " 13 allocated, 7 released, 6 leaked, 0 violation(s)"),):
             built = run_command([str(PRISMIO_EXE), "build", t269, "--verify", *flags, "-o", str(exe)])
             if built.returncode != 0:
                 problems.append(f"test_269 {label} build failed: {elide_middle((built.stdout or '') + (built.stderr or ''))}")
@@ -292,7 +294,7 @@ def run_pir_p7_test():
         ("test_272_temporary_hoists.psm", " 551 allocated, 551 released, 0 leaked, 0 violation(s)"),
         ("test_320_field_store_release.psm", " 14042 allocated, 14042 released, 0 leaked, 0 violation(s)"),
         ("test_322_binding_keys.psm", " 8039 allocated, 8039 released, 0 leaked, 0 violation(s)"),
-        ("test_452_string_binding_held.psm", " 46 allocated, 45 released, 1 leaked, 0 violation(s)"),
+        ("test_452_string_binding_held.psm", " 46 allocated, 46 released, 0 leaked, 0 violation(s)"),
         ("coalesce_probe.psm", " 6 allocated, 6 released, 0 leaked, 0 violation(s)"),
         ("test_502_checked_arithmetic.psm", " 2 allocated, 2 released, 0 leaked, 0 violation(s)"),
         ("test_602_coalesce_of_binding_returned.psm", " 13 allocated, 13 released, 0 leaked, 0 violation(s)"),
@@ -332,6 +334,155 @@ def run_pir_p7_test():
             print(f"  {problem}")
         return False
     print(f"{GREEN}[PASS] pir p7: PIR-to-AIF emitter matches ledger and pin diagnostics{RESET}")
+    return True
+
+
+@harness_test(suite="pir")
+def run_pir_ends_test():
+    """A view given to a `sink` parameter that keeps it has two owners (docs/spec/PIR.md §7.8):
+    `--pir-coverage` reports the line and the build accepts it. What is read after a release is
+    refused, which neg_884_read_after_release holds; here, that `check` refuses it as `build` does."""
+    print(f"\n{BLUE}--- Running pir_ends ---{RESET}")
+    shared = """struct D { xs: Vec<Int> }
+fn main() -> Int {
+    let d = D { xs: [1, 2] }
+    let t = (d.xs, d.xs)
+    return t.0[0] - 1
+}
+"""
+    late = """struct D { xs: Vec<Int> }
+fn gone(sink d: D) { drop(d) }
+fn main() -> Int {
+    let d = D { xs: [1, 2] }
+    let xs = d.xs
+    gone(d)
+    return xs[0] - 1
+}
+"""
+    problems = []
+    source = scratch() / "ends.psm"
+    source.write_text(shared, encoding="utf-8")
+    reported = run_command([str(PRISMIO_EXE), "build", str(source), "--pir-coverage", "-o", str(scratch() / "ends.ll")])
+    lines = re.findall(r"^    two owners .*?ends\.psm:(\d+): ", reported.stdout or "", re.M)
+    if reported.returncode != 0 or set(lines) != {"4"}:
+        problems.append(f"two owners on {lines}: {elide_middle((reported.stdout or '') + (reported.stderr or ''))}")
+    source.write_text(late, encoding="utf-8")
+    for command in (["check", str(source)], ["build", str(source), "-o", str(scratch() / "ends.ll")]):
+        refused = run_command([str(PRISMIO_EXE), *command])
+        said = (refused.stdout or "") + (refused.stderr or "")
+        wanted = ("error[P4145]: `xs` is used after it was released", "ends.psm:7:", "`gone` releases `d` here", "ends.psm:6:")
+        if refused.returncode == 0 or any(part not in said for part in wanted):
+            problems.append(f"{command[0]} did not name the use and the release: {elide_middle(said)}")
+    if problems:
+        print(f"{RED}[FAIL] pir ends{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] pir ends: two owners reported, a read after a release refused everywhere{RESET}")
+    return True
+
+
+@harness_test(suite="pir")
+def run_pir_leaks_test():
+    """The leaks the compiler lists (`--pir-coverage`, pir.leaks) against the ones a run has
+    (`--verify`), over docs/pir_impact/leak_shapes: each block a shape leaks was made on, or called
+    from, a listed line, and a shape that leaks nothing lists nothing."""
+    print(f"\n{BLUE}--- Running pir_leaks ---{RESET}")
+    problems = []
+    leaking = clean = 0
+    for source in sorted((PROJECT_ROOT / "docs" / "pir_impact" / "leak_shapes").glob("*.psm")):
+        # A `sink` argument through a `dyn` object is refused (P1169, docs/KNOWN_ISSUES.md).
+        program = scratch() / source.stem
+        built = run_command([str(PRISMIO_EXE), "build", str(source), "--verify", "-o", str(program)])
+        listing = run_command([str(PRISMIO_EXE), "build", str(source), "--pir-coverage", "-o", f"{program}.ll"])
+        if built.returncode != 0 or listing.returncode != 0:
+            problems.append(f"{source.stem} did not build: {elide_middle((built.stderr or '') + (listing.stderr or ''))}")
+            continue
+        ran = run_command([str(program)])
+        said = (ran.stdout or "") + (ran.stderr or "")
+        ledger = re.search(r"aif-verify: .* (\d+) leaked, 0 violation", said)
+        listed = set(re.findall(r"^    LEAK \S+\.psm:(\d+): ", listing.stdout or "", re.M))
+        blocks = re.findall(r"^aif-leak: (\d+) block\(s\).*", said, re.M)
+        places = [set(re.findall(r"\.psm:(\d+) in ", line)) for line in re.findall(r"^aif-leak: .*", said, re.M)]
+        if ledger is None or sum(map(int, blocks)) != int(ledger.group(1)):
+            problems.append(f"{source.stem}: the lines do not add up to the ledger: {elide_middle(said)}")
+        elif any(not at & listed for at in places) or (listed and not places):
+            problems.append(f"{source.stem}: listed {sorted(listed)}, leaked {[sorted(at) for at in places]}")
+        elif places and source.stem[:2] in PIR_RELEASED:
+            problems.append(f"{source.stem}: {ledger.group(1)} leaked, and PIR releases what it makes")
+        leaking += bool(places)
+        clean += not places
+    if not problems and (leaking == 0 or clean == 0):
+        problems.append(f"{leaking} shapes leak and {clean} do not: nothing was compared")
+    if problems:
+        print(f"{RED}[FAIL] pir leaks{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] pir leaks: {leaking} leaking shapes listed, {clean} clean ones not{RESET}")
+    return True
+
+
+# Shapes that leaked until PIR released what codegen does not (pir.objects).
+PIR_RELEASED = ("01", "02", "03", "04", "05", "06", "07", "09", "10", "14", "15", "18")
+# Shapes PIR ends a value of and nothing releases yet, and those nothing is left to end in.
+PIR_ENDS_GAIN = ("16",)
+PIR_ENDS_CONTROL = PIR_RELEASED + ("08", "17", "19", "20")
+# Each once had an end PIR placed before a use: in an arm of a parameter's, after a `spawn`'s call, for one
+# Vec given twice as `inout`, for what a store displaced, for the `b` of `a ?? b`.
+PIR_ENDS_RUN = ("test_100_reuse_token", "test_127_enum_null_variant", "test_130_list_alias_scopes",
+                "test_157_shared_container_elements", "test_267_none_coalescing", "test_321_field_store_parks",
+                "test_539_counted_element_arguments", "test_606_reassigned_after_spawn", "test_701_handed_back_parameter",
+                "test_829_pir_counted_element_read", "test_858_pir_base_before_index", "test_859_pir_arm_reuse")
+
+
+@harness_test(suite="pir")
+def run_pir_elaborate_test():
+    """Where PIR ends every owned value (pir.elaborate), in shadow: each release codegen emits is one PIR
+    places too, PIR also ends what the leak shapes leak, and a run that applies those ends
+    (`--pir-run --pir-coverage`) uses nothing after its end and ends nothing twice."""
+    print(f"\n{BLUE}--- Running pir_elaborate ---{RESET}")
+    problems = []
+    # A `sink` argument through a `dyn` object is refused (P1169, docs/KNOWN_ISSUES.md).
+    shapes = [shape for shape in sorted((PROJECT_ROOT / "docs" / "pir_impact" / "leak_shapes").glob("*.psm"))]
+    fixtures = [PROJECT_ROOT / "tests" / f"{name}.psm" for name in PIR_ENDS_RUN]
+    releases = ended = 0
+    for source in shapes + fixtures:
+        program = scratch() / source.stem
+        listing = run_command([str(PRISMIO_EXE), "build", str(source), "--pir-coverage", "-o", f"{program}.ll"])
+        said = listing.stdout or ""
+        counted = re.search(r"^pir shadow: releases (\d+), .*not placed (\d+), ", said, re.M)
+        if listing.returncode != 0 or counted is None:
+            problems.append(f"{source.stem} has no comparison: {elide_middle(said + (listing.stderr or ''))}")
+            continue
+        releases += int(counted.group(1))
+        if counted.group(2) != "0":
+            problems.append(f"{source.stem}: " + "; ".join(re.findall(r"^    UNPLACED (.*)", said, re.M)[:3]))
+        gains = len(re.findall(r"^    GAIN ", said, re.M))
+        if source.stem[:2] in PIR_ENDS_GAIN and gains == 0:
+            problems.append(f"{source.stem}: PIR ends nothing that codegen leaks")
+        if source.stem[:2] in PIR_ENDS_CONTROL and gains != 0:
+            problems.append(f"{source.stem}: {gains} ends of what codegen releases already")
+
+        live = []
+        for more in ([], ["--pir-coverage"]):
+            ran = run_command([str(PRISMIO_EXE), "build", str(source), "--pir-run", "-o", str(program), *more])
+            text = (ran.stdout or "") + (ran.stderr or "")
+            if "pir violation" in text:
+                problems.append(f"{source.stem}: " + re.search(r"pir violation: .*", text).group(0))
+            left = re.search(r"^pir leaks: (\d+) object", text, re.M)
+            live.append((ran.returncode, int(left.group(1)) if left else 0))
+        if live[0][0] != live[1][0]:
+            problems.append(f"{source.stem}: status {live[0][0]} without its ends, {live[1][0]} with them")
+        ended += live[0][1] - live[1][1]
+    if not problems and (releases == 0 or ended <= 0):
+        problems.append(f"{releases} releases compared and {ended} objects ended: nothing was checked")
+    if problems:
+        print(f"{RED}[FAIL] pir elaborate{RESET}")
+        for problem in problems:
+            print(f"  {problem}")
+        return False
+    print(f"{GREEN}[PASS] pir elaborate: {releases} releases placed by PIR too, {ended} objects ended in a run{RESET}")
     return True
 
 

@@ -7,6 +7,30 @@ releases: those are on the [release notes page](https://docs.prismio.org/release
 
 ## [0.4.0] - Unreleased
 
+### Ownership and memory
+
+- **Breaking: reading a value after it was released is an error, `P4145`.** It names the read and the
+  call that released the value. A view of it, a struct it is still in and a part of it count too. Such a
+  program read freed memory before. Not seen yet: a call through a function value, a value read back
+  out of a container, and a value given to a task.
+
+- **Breaking: a `sink` argument belongs to the function it is given to.** Reading it, or a part of it,
+  after the call is `P4145` even where the function only read it; pass `x.clone()` to keep it. The
+  function releases it on every path it does not hand it on, and so does every implementation called
+  through a trait object. Before, one dropped on some paths leaked on the others.
+
+- **Fewer leaks.** The compiler now releases values it used to leave behind: locals owned on some paths
+  only, reassigned locals, temporaries, array elements, discarded results, and the original of a value
+  copied on its way out. Ten of the twenty-one leak shapes in `docs/pir_impact/leak_shapes` went to 0,
+  then the two for `sink` and `dyn` arguments. Over the 421 test programs with a ledger, leaked blocks
+  went from 18,642 to 15,883 before that last step. Most of the rest is held by global variables, which
+  release nothing. Compiling takes about 6% more instructions, measured before the `sink` change.
+
+- **Fixed:** a temporary given to a `sink` parameter through a trait object did not compile (`P1169`),
+  nor did a field of a `sink` struct read after a branch that moved it on another path.
+
+- **`--pir-coverage` names each leak** it finds, with the reason nothing releases it.
+
 ### Added
 
 - **Tasks that pause, first part.** `import std.task.runtime`: `let runtime = Runtime()`, then

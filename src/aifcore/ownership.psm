@@ -176,6 +176,18 @@ public fn aif_elem_owner_at_node(node: Ptr) -> Int {
     return agreed
 }
 
+// Whether something the container at this node may hold needs a release it does not make: it has elements that own memory,
+// and aif_elem_owner_at_node cannot answer for all of them.
+public fn aif_elements_unreleased_at_node(node: Ptr) -> Int {
+    if (addressOf(node) == 0) { return 0 }
+    let container = siteAtNode(node)
+    if (container < 0 or aif_elem_owner_at_node(node) != AIF_ELEM_NONE) { return 0 }
+    for s in 0..<siteCount {
+        if (bitsTest(containerOf[s], container) and siteIsMoveOnly(s)) { return 1 }
+    }
+    return 0
+}
+
 // Whether the only elements that reach this container are literals written at a push, which codegen copies in
 // (`generateOwnedStringLiteral`), so every one is an owned block the container should release. `aif_elem_owner_at_node` cannot say
 // so: it decides from the sites that reach the container, and a literal copy is not a site. Answers the site half only: a literal

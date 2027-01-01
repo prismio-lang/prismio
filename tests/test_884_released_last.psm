@@ -1,0 +1,59 @@
+// Releases that nothing reads after: what P4145 (neg_884_read_after_release) must leave alone.
+import std.string
+
+struct C { name: String, other: String }
+enum E { A, B(String), T(String, String) }
+fn text(n: Int) -> String { return "text that is too long to be inline ".concat(n.toString()) }
+fn made(n: Int) -> C { return C { name: text(n), other: text(n) } }
+fn gone(sink a: String) { drop(a) }
+fn goneC(sink c: C) { drop(c) }
+fn keep(inout v: Vec<C>, sink c: C) { v.push(c) }
+
+fn lastUse() {
+    let mine = E.B(text(1))
+    match mine { E.B(s) => { gone(s) } _ => {} }
+    let c = made(1)
+    let n = c.name.clone()
+    goneC(c)
+    assert(n.length > 0)
+}
+
+fn otherPayload() -> Int {
+    let mine = E.T(text(1), text(2))
+    match mine { E.T(a, b) => { gone(a) return b.length } _ => {} }
+    return 0
+}
+
+fn eachTurn() {
+    for i in 0..<3 {
+        let c = made(i)
+        assert(c.name.length > 0)
+        goneC(c)
+    }
+}
+
+fn otherPath() -> Int {
+    let mut best = text(0)
+    for i in 0..<3 {
+        let c = text(i)
+        if i == 1 { best = c } else { drop(c) }
+    }
+    return best.length
+}
+
+fn kept() -> Int {
+    let mut v: Vec<C> = []
+    let c = made(1)
+    let n = c.name
+    keep(v, c)
+    return n.length
+}
+
+@test
+fn releasedLast() {
+    lastUse()
+    eachTurn()
+    assert(otherPayload() == text(2).length)
+    assert(otherPath() == text(1).length)
+    assert(kept() == text(1).length)
+}

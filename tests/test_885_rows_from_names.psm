@@ -1,0 +1,69 @@
+// An array literal whose rows are locals, in a function that owns no memory and so keeps no
+// named slot to read them from, and tables nested three deep.
+
+fn corner(g: [[Int]]) -> Int { return g[0][0] * 10 + g[1][1] }
+
+fn twice() -> Int {
+    let a = [1, 2, 3]
+    let all = [a, a]
+    return all[0][0] * 10 + all[1][1]
+}
+
+fn twoRows() -> Int {
+    let a = [1, 2, 3]
+    let b = [4, 5, 6]
+    let all = [a, b]
+    return all[0][0] * 10 + all[1][1] + a[2]
+}
+
+fn besideLiteral() -> Int {
+    let a = [1, 2, 3]
+    let all = [a, [4, 5, 6]]
+    return all[0][0] * 10 + all[1][1]
+}
+
+fn asArgument() -> Int {
+    let a = [1, 2, 3]
+    return corner([a, a])
+}
+
+fn assigned() -> Int {
+    let a = [1, 2, 3]
+    let mut all = [[0, 0, 0], [0, 0, 0]]
+    all = [a, a]
+    return all[0][0] * 10 + all[1][1]
+}
+
+fn ofFloats() -> Float {
+    let a = [1.5, 2.5]
+    let all = [a, a]
+    return all[0][0] + all[1][1]
+}
+
+fn threeDeep() -> Int {
+    let c = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]
+    return c[0][0][0] * 10 + c[1][1][1]
+}
+
+fn threeDeepNamed() -> Int {
+    let a = [1, 2]
+    let b = [a, a]
+    let c = [b, [[5, 6], [7, 8]]]
+    return c[0][1][0] * 100 + c[0][0][1] * 10 + c[1][1][1]
+}
+
+@test
+fn rowsFromNames() {
+    assert(twice() == 12)
+    assert(twoRows() == 18)
+    assert(besideLiteral() == 15)
+    assert(asArgument() == 12)
+    assert(assigned() == 12)
+    assert(ofFloats() == 4.0)
+}
+
+@test
+fn nestedThreeDeep() {
+    assert(threeDeep() == 18)
+    assert(threeDeepNamed() == 128)
+}

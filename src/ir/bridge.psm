@@ -293,6 +293,14 @@ public extern fn ir_free_data_view(value: String)
 // function generated for its type, so the deallocator is named rather than
 // fixed. Still behind the seam: the generated body frees through ir_free_object
 // and its siblings, so a verify build sees every one of them.
+// A place in the function being written, and the writing done there later (ir.objects); -1 where the
+// block has ended. An empty slot holds nothing until it is stored to.
+public extern fn ir_mark() -> Int
+public extern fn ir_marks_clear()
+public extern fn ir_mark_enter(mark: Int)
+public extern fn ir_mark_leave(mark: Int)
+public extern fn ir_empty_slot(type: String, name: String)
+public extern fn ir_empty_store(type: String, name: String)
 public extern fn ir_free_typed(value: String, fnName: String)
 public extern fn ir_free_rc(value: String)
 // AIF T4a. The atomic release, as a separate symbol chosen here rather than a
@@ -660,6 +668,10 @@ public extern fn ir_debug_scope_pop()
 
 // The line every instruction built from here on belongs to.
 public extern fn ir_debug_location(fileId: Int, line: Int, col: Int)
+
+// The `--verify` record of where the program is (ir.debug, debugOpenFunction).
+public extern fn ir_verify_function_begin(place: String, line: Int)
+public extern fn ir_verify_line(line: Int)
 
 // A binding and the alloca that holds it. `typeKey` is the storage key the rest
 // of this surface already uses; `typeName` is the source-level name sema

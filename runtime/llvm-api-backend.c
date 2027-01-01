@@ -1521,6 +1521,47 @@ void ir_declare_function_end(void) {
                             LLVMCreateEnumAttribute(g_ctx, kind, 0));
 }
 
+// Where the program is, in a `--verify` build, so that a leak names source lines: each function
+// of the program keeps a record on its frame, linked to its caller's for as long as it runs
+// (aif_verify_enter in runtime/lang_runtime.c). Any other build emits none of it.
+static LLVMValueRef g_verify_frame;
+static int block_done(void);
+
+static LLVMTypeRef verify_frame_type(void) {
+    LLVMTypeRef ptr = LLVMPointerTypeInContext(g_ctx, 0);
+    LLVMTypeRef fields[3] = { ptr, ptr, LLVMInt64TypeInContext(g_ctx) };
+    return LLVMStructTypeInContext(g_ctx, fields, 3, 0);
+}
+
+static void verify_frame_call(const char *name, LLVMValueRef where) {
+    LLVMTypeRef ptr = LLVMPointerTypeInContext(g_ctx, 0);
+    LLVMTypeRef types[2] = { ptr, ptr };
+    unsigned count = where ? 2 : 1;
+    LLVMTypeRef fn_ty = LLVMFunctionType(LLVMVoidTypeInContext(g_ctx), types, count, 0);
+    LLVMValueRef fn = LLVMGetNamedFunction(g_module, name);
+    if (!fn) fn = LLVMAddFunction(g_module, name, fn_ty);
+    LLVMValueRef args[2] = { g_verify_frame, where };
+    LLVMBuildCall2(g_builder, fn_ty, fn, args, count, "");
+}
+
+void ir_verify_line(int line) {
+    if (!g_verify_frame || line <= 0 || block_done()) return;
+    LLVMTypeRef word = LLVMInt64TypeInContext(g_ctx);
+    LLVMValueRef slot = LLVMBuildStructGEP2(g_builder, verify_frame_type(), g_verify_frame, 2, "");
+    LLVMBuildStore(g_builder, LLVMConstInt(word, (unsigned long long)line, 0), slot);
+}
+
+// `where` is the file and the function, as a report prints them.
+void ir_verify_function_begin(const char *where, int line) {
+    g_verify_frame = LLVMBuildAlloca(g_builder, verify_frame_type(), "verify.frame");
+    verify_frame_call("aif_verify_enter", LLVMBuildGlobalStringPtr(g_builder, where, "verify.where"));
+    ir_verify_line(line);
+}
+
+static void verify_function_leave(void) {
+    if (g_verify_frame) verify_frame_call("aif_verify_leave", NULL);
+}
+
 void ir_function_body_start(void) {
     g_function = materialize_function();
     apply_param_attrs(g_function);
@@ -1533,6 +1574,7 @@ void ir_function_body_start(void) {
     g_alloca_count = 0;
     g_param_count = 0;
     g_has_returned = 0;
+    g_verify_frame = NULL;
     g_cur_sret = g_pending_sret ? LLVMGetParam(g_function, 0) : NULL;
 
     g_entry_block = LLVMAppendBasicBlockInContext(g_ctx, g_function, "entry");
@@ -1650,7 +1692,11 @@ static LLVMBasicBlockRef block_for(int id) {
 // further instruction would be unreachable. The text backend happily wrote past
 // this point and produced invalid IR; here the write is dropped instead, so a
 // stray statement after `return` cannot corrupt the module.
+// Set while writing at a place of its own (ir_mark_enter), which is before its block's end.
+static int g_mark_open;
+
 static int block_done(void) {
+    if (g_mark_open) return 0;
     LLVMBasicBlockRef bb = LLVMGetInsertBlock(g_builder);
     return !bb || LLVMGetBasicBlockTerminator(bb) != NULL;
 }
@@ -1746,6 +1792,7 @@ void ir_cond_br(const char *c, const char *t, const char *f) {
 
 void ir_ret(const char *type, const char *value) {
     if (block_done()) return;
+    verify_function_leave();
     // A large array leaves through the hidden pointer: `value` is the address of
     // the elements (ir_array_load does not load them), copied out and then a
     // plain `ret void`.
@@ -1763,6 +1810,7 @@ void ir_ret(const char *type, const char *value) {
 
 void ir_ret_void(void) {
     if (block_done()) return;
+    verify_function_leave();
     LLVMBuildRetVoid(g_builder);
 }
 
@@ -1910,6 +1958,95 @@ int ir_alloca(const char *type, const char *name) {
     g_allocas[g_alloca_count].type = ty;
     g_alloca_count++;
     return intern_value(slot);
+}
+
+// A place in the function being written, to come back to once the rest of it is there
+// (src/ir/objects.psm). It is the instruction the place follows, or none where it opens a block;
+// two places with nothing between them are one, so what is written there stays in order.
+typedef struct {
+    LLVMBasicBlockRef block;
+    LLVMValueRef after;
+} IrMark;
+
+static IrMark *g_marks;
+static int g_mark_capacity;
+static int g_mark_count;
+static LLVMBasicBlockRef g_mark_block;
+static LLVMValueRef g_mark_next;
+static LLVMMetadataRef g_mark_loc;
+
+int ir_mark(void) {
+    LLVMBasicBlockRef block = LLVMGetInsertBlock(g_builder);
+    if (block_done()) return -1;
+    LLVMValueRef after = LLVMGetLastInstruction(block);
+    if (g_mark_count > 0 && g_marks[g_mark_count - 1].block == block
+        && g_marks[g_mark_count - 1].after == after) {
+        return g_mark_count - 1;
+    }
+    grow_table((void **)&g_marks, &g_mark_capacity, g_mark_count, sizeof(IrMark), INITIAL_VALUES,
+               "the mark table");
+    g_marks[g_mark_count].block = block;
+    g_marks[g_mark_count].after = after;
+    return g_mark_count++;
+}
+
+void ir_marks_clear(void) { g_mark_count = 0; }
+
+static LLVMValueRef mark_next(const IrMark *mark) {
+    LLVMValueRef next = mark->after ? LLVMGetNextInstruction(mark->after)
+                                    : LLVMGetFirstInstruction(mark->block);
+    while (next && LLVMGetInstructionOpcode(next) == LLVMPHI) next = LLVMGetNextInstruction(next);
+    return next;
+}
+
+// Writes at the place `id` until `ir_mark_leave(id)`.
+void ir_mark_enter(int id) {
+    if (id < 0 || id >= g_mark_count) backend_fail("mark out of range", NULL);
+    LLVMValueRef next = mark_next(&g_marks[id]);
+    g_mark_block = LLVMGetInsertBlock(g_builder);
+    g_mark_next = next;
+    g_mark_open = 1;
+    g_mark_loc = LLVMGetCurrentDebugLocation2(g_builder);
+    if (!next) {
+        LLVMPositionBuilderAtEnd(g_builder, g_marks[id].block);
+        return;
+    }
+    LLVMMetadataRef loc = LLVMInstructionGetDebugLoc(next);
+    LLVMPositionBuilderBefore(g_builder, next);
+    LLVMSetCurrentDebugLocation2(g_builder, loc ? loc : g_mark_loc);
+}
+
+void ir_mark_leave(int id) {
+    g_mark_open = 0;
+    // What was written is now what the place follows.
+    g_marks[id].after = g_mark_next ? LLVMGetPreviousInstruction(g_mark_next)
+                                    : LLVMGetLastInstruction(g_marks[id].block);
+    LLVMPositionBuilderAtEnd(g_builder, g_mark_block);
+    LLVMSetCurrentDebugLocation2(g_builder, g_mark_loc);
+}
+
+// A local of the frame that holds nothing until something is stored in it.
+void ir_empty_slot(const char *type, const char *name) {
+    if (g_alloca_count >= MAX_NAMED) backend_fail("too many locals", name);
+    LLVMBasicBlockRef here = LLVMGetInsertBlock(g_builder);
+    LLVMTypeRef ty = type_from_key(type);
+    LLVMValueRef first = LLVMGetFirstInstruction(g_entry_block);
+    if (first) LLVMPositionBuilderBefore(g_builder, first);
+    else LLVMPositionBuilderAtEnd(g_builder, g_entry_block);
+    LLVMValueRef slot = LLVMBuildAlloca(g_builder, ty, name);
+    LLVMBuildStore(g_builder, LLVMConstNull(ty), slot);
+    LLVMPositionBuilderAtEnd(g_builder, here);
+    strncpy(g_allocas[g_alloca_count].name, name, NAME_LEN - 1);
+    g_allocas[g_alloca_count].name[NAME_LEN - 1] = '\0';
+    g_allocas[g_alloca_count].value = slot;
+    g_allocas[g_alloca_count].type = ty;
+    g_alloca_count++;
+}
+
+void ir_empty_store(const char *type, const char *name) {
+    LLVMValueRef slot = lookup_named(g_allocas, g_alloca_count, name, NULL);
+    if (!slot) backend_fail("store to unknown local", name);
+    LLVMBuildStore(g_builder, LLVMConstNull(type_from_key(type)), slot);
 }
 
 int ir_load(const char *type, const char *ptr_name) {

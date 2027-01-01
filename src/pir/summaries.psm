@@ -117,10 +117,7 @@ public fn pirBuildSigned(module: ASTNode, overflowChecks: Bool, inout signed: Ve
     let counted = pirTakesNew()
     for i in 0..<program.funcs.length { pirTakeAtLastUse(program, program.funcs[i], counted) }
     for i in 0..<program.funcs.length { pirDropAtLastUse(program, program.funcs[i]) }
-    for i in 0..<program.funcs.length {
-        pirPinReplaced(program.funcs[i])
-        pirEndReplaced(program, program.funcs[i])
-    }
+    for i in 0..<program.funcs.length { pirReplaced(program.funcs[i]) }
     let sigs = pirSignaturesOf(program)
     let settled = pirSettleCalls(program, sigs)
     pirDelegateFields(program, sigs)

@@ -2279,6 +2279,9 @@ typedef struct {
     // registered it. `prismio_task_release` frees at zero, so a scope's end and a
     // binding's drop may come in either order.
     int refs;
+#ifdef PRISMIO_AIF_VERIFY
+    void* spawner;
+#endif
 } PrismioTask;
 
 static void prismio_task_invoke(PrismioTask* t) {
@@ -2307,18 +2310,27 @@ static void prismio_task_invoke(PrismioTask* t) {
     }
 }
 
+static void prismio_task_thread(PrismioTask* t) {
+    prismio_memory_thread_enter();
+#ifdef PRISMIO_AIF_VERIFY
+    void* spawner = t->spawner;
+    aif_verify_adopt(spawner);
+#endif
+    prismio_task_invoke(t);
+#ifdef PRISMIO_AIF_VERIFY
+    aif_verify_disown(spawner);
+#endif
+    prismio_memory_thread_cleanup();
+}
+
 #ifdef _WIN32
 static DWORD WINAPI prismio_task_entry(LPVOID arg) {
-    prismio_memory_thread_enter();
-    prismio_task_invoke((PrismioTask*)arg);
-    prismio_memory_thread_cleanup();
+    prismio_task_thread((PrismioTask*)arg);
     return 0;
 }
 #else
 static void* prismio_task_entry(void* arg) {
-    prismio_memory_thread_enter();
-    prismio_task_invoke((PrismioTask*)arg);
-    prismio_memory_thread_cleanup();
+    prismio_task_thread((PrismioTask*)arg);
     return NULL;
 }
 #endif
@@ -2365,6 +2377,9 @@ static int prismio_task_begin(PrismioTask* t) {
     // never spawn retain the direct process-local arena fast path.
     prismio_memory_threads_enable();
     io_stdin_threaded = 1;
+#ifdef PRISMIO_AIF_VERIFY
+    t->spawner = aif_verify_spawner();
+#endif
 
 #ifdef _WIN32
     t->thread = CreateThread(NULL, 0, prismio_task_entry, t, 0, NULL);

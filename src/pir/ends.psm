@@ -1,0 +1,237 @@
+// Which of its parameters a function may release (docs/spec/PIR.md §10.1b). A `sink` parameter
+// is not enough to say so: the caller still owns what it gives one, unless the callee keeps it
+// or ends it. A parameter ends where the whole of it, or what it was put into, is given to
+// `drop`, to a channel, or to a function that ends it.
+//
+// A least fixed point over the calls. A method called through a trait object ends every argument its
+// trait takes as `sink`, whichever implementation answers. A function with no graph is taken to end
+// nothing: pir.verify_ends misses those and never reports them wrongly.
+
+import std.map
+import std.string
+import std.sys
+import ast.nodes
+import ast.vtables
+import pir.graph
+import pir.builder
+import pir.sources
+import pir.signatures
+
+// The `sink` parameters a function releases itself on the ways out that do not hand them on, by its
+// declaration, and those of the trait methods (pir.held). None until the analysis starts.
+private let mut heldBy: HashMap<U64, Int>
+private let mut heldByMethod: HashMap<String, Int>
+private let mut heldReady = false
+
+internal fn pirHeldReset() {
+    heldBy = HashMap<U64, Int>()
+    heldByMethod = HashMap<String, Int>()
+    heldReady = true
+}
+
+internal fn pirHold(decl: Ptr, mask: Int) { heldBy.set(addressOf(decl) as U64, mask) }
+
+internal fn pirHoldMethod(name: String, mask: Int) { heldByMethod.set(name.clone(), mask) }
+
+public fn pirSinksHeld(decl: Ptr) -> Int {
+    if (heldReady == false) { return 0 }
+    return heldBy.getOr(addressOf(decl) as U64, 0)
+}
+
+public fn pirMethodHeld(name: String) -> Int {
+    if (heldReady == false) { return 0 }
+    return heldByMethod.getOr(name.clone(), 0)
+}
+
+// The same of what a call names.
+internal fn pirHeldAt(program: PirProgram, sigs: PirSignatures, name: String) -> Int {
+    let callee = pirSignatureIndex(sigs, name)
+    if (callee >= 0 and callee < program.sources.length) { return pirSinksHeld(program.sources[callee]) }
+    return pirMethodHeld(name)
+}
+
+public struct PirEnds {
+    // A bit mask of parameters for each function, in the order of `program.funcs`.
+    public params: Vec<Int>,
+    internal index: HashMap<String, Int>
+}
+
+// The arguments the call at `node` may end, as a bit mask.
+internal fn pirCallEnds(ends: PirEnds, f: PirFunc, node: Int) -> Int {
+    if (f.op[node] != PirOp.CALL) { return 0 }
+    let name = f.nodeName[node]
+    if (name.equals("drop")) { return pirParamBit(0) }
+    // `chan_send_copy` sends a copy.
+    if (name.equals("chan_send")) { return pirParamBit(1) }
+    let callee = ends.index.getOr(name.clone(), -1)
+    if (callee < 0) { return 0 }
+    return ends.params[callee]
+}
+
+// The names of the object `start` names, and of everything that was moved into it: a struct's
+// owned fields, and what was stored or pushed there.
+internal fn pirObjectOf(f: PirFunc, sources: PirSources, start: Int) -> Vec<Bool> {
+    let mut member = pirNamesBehind(f, sources, start)
+    let mut changed = true
+    while (changed) {
+        changed = false
+        for node in 0..<f.op.length {
+            let op = f.op[node]
+            let mut into = -1
+            if ((op == PirOp.STRUCT or op == PirOp.ARRAY) and f.resCount[node] > 0) {
+                into = pirResultAt(f, node, 0)
+            } else if (op == PirOp.PUSH or op == PirOp.FIELD_SET or op == PirOp.ELEM_SET) {
+                into = pirOperandAt(f, node, 0)
+            }
+            if (into < 0 or member[into] == false) { continue }
+            for i in 0..<f.opCount[node] {
+                let value = pirOperandAt(f, node, i)
+                if (f.operandUse[f.opStart[node] + i] != PirUse.CONSUME or member[value]) { continue }
+                let inner = pirNamesBehind(f, sources, value)
+                for other in 0..<f.valDef.length {
+                    if (inner[other]) { member[other] = true }
+                }
+                changed = true
+            }
+        }
+    }
+    return member
+}
+
+private fn pirEndsIn(ends: PirEnds, sigs: PirSignatures, f: PirFunc) -> Int {
+    let mut mask = 0
+    let mut sources: Vec<PirSources> = []
+    for node in 0..<f.op.length {
+        let ended = pirCallEnds(ends, f, node)
+        if (ended == 0) { continue }
+        if (sources.length == 0) { sources.push(pirSourcesThroughCalls(f, sigs)) }
+        for i in 0..<f.opCount[node] {
+            if (pirParamIn(ended, i) == false or f.valMode[pirOperandAt(f, node, i)] == PirMode.COPY) { continue }
+            let object = pirObjectOf(f, sources[0], pirOperandAt(f, node, i))
+            for p in 0..<f.regPortCount[0] {
+                if (object[pirPortAt(f, 0, p)]) { mask = mask | pirParamBit(p) }
+            }
+        }
+    }
+    return mask
+}
+
+// A row for each trait method, by the name a call through an object has: what the trait takes, or what
+// is held for it (pir.held).
+private fn pirAddMethods(program: PirProgram, ends: PirEnds, taken: Bool) {
+    let mut p = ptr_to_node(program.module).child1
+    while (nodeExists(p)) {
+        let decl = ptr_to_node(p)
+        p = decl.next
+        if (decl.kind != NodeKind.TRAIT_DECL) { continue }
+        let mut index = 0
+        let mut signature = decl.child1
+        while (nodeExists(signature)) {
+            let name = vtableDispatchName(decl.s1, index)
+            let mask = if (taken) { pirSinkParams(ptr_to_node(signature)) } else { pirMethodHeld(name) }
+            if (mask != 0) {
+                ends.index.set(name, ends.params.length)
+                ends.params.push(mask)
+            }
+            index = index + 1
+            signature = ptr_to_node(signature).next
+        }
+    }
+}
+
+// Whether `exit` leaves the program, where nothing needs an end.
+private fn pirIsOver(f: PirFunc, exit: Int) -> Bool {
+    return f.nodePort[exit] == PirPort.FAIL as Int or f.nodePort[exit] == PirPort.UNREACHABLE as Int
+}
+
+// Whether the owned `value` is still this function's on some way out of its region.
+internal fn pirIsLeft(f: PirFunc, users: PirUsers, value: Int) -> Bool {
+    let reg = f.valRegion[value]
+    let mut taker = -1
+    let mut use = users.first[value]
+    while (use >= 0) {
+        if (f.operandUse[use] != PirUse.BORROW) { taker = users.node[use] }
+        use = users.next[use]
+    }
+    if (taker < 0) { return pirIsOver(f, f.regTail[reg]) == false }
+    // Given away at `taker`; an exit in something before it on the spine leaves with the value.
+    let mut node = if (f.valDef[value] >= 0) { f.nodeNext[f.valDef[value]] } else { f.regHead[reg] }
+    while (node >= 0 and node != taker) {
+        if (f.op[node] == PirOp.BRANCH or f.op[node] == PirOp.LOOP) {
+            let inner = f.nodeTarget[node]
+            for r in inner..<f.regEnd[inner] {
+                let exit = f.regTail[r]
+                if (exit < 0 or f.op[exit] != PirOp.EXIT or pirIsOver(f, exit)) { continue }
+                if (f.nodePort[exit] == PirPort.RETURN as Int or pirWithin(f, f.nodeTarget[exit], inner) == false) { return true }
+            }
+        }
+        node = f.nodeNext[node]
+    }
+    return false
+}
+
+// The `sink` parameters of `f` that are its own to release on some way out, apart from `known`.
+private fn pirLeftHere(decl: ASTNode, f: PirFunc, known: Int) -> Int {
+    let owned = pirSinkParams(decl)
+    let mut mask = 0
+    if (owned == 0) { return 0 }
+    let mut users: Vec<PirUsers> = []
+    let mut sources: Vec<PirSources> = []
+    for p in 0..<f.regPortCount[0] {
+        let given = pirPortAt(f, 0, p)
+        if (f.valMode[given] != PirMode.OWN or pirParamIn(known, p) or pirParamIn(owned, p) == false) { continue }
+        if (users.length == 0) {
+            users.push(pirUsersOf(f))
+            sources.push(pirSourcesOf(f))
+        }
+        for value in 0..<f.valDef.length {
+            if (f.valMode[value] != PirMode.OWN or f.valRegion[value] < 0) { continue }
+            if (value != given and pirObjectOf(f, sources[0], value)[given] == false) { continue }
+            if (pirIsLeft(f, users[0], value)) {
+                mask = mask | pirParamBit(p)
+                break
+            }
+        }
+    }
+    return mask
+}
+
+public fn pirEndsOf(program: PirProgram, sigs: PirSignatures) -> PirEnds { return pirEndsFound(program, sigs, false) }
+
+// The same by the contract of a `sink` parameter: what it is given is the function's, so it ends there
+// unless every way out hands it on. Who writes the release does not matter to the caller, which may
+// not read the value again either way.
+public fn pirTakenOf(program: PirProgram, sigs: PirSignatures) -> PirEnds { return pirEndsFound(program, sigs, true) }
+
+private fn pirEndsFound(program: PirProgram, sigs: PirSignatures, taken: Bool) -> PirEnds {
+    let count = program.funcs.length
+    let ends = PirEnds { params: Vec<Int>.filled(count, 0), index: HashMap<String, Int>() }
+    for i in 0..<count {
+        ends.index.insert(program.funcs[i].name.clone(), i)
+        ends.params[i] = pirSinksHeld(program.sources[i])
+    }
+    pirAddMethods(program, ends, taken)
+    let mut callers: Vec<Vec<Int>> = []
+    for i in 0..<count { callers.push([]) }
+    for i in 0..<count {
+        for symbol in program.funcs[i].callees {
+            let callee = ends.index.getOr(symbol.clone(), -1)
+            if (callee >= 0) { callers[callee].push(i) }
+        }
+    }
+    let mut queue: Vec<Int> = []
+    for i in 0..<count { queue.push(i) }
+    let mut at = 0
+    while (at < queue.length) {
+        let index = queue[at]
+        at = at + 1
+        if (program.funcs[index].refusal.equals("") == false) { continue }
+        let f = program.funcs[index]
+        let mut mask = ends.params[index] | pirEndsIn(ends, sigs, f)
+        if (taken) { mask = mask | pirLeftHere(ptr_to_node(program.sources[index]), f, mask) }
+        if (mask == ends.params[index]) { continue }
+        ends.params[index] = mask
+        for caller in callers[index] { queue.push(caller) }
+    }
+    return ends
+}

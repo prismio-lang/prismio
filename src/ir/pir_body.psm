@@ -7,6 +7,7 @@ import ast.nodes
 import ast.tags
 import ast.types
 import pir.plan
+import pir.releases
 import ir.bridge
 import ir.expr
 import ir.stmt
@@ -16,6 +17,8 @@ import ir.context
 import ir.handed
 import ir.pir_emission
 import ir.pir_owned
+import ir.objects
+import pir.objects
 import ir.pir_regions
 import ir.pir_debug
 
@@ -53,7 +56,9 @@ internal fn generatePirBody(func: ASTNode, lowered: Int, retStore: String) {
     for _ in start..<end { e.values.push("".clone()) }
     irPirDebugPrepare(e, func.child2)
     irPirEmitting = true
+    irObjectsBegin(func)
     irPirRun(e, start, end)
+    irObjectsEnd(func)
     irPirEmitting = false
 }
 
@@ -111,6 +116,9 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
         let right = pirPlanStepRight(step)
         let mut value = ""
         irPirDebugStep(e, step)
+        releasesAt(pirPlanStepAst(step))
+        let op = pirPlanStepOp(step)
+        if (op == PirLowOp.RETURN or op == PirLowOp.RETURN_VOID or op == PirLowOp.OWNED_RETURN) { irObjectReturns(pirPlanStepAst(step)) }
         match (pirPlanStepOp(step)) {
             PirLowOp.COMPUTE => {
                 if (node.kind == NodeKind.BINARY_EXPR) {
@@ -319,7 +327,10 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
                 value = ir_get_temp_name(ir_load(store, e.slots.getOr(left, "")))
             }
             PirLowOp.RETURN => {
-                let result = pirStepValue(e, left)
+                let mut result = pirStepValue(e, left)
+                if (node.kind == NodeKind.RETURN_STATEMENT and nodeExists(node.child1) and pirOwnedCopies(node.child1)) {
+                    result = irReturnedText(ptr_to_node(node.child1), result.clone())
+                }
                 generateRegionExits(ir_region_depth())
                 ir_ret(e.retStore, result)
                 ir_set_returned()
@@ -541,6 +552,8 @@ private fn irPirRun(e: PirEmission, from: Int, to: Int) {
             PirLowOp.DISPATCH => { let _ = generateStringDispatch(pirPlanStepAst(step), right) }
         }
         e.values[step - e.first] = value
+        irObjectPassed(pirPlanStepAst(step), op == PirLowOp.END_IF or op == PirLowOp.MATCH_END or op == PirLowOp.SHORT_END
+            or op == PirLowOp.LOOP_END or op == PirLowOp.WALK_LOOP)
         step = step + 1
     }
 }

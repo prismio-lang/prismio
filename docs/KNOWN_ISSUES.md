@@ -66,26 +66,21 @@ named function hands it back (`src/sema/handed_back.psm`). That pass does not fo
 a trait object, a function with no body in the program, or a value put into a container and read back out of it. Such a
 store still gives one allocation two owners.
 
-### What a `sink` parameter ends can still be read in three shapes
+### A read after a release is not seen everywhere
 
-2026-12-23. Giving away what a call or `expect` hands back moves the original (`src/sema/handed_moves.psm`). These
-compile and read freed memory, with `gone(sink a: String) { drop(a) }`; `--verify` sees none of them. Each needs a new
-refusal.
-
-- A `match` binder: `match e { E.B(s) => { gone(s) } E.A => {} }`, then `e` matched again.
-- One value lent and given in one call: `two(s, s)` for `fn two(b: String, sink a: String)` that drops `a` and reads `b`.
-- A field named before its holder is moved: `let n = c.name`, then `goneConn(c)`, then `n`.
-
-Not followed at all: a call through a function value, a function with no body in the program, and a value put into a
-container and read back out.
+2027-01-01. Reading a value after a call released it is error P4145 (`src/pir/verify_ends.psm`,
+[`spec/PIR.md`](spec/PIR.md) §7.8). Not followed, and still a read of freed memory: a call through a function value, a function with no body in the program, a value put into a container and read back out, an element at an
+index that is not a constant, and what a task was given. `--verify` sees none of them.
 
 ### A Vec or struct put in a second holder can be released by both
 
 2026-12-23, the same on 0.4.0 before `handed_moves.psm`; AddressSanitizer reports each at scope end, and `--verify`
 only the second. The first holder has to be a local of this function.
 
-- A field into another struct of its own type: `let d = D { items: [1, 2] }`, then `let t = D { items: d.items }`, or
-  the same through a function that takes it as `sink`. Into a different type it is released once.
+- A field into another struct of its own type, through a function that takes it as `sink`: `let t = wrap(d.items)` for
+  `fn wrap(sink a: Vec<Int>) -> D`. Run 2027-01-01: AddressSanitizer stops it, and `--verify` reads `2 released,
+  0 leaked, 0 violation(s)`. Written directly, `let t = D { items: d.items }`, it leaks the `Vec` instead.
+- One field twice into a tuple, `(d.items, d.items)` (2027-01-01); `(d.items, 1)` is released once.
 - A struct element of a `Vec` into a tuple: `let t = (v[0], 1)` for a `Vec<C>` where `C` owns a `String`.
 
 ### An element of a `Vec` of optional structs keeps what was read
@@ -98,9 +93,9 @@ or a kept argument; making these elements follow the index is not built.
 ### A value whose field or element leaves it is not released
 
 2026-12-08. A local that owns a call's result is released at the end of its scope. Where a field or an element read out
-of it is returned, stored, assigned to another name or passed to a call that keeps it, it is not released at all, and
-the whole value leaks. The check allows only the uses it knows keep a part inside, so any other use leaks too (`chainLetsPartLeave`, `src/ir/expr.psm`): `return same(c.item)`, `return v[0]` for a `Vec` of
-structs. A field PIR can move out of the value (`return c.item`) is released once. Releasing the rest needs the part to
+of it is returned, stored, assigned to another name or passed to a call that keeps it, it may not be released at all, and then
+the whole value leaks (`chainLetsPartLeave`, `src/ir/expr.psm`). `return v[0]` for a `Vec` of structs leaks 4 blocks of 7
+(run 2027-01-02). A `String` part is copied on its way out, `return same(c.item)`, and the rest is released. A field PIR can move out of the value (`return c.item`) is released once. Releasing the rest needs the part to
 be moved out (more `take`s) or counted.
 
 ### A `Vec` built in an inner block and read into an outer local is not released
@@ -108,11 +103,6 @@ be moved out (more `take`s) or counted.
 2026-12-26. `let mut row: Vec<Node> = []`, `row.push(..)`, then `best = row[0]` for a `best` declared
 outside the block: the values are right, and the `Vec` and its storage leak, once per iteration in a loop.
 A `Vec` that a call returned is released.
-
-### A reassigned `Vec` local releases only the old value
-
-2026-12-26, 0 violations. `let mut row = one(3)` then `row = one(4)`, where `one` returns a new
-`Vec<Node>`: `--verify` reports `4 allocated, 2 released, 2 leaked`.
 
 ### An element argument is not followed into a value the callee builds
 
@@ -148,6 +138,11 @@ stored in a struct field or a `Vec` is not. A `--verify` build stops the later a
 
 Run 2026-12-28. `let mut a = if (c) { x } else { y }` then `a[0] = 9` is error P1169. The deleted walk built it, and
 the program stopped at run time.
+
+## A `let` of a table's row whose elements are not numbers
+
+Run 2027-01-01. `let r = g[1]` over `[["a", "b"], ["c", "d"]]`, or over a table three deep, is error P1169
+(`pirScanStatement`, `src/pir/lower_owned.psm`). Reading through it, `g[1][1]`, builds, and so does a row of numbers.
 
 ## Element views
 
@@ -220,35 +215,21 @@ because it refuses a read whose value went to a call first, which is what keeps 
 something a callee held on to. A `String` or struct payload is affected; a struct of scalars is
 copied and is not.
 
-### The plain arm of a view `if` is never released
+### The plain arm of a view `if` keeps what its fields own
 
 `let e = if (c) { v[0] } else { N { name: text(99), x: 5 } }` follows the element of `v` while `v` grows,
-and nothing under `e` is released. When the literal arm ran, a `String` it owns leaks (run 2026-12-28).
+and when the literal arm ran, the `String` it owns leaks; the struct is released (run 2027-01-02).
 
-### An array a value `if` chooses releases none of its elements
+### A struct a call returned, only stored into, leaks what the store replaced
 
-Run 2026-12-28, `--verify`, as the deleted walk did. `let units = if (c) { [text(1), text(2), text(3)] } else { … }`,
-where `text` builds a long String: the three the taken arm built are never released.
+Run 2027-01-02, `--verify`. `fresh(k).s1 = value`, where `fresh` builds a struct with a `String` in `s1`: the struct and
+`value` are released, and the `String` the store displaced is not.
 
-### A struct a call returned, only stored into, is never released
+### A global given a `String` a call may hand back leaks the original
 
-Run 2026-12-28, `--verify`. `fresh(k).s1 = value`, where `fresh` builds a struct: nothing names
-the struct, so neither it nor what it holds is released (`pir.lower_owned`, `PIR_STORED_INTO`).
-
-### A name that is given a borrow releases nothing it was ever given
-
-Run 2026-12-28, `--verify`. `let mut s = text(1)` then `s = h.name`, or
-`let mut op: String = v[0]` then `op = negated(op)`: one assignment of what the name does not own takes every release
-under it away, so the Strings it did own leak.
-
-### A `String` handed back by a call is not always released
-
-Run 2026-12-08, `--verify`. A `String` element of a local that is returned through a call that hands it back
-(`return same(o[0])`) is copied by codegen and the copy is leaked, one block per pass: the analysis decided the
-result's owner before the copy existed. A direct return, a struct field and an outer binding are written as
-`strClone` by sema and release. Likewise, a global given a call's result is given a copy whenever the callee may hand
-an argument back and an argument may be someone else's text; where that call built new text, the original is leaked.
-`materialise` as a PIR node, with the callee's signature, would own both.
+Run 2027-01-02, `--verify`. `g = same(text(i))` for a global `g`, where `same` returns its parameter: the global is given
+a copy, because the callee may hand an argument back and an argument may be someone else's text. Where that call built
+new text, the original is leaked.
 
 ### A `??` over a call that may return part of its argument leaks what it returns
 
@@ -257,22 +238,15 @@ Run 2026-12-28, `--verify`. With `fn highest(v: Vec<Reading>) -> String?` return
 possibly the argument's, and nothing releases it. It is the second example of the docs' *When to use Prismio* page.
 `let s = highest(v)` first releases it.
 
-### A second temporary after a call in the same statement is not released
-
-`let n = measure(make(1)) + measure(same(make(2)))`, where `same` returns its parameter, leaks the second `make`
-(re-run 2026-12-25). `irHoistOne` binds a temporary ahead of the statement only where nothing before it has an
-effect. A temporary lent inside a `return` of a reference leaks for a related reason: the returned value could be a
-part of it, so only a `return` of a number binds it.
-
 ### A result that may be the caller's own `sink` argument is not released
 
 Run 2026-12-25. With `back(sink s) -> String { return s }`, the result of `back(s)` inside `fn g(sink s: String)` belongs
 to `g`'s caller, so `g` does not release it (`../tests/test_701_handed_back_parameter.psm`; it used to, a double free).
-Four shapes leak one block each for it:
+Two shapes leak one block each for it:
 
-- `take(some(s, k))`, where `some` hands back `s` on one path and new text on the other: the new text.
-- `let mut t = back(s)` and then `t = make(2)`: the value assigned.
-- The same `g` as a method called through a trait object, whose caller releases no `sink` argument.
+- An `if` used as the answer, `fn some(sink a: String, k: Bool) -> String { return if k { a } else { text(9) } }`:
+  `a`, where `k` is false. Run 2027-01-02. Written as two `return`s it is released. One `return` carries both
+  objects, and `pir/objects.psm` keeps the slot of anything a `return` may answer.
 - `take(back(make(2)))` in a program where another function drops what `back` handed it of its own parameter.
   `callFnResultHeld` answers for `back` as a whole, not for one call of it.
 
@@ -295,20 +269,16 @@ owner at assignment has to keep such a view's `Vec` alive first.
 
 A call through a `dyn` object is analysed as a call of any implementation the program builds an object from
 (`src/aif/dynamic.psm`). So an argument that one implementation keeps is not released by the caller when the call
-reaches another that does not, and a result that one implementation passes through from its argument is not the
-caller's to release when another returns a fresh one. Measured 2026-12-03: with three implementations that keep,
-drop and read a `sink` argument, 31 allocated, 23 released, 0 violations.
+reaches another that does not, and a result that one implementation passes through from a borrowed argument is not the
+caller's to release when another returns a fresh one. What the trait takes as `sink` is not part of this since
+2027-01-02: each implementation releases it.
 
 ### A value reassigned after it was handed to `spawn` leaks
 
 Codegen keeps what a local held whenever any `spawn` in the function is given it (`chainLendsToTask`,
 `src/ir/expr.psm`), because a task may still be reading it at the store. It keeps it even where the task was
-joined before the assignment: a join proved before the scope exits says nothing about the store.
-
-### A value reassigned while a pointer into it exists leaks
-
-The same rule for `&` and `&mut` (`chainTakesAddress`, `src/ir/expr.psm`): a local whose address the function
-takes anywhere keeps what each assignment replaces, whether or not the pointer is read again.
+joined before the assignment: a join proved before the scope exits says nothing about the store. PIR releases the last
+value the local held; the replaced one leaks (run 2027-01-02).
 
 ### A `String` a task returns is never released
 
@@ -347,23 +317,16 @@ result is its argument, and for `tests/test_638_task_argument_release.psm` (lite
 compiler, 3 in the oracle). Run 2026-12-24; the same numbers without that day's task changes. None of these
 programs is in the differential's source list.
 
-### A `sink` parameter dropped on only some paths leaks on the others
+### A `Vec` given to a call that answers its replacement, then an `if` used as a value, does not compile
 
-`fn f(sink s: S, n: Int) { if n > 0 { drop(s) } }`: the caller leaves `s` to `f`, which releases it only when
-`n > 0`. Run 2026-12-05: three calls, two releases. A temporary `Vec` that is sliced in an argument is
-likewise not released (`total(made()[0..<2])`, `tests/test_522_slice_lifetimes.psm`: 1 block).
+Run 2027-01-02, and the same before the release work. In a loop, `w = vecSome(w, k)` for a `vecSome(sink v: Vec<String>, k: Bool)
+-> Vec<String>`, followed by `let which = if k { i } else { 5 }` and a read of `w[0]`, is error P1169, "a merged value
+with no type". Computing `which` in a function of its own avoids it.
 
-### A local moved on some paths only is not released on the others
+### A temporary sliced inside an `assert` is not released
 
-A `String` built in a loop and pushed on one branch, only read on the other, is never released on the
-other: five turns of `let part = "…".concat(i.toString())` with `if i % 2 == 0 { parts.push(part) }` leak
-2 blocks (run 2026-12-26,
-`armed` in `tests/test_824_pir_stored_values.psm`).
-
-### A view assigned to an owning local leaks the value it replaced
-
-Run 2026-12-05: `let mut last = make(100)  for step in 0..<40 { last = slots[step % 4] }`, where `make` builds a struct
-holding a `Vec`, leaks the 3 blocks of the first value ([`GRAPH_CHURN_FINDINGS.md`](GRAPH_CHURN_FINDINGS.md)).
+`assert(total(made()[0..<2]) == 11, "…")`, where `made` returns a `Vec`, leaks the `Vec`'s block
+(`tests/test_522_slice_lifetimes.psm`: 1 block, run 2027-01-02). The same call in a `println` is released.
 
 ### A counted element put into a field, a global or a result may never be released
 
@@ -472,6 +435,9 @@ compile error (§3.3), not a repaired view.
 | An argument stored on some paths only | per-path ownership, `take` (P5/P6) |
 
 ### What the test suite still leaks
+
+The plan for these is [`PIR_RELEASES_PLAN.md`](PIR_RELEASES_PLAN.md). Re-run 2027-01-01: **26,474 leaked blocks in 89
+programs, 0 violations**; 16,909 of them are in ten task fixtures, most added since the table below was made.
 
 `python3 docs/pir_impact/audit.py`, 2026-12-08: **9,249 leaked blocks in 57 programs, 0 violations** (13,355 in 62
 under the since-removed `--pir=off`). It was 6,262 on 2026-12-07: the difference is almost all fixtures added since, `test_560` (2,820)
@@ -916,8 +882,8 @@ is built (PIR stage records, "Compile cost").
 
 ### The plan leaves most of what PIR sees die
 
-`--pir-coverage` on `src/main.psm`, 2026-12-08: of 11,584 allocations PIR would drop 6,310; today's code releases 1,154
-of those and not 5,156. The plan releases 109 values at the end of an `and`/`or` arm, ends 65 bindings on the paths
+`--pir-coverage` on `src/main.psm`, 2026-12-08: of 11,584 allocations PIR would drop 6,310; today's code was estimated to release 1,154
+of those and not 5,156 (the estimate has since been replaced by a list of what codegen does not release). The plan releases 109 values at the end of an `and`/`or` arm, ends 65 bindings on the paths
 that do not return them and answers 344 reassigned locals. Most of the rest wait on another holder the analysis says
 may exist, which PIR cannot disprove while AST nodes are held by raw pointer. Also left: a local allocation (not a
 call's result) returned under another name, and a field read off a temporary or a temporary `Vec` literal on the right
@@ -1271,6 +1237,9 @@ not copied by `let g = grid` (the rows are separate frame slots a byte copy woul
 `g[0][0] = 5` changes `grid` (re-checked 2026-10-09: it printed `5`); an array of owning elements
 is not either, because a byte copy would put each element under two owners (its elements cannot
 be stored through an index, so that sharing is not observable). Both need an element-wise copy.
+A table's rows are shared with what they were written from too: after `let all = [a, a]`, `a[0] = 9` changes
+`all[0][0]` and `all[1][0]` (run 2027-01-01; a parameter, field or global row did so before). The PIR interpreter copies
+a local's, a field's and a global's row, so there it disagrees with the build.
 A `[T]` parameter is a view by design.
 
 **`pop` and `removeAt` copy the element out, so they need `T: Copy`** (`pop` answers a `T?`;
@@ -1405,6 +1374,11 @@ same for two instantiations is reported once, for the first.
 **A module used as a qualifier without its import says only `unknown identifier`.** `string.trim("a")` with
 no `import std.string` reports `unknown identifier `string``. The language reference says the compiler names
 the module you probably meant; it does not.
+
+**A private struct captured by a closure given to another module's generic function is refused.** With
+`public fn anyOf<F: Fn(Int) -> Bool>(v: [Int], f: F)` in another file, `anyOf(v, |x: Int| bump(b, x))` where `b` is a
+`private struct Box` says ``struct `Box` is private to the file that declares it``, and names no line. Making the struct
+public is the way round it (`PirCalled` in `src/pir/leaks.psm`).
 
 **A refuted `pin(T1)` on a std call points into the library.** `let pin(T1) v = "a".concat("b")` is refused
 with P5002 (correct), but the location is `stdlib/string/methods.plib:76:35`, not the user's line, so the page

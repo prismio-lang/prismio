@@ -105,6 +105,15 @@ public fn expectNote(file: Int, message: String) {
     }
 }
 
+// Whether a diagnostic was already expected, and met, on the code around this position: what a
+// later pass finds there is a second opinion on code the checker refused.
+public fn expectMetAt(file: Int, line: Int, column: Int) -> Bool {
+    for i in 0..<codes.length {
+        if (metCounts[i] > 0 and covers(i, file, line, column)) { return true }
+    }
+    return false
+}
+
 public fn expectMet(i: Int) -> Int { return metCounts[i] }
 public fn expectCode(i: Int) -> String { return codes[i].clone() }
 public fn expectWords(i: Int) -> String { return words[i].clone() }

@@ -2804,7 +2804,10 @@ def run_aif_verify_test():
         # releases what it displaces, so a binding reassigned only with owned
         # values owns its slot at every point instead of only at its `let`. If this
         # goes back to 2, that release stopped firing.
-        "test_44_aif_region": 1,
+        #
+        # It was 1, the value assigned to the enclosing scope above, until PIR released what
+        # codegen leaves (pir.objects).
+        "test_44_aif_region": 0,
         # AIF Level 4, and the first fixture where strings and lists are in the
         # accounting at all -- the runtime allocates them, so a verify build
         # compiles the runtime with PRISMIO_AIF_VERIFY to put both ends of every
@@ -2912,10 +2915,11 @@ def run_aif_verify_test():
         # The same where the result outlives the scope that made the arguments --
         # returned, pushed, carried round a loop, assigned outward. PIR `settle`
         # (docs/spec/PIR.md §10.1a) releases the loser of `returned` and `outer` with a
-        # pointer-equality guard: 7 leaked of 13, 0 violations.
+        # pointer-equality guard. One more is released by PIR alone (pir.objects): 6 leaked of
+        # 13, 0 violations.
         # The winners stay leaked until the outer binding owns its result, and
         # `pickPushed` is counted (and enters the trailing `if` branch).
-        "test_269_struct_pass_through_escapes": 7,
+        "test_269_struct_pass_through_escapes": 6,
         # AIF T4b. Zero, and it is the first number in this table that a *tracing*
         # step produced: both cycles are unreachable at exit with every count
         # sitting at one, so nothing but trial deletion can tell that the
@@ -2942,12 +2946,11 @@ def run_aif_verify_test():
         # that reason, and on the pre-E-VIEW compiler it exits 1 while this
         # table reads 0 leaked, 0 violations.
         #
-        # So a drop here is not progress. It means the container is being freed
+        # So a drop here is not progress by itself. It may mean the container is being freed
         # under a live reference again, and only test_53's own exit code says so.
-        # These 7 -- two returned elements' Vecs, their boxes and Strings -- go to
-        # zero when a T2 return gains a free point, and not before. It was 4 while
-        # the element owned no String; the same compiler counted 7 for this fixture.
-        "test_53_aif_views": 7,
+        # There were 7, two returned elements' Vecs, their boxes and Strings. PIR releases two
+        # of them (pir.objects), and AddressSanitizer finds nothing in the fixture.
+        "test_53_aif_views": 5,
         # AIF Level 4's reassignment half. One, and it is the *negative* direction
         # of the feature: borrow_reassign's initialiser, which the guard has to
         # decline because the slot ends up holding `h.name`. Declining it leaks 6
@@ -3215,22 +3218,22 @@ def run_aif_verify_test():
         "test_323_fused_list": 0,
         # A value stored into a module-level `let`, a field of one or a container
         # reached through one. **Read `violations`, not `leaked`**: a global is never
-        # released, so everything it holds at exit is counted -- 60 of 64, the
+        # released, so everything it holds at exit is counted -- 59 of 64, the
         # globals' values and every value of a site they share (all `concat` results
         # here come from one site, so the clobbering strings count too). The defect
         # was a double owner: the value's own function released it at scope end while
         # the global still pointed at it, which reports as a violation and, in the
         # fixture's own exit code, as the wrong string.
         # Two of them are the empty values `entries` and `names` start with.
-        "test_352_global_store_escapes": 60,
+        "test_352_global_store_escapes": 59,
         # A String binding given a literal or a `+` result, and then stored or handed
-        # back. 0 violations and the fixtures' own exit codes are the guard; the
-        # leaks are the values the binding no longer owns once something else may
-        # hold them: one `+` result in test_452, eight call and `+` results aliased
-        # in test_453. A binding that owned them again would free a live String, and
-        # the ledger would not see the read after it.
-        "test_452_string_binding_held": 1,
-        "test_453_string_binding_aliased": 8,
+        # back. 0 violations and the fixtures' own exit codes are the guard. The binding
+        # does not own what something else may hold, one `+` result in test_452 and eight
+        # results in test_453, and PIR releases those once the last reader is done
+        # (pir.objects). One released early would be a live String freed, and the ledger
+        # would not see the read after it.
+        "test_452_string_binding_held": 0,
+        "test_453_string_binding_aliased": 0,
     }
 
     max_allocations = {

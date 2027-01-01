@@ -1,0 +1,28 @@
+// What a call is given to own is the callee's, whatever it does with it: reading it, or a part of it,
+// afterwards is refused, by name and through a trait object (docs/spec/PIR.md §10.1b).
+import std.string
+
+struct C { name: String, other: String }
+fn text(n: Int) -> String { return "text that is too long to be inline ".concat(n.toString()) }
+fn made(n: Int) -> C { return C { name: text(n), other: text(n) } }
+fn reads(sink c: C) -> Int { return c.name.length }
+
+trait Eats { fn eat(self, sink c: C) -> Int }
+struct Reader { a: Int }
+impl Eats for Reader { fn eat(self, sink c: C) -> Int { return c.name.length } }
+
+@expect("P4145", message: "`n` is used after it was released")
+fn onlyRead() -> Int {
+    let c = made(1)
+    let n = c.name
+    let t = reads(c)
+    return t + n.length
+}
+
+@expect("P4145", message: "`n` is used after it was released")
+fn throughAnObject(d: dyn Eats) -> Int {
+    let c = made(1)
+    let n = c.name
+    let t = d.eat(c)
+    return t + n.length
+}

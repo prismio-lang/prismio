@@ -18,6 +18,7 @@ import common.source_files
 import pir.types
 import pir.graph
 import pir.builder
+import pir.elaborate
 import pir.interp_types
 import pir.interp_heap
 import pir.interp_ops
@@ -225,6 +226,7 @@ private fn pirExecute(program: PirProgram, shapes: PirShapes, heap: PirHeap, tab
                     value = pirStored(program, shapes, heap, program.funcs[func].returnTypes[0], m.regs[base + result],
                         m.siteBase[func] + node)
                     pin = pirPinHeld(heap, m.pins[base + result])
+                    if (heap.ends > 0 and pirIsText(program.types, program.funcs[func].valType[result])) { pin = 0 }
                     answered = true
                 }
                 m.regs.truncate(base)
@@ -254,6 +256,10 @@ private fn pirExecute(program: PirProgram, shapes: PirShapes, heap: PirHeap, tab
             }
             PirStep.BUILTIN => {
                 pirRunBuiltin(program, shapes, heap, m, program.funcs[func], base, node, m.siteBase[func] + node, x)
+                step = step + 1
+            }
+            PirStep.END => {
+                pirEndValue(program, shapes, heap, m, program.funcs[func], base, x, node, m.siteBase[func] + node)
                 step = step + 1
             }
             PirStep.INELIGIBLE => { pirStop(m, tables.reasons[x]) }
@@ -419,8 +425,9 @@ private fn pirReportLeaks(program: PirProgram, heap: PirHeap, m: PirMachine) {
     }
 }
 
-// Runs `main`, answering the status the process should exit with.
-public fn pirInterpret(program: PirProgram, module: ASTNode, argv0: String) -> Int {
+// Runs `main`, answering the status the process should exit with. With `ending`, the values end
+// where pir.elaborate says, and the run stops at a use of one that has, or at a second end.
+public fn pirInterpret(program: PirProgram, module: ASTNode, argv0: String, ending: Bool) -> Int {
     let shapes = pirShapesNew(module)
     pirShapesClassify(shapes, program.types)
     let heap = pirHeapNew()
@@ -429,7 +436,8 @@ public fn pirInterpret(program: PirProgram, module: ASTNode, argv0: String) -> I
         globalByName: HashMap<String, Int>(),
         literals: [],
         reasons: [],
-        strings: HashMap<String, I64>()
+        strings: HashMap<String, I64>(),
+        ends: pirAllEnds(program, ending)
     }
     let m = PirMachine {
         codes: [], codeOf: [], siteBase: [], regs: [], pins: [],

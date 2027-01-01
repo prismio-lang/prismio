@@ -1,0 +1,153 @@
+// The `sink` parameters a function has to release itself (docs/spec/PIR.md §10.1c). A `sink` argument is
+// the callee's. Where the callee only reads it, its caller releases it as the call returns, which
+// nobody can tell apart. Where the callee hands it on or drops it on some way out, its callers leave
+// it alone, so the callee releases it on the others: that is what is found here.
+//
+// A method reached through a trait object has one contract whichever implementation answers, so each
+// of them releases what the trait takes as `sink`, reader or not.
+//
+// What is found is told to the analysis (aif.pir_emit), which keeps every caller from releasing it,
+// and given a slot in the callee (pir.objects). Where no slot can be made it leaks.
+
+import std.string
+import ast.fn_attrs
+import ast.nodes
+import pir.types
+import pir.graph
+import pir.builder
+import pir.ends
+import pir.methods
+import pir.signatures
+import pir.sources
+
+// Whether a slot can hold a value of this type: a String, a Vec, or a struct that is no enum. What a
+// `match` takes an enum apart into may be the block itself, made into the next one.
+private fn pirIsHeldType(program: PirProgram, valueType: Int) -> Bool {
+    let kind = program.types.kind[valueType]
+    if (kind == PirTypeKind.STRING or kind == PirTypeKind.VEC) { return true }
+    return kind == PirTypeKind.STRUCT and program.types.moveOnly[valueType]
+        and pirFieldType(program, program.types.name[valueType], "$tag") < 0
+}
+
+// Whether `node` only passes what it is given on under another name.
+private fn pirOnlyRenames(f: PirFunc, node: Int) -> Bool {
+    let op = f.op[node]
+    if (op == PirOp.EXIT) { return f.nodePort[node] != PirPort.RETURN as Int }
+    return op == PirOp.BRANCH or op == PirOp.LOOP or op == PirOp.CAST or op == PirOp.WRAP
+        or op == PirOp.UNWRAP or op == PirOp.EXPECT
+}
+
+// Whether the call at `node` only reads its argument `i`, which it is given to own.
+private fn pirOnlyRead(sigs: PirSignatures, ends: PirEnds, f: PirFunc, node: Int, i: Int) -> Bool {
+    if (f.op[node] != PirOp.CALL or pirParamIn(pirCallEnds(ends, f, node), i)) { return false }
+    let callee = pirSignatureIndex(sigs, f.nodeName[node])
+    return callee >= 0 and pirParamIn(sigs.keeps[callee], i) == false and pirParamIn(sigs.answers[callee], i) == false
+}
+
+// Whether `f` has to release its parameter `p`; `always` where its callers leave it to `f` whatever `f`
+// does with it.
+private fn pirMustRelease(program: PirProgram, sigs: PirSignatures, ends: PirEnds, f: PirFunc, p: Int, always: Bool) -> Bool {
+    let given = pirPortAt(f, 0, p)
+    if (f.valMode[given] != PirMode.OWN or pirIsHeldType(program, f.valType[given]) == false) { return false }
+    let users = pirUsersOf(f)
+    let sources = pirSourcesOf(f)
+    let mut taken = always
+    let mut left = false
+    for value in 0..<f.valDef.length {
+        if (f.valMode[value] != PirMode.OWN or pirNamesBehind(f, sources, value)[given] == false) { continue }
+        if (pirIsLeft(f, users, value)) { left = true }
+        let mut use = users.first[value]
+        while (use >= 0) {
+            let node = users.node[use]
+            let i = use - f.opStart[node]
+            let op = f.op[node]
+            use = users.next[use]
+            if (f.operandUse[f.opStart[node] + i] == PirUse.BORROW or pirOnlyRenames(f, node)) { continue }
+            // The plan releases these, or a part of it is moved out.
+            if (op == PirOp.DROP or op == PirOp.SETTLE or op == PirOp.TAKE or op == PirOp.DELEGATE) { return false }
+            if (pirOnlyRead(sigs, ends, f, node, i)) {
+                left = true
+            } else {
+                taken = true
+            }
+        }
+    }
+    return taken and left
+}
+
+// By function, the parameters some call gives a value it was only lent, or whose release the plan
+// already has an answer for. A lent String is copied on its way in.
+private fn pirLentTo(program: PirProgram, index: HashMap<String, Int>) -> Vec<Int> {
+    let mut lent = Vec<Int>.filled(program.funcs.length, 0)
+    for f in program.funcs {
+        for node in 0..<f.op.length {
+            if (f.op[node] == PirOp.SETTLE) {
+                let call = f.valDef[pirOperandAt(f, node, 0)]
+                let settled = if (call >= 0) { index.getOr(f.nodeName[call].clone(), -1) } else { -1 }
+                if (settled >= 0) { lent[settled] = -1 }
+            }
+            if (f.op[node] != PirOp.CALL) { continue }
+            let callee = index.getOr(f.nodeName[node].clone(), -1)
+            if (callee < 0) { continue }
+            for i in 0..<f.opCount[node] {
+                let value = pirOperandAt(f, node, i)
+                if (f.valMode[value] == PirMode.VIEW and program.types.kind[f.valType[value]] != PirTypeKind.STRING) {
+                    lent[callee] = lent[callee] | pirParamBit(i)
+                }
+            }
+        }
+    }
+    return lent
+}
+
+// For each function, the parameters a trait it implements takes as `sink`, apart from the receiver, where
+// some object calls it. Names the methods for pir.ends.
+private fn pirMethodSinks(program: PirProgram) -> Vec<Int> {
+    let mut sinks = Vec<Int>.filled(program.funcs.length, 0)
+    for method in pirMethodsOf(program) {
+        let taken = pirSinkParams(ptr_to_node(method.signature)) & ~pirParamBit(0)
+        if (taken == 0) { continue }
+        for target in method.targets { sinks[target] = sinks[target] | taken }
+        pirHoldMethod(method.name, taken)
+    }
+    return sinks
+}
+
+private fn pirHasSinks(program: PirProgram) -> Bool {
+    for source in program.sources {
+        if (pirSinkParams(ptr_to_node(source)) != 0) { return true }
+    }
+    return false
+}
+
+// Finds them for `program`, whose plan is made. A least fixed point: what one function releases is
+// something handed on to the function that gives it.
+public fn pirFindHeld(program: PirProgram) {
+    pirHeldReset()
+    if (pirHasSinks(program) == false) { return }
+    let index = HashMap<String, Int>()
+    for i in 0..<program.funcs.length { index.insert(program.funcs[i].name.clone(), i) }
+    let methods = pirMethodSinks(program)
+    let lent = pirLentTo(program, index)
+    let sigs = pirSignaturesByContract(program)
+    let mut grew = true
+    while (grew) {
+        grew = false
+        let ends = pirEndsOf(program, sigs)
+        for i in 0..<program.funcs.length {
+            let f = program.funcs[i]
+            let decl = ptr_to_node(program.sources[i])
+            let sinks = pirSinkParams(decl)
+            if (sinks == 0 or f.refusal.equals("") == false or nodeIsAsync(decl)) { continue }
+            let mut mask = pirSinksHeld(program.sources[i])
+            let before = mask
+            for p in 0..<f.regPortCount[0] {
+                if (pirParamIn(sinks, p) == false or pirParamIn(mask, p) or pirParamIn(lent[i], p)) { continue }
+                if (pirMustRelease(program, sigs, ends, f, p, pirParamIn(methods[i], p))) { mask = mask | pirParamBit(p) }
+            }
+            if (mask == before) { continue }
+            pirHold(program.sources[i], mask)
+            grew = true
+        }
+    }
+}

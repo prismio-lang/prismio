@@ -11,6 +11,7 @@ import aif.model
 import pir.graph
 import pir.builder
 import pir.plan
+import pir.sources
 import pir.lower_state
 import pir.lower_structs
 import pir.lower_owned
@@ -84,6 +85,29 @@ public fn pirAssignmentTo(node: Ptr, target: Ptr) -> Ptr {
 // Whether `value` is held by a `let` in scope, which the walk's read of the name finds.
 private fn pirReadsLocal(l: PirLowering, value: Int, objectPtr: Ptr) -> Bool {
     return ptr_to_node(objectPtr).kind == NodeKind.IDENTIFIER_EXPR and pirIsBound(l, value)
+}
+
+// Whether `value` is the parameter `objectPtr` names, read past a branch or a loop that moved it on
+// another path: under every name it came through it is still that object.
+private fn pirReadsUnmoved(f: PirFunc, value: Int, objectPtr: Ptr) -> Bool {
+    let written = ptr_to_node(objectPtr)
+    if (written.kind != NodeKind.IDENTIFIER_EXPR or written.s1.equals(f.valName[value]) == false) { return false }
+    let sources = pirSourcesOf(f)
+    let mut names: Vec<Int> = [value]
+    let mut entered = -1
+    let mut at = 0
+    while (at < names.length) {
+        let name = names[at]
+        at = at + 1
+        if (sources.renames[name].length == 0) {
+            if (pirReadsParameter(f, name, objectPtr) == false or (entered >= 0 and entered != name)) { return false }
+            entered = name
+        }
+        for from in sources.renames[name] {
+            if (names.contains(from) == false) { names.push(from) }
+        }
+    }
+    return entered >= 0
 }
 
 // Whether `objectPtr` is the call that made `value`, which nothing binds: the value is
@@ -381,7 +405,8 @@ public fn pirHandObject(program: PirProgram, f: PirFunc, l: PirLowering, node: I
             or (answered == false and pirReadsBorrow(f, object, objectPtr) == false
                 and pirReadsVersion(f, l, object, objectPtr) == false
                 and pirReadsLocal(l, object, objectPtr) == false
-                and pirReadsTemporary(f, l, object, objectPtr) == false)) {
+                and pirReadsTemporary(f, l, object, objectPtr) == false
+                and pirReadsUnmoved(f, object, objectPtr) == false)) {
         pirRefuse(l, "a field of something that is no borrowed struct")
         return 0
     }
@@ -582,8 +607,9 @@ public fn pirLowerElement(program: PirProgram, f: PirFunc, l: PirLowering, node:
         return
     }
     let value = pirResultAt(f, node, 0)
-    // A String, struct or Vec read is the element where it lies, borrowed.
+    // A String, struct, Vec or row read is the element where it lies, borrowed.
     let lent = pirIsLentElement(program.types, f.valType[value]) or pirIsNumberArray(program.types, f.valType[value])
+        or pirIsBorrowedCollection(program.types, f.valType[value])
     // A row of a data view, which the walk's `let` reads itself.
     if (l.named and l.borrowers.contains("$borrow") and program.types.kind[f.valType[value]] == PirTypeKind.DATAELEMENT
             and f.valBinding[value].equals("") == false) {
@@ -839,8 +865,8 @@ public fn pirLowerArray(program: PirProgram, f: PirFunc, l: PirLowering, node: I
     pirName(l, value, pirEmitStep(l, PirLowOp.CALL, f.nodeAst[node], 0, 0))
 }
 
-// Hands the walk's array literal the elements a step made; it writes literals and reads names
-// itself. What is owned among them the array takes over.
+// Hands the walk's array literal the elements a step made; it writes literals and reads the names
+// it can itself. What is owned among them the array takes over.
 private fn pirHandElements(program: PirProgram, f: PirFunc, l: PirLowering, node: Int, first: Ptr) {
     let mut values: Vec<Ptr> = []
     let mut operands: Vec<Int> = []
@@ -849,7 +875,9 @@ private fn pirHandElements(program: PirProgram, f: PirFunc, l: PirLowering, node
     while (nodeExists(element)) {
         if (position >= f.opCount[node]) { break }
         let kind = ptr_to_node(element).kind
-        if (kind != NodeKind.LITERAL_EXPR and kind != NodeKind.NONE_LITERAL_EXPR and kind != NodeKind.IDENTIFIER_EXPR) {
+        // Without kept names a local has no slot to read, so its value is handed over too.
+        let read = kind == NodeKind.IDENTIFIER_EXPR and pirIsQuietRead(l, element)
+        if (kind != NodeKind.LITERAL_EXPR and kind != NodeKind.NONE_LITERAL_EXPR and read == false) {
             operands.push(pirOperandOf(program, f, l, pirOperandAt(f, node, position)))
             values.push(element)
             if (l.ok == false) { return }

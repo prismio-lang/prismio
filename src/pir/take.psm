@@ -16,6 +16,7 @@ import ast.nodes
 import ast.types
 import pir.types
 import pir.graph
+import pir.sources
 import pir.builder
 
 public struct PirTakes {
@@ -41,94 +42,6 @@ private fn pirDecline(takes: PirTakes, reason: String) {
     takes.counts.push(1)
 }
 
-// Who uses each value, as linked lists over the operand column.
-internal struct PirUsers {
-    internal first: Vec<Int>,
-    internal next: Vec<Int>,
-    // The node each operand belongs to.
-    internal node: Vec<Int>
-}
-
-internal fn pirUsersOf(f: PirFunc) -> PirUsers {
-    let users = PirUsers {
-        first: Vec<Int>.filled(f.valDef.length, -1),
-        next: Vec<Int>.filled(f.operands.length, -1),
-        node: Vec<Int>.filled(f.operands.length, -1)
-    }
-    for node in 0..<f.op.length {
-        for i in 0..<f.opCount[node] {
-            let at = f.opStart[node] + i
-            let value = f.operands[at]
-            users.node[at] = node
-            users.next[at] = users.first[value]
-            users.first[value] = at
-        }
-    }
-    return users
-}
-
-// The pairs of values that name one object: a value and the port it enters, the merge or
-// loop result it leaves by, the cast or wrap of it, and the `inout` result that hands it
-// back. Both directions.
-internal fn pirSameObject(f: PirFunc) -> Vec<Vec<Int>> {
-    let mut same: Vec<Vec<Int>> = []
-    repeat(f.valDef.length) {
-        let others: Vec<Int> = []
-        same.push(others)
-    }
-    for node in 0..<f.op.length {
-        let op = f.op[node]
-        if (op == PirOp.BRANCH) {
-            let branch = f.nodeTarget[node]
-            for r in (branch + 1)..<f.regKind.length {
-                if (f.regParent[r] != branch) { continue }
-                for i in 0..<f.regPortCount[r] { pirJoin(same, pirOperandAt(f, node, i + 1), pirPortAt(f, r, i)) }
-            }
-        } else if (op == PirOp.LOOP) {
-            for i in 0..<f.opCount[node] {
-                pirJoin(same, pirOperandAt(f, node, i), pirPortAt(f, f.nodeTarget[node], i))
-            }
-        } else if (op == PirOp.EXIT) {
-            let port = f.nodePort[node]
-            let target = f.nodeTarget[node]
-            for i in 0..<f.opCount[node] {
-                if (port == PirPort.MERGE as Int or port == PirPort.BREAK as Int) {
-                    let owner = f.regNode[target]
-                    if (i < f.resCount[owner]) { pirJoin(same, pirOperandAt(f, node, i), pirResultAt(f, owner, i)) }
-                } else if (port == PirPort.NEXT as Int and i < f.regPortCount[target]) {
-                    pirJoin(same, pirOperandAt(f, node, i), pirPortAt(f, target, i))
-                }
-            }
-        } else if (op == PirOp.CAST or op == PirOp.WRAP or op == PirOp.UNWRAP or op == PirOp.EXPECT) {
-            if (f.opCount[node] == 1 and f.resCount[node] == 1) {
-                pirJoin(same, pirOperandAt(f, node, 0), pirResultAt(f, node, 0))
-            }
-        } else if (op == PirOp.CALL) {
-            for i in 0..<f.resCount[node] {
-                let result = pirResultAt(f, node, i)
-                let from = f.valFrom[result]
-                if (from >= 0) { pirJoin(same, pirOperandAt(f, node, from), result) }
-            }
-        }
-    }
-    return same
-}
-
-private fn pirJoin(inout same: Vec<Vec<Int>>, a: Int, b: Int) {
-    if (a < 0 or b < 0) { return }
-    same[a].push(b)
-    same[b].push(a)
-}
-
-internal fn pirWithin(f: PirFunc, reg: Int, ancestor: Int) -> Bool {
-    let mut r = reg
-    while (r >= 0) {
-        if (r == ancestor) { return true }
-        r = f.regParent[r]
-    }
-    return false
-}
-
 // Every spine node control can reach after `from`, before it comes round to `from` again.
 // A value `from` reads that is used by one of these is alive after it. A loop's `next` is
 // not followed: a value from outside the loop is carried by the exit that names it.
@@ -150,7 +63,7 @@ internal fn pirNodesAfter(f: PirFunc, from: Int) -> Vec<Bool> {
                     if (f.op[node] == PirOp.LOOP) {
                         work.push(f.regHead[owned])
                     } else {
-                        for r in (owned + 1)..<f.regKind.length {
+                        for r in (owned + 1)..<f.regEnd[owned] {
                             if (f.regParent[r] == owned) { work.push(f.regHead[r]) }
                         }
                     }
@@ -199,7 +112,7 @@ private fn pirMarkWithin(f: PirFunc, inout marked: Vec<Bool>, first: Int) {
         marked[node] = true
         if (f.op[node] != PirOp.BRANCH and f.op[node] != PirOp.LOOP) { continue }
         let owned = f.nodeTarget[node]
-        for r in owned..<f.regKind.length {
+        for r in owned..<f.regEnd[owned] {
             if (r != owned and f.regParent[r] != owned) { continue }
             let mut inner = f.regHead[r]
             while (inner >= 0) {
@@ -303,7 +216,7 @@ private fn pirFieldDecline(program: PirProgram, structName: String, field: Strin
 // answers such objects, and was handed to no call: nothing else can be holding it, by a
 // pointer either. A reference kept behind a raw pointer is what the compiler's own tables
 // do, and neither modes nor views show it.
-private fn pirIsFresh(program: PirProgram, f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, value: Int) -> Bool {
+private fn pirIsFresh(program: PirProgram, f: PirFunc, users: PirUsers, same: PirSame, value: Int) -> Bool {
     let mut seen: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
     let mut work: Vec<Int> = [value]
     seen[value] = true
@@ -337,8 +250,10 @@ private fn pirIsFresh(program: PirProgram, f: PirFunc, users: PirUsers, same: Ve
             if (f.op[users.node[use]] == PirOp.CALL) { return false }
             use = users.next[use]
         }
-        for i in 0..<same[member].length {
-            let other = same[member][i]
+        let mut pair = same.first[member]
+        while (pair >= 0) {
+            let other = same.other[pair]
+            pair = same.next[pair]
             if (seen[other]) { continue }
             seen[other] = true
             work.push(other)
@@ -391,8 +306,10 @@ public fn pirTakeOrigins(f: PirFunc, read: Int) -> Vec<Int> {
         at = at + 1
         let def = f.valDef[value]
         if (def >= 0 and f.op[def] == PirOp.STRUCT) { literals.push(def) }
-        for i in 0..<same[value].length {
-            let other = same[value][i]
+        let mut pair = same.first[value]
+        while (pair >= 0) {
+            let other = same.other[pair]
+            pair = same.next[pair]
             if (seen[other]) { continue }
             seen[other] = true
             work.push(other)
@@ -404,7 +321,7 @@ public fn pirTakeOrigins(f: PirFunc, read: Int) -> Vec<Int> {
 // A literal on the stack may keep a field's temporary in a hidden binding, which a take
 // has to empty: the binding must be made before the read on every path to it, and the
 // field not assigned again, which makes another such binding.
-private fn pirSpillDecline(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, read: Int) -> String {
+private fn pirSpillDecline(f: PirFunc, users: PirUsers, same: PirSame, read: Int) -> String {
     for literal in pirTakeOrigins(f, read) {
         if (pirWithin(f, f.nodeRegion[read], f.nodeRegion[literal]) == false) {
             return "the base may be built inside a branch or loop the read is outside"
@@ -426,8 +343,10 @@ private fn pirSpillDecline(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, rea
             }
             use = users.next[use]
         }
-        for i in 0..<same[value].length {
-            let other = same[value][i]
+        let mut pair = same.first[value]
+        while (pair >= 0) {
+            let other = same.other[pair]
+            pair = same.next[pair]
             if (seen[other]) { continue }
             seen[other] = true
             work.push(other)
@@ -437,7 +356,7 @@ private fn pirSpillDecline(f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, rea
 }
 
 // Why the base of `read` cannot be moved out of: "" when it can.
-private fn pirBaseDecline(program: PirProgram, f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, read: Int) -> String {
+private fn pirBaseDecline(program: PirProgram, f: PirFunc, users: PirUsers, same: PirSame, read: Int) -> String {
     let base = pirOperandAt(f, read, 0)
     // The objects the base names, and the views read out of them.
     let mut alias: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
@@ -450,8 +369,10 @@ private fn pirBaseDecline(program: PirProgram, f: PirFunc, users: PirUsers, same
         at = at + 1
         if (f.valDef[value] < 0 and f.valRegion[value] == 0) { return "the base may be a parameter" }
         if (f.valMode[value] != PirMode.OWN or f.valWitness[value]) { return "the base may be borrowed" }
-        for i in 0..<same[value].length {
-            let other = same[value][i]
+        let mut pair = same.first[value]
+        while (pair >= 0) {
+            let other = same.other[pair]
+            pair = same.next[pair]
             if (alias[other]) { continue }
             alias[other] = true
             work.push(other)
@@ -462,8 +383,10 @@ private fn pirBaseDecline(program: PirProgram, f: PirFunc, users: PirUsers, same
         let value = work[at]
         at = at + 1
         if (derived[value]) {
-            for i in 0..<same[value].length {
-                let other = same[value][i]
+            let mut pair = same.first[value]
+            while (pair >= 0) {
+                let other = same.other[pair]
+                pair = same.next[pair]
                 if (alias[other] or derived[other]) { continue }
                 derived[other] = true
                 work.push(other)
@@ -508,7 +431,7 @@ private fn pirBaseDecline(program: PirProgram, f: PirFunc, users: PirUsers, same
     return "".clone()
 }
 
-private fn pirTryTake(program: PirProgram, f: PirFunc, users: PirUsers, same: Vec<Vec<Int>>, read: Int, takes: PirTakes) {
+private fn pirTryTake(program: PirProgram, f: PirFunc, users: PirUsers, same: PirSame, read: Int, takes: PirTakes) {
     if (f.resCount[read] != 1 or f.nodeRegion[read] < 0) { return }
     let value = pirResultAt(f, read, 0)
     if (f.valMode[value] != PirMode.VIEW) { return }

@@ -307,9 +307,9 @@ aif-verify: FAILED -- an inferred fact did not hold at run time
 ```
 
 `--verify` swaps the allocator and deallocator names through the memory-model seam and
-compiles the runtime with its own allocator pointed at the same shims. **Codegen is
-byte-identical to a release build** — the swap is a name, not a different program — so what
-you are checking is the real one.
+compiles the runtime with its own allocator pointed at the same shims. Every release it
+emits is a release build's. It also notes the line each of the program's own functions is on,
+which is how a leaked block is named; those notes are the only code added.
 
 What it reports:
 
@@ -322,6 +322,14 @@ What it reports:
   stale and plausible. That makes a use-after-free loud, not impossible.
 - **`released`** — how many of the allocations found their reclamation point. Compare this
   across two builds; it is the stable half.
+- **`aif-leak`** — where the leaked blocks were made, and the calls that led there, grouped.
+  To see why nothing releases them, and without running the program, build it with
+  `--pir-coverage`. For a loop on line 6 that stores `text(i)` into a global, they say:
+
+  ```
+  aif-leak: 3 block(s), 102 bytes made at kept.psm:3 in text, from kept.psm:6 in main
+      LEAK kept.psm:6: main: `text`: a global never releases what it holds
+  ```
 - **`allocated` / `leaked`** — noisy run to run, because they count whatever the program
   did on that run. Do not diff them.
 

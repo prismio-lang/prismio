@@ -273,6 +273,13 @@ internal fn aifFfiContract(name: String, index: Int) -> Int {
     return table
 }
 
+// Whether the callee at `name`, which this program does not define, may hold argument `index` once it
+// has returned.
+public fn aifFfiKeeps(name: String, index: Int) -> Bool {
+    let contract = aifFfiContract(name, index)
+    return contract == AIF_FFI_RETAIN or contract == AIF_FFI_CONSUME or contract >= AIF_FFI_RETAIN_IN_BASE
+}
+
 // SPEC 5.2.1's bracketing question, at a call: is what this callee does to the
 // values it is handed *described*, or assumed?
 //
@@ -286,7 +293,7 @@ internal fn aifFfiContract(name: String, index: Int) -> Int {
 // A declaration counts only when it is **complete** -- every parameter and the
 // return. A partial one leaves undescribed exactly the argument nobody thought
 // about, which is the one that retains.
-internal fn aifCallIsSummarised(name: String, argc: Int) -> Bool {
+public fn aifCallIsSummarised(name: String, argc: Int) -> Bool {
     if (aifCompilerBuiltinContract(name, 0) != AIF_FFI_UNKNOWN) { return true }
     if (aifRuntimeContract(name, 0) != AIF_FFI_UNKNOWN) { return true }
     if (aifFfiProduces(name)) { return true }
@@ -334,7 +341,7 @@ internal fn aifFfiAliasOf(name: String) -> Int {
 // argument is a `char**` global, whose read carries a value set, so the
 // declared-alias path would answer "a view of that global" -- true, and useless,
 // since nothing here allocated either.
-internal fn aifFfiReturnsStatic(name: String) -> Bool {
+public fn aifFfiReturnsStatic(name: String) -> Bool {
     return name.equals("__builtin_cstring_at") or name.equals("__builtin_cstring")
 }
 

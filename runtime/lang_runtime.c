@@ -1742,6 +1742,44 @@ void aif_verify_release(void* p);
 // is the most expensive thing a verify build would do.
 #define AIF_TRACE_DEPTH 8
 
+// The functions of the program running on this thread, innermost first, each with the line it
+// has reached: what codegen keeps in a `--verify` build (ir_verify_function_begin in
+// runtime/llvm-api-backend.c). Library functions and `async` ones are not on it.
+typedef struct AifFrame {
+    struct AifFrame* caller;
+    const char* where;  // "file.psm\tfunction"
+    int64_t line;
+} AifFrame;
+
+static PRISMIO_THREAD_LOCAL AifFrame* aif_frames;
+
+void aif_verify_enter(AifFrame* frame, const char* where) {
+    frame->caller = aif_frames;
+    frame->where = where;
+    frame->line = 0;
+    aif_frames = frame;
+}
+
+void aif_verify_leave(AifFrame* frame) { aif_frames = frame->caller; }
+
+// A copy, outside the ledger, of the frame the calling thread is in; NULL outside any.
+void* aif_verify_spawner(void) {
+    AifFrame* copy = aif_frames ? (AifFrame*)malloc(sizeof(AifFrame)) : NULL;
+    if (!copy) return NULL;
+    *copy = *aif_frames;
+    copy->caller = NULL;
+    return copy;
+}
+
+void aif_verify_adopt(void* spawner) { aif_frames = (AifFrame*)spawner; }
+
+void aif_verify_disown(void* spawner) {
+    aif_frames = NULL;
+    tmp_free(spawner);
+}
+
+#define AIF_PLACE_DEPTH 6
+
 typedef struct AifLive {
     struct AifLive* next;
     void* p;
@@ -1749,6 +1787,8 @@ typedef struct AifLive {
     long serial;        // allocation order, so a leak report names something
     int depth;          // frames in `trace`, 0 unless PRISMIO_VERIFY_TRACE is set
     void* trace[AIF_TRACE_DEPTH];
+    int placed;         // frames in `place`, innermost first
+    struct { const char* where; int64_t line; } place[AIF_PLACE_DEPTH];
 } AifLive;
 
 #if defined(AIF_CAN_TRACE)
@@ -1921,6 +1961,72 @@ static unsigned aif_live_hash(const void* p) {
     return (unsigned)v & (AIF_VERIFY_BUCKETS - 1);
 }
 
+// One line for each chain of source lines that leaked, with how much: the twenty blocks a report
+// lists one by one may all be one mistake in a loop.
+static int aif_same_place(const AifLive* a, const AifLive* b) {
+    if (a->placed != b->placed) return 0;
+    for (int i = 0; i < a->placed; i++) {
+        if (a->place[i].where != b->place[i].where || a->place[i].line != b->place[i].line) return 0;
+    }
+    return 1;
+}
+
+typedef struct AifPlaceTotal {
+    const AifLive* first;
+    long blocks;
+    unsigned long long bytes;
+} AifPlaceTotal;
+
+static int aif_place_before(const AifPlaceTotal* a, const AifPlaceTotal* b) {
+    if (a->blocks != b->blocks) return a->blocks > b->blocks;
+    return a->first->serial < b->first->serial;
+}
+
+#define AIF_PLACE_LIMIT 256
+
+static void aif_report_places(void) {
+    static AifPlaceTotal totals[AIF_PLACE_LIMIT];
+    int count = 0;
+    long rest = 0;
+    for (int i = 0; i < AIF_VERIFY_BUCKETS; i++) {
+        for (AifLive* n = aif_live[i]; n; n = n->next) {
+            int at = 0;
+            while (at < count && !aif_same_place(totals[at].first, n)) at++;
+            if (at == AIF_PLACE_LIMIT) { rest++; continue; }
+            if (at == count) {
+                totals[count].first = n;
+                totals[count].blocks = 0;
+                totals[count].bytes = 0;
+                count++;
+            }
+            if (n->serial < totals[at].first->serial) totals[at].first = n;
+            totals[at].blocks++;
+            totals[at].bytes += (unsigned long long)n->size;
+        }
+    }
+    // Not qsort: a freestanding runtime has none.
+    for (int i = 1; i < count; i++) {
+        AifPlaceTotal moved = totals[i];
+        int at = i;
+        for (; at > 0 && aif_place_before(&moved, &totals[at - 1]); at--) totals[at] = totals[at - 1];
+        totals[at] = moved;
+    }
+    for (int i = 0; i < count; i++) {
+        const AifLive* n = totals[i].first;
+        fprintf(stderr, "aif-leak: %ld block(s), %llu bytes", totals[i].blocks, totals[i].bytes);
+        if (n->placed == 0) fprintf(stderr, " made outside the program's own functions");
+        for (int k = 0; k < n->placed; k++) {
+            const char* file = n->place[k].where;
+            int length = 0;
+            while (file[length] && file[length] != '\t') length++;
+            fprintf(stderr, "%s%.*s:%lld in %s", k ? ", from " : " made at ", length, file,
+                    (long long)n->place[k].line, file[length] ? file + length + 1 : "?");
+        }
+        fputc('\n', stderr);
+    }
+    if (rest) fprintf(stderr, "aif-leak: %ld block(s) in other places\n", rest);
+}
+
 void aif_verify_report(void) {
     aif_ledger_enter();
     long leaked = 0;
@@ -1937,6 +2043,7 @@ void aif_verify_report(void) {
             leaked++;
         }
     }
+    if (leaked) aif_report_places();
     fprintf(stderr, "aif-verify: %ld allocated, %ld released, %ld leaked, %ld violation(s)\n",
             aif_allocs, aif_releases, leaked, aif_violations);
     fprintf(stderr,
@@ -1989,6 +2096,12 @@ void* aif_verify_alloc(size_t size) {
         n->size = size;
         n->serial = aif_allocs;
         n->depth = 0;
+        n->placed = 0;
+        for (AifFrame* f = aif_frames; f && n->placed < AIF_PLACE_DEPTH; f = f->caller) {
+            n->place[n->placed].where = f->where;
+            n->place[n->placed].line = f->line;
+            n->placed++;
+        }
 #if defined(AIF_CAN_TRACE)
         if (aif_trace_enabled()) n->depth = backtrace(n->trace, AIF_TRACE_DEPTH);
 #endif

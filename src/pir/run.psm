@@ -17,7 +17,10 @@ import aifcore.param_views
 import pir.builder
 import pir.summaries
 import pir.leaks
+import pir.releases
+import pir.shadow
 import pir.verify
+import pir.verify_ends
 import pir.dump
 import pir.interp
 import pir.take
@@ -44,7 +47,7 @@ public fn pirRunInterpreted(module: ASTNode, sourcePath: String, emit: String, c
     // The calling forms are the compiled program's, so codegen's question is asked here too.
     aifParamViewsMark(module)
     if (pirReportProgram(program, sourcePath, emit, coverage) == false) { return 1 }
-    return pirInterpret(program, module, argv0)
+    return pirInterpret(program, module, argv0, coverage)
 }
 
 // Marks each `spawn` whose result may hold what the task was given (`i3 = 1`): the callee may
@@ -193,7 +196,7 @@ private fn pirReportProgram(program: PirProgram, sourcePath: String, emit: Strin
     }
     if (coverage) {
         pirPrintCoverage(program, report, sourcePath)
-        pirPrintLeaks(pirEstimateLeaks(program))
+        pirPrintEndings(pirCheckEnds(program))
         pirPrintSignatures(program)
         println("  loop guards:")
         for i in 0..<program.funcs.length {
@@ -221,17 +224,29 @@ private fn pirRatio(covered: Int, total: Int) -> String {
     return covered.toString().concat("/", total.toString())
 }
 
-private fn pirPrintLeaks(leaks: PirLeaks) {
-    println("  allocations ".concat(leaks.allocations.toString(),
-        ", PIR would drop ", leaks.dropped.toString(),
-        ": released today ", leaks.released.toString(),
-        ", not released today ", leaks.unreleased.toString(),
-        " (program ", leaks.unreleasedOwn.toString(), ")",
-        "; displaced values nothing consumes ", leaks.displaced.toString()))
-    for i in 0..<leaks.examples.length {
-        if (i == 40) { break }
-        println("    unreleased ".concat(leaks.examples[i]))
-    }
+// Once codegen has run (pir.leaks).
+public fn pirPrintLeaks(program: PirProgram) {
+    let leaks = pirLeaksOf(program)
+    println("pir leaks: owned values ".concat(leaks.made.toString(), ", ended ", leaks.ended.toString(),
+        ", leaks ", leaks.found.length.toString()))
+    for found in leaks.found { println("    LEAK ".concat(found)) }
+}
+
+// After `pirPrintLeaks`: the ends PIR would place against what codegen released (pir.shadow).
+public fn pirPrintShadow(program: PirProgram) {
+    let s = pirShadowOf(program)
+    println("pir ends: placed ".concat(s.placed.toString(), " (", s.carried.toString(), " by a flag), withheld ", s.withheld.toString()))
+    println("pir shadow: releases ".concat(s.releases.toString(), ", placed too ", s.agreed.toString(), ", placed elsewhere ")
+        .concat(s.elsewhere.toString(), ", task handles ", s.handles.toString()).concat(", not placed ", s.unplaced.length.toString(), ", unnamed ")
+        .concat(releasesUnnamed().length.toString(), ", PIR alone ", s.gains.length.toString()))
+    for line in s.unplaced { println("    UNPLACED ".concat(line)) }
+    for name in releasesUnnamed() { println("    UNNAMED ".concat(name)) }
+    for line in s.gains { println("    GAIN ".concat(line)) }
+}
+
+private fn pirPrintEndings(endings: PirEndings) {
+    println("  views given to an owner (reported, not refused) ".concat(endings.shared.length.toString()))
+    for finding in endings.shared { println("    two owners ".concat(finding)) }
 }
 
 private fn pirPrintCoverage(program: PirProgram, report: PirReport, sourcePath: String) {
@@ -272,6 +287,7 @@ private fn pirPrintCoverage(program: PirProgram, report: PirReport, sourcePath: 
         ", one ", report.consumedOnce.toString(),
         ", more ", report.consumedMore.toString(),
         "; read after consume ", report.readAfterConsume.toString()))
+    for broken in report.broken { println("    A1 ".concat(broken)) }
     println("  A4 carried values also consumed ".concat(report.carriedConsumed.toString(),
         "; own ?w values ", report.witnessed.toString()))
     pirPrintRefusals(program)

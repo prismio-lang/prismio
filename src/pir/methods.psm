@@ -1,0 +1,59 @@
+// The functions a call through a trait object may reach, by the name such a call has in the graph. A
+// trait method has one signature, the join of its implementations' (pir.signatures, pir.ends,
+// pir.held), so nothing a caller does depends on which one answers.
+
+import std.string
+import ast.nodes
+import ast.vtables
+import sema.decl_index
+import pir.graph
+import pir.builder
+
+internal struct PirMethod {
+    internal name: String,
+    // The trait's declaration of it.
+    internal signature: Ptr,
+    // The implementations the program makes an object of, in the order of `program.funcs`.
+    internal targets: Vec<Int>,
+    // Whether those are all there are, and each has a graph.
+    internal complete: Bool
+}
+
+internal fn pirMethodsOf(program: PirProgram) -> Vec<PirMethod> {
+    let mut methods: Vec<PirMethod> = []
+    let module = ptr_to_node(program.module)
+    let makes = vtableMakes(module)
+    if (makes.length == 0) { return methods }
+    let index = HashMap<String, Int>()
+    for i in 0..<program.funcs.length { index.insert(program.funcs[i].name.clone(), i) }
+    let rows = HashMap<String, Int>()
+    for made in makes {
+        let traitName = vtableTrait(ptr_to_node(made))
+        let traitDecl = declFindTrait(module, traitName)
+        if (nodeIsNull(node_to_ptr(traitDecl))) { continue }
+        let found = vtableImpl(module, traitName, ptr_to_node(made).s2)
+        let mut position = 0
+        let mut signature = traitDecl.child1
+        while (nodeExists(signature)) {
+            let name = vtableDispatchName(traitName, position)
+            let mut target = -1
+            if (nodeExists(node_to_ptr(found))) {
+                target = index.getOr(vtableMethodSymbol(module, found, ptr_to_node(signature).s1), -1)
+            }
+            let mut row = rows.getOr(name.clone(), -1)
+            if (row < 0) {
+                row = methods.length
+                rows.set(name.clone(), row)
+                methods.push(PirMethod { name: name, signature: signature, targets: [], complete: true })
+            }
+            if (target < 0 or program.funcs[target].refusal.equals("") == false) {
+                methods[row].complete = false
+            } else if (methods[row].targets.contains(target) == false) {
+                methods[row].targets.push(target)
+            }
+            position = position + 1
+            signature = ptr_to_node(signature).next
+        }
+    }
+    return methods
+}

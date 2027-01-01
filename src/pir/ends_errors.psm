@@ -1,0 +1,167 @@
+// The error for a value read after a call released it (P4145), found by pir.verify_ends. Raised
+// right after the checker, so that `build`, `check` and an editor all say it.
+//
+// It needs the whole program's PIR, which is built only where a function of the program makes a
+// call that may release what it is given. Most make none.
+
+import std.string
+import ast.nodes
+import common.diagnostics
+import common.diag_codes
+import common.expectations
+import common.source_files
+import pir.graph
+import pir.builder
+import pir.summaries
+import pir.verify_ends
+
+public fn pirRefuseReadsAfterRelease(module: ASTNode) {
+    // What is wrong already has its own words.
+    if (diag_error_count() > 0 or pirMayRelease(module) == false) { return }
+    let program = pirBuildProgram(module, false)
+    let found = pirCheckEnds(program)
+    for finding in found.findings { pirRefuse(program.funcs[finding.func], finding) }
+}
+
+// Whether `n` calls one of `releasing`, or one of the two builtins that end what they are given.
+private fn pirCallsReleasing(releasing: HashMap<String, Int>, byTrait: Bool, n: ASTNode) -> Bool {
+    if (n.kind == NodeKind.DYN_CALL) { return byTrait }
+    if (n.kind != NodeKind.CALL_EXPR or nodeIsNull(n.child1)) { return false }
+    let name = ptr_to_node(n.child1).s1
+    return name.equals("drop") or name.equals("chan_send") or releasing.contains(n.s2.clone())
+}
+
+private fn pirBodyReleases(releasing: HashMap<String, Int>, byTrait: Bool, decl: ASTNode) -> Bool {
+    return astAny(decl.child2, |n: ASTNode| pirCallsReleasing(releasing, byTrait, n))
+}
+
+private fn pirHasSink(decl: ASTNode) -> Bool {
+    let mut p = decl.child1
+    while (nodeExists(p)) {
+        if (ptr_to_node(p).s2.equals("sink")) { return true }
+        p = ptr_to_node(p).next
+    }
+    return false
+}
+
+// Whether a function of the program calls something that may release an argument: `drop`, a channel's
+// `send`, a function with a `sink` parameter or a method of a trait with one.
+private fn pirMayRelease(module: ASTNode) -> Bool {
+    let releasing = HashMap<String, Int>()
+    let mut byTrait = false
+    let mut p = module.child1
+    while (nodeExists(p)) {
+        let decl = ptr_to_node(p)
+        if (decl.kind == NodeKind.FUNCTION and nodeExists(decl.child2) and pirHasSink(decl)) { releasing.insert(decl.s2.clone(), 1) }
+        if (decl.kind == NodeKind.TRAIT_DECL) {
+            let mut signature = decl.child1
+            while (nodeExists(signature)) {
+                if (pirHasSink(ptr_to_node(signature))) { byTrait = true }
+                signature = ptr_to_node(signature).next
+            }
+        }
+        p = decl.next
+    }
+    p = module.child1
+    while (nodeExists(p)) {
+        let decl = ptr_to_node(p)
+        if (decl.kind == NodeKind.FUNCTION and nodeExists(decl.child2) and fileFromLibraryRoot(decl.file) == false
+                and pirBodyReleases(releasing, byTrait, decl)) {
+            return true
+        }
+        p = decl.next
+    }
+    return false
+}
+
+// What the source writes for operand `index` of `node`: a call's argument, or what a read is of.
+private fn pirWritten(f: PirFunc, node: Int, index: Int) -> ASTNode {
+    let at = ptr_to_node(f.nodeAst[node])
+    if (at.kind == NodeKind.DYN_CALL) {
+        if (index == 0) { return ptr_to_node(at.child1) }
+        let given = chainAt(at.child2, index - 1)
+        if (nodeIsNull(given)) { return at }
+        return ptr_to_node(given)
+    }
+    // An element is read by a call in the checked source, `list_get(v, i)`.
+    if (at.kind != NodeKind.CALL_EXPR) {
+        if (nodeExists(at.child1) and pirNameWritten(ptr_to_node(at.child1)).length > 0) { return ptr_to_node(at.child1) }
+        return at
+    }
+    let mut argument = at.child2
+    for i in 0..<index {
+        if (nodeExists(argument)) { argument = ptr_to_node(argument).next }
+    }
+    if (nodeIsNull(argument)) { return at }
+    return ptr_to_node(argument)
+}
+
+// `a.b` for a name and the fields read from it, or "".
+private fn pirNameWritten(at: ASTNode) -> String {
+    if (at.kind == NodeKind.IDENTIFIER_EXPR) { return at.s1.clone() }
+    if (at.kind != NodeKind.MEMBER_ACCESS_EXPR or nodeIsNull(at.child1)) { return "" }
+    let base = pirNameWritten(ptr_to_node(at.child1))
+    if (base.equals("")) { return base }
+    return base.concat(".", at.s1)
+}
+
+private fn pirQuotedOr(at: ASTNode, other: String) -> String {
+    let name = pirNameWritten(at)
+    if (name.equals("")) { return other.clone() }
+    return diagQuote(name)
+}
+
+// The name the source calls the function at `site` by.
+private fn pirReleaser(f: PirFunc, site: Int) -> String {
+    let at = ptr_to_node(f.nodeAst[site])
+    if (at.kind == NodeKind.DYN_CALL) { return diagQuote(at.s1) }
+    if (nodeIsNull(at.child1) or ptr_to_node(at.child1).s1.equals("")) { return "this call" }
+    return diagQuote(ptr_to_node(at.child1).s1)
+}
+
+private fn pirAfterText(holder: Bool) -> String {
+    if (holder) { return " is used after a part of it was released" }
+    return " is used after it was released"
+}
+
+// A use written before the release follows it only in a loop.
+private fn pirWhere(used: ASTNode, released: ASTNode) -> String {
+    if (used.line < released.line or (used.line == released.line and used.col <= released.col)) {
+        return " here, on an earlier turn of the loop"
+    }
+    return " here"
+}
+
+private fn pirRefuse(f: PirFunc, finding: PirAfterEnd) {
+    let released = pirWritten(f, finding.site, finding.ended)
+    if (expectMetAt(released.file, released.line, released.col)) { return }
+    let releaser = pirReleaser(f, finding.site)
+    let mut at = f.nodeAst[finding.site]
+    let mut text = pirQuotedOr(released, "this value").concat(" is part of a value this function only borrows, and ",
+        releaser, " releases it")
+    if (finding.use < 0) {
+        at = node_to_ptr(released)
+    } else {
+        let used = pirWritten(f, finding.use, finding.by)
+        at = node_to_ptr(used)
+        text = pirQuotedOr(used, "this value")
+        if (finding.use == finding.site) {
+            text = text.concat(" is lent to ", releaser, ", which releases it by another argument")
+        } else {
+            text = text.concat(pirAfterText(finding.holder))
+        }
+    }
+    let shown = ptr_to_node(at)
+    diag_error_at_code(DIAG_SEMA_READ_AFTER_RELEASE, shown.file, shown.line, shown.col, shown.len, text)
+    if (finding.use < 0) {
+        diag_note("whoever owns it still uses it; give away a copy such as `.clone()`")
+        return
+    }
+    if (finding.use == finding.site) {
+        diag_note_at(released.file, released.line, released.col, released.len, "released here")
+    } else {
+        diag_note_at(released.file, released.line, released.col, released.len,
+            releaser.concat(" releases ", pirQuotedOr(released, "the value it is read from"), pirWhere(shown, released)))
+    }
+    diag_note("use it before the release, or keep a copy such as `.clone()`")
+}

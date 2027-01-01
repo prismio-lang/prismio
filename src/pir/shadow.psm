@@ -1,0 +1,211 @@
+// The ends PIR places (pir.elaborate) against the releases codegen emitted (pir.releases), for
+// `--pir-coverage` (docs/PIR_RELEASES_PLAN.md, stage 2). It runs once codegen has, and changes
+// nothing.
+//
+// A release codegen emits where PIR places no end is the one that matters (`unplaced`): either the
+// graph is wrong, or the release is. The other way round is a leak PIR would end (`gains`). A
+// release before a `return` is compared at that `return`; any other, by the value alone.
+
+import std.map
+import std.string
+import std.sys
+import ast.nodes
+import common.source_files
+import aifcore.dispositions
+import pir.builder
+import pir.elaborate
+import pir.objects
+import pir.ends
+import pir.graph
+import pir.leaks
+import pir.releases
+import pir.signatures
+import pir.sources
+
+public struct PirShadow {
+    // Ends placed, and values left with a reason instead.
+    public placed: Int,
+    // Those of them that take a flag.
+    public carried: Int,
+    public withheld: Int,
+    // Releases codegen emitted; those PIR places too; and those before a jump for which PIR has an
+    // end that ran earlier on the way there, or that a flag would run later.
+    public releases: Int,
+    public agreed: Int,
+    public elsewhere: Int,
+    // Releases of a task's handle, which is counted and has no one owner.
+    public handles: Int,
+    // `file:line: function: what: why`.
+    public unplaced: Vec<String>,
+    public gains: Vec<String>
+}
+
+// What is known of each expression that makes a value, by its AST node.
+private struct PirMade {
+    func: HashMap<U64, Int>,
+    node: HashMap<U64, Int>,
+    // Where PIR ends it: anywhere, and at a jump (`made:jump`).
+    placed: HashMap<U64, Int>,
+    placedAt: HashMap<String, Int>,
+    // The nodes it ends at, as `3,17,`.
+    endAt: HashMap<U64, String>,
+    carried: HashMap<U64, Int>,
+    // The exit each jump of the source is.
+    exits: HashMap<U64, Int>,
+    why: HashMap<U64, String>
+}
+
+private fn pirMadeKey(f: PirFunc, node: Int) -> U64 { return addressOf(f.nodeAst[node]) as U64 }
+
+private fn pirAtJump(made: U64, jump: U64) -> String { return made.toString().concat(":", jump.toString()) }
+
+// The `return`, `break` or `continue` that `node`'s region ends with, or 0.
+private fn pirJumpOf(f: PirFunc, node: Int) -> U64 {
+    let mut exit = node
+    if (f.op[node] != PirOp.EXIT) { exit = f.regTail[f.nodeRegion[node]] }
+    if (nodeIsNull(f.nodeAst[exit])) { return 0 }
+    let kind = ptr_to_node(f.nodeAst[exit]).kind
+    if (kind == NodeKind.RETURN_STATEMENT or kind == NodeKind.BREAK_STATEMENT or kind == NodeKind.CONTINUE_STATEMENT) {
+        return addressOf(f.nodeAst[exit]) as U64
+    }
+    return 0
+}
+
+private fn pirMakes(op: PirOp) -> Bool { return op == PirOp.CALL or op == PirOp.STRUCT or op == PirOp.JOIN or op == PirOp.SPAWN }
+
+private fn pirShadowLine(f: PirFunc, node: Int, why: String) -> String {
+    let mut what = f.nodeName[node].clone()
+    if (f.op[node] == PirOp.STRUCT) { what = ptr_to_node(f.nodeAst[node]).s1.clone() }
+    return diag_file_path(f.file).concat(":", f.nodeLine[node].toString(), ": ").concat(f.name, ": `", what).concat("`: ", why)
+}
+
+private fn pirPlace(program: PirProgram, index: Int, sigs: PirSignatures, ends: PirEnds, fresh: Vec<Bool>, made: PirMade,
+                    s: PirShadow, inout gained: Vec<Int>) {
+    let f = program.funcs[index]
+    let sources = pirSourcesOf(f)
+    let inside = pirMovedInto(f)
+    for end in pirElaborate(program, f, sigs, ends, fresh) {
+        if (end.why.equals("") == false) {
+            s.withheld = s.withheld + 1
+            for maker in pirMakersOf(f, sigs, sources, inside, end.value, true) { made.why.set(pirMadeKey(f, maker), end.why.clone()) }
+            continue
+        }
+        s.placed = s.placed + 1
+        if (end.kind == PirEndKind.FLAGGED) { s.carried = s.carried + 1 }
+        let jump = pirJumpOf(f, end.node)
+        // What was moved into it goes with it, but where only its shell is left.
+        let whole = end.kind != PirEndKind.COPIED_IN
+        for maker in pirMakersOf(f, sigs, sources, inside, end.value, whole) {
+            let key = pirMadeKey(f, maker)
+            made.placed.set(key, 1)
+            if (end.kind == PirEndKind.FLAGGED) { made.carried.set(key, 1) }
+            if (jump != 0) { made.placedAt.set(pirAtJump(key, jump), 1) }
+            let at = made.endAt.getOr(key, "")
+            made.endAt.set(key, at.concat(end.node.toString(), ","))
+        }
+        if (end.kind == PirEndKind.OVER) { continue }
+        for maker in pirMakersOf(f, sigs, sources, inside, end.value, false) {
+            if (pirMakes(f.op[maker]) and releasesHas(f.nodeAst[maker]) == false and pirHasNoBlock(f, maker) == false
+                    and aif_rc_at_node(f.nodeAst[maker]) == 0 and gained.contains(maker) == false) {
+                gained.push(maker)
+            }
+        }
+    }
+}
+
+// Whether PIR ends one of what `event` releases, but before the way to its jump or by a flag after.
+private fn pirEndedElsewhere(program: PirProgram, made: PirMade, event: PirReleased) -> Bool {
+    let exit = made.exits.getOr(event.jump, -1)
+    if (exit < 0) { return false }
+    for key in event.made {
+        if (made.carried.contains(key)) { return true }
+        let f = program.funcs[made.func.getOr(key, 0)]
+        for text in made.endAt.getOr(key, "").split(",") {
+            if (text.equals("")) { continue }
+            if (pirRunsBefore(f, text.parseInt() ?? 0, exit)) { return true }
+        }
+    }
+    return false
+}
+
+// Why PIR has no end for what `event` releases.
+private fn pirWhyUnplaced(program: PirProgram, made: PirMade, event: PirReleased) -> String {
+    for key in event.made {
+        if (made.why.contains(key)) { return made.why.getOr(key, "") }
+        if (made.placed.contains(key)) { return "PIR ends it, but not at this exit" }
+    }
+    let key = event.made[0]
+    let f = program.funcs[made.func.getOr(key, 0)]
+    return pirTakenText(f, made.node.getOr(key, 0))
+}
+
+public fn pirShadowOf(program: PirProgram) -> PirShadow {
+    let s = PirShadow { placed: 0, carried: 0, withheld: 0, releases: 0, agreed: 0, elsewhere: 0, handles: 0,
+        unplaced: [], gains: [] }
+    let made = PirMade { func: HashMap<U64, Int>(), node: HashMap<U64, Int>(), placed: HashMap<U64, Int>(),
+        placedAt: HashMap<String, Int>(), endAt: HashMap<U64, String>(), carried: HashMap<U64, Int>(), exits: HashMap<U64, Int>(),
+        why: HashMap<U64, String>() }
+    let sigs = pirSignaturesByContract(program)
+    let ends = pirEndsOf(program, sigs)
+    let fresh = pirOwnAnswers(program, sigs, false)
+    for i in 0..<program.funcs.length {
+        let f = program.funcs[i]
+        if (f.refusal.equals("") == false) { continue }
+        for node in 0..<f.op.length {
+            if (f.op[node] == PirOp.EXIT and pirJumpOf(f, node) != 0) { made.exits.set(pirJumpOf(f, node), node) }
+            if (pirMakes(f.op[node]) == false or f.resCount[node] == 0) { continue }
+            made.func.set(pirMadeKey(f, node), i)
+            made.node.set(pirMadeKey(f, node), node)
+        }
+        let mut gained: Vec<Int> = []
+        pirPlace(program, i, sigs, ends, fresh, made, s, gained)
+        if (f.library) { continue }
+        for maker in gained {
+            let mut why = "PIR ends it".clone()
+            if (pirOwnedDeclined(f.nodeAst[maker]).equals("") == false) { why = "left: ".concat(pirOwnedDeclined(f.nodeAst[maker])) }
+            s.gains.push(pirShadowLine(f, maker, why))
+        }
+    }
+    for at in 0..<releasesEventCount() {
+        let event = releasesEvent(at)
+        let mut known = false
+        let mut agreed = false
+        for key in event.made {
+            if (made.func.contains(key)) { known = true }
+            if (event.jump == 0) {
+                if (made.placed.contains(key)) { agreed = true }
+            } else if (made.placedAt.contains(pirAtJump(key, event.jump))) {
+                agreed = true
+            }
+        }
+        s.releases = s.releases + 1
+        if (agreed == false and nodeExists(event.first)
+                and ptr_to_node(event.first).kind == NodeKind.SPAWN_EXPR) {
+            s.handles = s.handles + 1
+            continue
+        }
+        if (agreed) {
+            s.agreed = s.agreed + 1
+            continue
+        }
+        if (known and pirEndedElsewhere(program, made, event)) {
+            s.elsewhere = s.elsewhere + 1
+            continue
+        }
+        let first = ptr_to_node(event.first)
+        let mut text = diag_file_path(first.file).concat(":", first.line.toString(), ": a release of something the graph does not make, kind ",
+            (first.kind as Int).toString())
+        if (known) {
+            let mut key = event.made[0]
+            for each in event.made {
+                if (made.func.contains(each)) { key = each }
+            }
+            let f = program.funcs[made.func.getOr(key, 0)]
+            let mut why = pirWhyUnplaced(program, made, event)
+            if (event.jump != 0) { why = why.concat(" (at a jump on line ", event.line.toString(), ")") }
+            text = pirShadowLine(f, made.node.getOr(key, 0), why)
+        }
+        if (s.unplaced.contains(text) == false) { s.unplaced.push(text) }
+    }
+    return s
+}

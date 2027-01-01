@@ -1001,14 +1001,14 @@ public fn aif_call_arg_outlives_call(node: Ptr, index: Int) -> Int {
 // every path followed here is a path the points-to solve propagated sites along.
 public fn aif_owns_call_result_at_node(node: Ptr) -> Int {
     callResultsOpen()
-    if (addressOf(node) == 0) { return AIF_ELEM_NONE }
+    if (addressOf(node) == 0) { return callDeclines(CALL_UNKNOWN) }
     let c = callNodes.getOr(addressOf(node), -1)
-    if (c < 0) { return AIF_ELEM_NONE }
+    if (c < 0) { return callDeclines(CALL_UNKNOWN) }
 
     // A field the type releases, or a container, is already this value's release point, so the caller must not become a second one.
     flowBuild()
-    if (callResultHeld(callVs[c], callFn[c])) { return AIF_ELEM_NONE }
-    if (callHandsBackOwnParam(c)) { return AIF_ELEM_NONE }
+    if (callResultHeld(callVs[c], callFn[c])) { return callDeclines(CALL_HELD) }
+    if (callHandsBackOwnParam(c)) { return callDeclines(CALL_OWN_PARAM) }
 
     vsResolve(callVs[c], querySet)
     let mut agreed = AIF_ELEM_NONE
@@ -1021,24 +1021,108 @@ public fn aif_owns_call_result_at_node(node: Ptr) -> Int {
         // **What made it safe to relax is the pass-through guard**, asked per site: a value handed *in* and handed straight back is owned by
         // the caller's argument, and freeing it here double-frees. The other half, "no intermediate frame owns it", needs nothing computed,
         // because **returning a value already implies not dropping it**.
-        if (siteFn[s] != callFn[c] and siteMayBeParamOf(callFn[c], s)) { return AIF_ELEM_NONE }
+        if (siteFn[s] != callFn[c] and siteMayBeParamOf(callFn[c], s)) { return callDeclines(CALL_ARGUMENT) }
         // The same for a value read out of a parameter, whose sites are the field's and not the parameter's, so
         // the test above does not see it: `h.all()` over `return self.list` was released under `h`. A value the
         // callee allocated itself cannot have been read out of one.
-        if (siteFn[s] != callFn[c] and fnReturnIsViewOfParam(callFn[c], true)) { return AIF_ELEM_NONE }
-        if (aif_tier_of(s) != AIF_T2) { return AIF_ELEM_NONE }
+        if (siteFn[s] != callFn[c] and fnReturnIsViewOfParam(callFn[c], true)) { return callDeclines(CALL_VIEW) }
+        if (aif_tier_of(s) != AIF_T2) { return callDeclines(CALL_SHARED) }
         let d = elemDispositionOf(s, AIF_T2)
         // A struct that owns something joins `List` here: the value set has to be complete. A `List` qualifies because it has no literal
         // form, a struct because it has no *sentinel* form. **A plain object joins them where the returns are accounted for**: a callee with
         // even one `return` this pass cannot place a site behind is declined. It is where the remaining leak is: every integer `print` goes
         // through `prismio_std_io_signed_integer`, which returns a String the caller had no way to own.
         if (d != AIF_ELEM_LIST and d != AIF_ELEM_TYPED) {
-            if (d != AIF_ELEM_OBJECT) { return AIF_ELEM_NONE }
-            if (fnReturnsPartial(callFn[c])) { return AIF_ELEM_NONE }
+            if (d != AIF_ELEM_OBJECT) { return callDeclines(CALL_SHARED) }
+            if (fnReturnsPartial(callFn[c])) { return callDeclines(CALL_UNPLACED) }
         }
-        if (agreed != AIF_ELEM_NONE and agreed != d) { return AIF_ELEM_NONE }
+        if (agreed != AIF_ELEM_NONE and agreed != d) { return callDeclines(CALL_DISAGREES) }
         agreed = d
     }
     if (any) { return agreed }
+    return callDeclines(CALL_UNKNOWN)
+}
+
+// Why what the literal at `node` makes is not a block of its own, or "".
+public fn aif_literal_not_block(node: Ptr) -> String {
+    let s = siteAtNode(node)
+    if (s < 0) { return "the analysis has no record of it".clone() }
+    return siteNotBlock(s)
+}
+
+private fn siteNotBlock(s: Int) -> String {
+    if (siteArenaScope(s) >= 0) { return "an arena may hold it".clone() }
+    // What a tier says of who shares it, PIR answers better; here it says how it was allocated.
+    let tier = aif_tier_of(s)
+    if (tier == AIF_T0) { return "a frame may hold it".clone() }
+    if (siteIsRc(s, tier) or siteIsCyclic(s, tier)) { return "it may be counted".clone() }
+    return "".clone()
+}
+
+// Why what this call answers is not always a block of its own that one release gives back, or "".
+// Who releases it is another question (pir.objects).
+public fn aif_call_not_block(node: Ptr) -> String {
+    callResultsOpen()
+    if (addressOf(node) == 0) { return "the analysis has no record of it".clone() }
+    let c = callNodes.getOr(addressOf(node), -1)
+    if (c < 0) {
+        // An empty `[]` is a call the runtime answers.
+        let s = siteAtNode(node)
+        if (s < 0 or siteKind[s] != AIF_KIND_LIST) { return "the analysis has no record of it".clone() }
+        return siteNotBlock(s)
+    }
+    vsResolve(callVs[c], querySet)
+    let mut made: Vec<Int> = []
+    bitsToVec(querySet, made)
+    if (made.length == 0) { return "nothing is known to make it".clone() }
+    for s in made {
+        let why = siteNotBlock(s)
+        if (why.equals("") == false) { return why }
+    }
+    return "".clone()
+}
+
+// The same of what the parameter declared at `node` may be given, which has to have been noted
+// (aif_note_param_at).
+public fn aif_param_not_block(node: Ptr) -> String {
+    let key = aif_param_key_at(node)
+    if (key < 0 or key >= ptLen or bitsIsEmpty(pt[key])) { return "nothing is known to be given to it".clone() }
+    let mut made: Vec<Int> = []
+    bitsToVec(pt[key], made)
+    for s in made {
+        let why = siteNotBlock(s)
+        if (why.equals("") == false) { return why }
+    }
+    return "".clone()
+}
+
+private const CALL_UNKNOWN = 0
+private const CALL_HELD = 1
+private const CALL_OWN_PARAM = 2
+private const CALL_ARGUMENT = 3
+private const CALL_VIEW = 4
+private const CALL_SHARED = 5
+private const CALL_UNPLACED = 6
+private const CALL_DISAGREES = 7
+
+// Why the last call asked about has no owner for what it answers.
+private let mut callDeclined = CALL_UNKNOWN
+
+private fn callDeclines(why: Int) -> Int {
+    callDeclined = why
     return AIF_ELEM_NONE
+}
+
+// The same in words, asked right after aif_owns_call_result_at_node answered AIF_ELEM_NONE.
+public fn aif_call_declined_why() -> String {
+    return match (callDeclined) {
+        CALL_HELD => "something else may hold what this call answers"
+        CALL_OWN_PARAM => "this call may answer a `sink` argument of the function it is in"
+        CALL_ARGUMENT => "this call may hand back one of its arguments"
+        CALL_VIEW => "this call may answer a part of one of its arguments"
+        CALL_SHARED => "what this call answers is shared with other holders"
+        CALL_UNPLACED => "one of the callee's returns answers a value the analysis cannot place"
+        CALL_DISAGREES => "the callee's returns answer values released in different ways"
+        _ => "the analysis finds no allocation behind this call"
+    }
 }

@@ -1,6 +1,6 @@
 # PIR: Prismio's middle IR
 
-The specification of PIR **as built** (2026-12-28). It is for someone changing the compiler. The code is the authority:
+The specification of PIR **as built** (2027-01-01). It is for someone changing the compiler. The code is the authority:
 where this file and `src/` disagree, fix this file.
 
 PIR is not the distribution format. [`aif/spec/PIR.md`](../aif/spec/PIR.md) designs that one (a `.plib` that ships
@@ -30,7 +30,7 @@ is error **P1169**, a compiler bug.
 
 | Layer | Question | Form |
 |---|---|---|
-| Regions | where control goes | a tree: `FN`, `BRANCH`, `ARM`, `LOOP` |
+| Regions | where control goes | a tree: `FN`, `BRANCH`, `ARM`, `LOOP`, numbered depth first |
 | Spine | in what order effects happen | a list per region |
 | Pure nodes | what a value computes | floating, hash-consed per function |
 | Places | which memory a write can affect | a version chain per place |
@@ -53,6 +53,9 @@ The node set is `PirOp`: constants, `UNARY`, `BINARY`, `CAST`, `WRAP`, `RANGE`, 
 | `FN` | a function body | parameters in |
 | `BRANCH`, with `ARM`s | `if`, `match`, `and`, `or`, `??` | the condition and consumed values in; merge values out |
 | `LOOP` | `while`, `for`, `loop` | every outer value the loop carries, in and around |
+
+Regions are numbered depth first, so those nested in `r` are exactly `r + 1 ..< regEnd[r]`. Finding a branch's arms and
+asking whether one region is inside another (`pirWithin`) read that range; the verifier checks the numbering.
 
 `region` and `scope` blocks are not PIR regions. Lowering marks them as steps, and AIF finds them in the source.
 `expect` and bounds checks are single nodes that may trap (`PIR_MAY_TRAP`), not branches.
@@ -115,19 +118,24 @@ Comments cite these by label.
 
 | | Rule | State |
 |---|---|---|
-| A1 | every `OWN` value has one consumer | counted by the verifier, not enforced |
-| A2 | an owned value with no consumer gets a drop | only the cases in §7.3 |
+| A1 | every `OWN` value has one consumer | counted by the verifier, not enforced; one known exception, in `test_411` |
+| A2 | an owned value with no consumer gets a drop | the cases in §7.3, and the slots of §7.3a; not in the graph |
 | A3 | a branch consumes per arm | arm drops |
 | A4 | a loop threads its owned values | sema refuses the program first |
-| A5 | a view keeps its base alive | `pir/rebind.psm` keeps the replaced value |
+| A5 | a view keeps its base alive | `pir/rebind.psm` keeps the replaced value; a read after a call ended the base is P4145 (§7.8) |
 | A6 | a `take` consumes the base and yields the value and a remainder | built |
 | A7 | containers: a push consumes, an element read is a view or a copy, a store hands back what it displaced | built |
-| A8 | calls: borrow takes a view, `sink` consumes, `inout` comes back as a result | built |
+| A8 | calls: borrow takes a view, `sink` consumes and the callee ends it (§10.1b, §10.1c), `inout` comes back as a result | built |
 | A9 | a copy is a new owned value | built |
 
 ### 7.3 · The ownership passes
 
-PIR adds releases only where it can prove one; it does not place every drop.
+PIR adds releases only where it can prove one; codegen still decides most of them.
+
+`pir/elaborate.psm` answers where each owned value ends, or why it cannot. Two things use it: the releases of §7.3a, and
+`pir/shadow.psm`, which compares the answer with what codegen released, for `--pir-coverage`
+([the plan](../PIR_RELEASES_PLAN.md)). A release codegen emits that PIR does not place (`UNPLACED`) is a wrong graph or an unsafe
+release.
 
 | Pass | Decides |
 |---|---|
@@ -139,6 +147,22 @@ PIR adds releases only where it can prove one; it does not place every drop.
 | `parts.psm` | whether a field, element or slice of a local outlives it |
 
 `pir/run.psm` writes their answers into the plan. A planned move that codegen does not emit fails the build.
+
+### 7.3a · Releases codegen leaves
+
+An object codegen does not release, and whose end PIR knows, gets a hidden slot in the frame (`pir/objects.psm`): null at entry,
+filled where the object is made, emptied where it is given away, released where it has ended. An empty slot releases nothing, so one
+release serves paths that own the object and paths that do not. A release goes after the branch or loop the object lived in closes, at
+each `return` it may still be there, and before its expression makes the next one. An object a loop carries has a second slot, for the
+one of the turn before.
+
+`ir/objects.psm` notes those places as codegen passes them and writes the code when the function is finished, skipping every object the
+release record (`pir/releases.psm`) has. An object made once at the top level and never given away is released by value, with no slot.
+
+No slot is given, and the object leaks, where a second owner or a hidden reader is possible: AIF counts it, puts it in an arena or has
+no record of it; the call may have answered its argument; something it was only lent to keeps it; a loop may hold two; a task or a
+foreign function has it. Where a `String` is lent to something that keeps it and codegen can copy it there, it does, and the
+original keeps its slot.
 
 ### 7.4 · Views
 
@@ -155,6 +179,27 @@ counted, frame and arena values.
 
 A struct `String` field that is never mutated, never given a borrowed value and never read out into a keeper gets
 `DELEGATE`: the holder's release frees it.
+
+### 7.8 · What PIR guarantees, and what it does not
+
+A graph that passes the verifier is **well formed**, which is less than memory safe:
+
+- Most values are released by AIF and codegen, from facts kept per name, type and allocation site. PIR has a `DROP`
+  only for the cases of §7.3, and codegen may still decline one. The slots of §7.3a are not nodes either. So a leak or a double release can be made after PIR
+  was checked, and the verifier cannot see it.
+- What the program itself reads too late is in the graph. `pir/verify_ends.psm` finds it: once a call **ends** a value
+  (§10.1b), nothing on any path may use it, a view of it, or a holder it is still in. Each value is followed forward
+  from where it is made (`pir/gone.psm`), apart for where it lives and where it is gone. It also reports a part of a
+  borrowed value being ended, and a view given to a `sink` parameter that keeps it, which may be sound (a counted
+  element is).
+
+A read after an end is a use after free in the **program**, not a compiler bug, and is error **P4145**, which names the
+use and the release (`pir/ends_errors.psm`). It is raised right after the checker, so every command that checks a program
+says it. That builds the program's PIR once more, and only where a function of the program makes a call that may release
+an argument. A view with two owners is printed by `--pir-coverage` and not refused.
+
+Not seen: a call through a function value, a value read back out of a container, an element at an
+index that is not constant, and a value sent to a task.
 
 ## 8 · AIF over PIR
 
@@ -204,6 +249,30 @@ contract is assumed to.
 An unknown callee keeps and answers everything. A parameter stored and read back is `keeps`, not `answers`: a reader
 that needs "the result is not this parameter" asks both. Read by `settle`, `delegate` and `parts`.
 
+### 10.1b · What a call ends
+
+`pir/ends.psm`: the parameters a function may release, a least fixed point. A parameter ends where the whole of it, or
+what it was moved into, reaches `drop`, a channel's `send`, or a parameter another function ends. `sink` alone does not
+say so here: this is who physically releases.
+
+What the **program** may rely on is the contract, `pirTakenOf`: a `sink` argument is gone once the call is made, unless
+every way out of the callee hands it on. P4145 reads that one, so reading an argument after a callee that only read it
+is refused too. A `dyn` call ends what the trait takes as `sink`.
+
+### 10.1c · What a callee releases itself
+
+`pir/held.psm`. Where a callee only reads its `sink` argument, its caller releases it as the call returns, and nothing can
+tell. Where the callee hands it on or drops it on some way out, its callers leave it alone and the callee releases it on
+the others, through a slot (§7.3a). Every implementation reached through a trait object does so for what the trait takes
+as `sink`, apart from the receiver, so a caller need not know which one answers. AIF is told by the constraints `drop`
+makes, and a `String` read out of a holder is copied on its way in.
+
+Not held, and so released as before or leaked: an enum, whose block a `match` may reuse; a parameter some call gives a
+borrowed value that is no `String`; a callee whose result a `SETTLE` reads; an `async fn`.
+
+A trait method has one signature, the join of its implementations' (`pir/methods.psm`). A function value has one too: it
+borrows every argument, and a function with a `sink` parameter cannot be one.
+
 ## 11 · Types
 
 `pir/types.psm` interns sema's `TypeInfo` into ids, so no pass after the builder reads a raw `Ptr`.
@@ -242,6 +311,9 @@ to an object. It is the oracle `tools/pir_differential.py` compares compiled pro
 read after their place was written and uses of dropped objects (status 126). What it does not model ends the run with
 `pir ineligible: <what>` (status 125).
 
+With `--pir-coverage` as well, the run applies the ends of `pir/elaborate.psm`, and a use after one or a second end is a violation (status
+126). `String`s and ends that take a flag are left out.
+
 It is not a leak checker for the binary; use `--verify` for that.
 
 ## 15 · The dump
@@ -279,8 +351,8 @@ ports, owned values crossing only through ports, no owned value made from a borr
 | | |
 |---|---|
 | `--emit-pir[=<file>]` | write the verified PIR |
-| `--pir-coverage` | what PIR builds and lowers, refusals, what the plan moves and drops, signatures |
-| `--pir-run` | interpret instead of compiling |
+| `--pir-coverage` | what PIR builds and lowers, refusals, what the plan moves and drops, signatures, views with two owners (§7.8), each owned value nothing releases and why, where PIR ends each value against what codegen releases (§7.3) |
+| `--pir-run` | interpret instead of compiling; with `--pir-coverage`, ending values where PIR says (§14) |
 | `tools/pir_differential.py` | interpreter against binary (`test_287` is the known disagreement) |
 | `tools/pir_emit_compare.py` | the IR of two compilers over the corpus |
 | `docs/pir_impact/audit.py` | the leak ledger |
@@ -291,14 +363,18 @@ ports, owned values crossing only through ports, no owned value made from a borr
 |---|---|
 | `graph`, `types`, `state` | the data |
 | `builder`, `expr`, `memory`, `branch`, `loops`, `facts_names` | AST to PIR |
-| `verify`, `verify_state`, `verify_take` | checks |
-| `summaries`, `signatures` | what calls do |
+| `verify`, `verify_state`, `verify_take`, `verify_ends` (with `gone`, `ends_errors`) | checks |
+| `summaries`, `signatures`, `ends`, `held`, `methods` | what calls do |
+| `sources` | which values name one object, and who uses each |
 | `take`, `drops`, `rebind`, `settle`, `delegate`, `parts`, `plan`, `run` | ownership and the plan |
 | `lower`, `lower_*` | PIR to steps |
 | `facts_*` | facts |
-| `dump`, `interp*`, `leaks` | tools |
+| `releases`, `leaks` | what codegen released, and the list of what it did not |
+| `elaborate`, `shadow` | where every owned value ends, and that against `releases` |
+| `objects` | the objects PIR releases itself (§7.3a) |
+| `dump`, `interp*` | tools |
 
-Outside it: `src/ir/pir_body.psm`, `pir_emission.psm`, `pir_owned.psm`, `pir_regions.psm`, `pir_debug.psm` (emission),
+Outside it: `src/ir/pir_body.psm`, `pir_emission.psm`, `pir_owned.psm`, `pir_regions.psm`, `pir_debug.psm` (emission), `objects.psm` (the slots of §7.3a),
 `src/ir/workload.psm`, and `src/aif/pir_emit.psm`.
 
 ## 19 · Decided, and not built
@@ -308,7 +384,8 @@ Outside it: `src/ir/pir_body.psm`, `pir_emission.psm`, `pir_owned.psm`, `pir_reg
 - **One middle IR, in Prismio, no MLIR.** Nested regions with exits and a spine, over a pure affine RVSDG (an early
   `return` threaded through every region), a CFG (loses the structure arenas, scopes and loop facts need) or a full
   sea of nodes (everything must be scheduled).
-- **No borrow checker.** A view is repaired, not refused (SPEC §8.4; the one refusal is P4116).
+- **No borrow checker.** A view is repaired, not refused (SPEC §8.4), except one moved out of a borrow (P4116) and one
+  read after a call released what it views (P4145, decided 2027-01-01).
 - **Loop guards stay syntax passes** (2026-12-28). Over `tests/`, the benchmarks and the compiler, the syntax pass
   proves something in 410 loops; the graph's version matched 148 and proved fewer in 262. A replacement would cost
   several sessions and a soundness risk for no change a user sees.
@@ -318,7 +395,7 @@ Outside it: `src/ir/pir_body.psm`, `pir_emission.psm`, `pir_owned.psm`, `pir_reg
 
 **Not built**
 
-- Drop elaboration for every owned value, and `leak` nodes that say why a value is never released.
+- Drop elaboration in the graph for every owned value: codegen's own releases, and the name guards that decide them, are still there.
 - Witnesses other than the pointer compare in `SETTLE`.
 - Specialisation contexts, the allocation context as a value, and a lower, storage-level PIR.
 - Using more of the graph's facts to optimise.

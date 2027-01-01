@@ -7,13 +7,21 @@
 // and `exact` only off. A callee with no record (a builtin, an extern, a function not
 // covered) keeps and may answer every argument. A parameter put somewhere and read back from
 // there is `keeps`, not `answers`: a reader that needs "the result is not this parameter" asks
-// both. Nothing in a build reads these yet; `--pir-coverage` prints them.
+// both. Read by pir.settle, pir.delegate, pir.parts and pir.verify_ends.
+//
+// `pirSignaturesByContract` reads the same with one change: a callee with no record does what its
+// contract says (aif.contracts), as the analysis takes it, a `sink` argument is not kept for being
+// one, and what is put into an object made here is kept only if the object is, or answered with
+// it. A global counts as one more parameter, the last. Read by pir.elaborate.
 
 import std.string
 import ast.nodes
 import pir.types
 import pir.graph
 import pir.builder
+import pir.sources
+import pir.methods
+import aif.contracts
 
 // One record a function, in the order of `program.funcs`. A set of parameters is a bit mask;
 // the parameters from the 31st on share the last bit.
@@ -21,22 +29,45 @@ public struct PirSignatures {
     public keeps: Vec<Int>,
     public answers: Vec<Int>,
     public exact: Vec<Bool>,
-    internal index: HashMap<String, Int>
+    byContract: Bool,
+    // By contract, and for an end that will be emitted: a String stored borrowed is the value itself,
+    // since codegen copies it only where it releases what owns it; a raw pointer is followed like
+    // any other name; and a callee nothing describes may keep and answer whatever it is given.
+    textWhole: Bool,
+    internal index: HashMap<String, Int>,
+    // By contract: the trait methods, whose records follow those of the functions, each the join of its
+    // implementations'.
+    internal methods: Vec<PirMethod>
 }
 
 private const PIR_LAST_BIT = 30
 
-private fn pirParamBit(param: Int) -> Int {
+internal fn pirParamBit(param: Int) -> Int {
     if (param >= PIR_LAST_BIT) { return 1 << PIR_LAST_BIT }
     return 1 << param
 }
+
+// Whether a value of this type, though copied freely, names memory something else owns: a raw pointer,
+// or an array in a frame, whose elements nothing releases with it.
+internal fn pirNamesAll(types: PirTypes, valueType: Int) -> Bool {
+    return types.kind[valueType] == PirTypeKind.PTR or types.kind[valueType] == PirTypeKind.ARRAY
+}
+
+// Whether nothing says what the callee at `node` does with its arguments: it is called through a value
+// or a trait object, or is foreign and not described.
+internal fn pirCallIsUnknown(f: PirFunc, sigs: PirSignatures, node: Int) -> Bool {
+    return pirSignatureIndex(sigs, f.nodeName[node]) < 0 and aifCallIsSummarised(pirPlainCallee(f, node), f.opCount[node]) == false
+}
+
+// The record of the function called `name`, or -1.
+internal fn pirSignatureIndex(sigs: PirSignatures, name: String) -> Int { return sigs.index.getOr(name.clone(), -1) }
 
 public fn pirParamIn(mask: Int, param: Int) -> Bool {
     return (mask & pirParamBit(param)) != 0
 }
 
 // Whether a value of this type can name an object. A `Ptr` can; a number cannot.
-private fn pirCarries(types: PirTypes, valueType: Int) -> Bool {
+internal fn pirCarries(types: PirTypes, valueType: Int) -> Bool {
     let kind = types.kind[valueType]
     return kind != PirTypeKind.VOID and kind != PirTypeKind.INT and kind != PirTypeKind.FLOAT
         and kind != PirTypeKind.BOOL and kind != PirTypeKind.CHAR
@@ -48,11 +79,20 @@ private struct PirReading {
     keeps: Int,
     answers: Int,
     exact: Bool,
-    changed: Bool
+    changed: Bool,
+    byContract: Bool,
+    textWhole: Bool,
+    // By contract only: the values built by a struct literal here, and what its fields of each name
+    // were given.
+    built: Vec<Bool>,
+    fields: HashMap<String, Int>
 }
 
 private fn pirFlow(types: PirTypes, f: PirFunc, r: PirReading, value: Int, mask: Int) {
     if (mask == 0 or pirCarries(types, f.valType[value]) == false) { return }
+    // A raw pointer owns nothing and keeps nothing alive, which is all a contract reader asks.
+    if (r.byContract and f.valMode[value] == PirMode.COPY
+            and (r.textWhole == false or pirNamesAll(types, f.valType[value]) == false)) { return }
     let joined = r.from[value] | mask
     if (joined == r.from[value]) { return }
     r.from[value] = joined
@@ -98,19 +138,25 @@ private fn pirPassesNoParts(types: PirTypes, f: PirFunc, node: Int) -> Bool {
     return true
 }
 
-private fn pirTakesSink(decl: ASTNode) -> Bool {
+private fn pirTakesSink(decl: ASTNode) -> Bool { return pirSinkParams(decl) != 0 }
+
+// The `sink` parameters of a function, as a bit mask.
+internal fn pirSinkParams(decl: ASTNode) -> Int {
+    let mut mask = 0
+    let mut position = 0
     let mut p = decl.child1
     while (nodeExists(p)) {
         let param = ptr_to_node(p)
-        if (param.kind == NodeKind.FUNCTION_PARAMETER and param.s2.equals("sink")) { return true }
+        if (param.kind == NodeKind.FUNCTION_PARAMETER and param.s2.equals("sink")) { mask = mask | pirParamBit(position) }
+        position = position + 1
         p = param.next
     }
-    return false
+    return mask
 }
 
 private fn pirReadCall(program: PirProgram, f: PirFunc, sigs: PirSignatures, r: PirReading, node: Int) {
     let callee = sigs.index.getOr(f.nodeName[node].clone(), -1)
-    let known = callee >= 0 and program.funcs[callee].refusal.equals("")
+    let known = callee >= program.funcs.length or (callee >= 0 and program.funcs[callee].refusal.equals(""))
     let all = pirOperandsFrom(f, r, node, 0)
     let mut kept = all
     let mut answered = all
@@ -123,9 +169,18 @@ private fn pirReadCall(program: PirProgram, f: PirFunc, sigs: PirSignatures, r: 
             if (pirParamIn(sigs.answers[callee], i)) { answered = answered | mask }
         }
     }
+    if (sigs.byContract and known == false) {
+        let plain = pirPlainCallee(f, node)
+        kept = 0
+        for i in 0..<f.opCount[node] {
+            if (aifFfiKeeps(plain, i) or (sigs.textWhole and pirCallIsUnknown(f, sigs, node))) { kept = kept | r.from[pirOperandAt(f, node, i)] }
+        }
+        if (f.resCount[node] > 0 and f.valMode[pirResultAt(f, node, 0)] == PirMode.OWN
+                and (sigs.textWhole and pirCallIsUnknown(f, sigs, node)) == false) { answered = 0 }
+    }
     // A `sink` argument, or a local read for the last time.
     for i in 0..<f.opCount[node] {
-        if (f.operandUse[f.opStart[node] + i] == PirUse.CONSUME) {
+        if (sigs.byContract == false and f.operandUse[f.opStart[node] + i] == PirUse.CONSUME) {
             kept = kept | r.from[pirOperandAt(f, node, i)]
         }
     }
@@ -180,6 +235,88 @@ private fn pirReadExit(program: PirProgram, f: PirFunc, r: PirReading, node: Int
     }
 }
 
+// What `node`'s operands from `first` on may be of the parameters, where it stores them. A borrowed
+// String is copied as it is stored, unless the reading says otherwise.
+private fn pirStoredFrom(types: PirTypes, f: PirFunc, r: PirReading, node: Int, first: Int) -> Int {
+    let mut mask = 0
+    for i in first..<f.opCount[node] {
+        let value = pirOperandAt(f, node, i)
+        if (r.textWhole == false and types.kind[f.valType[value]] == PirTypeKind.STRING and f.valMode[value] == PirMode.VIEW) { continue }
+        mask = mask | r.from[value]
+    }
+    return mask
+}
+
+// By contract: what goes into an object this function made stays with it, and is read back only out
+// of a field of the same name. False where `node` is none of those.
+private fn pirReadStore(program: PirProgram, f: PirFunc, r: PirReading, node: Int) -> Bool {
+    let op = f.op[node]
+    if (op == PirOp.GLOBAL) {
+        pirFlow(program.types, f, r, pirResultAt(f, node, 0), pirParamBit(PIR_LAST_BIT))
+        return true
+    }
+    if (op == PirOp.GLOBAL_SET) {
+        r.keeps = r.keeps | pirStoredFrom(program.types, f, r, node, 0)
+        return true
+    }
+    if (op == PirOp.STRUCT or op == PirOp.ARRAY) {
+        pirFlow(program.types, f, r, pirResultAt(f, node, 0), pirStoredFrom(program.types, f, r, node, 0))
+        if (op == PirOp.STRUCT) {
+            let at = ptr_to_node(f.nodeAst[node])
+            for i in 0..<f.opCount[node] {
+                let mut name = "".clone()
+                if (at.kind == NodeKind.STRUCT_LITERAL_EXPR and nodeExists(chainAt(at.child1, i))) {
+                    name = ptr_to_node(chainAt(at.child1, i)).s1.clone()
+                }
+                r.fields.set(name.clone(), r.fields.getOr(name, 0) | r.from[pirOperandAt(f, node, i)])
+            }
+        }
+        return true
+    }
+    // A raw pointer a field holds is no name for what the field is in.
+    if (op == PirOp.FIELD and r.textWhole and program.types.kind[f.valType[pirResultAt(f, node, 0)]] == PirTypeKind.PTR) { return true }
+    if (op == PirOp.FIELD and r.built[pirOperandAt(f, node, 0)]) {
+        let held = r.fields.getOr(f.nodeName[node].clone(), 0) | r.fields.getOr("", 0)
+        pirFlow(program.types, f, r, pirResultAt(f, node, 0), r.from[pirOperandAt(f, node, 0)] & held)
+        return true
+    }
+    if (op != PirOp.FIELD_SET and op != PirOp.ELEM_SET and op != PirOp.PUSH) { return false }
+    let holder = pirOperandAt(f, node, 0)
+    let stored = pirStoredFrom(program.types, f, r, node, 1)
+    if (r.from[holder] != 0 and r.built[holder] == false) {
+        r.keeps = r.keeps | stored
+    } else {
+        pirFlow(program.types, f, r, holder, stored)
+        if (op == PirOp.FIELD_SET) {
+            r.fields.set(f.nodeName[node].clone(), r.fields.getOr(f.nodeName[node].clone(), 0) | stored)
+        }
+    }
+    for i in 0..<f.resCount[node] { pirFlow(program.types, f, r, pirResultAt(f, node, i), r.from[holder]) }
+    return true
+}
+
+// Whether every object each value may be was built by a struct literal here.
+private fn pirBuiltHere(f: PirFunc) -> Vec<Bool> {
+    let sources = pirSourcesOf(f)
+    let mut built: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
+    for value in 0..<f.valDef.length {
+        let def = f.valDef[value]
+        built[value] = sources.renames[value].length > 0 or (def >= 0 and f.op[def] == PirOp.STRUCT)
+    }
+    let mut moved = true
+    while (moved) {
+        moved = false
+        for value in 0..<f.valDef.length {
+            if (built[value] == false) { continue }
+            for from in sources.renames[value] {
+                if (built[from] == false) { built[value] = false }
+            }
+            if (built[value] == false) { moved = true }
+        }
+    }
+    return built
+}
+
 private fn pirReadNode(program: PirProgram, f: PirFunc, sigs: PirSignatures, r: PirReading,
                        node: Int, inouts: Vec<Int>) {
     let op = f.op[node]
@@ -191,6 +328,7 @@ private fn pirReadNode(program: PirProgram, f: PirFunc, sigs: PirSignatures, r: 
         pirReadExit(program, f, r, node, inouts)
         return
     }
+    if (sigs.byContract and pirReadStore(program, f, r, node)) { return }
     if (op == PirOp.DROP or op == PirOp.GLOBAL or op == PirOp.DELEGATE) { return }
     if (op == PirOp.SETTLE) {
         if (f.resCount[node] > 0 and f.opCount[node] > 0) {
@@ -201,7 +339,7 @@ private fn pirReadNode(program: PirProgram, f: PirFunc, sigs: PirSignatures, r: 
     if (op == PirOp.BRANCH) {
         // Every arm's input ports take what the branch passes after its condition.
         let reg = f.nodeTarget[node]
-        for arm in (reg + 1)..<f.regKind.length {
+        for arm in (reg + 1)..<f.regEnd[reg] {
             if (f.regParent[arm] != reg) { continue }
             for i in 0..<f.regPortCount[arm] {
                 pirFlow(program.types, f, r, pirPortAt(f, arm, i), r.from[pirOperandAt(f, node, i + 1)])
@@ -259,8 +397,11 @@ private fn pirInoutParams(program: PirProgram, index: Int) -> Vec<Int> {
 // Function `index` read against the records as they stand. True when its own grew.
 private fn pirReadFunction(program: PirProgram, sigs: PirSignatures, index: Int) -> Bool {
     let f = program.funcs[index]
+    let mut built: Vec<Bool> = []
+    if (sigs.byContract) { built = pirBuiltHere(f) }
     let mut r = PirReading {
-        from: Vec<Int>.filled(f.valDef.length, 0), keeps: 0, answers: 0, exact: true, changed: true
+        from: Vec<Int>.filled(f.valDef.length, 0), keeps: 0, answers: 0, exact: true, changed: true,
+        byContract: sigs.byContract, textWhole: sigs.textWhole, built: built, fields: HashMap<String, Int>()
     }
     for i in 0..<f.regPortCount[0] {
         let port = pirPortAt(f, 0, i)
@@ -283,13 +424,32 @@ private fn pirReadFunction(program: PirProgram, sigs: PirSignatures, index: Int)
     return grew
 }
 
-public fn pirSignaturesOf(program: PirProgram) -> PirSignatures {
+public fn pirSignaturesOf(program: PirProgram) -> PirSignatures { return pirSignaturesFrom(program, false, false) }
+
+internal fn pirSignaturesByContract(program: PirProgram) -> PirSignatures { return pirSignaturesFrom(program, true, false) }
+
+internal fn pirSignaturesWithText(program: PirProgram) -> PirSignatures { return pirSignaturesFrom(program, true, true) }
+
+// The name the program wrote the callee under, which is what a contract is filed by.
+internal fn pirPlainCallee(f: PirFunc, node: Int) -> String {
+    let at = ptr_to_node(f.nodeAst[node])
+    if (at.kind == NodeKind.CALL_EXPR and nodeExists(at.child1)) {
+        let callee = ptr_to_node(at.child1)
+        if (callee.s1.equals("") == false) { return callee.s1.clone() }
+    }
+    return f.nodeName[node].clone()
+}
+
+private fn pirSignaturesFrom(program: PirProgram, byContract: Bool, textWhole: Bool) -> PirSignatures {
     let count = program.funcs.length
     let sigs = PirSignatures {
         keeps: Vec<Int>.filled(count, 0),
         answers: Vec<Int>.filled(count, 0),
         exact: Vec<Bool>.filled(count, true),
-        index: HashMap<String, Int>()
+        byContract: byContract,
+        textWhole: textWhole,
+        index: HashMap<String, Int>(),
+        methods: []
     }
     for i in 0..<count { sigs.index.insert(program.funcs[i].name.clone(), i) }
     // The callers of each function, to be read again when its record grows.
@@ -306,11 +466,13 @@ public fn pirSignaturesOf(program: PirProgram) -> PirSignatures {
         }
     }
 
+    let dispatching = if (byContract) { pirAddMethods(program, sigs) } else { Vec<Int>.filled(0, 0) }
+
     let mut queue: Vec<Int> = []
     let mut queued = Vec<Bool>.filled(count, true)
     for i in 0..<count { queue.push(i) }
     let mut at = 0
-    while (at < queue.length) {
+    while (at < queue.length or pirJoinMethods(sigs, dispatching, queue)) {
         let index = queue[at]
         at = at + 1
         queued[index] = false
@@ -323,6 +485,72 @@ public fn pirSignaturesOf(program: PirProgram) -> PirSignatures {
         }
     }
     return sigs
+}
+
+// Adds a record for each trait method every implementation of which is known, and answers the functions
+// that call through an object.
+private fn pirAddMethods(program: PirProgram, sigs: PirSignatures) -> Vec<Int> {
+    let mut callers: Vec<Int> = []
+    for method in pirMethodsOf(program) {
+        if (method.complete == false) { continue }
+        sigs.index.insert(method.name.clone(), sigs.keeps.length)
+        sigs.keeps.push(0)
+        sigs.answers.push(0)
+        sigs.exact.push(true)
+        sigs.methods.push(PirMethod { name: method.name.clone(), signature: method.signature, targets: method.targets.clone(), complete: true })
+    }
+    if (sigs.methods.length == 0) { return callers }
+    for i in 0..<program.funcs.length {
+        let f = program.funcs[i]
+        for node in 0..<f.op.length {
+            if (f.op[node] == PirOp.CALL and f.nodeName[node].startsWith("dyn$")) {
+                callers.push(i)
+                break
+            }
+        }
+    }
+    return callers
+}
+
+// Joins each method's record from its implementations'. Where one grew, `callers` are to be read again.
+private fn pirJoinMethods(sigs: PirSignatures, callers: Vec<Int>, inout queue: Vec<Int>) -> Bool {
+    let mut grew = false
+    let first = sigs.keeps.length - sigs.methods.length
+    for i in 0..<sigs.methods.length {
+        let row = first + i
+        let mut keeps = sigs.keeps[row]
+        let mut answers = sigs.answers[row]
+        let mut exact = sigs.exact[row]
+        for target in sigs.methods[i].targets {
+            keeps = keeps | sigs.keeps[target]
+            answers = answers | sigs.answers[target]
+            exact = exact and sigs.exact[target]
+        }
+        if (keeps == sigs.keeps[row] and answers == sigs.answers[row] and exact == sigs.exact[row]) { continue }
+        grew = true
+        sigs.keeps[row] = keeps
+        sigs.answers[row] = answers
+        sigs.exact[row] = exact
+    }
+    if (grew == false) { return false }
+    for caller in callers { queue.push(caller) }
+    return callers.length > 0
+}
+
+// The sources of each value of `f`, where what a call hands back whole is another name for the
+// argument it was: `id(s)` is `s`.
+internal fn pirSourcesThroughCalls(f: PirFunc, sigs: PirSignatures) -> PirSources {
+    let mut sources = pirSourcesOf(f)
+    for node in 0..<f.op.length {
+        if (f.op[node] != PirOp.CALL or f.resCount[node] == 0) { continue }
+        let callee = sigs.index.getOr(f.nodeName[node].clone(), -1)
+        let result = pirResultAt(f, node, 0)
+        if (callee < 0 or sigs.exact[callee] == false or f.valFrom[result] >= 0) { continue }
+        for i in 0..<f.opCount[node] {
+            if (pirParamIn(sigs.answers[callee], i)) { sources.renames[result].push(pirOperandAt(f, node, i)) }
+        }
+    }
+    return sources
 }
 
 private fn pirMaskText(mask: Int, params: Int) -> String {

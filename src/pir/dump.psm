@@ -226,7 +226,7 @@ private fn pirDumpBranch(types: PirTypes, f: PirFunc, node: Int, indent: String,
     out.appendLine(" {")
 
     let deeper = indent.concat("    ")
-    for r in (reg + 1)..<f.regKind.length {
+    for r in (reg + 1)..<f.regEnd[reg] {
         if (f.regParent[r] != reg) { continue }
         out.append(indent)
         out.append("  ")

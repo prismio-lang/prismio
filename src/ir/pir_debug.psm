@@ -33,7 +33,7 @@ private fn irPirDebugMap(e: PirEmission, first: Ptr, statement: Ptr) {
 }
 
 internal fn irPirDebugPrepare(e: PirEmission, body: Ptr) {
-    e.debug = ir_debug_enabled() != 0
+    e.debug = debugTracksLines()
     if (e.debug) { irPirDebugMap(e, body, ptr_null()) }
 }
 

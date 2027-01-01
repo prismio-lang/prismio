@@ -1,0 +1,75 @@
+// A value, a view of it, or what still holds it, read after a call released it
+// (docs/spec/PIR.md §7.8). Each was a use after free under AddressSanitizer before P4145.
+// test_884_released_last holds the shapes beside these that are sound.
+import std.string
+
+struct C { name: String, other: String }
+struct D { xs: Vec<Int> }
+enum E { A, B(String), P(C), T(String, String) }
+fn text(n: Int) -> String { return "text that is too long to be inline ".concat(n.toString()) }
+fn made(n: Int) -> C { return C { name: text(n), other: text(n) } }
+fn id(c: C) -> C { return c }
+fn gone(sink a: String) { drop(a) }
+fn goneC(sink c: C) { drop(c) }
+fn outer(sink c: C) { goneC(c) }
+fn keep(inout v: Vec<C>, sink c: C) { v.push(c) }
+fn two(b: String, sink a: String) -> Int { drop(a) return b.length }
+fn show(e: E) -> Int { match e { E.P(c) => { return c.name.length } _ => { return 0 } } }
+
+@expect("P4145", message: "`n` is used after it was released")
+fn viewThenHolder() -> Int {
+    let c = made(1)
+    let n = c.name
+    outer(c)
+    return n.length
+}
+
+@expect("P4145", message: "`n` is used after it was released")
+fn onOnePath(f: Bool) -> Int {
+    let c = made(1)
+    let n = id(c).name
+    if f { goneC(c) }
+    return n.length
+}
+
+@expect("P4145", message: "`s` is lent to `two`, which releases it by another argument")
+fn lentAndGiven() -> Int {
+    let s = text(1)
+    return two(s, s)
+}
+
+@expect("P4145", message: "`s` is used after it was released")
+fn payloadTwice(e: E) -> Int {
+    let mine = E.B(text(1))
+    match mine { E.B(s) => { gone(s) } _ => {} }
+    match mine { E.B(s) => { return s.length } _ => {} }
+    return 0
+}
+
+@expect("P4145", message: "`mine` is used after a part of it was released")
+fn payloadThenHolder() -> Int {
+    let mine = E.P(made(1))
+    match mine { E.P(c) => { goneC(c) } _ => {} }
+    return show(mine)
+}
+
+@expect("P4145", message: "`s` is part of a value this function only borrows, and `gone` releases it")
+fn payloadOfBorrowed(e: E) {
+    match e { E.B(s) => { gone(s) } _ => {} }
+}
+
+@expect("P4145", message: "`kept` is used after it was released")
+fn lastTurn() -> Int {
+    let first = made(0)
+    let mut kept = first.name
+    let mut total = 0
+    for i in 0..<3 {
+        let c = made(i)
+        total = total + kept.length
+        kept = c.name
+        goneC(c)
+    }
+    return total
+}
+
+fn main() -> Int { return 0 }

@@ -1,0 +1,98 @@
+// A `sink` argument is the callee's: what it does not hand on, it releases, on every path, called by
+// name or through a trait object. A value one arm gives away is released at the way out by the other.
+// Each check makes new Strings of the same size before it reads, as a wrong release would show there.
+import std.string
+
+struct C { name: String, port: Int }
+fn text(n: Int) -> String { return "text that is too long to be inline ".concat(n.toString()) }
+fn good(t: String, n: Int) -> Int { let other = text(n + 3)
+ let more = text(n + 4)
+ assert(t.equals(text(n)) and other.length > 0 and more.length > 0)
+ return 1 }
+fn dropSome(sink s: String, k: Bool) -> Int { if k { drop(s) }
+ return 1 }
+fn keepSome(sink s: String, inout v: Vec<String>, k: Bool) -> Int { if k { v.push(s) }
+ return 1 }
+fn early(sink s: String, k: Int) -> String { if k == 0 { return text(7) }
+ if k == 1 { return s }
+ for i in 0..<3 { if i == k { return text(8) } }
+ return s }
+fn keepC(sink c: C, inout v: Vec<C>, k: Bool) -> Int { if k { v.push(c)
+ return 1 }
+ return c.name.length - 34 }
+fn vecSome(sink v: Vec<String>, k: Bool) -> Vec<String> { if k { return v }
+ let mut w: Vec<String> = []
+ w.push(text(5))
+ return w }
+fn inner(sink s: String, k: Bool) -> Int { return dropSome(s, k) }
+trait T { fn eat(self, sink s: String) -> Int
+ fn back(self, sink s: String) -> String
+ fn put(self, sink c: C) -> Int }
+struct Reads { a: Int }
+struct Drops { a: Int }
+struct Keeps { a: Int, v: Vec<C> }
+impl T for Reads { fn eat(self, sink s: String) -> Int { return s.length }
+ fn back(self, sink s: String) -> String { return s }
+ fn put(self, sink c: C) -> Int { return c.port } }
+impl T for Drops { fn eat(self, sink s: String) -> Int { drop(s)
+ return 1 }
+ fn back(self, sink s: String) -> String { return text(3) }
+ fn put(self, sink c: C) -> Int { if c.port > 3 { drop(c)
+ return 1 }
+ return 2 } }
+impl T for Keeps { fn eat(self, sink s: String) -> Int { if s.length > 3 { return 4 }
+ drop(s)
+ return 1 }
+ fn back(self, sink s: String) -> String { if s.length > 90 { return text(1) }
+ return s }
+ fn put(self, sink c: C) -> Int { return c.name.length } }
+fn use(d: dyn T, i: Int) -> Int { let a = text(i)
+ let t = d.eat(a) + d.eat(text(i))
+ let b = d.back(text(i))
+ let n = d.back(text(4)).length
+ return t + b.length + n + d.put(C { name: text(i), port: i }) }
+fn local(i: Int, k: Bool) -> Int { let s = text(i)
+ if k { drop(s) }
+ return 1 }
+fn sunk(sink s: String) -> Int { return s.length }
+fn sunkPart(c: C) -> Int { return sunk(c.name.clone()) + c.name.length }
+fn apply(f: fn(String) -> Int, n: Int) -> Int { return f(text(n)) }
+fn wanted(i: Int, k: Bool) -> Int { return if k { i } else { 5 } }
+fn lengthOf(s: String) -> Int { return s.length }
+
+@test
+fn byName() {
+    for i in 0..<6 {
+        let k = i % 2 == 0
+        assert(dropSome(text(i), k) + inner(text(i), k) + local(i, k) == 3)
+        let named = text(i)
+        assert(dropSome(named, k) == 1)
+        let mut v: Vec<String> = []
+        assert(keepSome(text(i), v, k) == 1)
+        if v.length > 0 { assert(good(v[0], i) == 1) }
+        let r = early(text(i), i % 4)
+        assert(r.length == 36)
+        let mut cs: Vec<C> = []
+        assert(keepC(C { name: text(i), port: 1 }, cs, k) > 0)
+        if cs.length > 0 { assert(good(cs[0].name, i) == 1) }
+        let mut w: Vec<String> = []
+        w.push(text(i))
+        w = vecSome(w, k)
+        assert(good(w[0], wanted(i, k)) == 1)
+        assert(sunkPart(C { name: text(i), port: 1 }) == 72)
+    }
+}
+
+@test
+fn throughAnObject() {
+    let r = Reads { a: 1 }
+    let d = Drops { a: 1 }
+    let k = Keeps { a: 1, v: [] }
+    for i in 0..<6 { assert(use(r, i) > 0 and use(d, i) > 0 and use(k, i) > 0) }
+}
+
+// A function value borrows what it is given.
+@test
+fn throughAValue() {
+    for i in 0..<6 { assert(apply(lengthOf, i) == 36) }
+}

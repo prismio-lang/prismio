@@ -20,9 +20,13 @@
 // The backend has the matching half of every one of these; see the debug section
 // of runtime/llvm-api-backend.c.
 
+import ast.fn_attrs
 import ast.nodes
 import ast.types
+import common.diagnostics
+import common.source_files
 import common.text
+import pir.releases
 import std.string
 
 // Set once, from the `-g` flag, before generateModule runs. Everything below is
@@ -37,12 +41,26 @@ let mut irDebugProducer = ""
 let mut irDebugMainPath = ""
 let mut irDebugOptimized = false
 
+// Whether each function of the program keeps the line it has reached, which a `--verify` build's
+// leak report names (aif_verify_enter in runtime/lang_runtime.c). Any other build emits none of it.
+private let mut irVerifyLines = false
+// Whether the function being emitted is one that keeps it.
+private let mut irVerifyLinesHere = false
+
+public fn irSetVerifyLines(on: Bool) {
+    irVerifyLines = on
+    irVerifyLinesHere = false
+}
+
 public fn irSetDebugInfo(enabled: Bool, producer: String, mainPath: String, isOptimized: Bool) {
     irDebugInfo = enabled
     irDebugProducer = producer
     irDebugMainPath = mainPath
     irDebugOptimized = isOptimized
 }
+
+// Whether the function being emitted keeps track of the line it is on, for either reader.
+internal fn debugTracksLines() -> Bool { return irDebugInfo or irVerifyLinesHere }
 
 // The line every instruction built from here belongs to.
 //
@@ -53,6 +71,7 @@ public fn irSetDebugInfo(enabled: Bool, producer: String, mainPath: String, isOp
 // info to carry *some* location. The last real statement is where that code came
 // from, so that is where it is attributed.
 internal fn debugAt(node: ASTNode) {
+    if (irVerifyLinesHere) { ir_verify_line(node.line) }
     if (irDebugInfo == false) { return }
     ir_debug_location(node.file, node.line, node.col)
 }
@@ -60,6 +79,12 @@ internal fn debugAt(node: ASTNode) {
 // A source function. The mangled symbol goes in as the linkage name so a
 // debugger can match a frame by either spelling.
 internal fn debugOpenFunction(func: ASTNode, symbol: String) {
+    releasesFunction()
+    // An `async fn` may go on in another thread's hands, where the record of its caller is not.
+    irVerifyLinesHere = irVerifyLines and nodeIsAsync(func) == false and fileFromLibraryRoot(func.file) == false
+    if (irVerifyLinesHere) {
+        ir_verify_function_begin(diag_file_path(func.file).concat("\t", func.s1), func.line)
+    }
     if (irDebugInfo == false) { return }
     ir_debug_function_begin(func.s1, symbol, func.file, func.line)
 }
@@ -79,6 +104,7 @@ internal fn debugSignatureParam(typeKey: String, typeName: String) {
 }
 
 internal fn debugCloseFunction() {
+    irVerifyLinesHere = false
     if (irDebugInfo == false) { return }
     ir_debug_function_end()
 }

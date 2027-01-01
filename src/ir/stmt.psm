@@ -19,6 +19,7 @@ import aifcore.dispositions
 import aifcore.extents
 import aifcore.ownership
 import pir.plan
+import pir.releases
 import std.sys
 
 // The value an arm's tag comparison tests, as sema left it on the arm.
@@ -496,6 +497,7 @@ private fn generateReusedList(init: ASTNode, cacheSlot: String) -> String {
     ir_cond_br_numbered(isEmpty, freshLabel, reuseLabel)
     ir_label_numbered(freshLabel)
     let made = irGenerateBoundValue(init)
+    releasesHeld(cacheSlot, node_to_ptr(init))
     ir_store("ptr", made, cacheSlot)
     ir_br_numbered(joinLabel)
     ir_label_numbered(reuseLabel)
@@ -748,6 +750,10 @@ internal fn generateVariableDecl(stmt: ASTNode) {
             }
         }
     }
+    if (hasInit and releasesLogged()) {
+        releasesHeld(slot, stmt.child2)
+        if (releasesExplained()) { releasesDeclined(stmt.child2, irNameDeclines(varName)) }
+    }
     if (reuses) {
         ir_mark_droppable(varName, IR_DROP_LIST_REUSE)
         loopReuseBind(slot, ir_get_var_slot(reuseName))
@@ -818,6 +824,11 @@ private fn generateAssignment(stmt: ASTNode) {
         // A uniquely-owned String accumulator can hand its old buffer to
         // the replacement concat. The helper returns empty for every other
         // expression shape, which then takes the ordinary immutable path.
+        if (ir_var_is_global(varName) == 0 and releasesLogged()) {
+            releasesHeld(ir_get_var_slot(varName), stmt.child2)
+            if (releasesExplained()) { releasesDeclined(stmt.child2, irNameDeclines(varName)) }
+            if (releasesOld) { releasesSlot(ir_get_var_slot(varName)) }
+        }
         let mut consumedOld = false
         let mut val = ""
         // A field or element read out of the value this store replaces is read after it (pir.rebind),
@@ -973,6 +984,7 @@ private fn generateAssignment(stmt: ASTNode) {
         let releasesDisplaced = fieldStoreReleasesDisplaced(stmt, structName, targetNode.s1, fieldType)
         let mut displaced = ""
         if (releasesDisplaced) {
+            releasesDisplacedAt(stmt.child1)
             displaced = ir_get_temp_name(ir_struct_load_ptr("ptr", ir_get_temp_name(slot),
                                                             structName, fieldIndex))
         }
@@ -1005,7 +1017,10 @@ private fn generateAssignment(stmt: ASTNode) {
             // handed them to the copy, and releasing it by type would release them under the field.
             if (frameFieldAssignmentNeedsOwner(objectNode, structName) == false) {
                 let owned = aif_owns_call_result_at_node(stmt.child2)
-                if (owned != AIF_ELEM_NONE and owned != AIF_ELEM_TYPED) { ir_free_object(val) }
+                if (owned != AIF_ELEM_NONE and owned != AIF_ELEM_TYPED) {
+                    releasesValue(val)
+                    ir_free_object(val)
+                }
             }
         } else if (nodeHasType(objectNode) and typeIsTypedPtr(nodeGetType(objectNode))) {
             ir_ptr_store(fieldType, val, ir_get_temp_name(slot), ptrAccessVolatility(nodeGetType(objectNode)))
@@ -1052,8 +1067,12 @@ internal struct PreparedReturn {
 // The value a `return` with an expression hands out, converted to what the function declares.
 // Emitted ahead of the drops, so a value copied out of a local is copied while it is alive.
 internal fn generateReturnValue(stmt: ASTNode) -> PreparedReturn {
-    let mut retVal = irKeptString(ptr_to_node(stmt.child1), irGenerateStoredValue(ptr_to_node(stmt.child1)))
-    retVal = irReturnedText(ptr_to_node(stmt.child1), retVal)
+    let read = irGenerateStoredValue(ptr_to_node(stmt.child1))
+    let mut retVal = irKeptString(ptr_to_node(stmt.child1), read.clone())
+    if (retVal.equals(read)) { retVal = irReturnedText(ptr_to_node(stmt.child1), retVal) }
+    if (releasesLogged() and nodeExists(irFunctionDecl) and retVal.equals(read) == false) {
+        releasesCopiedBy(functionSymbolName(ptr_to_node(irFunctionDecl)))
+    }
     let mut retType = storageType(getExprType(ptr_to_node(stmt.child1)))
     // `-> String?` returning a String: the declared type is the ABI.
     if (nodeExists(irFunctionDecl) and isFatStringKey(retType)
@@ -1981,7 +2000,7 @@ internal fn generateDisplacedRelease(old: String, val: String, kind: Int, declTy
         // allocator seam if that guard is ever relaxed.
         generateTaskRelease(old)
     } else if (kind == IR_DROP_TYPED) {
-        ir_free_typed(old, releaseFnName(structTypeName(declType)))
+        ir_free_typed(old, releaseFnUsed(structTypeName(declType)))
     } else {
         ir_free_object(old)
     }
@@ -2032,6 +2051,7 @@ internal fn generateDrop(floor: Int, i: Int) {
     let loaded = ir_load(storeType, ir_drop_slot(floor, i))
     let value = ir_get_temp_name(loaded)
     let kind = ir_drop_kind(floor, i)
+    releasesSlot(ir_drop_slot(floor, i))
 
     // M2.1b. A functional update may return the same physical block its
     // sink argument occupied. The source and result bindings can both be on
@@ -2083,9 +2103,9 @@ internal fn generateDrop(floor: Int, i: Int) {
     } else if (kind == IR_DROP_TYPED) {
         // The drop list keeps the declared type, so the generated release is
         // named from it rather than stored a second time.
-        ir_free_typed(value, releaseFnName(structTypeName(declType)))
+        ir_free_typed(value, releaseFnUsed(structTypeName(declType)))
     } else if (kind == IR_DROP_FIELDS) {
-        ir_free_typed(value, frameReleaseFnName(structTypeName(declType)))
+        ir_free_typed(value, frameReleaseFnUsed(structTypeName(declType)))
     } else {
         ir_free_object(value)
     }

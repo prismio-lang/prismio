@@ -93,6 +93,10 @@ void  aif_verify_release(void* p);
 // Arms the ledger. Declared here with the other two rather than beside the one
 // caller, so the whole seam is one block that swaps together.
 void  aif_verify_arm(void);
+// The line a task is started from, kept for its thread: a block made there is reported with it.
+void* aif_verify_spawner(void);
+void  aif_verify_adopt(void* spawner);
+void  aif_verify_disown(void* spawner);
 #define rt_base_alloc(n) aif_verify_alloc(n)
 #define rt_base_realloc(p, n) aif_verify_realloc((p), (n))
 #define rt_free(p)       aif_verify_release(p)

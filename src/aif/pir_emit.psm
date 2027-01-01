@@ -23,6 +23,9 @@ import aifcore.sites
 import aifcore.structure
 import pir.types
 import pir.graph
+import pir.ends
+import pir.held
+import pir.signatures
 import pir.builder
 
 private struct PirAifState {
@@ -173,7 +176,7 @@ private fn pirAifEmitCoalesce(f: PirFunc, st: PirAifState, node: Int, scope: Int
     let mut argPtr = e.child2
     let mut index = 0
     let mut given: Vec<Int> = []
-    for r in (branchReg + 1)..<f.regKind.length {
+    for r in (branchReg + 1)..<f.regEnd[branchReg] {
         if (f.regParent[r] != branchReg or nodeIsNull(argPtr)) { continue }
         let arg = ptr_to_node(argPtr)
         let value = pirAifArmValue(f, st, r)
@@ -817,7 +820,7 @@ private fn pirAifEmitNode(program: PirProgram, f: PirFunc, st: PirAifState,
                     armPtr = arm.next
                 }
             }
-            for r in (branchReg + 1)..<f.regKind.length {
+            for r in (branchReg + 1)..<f.regEnd[branchReg] {
                 if (f.regParent[r] != branchReg) { continue }
                 let mut inner = scope
                 let mut scopeAst = ptr_null()
@@ -1211,6 +1214,12 @@ private fn pirAifEmitFunc(program: PirProgram, f: PirFunc, decl: ASTNode, fid: I
                     let pVs = aifVsOfKey(aif_key_param(fid, index))
                     aif_con_bind(aif_key_var(fid, param.s1), pVs)
                     if (param.i2 == 1) { aif_con_unique(pVs) }
+                    if (pirParamIn(pirSinksHeld(node_to_ptr(decl)), index)) {
+                        // Released in here wherever it is not handed on, as a `drop` of it would.
+                        aif_con_no_stack(pVs)
+                        aif_con_dropped(pVs)
+                        aif_note_param_at(paramPtr, fid, index)
+                    }
                     // A use reads the binding, as in the walk, so what is asked of the name
                     // (a view handed back, a store, a release) sees it.
                     pirAifSetVal(st, portVal, aifVsOfKey(aif_key_var(fid, param.s1)), false)
@@ -1255,6 +1264,7 @@ public fn pirAifBuild(module: ASTNode, planned: Vec<PirProgram>) {
 }
 
 private fn pirAifEmitProgram(program: PirProgram) {
+    pirFindHeld(program)
     for i in 0..<program.funcs.length {
         let d = ptr_to_node(pirProgramSource(program, i))
         let mut sym = d.s2

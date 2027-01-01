@@ -60,15 +60,15 @@ fn aCopyLeavesTheOriginal() {
 @test
 fn aPartThatIsOnlyReadOrStored() {
     let c = Conn { name: text(1), port: 1 }
-    assert(reads(c.name) == 35)
+    assert(reads(c.name.clone()) == 35)
     let pair = (c.name, c.port)
     let back = pass(c.name)
     assert(isText(pair.0, 1) and isText(back, 1) and isText(c.name, 1))
     let v: Vec<String> = [text(2)]
-    assert(reads(v[0]) == 35)
+    assert(reads(v[0].clone()) == 35)
     let again = pass(v[0])
     assert(isText(again, 2) and isText(v[0], 2))
-    let picked = some(c.name, true)
+    let picked = some(c.name.clone(), true)
     assert(isText(picked, 1) and isText(c.name, 1))
     assert(nameOf(c).length == 35)
 }

@@ -1,0 +1,11 @@
+import std.io
+struct Iv { lo: Int, hi: Int }
+fn iv(a: Int, b: Int) -> Iv { return Iv { lo: a, hi: b } }
+fn fit(n: Int, a: Iv) -> Iv { if (a.lo > n) { return a } return iv(0, n) }
+fn use(v: Iv) -> Int { return v.lo + v.hi }
+fn compute(k: Int) -> Int {
+    let mut value = iv(k, k)
+    if (k == 1) { value = iv(1, 2) } else if (k > 1) { let a = iv(k, 9)  value = fit(3, a) } else { let l = iv(2, 3)  if (l.lo > 1) { value = fit(0, l) } }
+    return use(value)
+}
+fn main() -> Int { let mut t = 0  for i in 0..<10 { t = t + compute(i) }  println(t)  return 0 }

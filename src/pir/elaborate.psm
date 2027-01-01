@@ -1,0 +1,832 @@
+// Where every owned value ends (docs/PIR_RELEASES_PLAN.md, stage 2). In shadow: the ends are
+// answered in a table and nothing is emitted from them.
+//
+// An owned value never leaves the region that defines it but through a port, so its end is found
+// there: where something consumes it, or, when nothing does, as control leaves the region. An
+// exit nested deeper that leaves past it, a `return` in an arm, ends it too. A branch hands each
+// arm its owned values under names of the arm's own, so a value moved on one arm only ends on the
+// others with nothing more said (A3).
+//
+// The graph calls what a call answers a view where some `return` of the callee answers one. Where
+// none of them can answer anything the caller could reach without the call, the caller is its only
+// owner (`pirOwnAnswers`), and it ends here like an owned value.
+//
+// A value is not ended where a view of it is still to be read: where one leaves by the same exit,
+// by itself or in something that holds it, or was put where this function cannot see it die. That
+// is an end with a reason (`why`) in place of a release.
+
+import std.string
+import ast.nodes
+import ast.types
+import aif.contracts
+import aifcore.constants
+import aifcore.nominals
+import aifcore.ownership
+import pir.types
+import pir.graph
+import pir.builder
+import pir.ends
+import pir.signatures
+import pir.sources
+
+private const PIR_LEAVES = "a view of it leaves by the same exit"
+
+public enum PirEndKind {
+    // Released as control leaves its region.
+    LEAVING,
+    // Released by an exit deeper in that leaves past it.
+    PAST,
+    // Released after the call it was lent to as a `sink` argument, which neither keeps nor ends it.
+    GIVEN_BACK,
+    // The same, where the call is a task's: released once the task is done.
+    WITH_TASK,
+    // Released after it was copied into a field held inline.
+    COPIED_IN,
+    // Released by a node already in the graph: a `DROP`, a `SETTLE` or a call of `drop`.
+    PLANNED,
+    // Released by a flag (stage 4), on the paths where it is this value's to release: as control
+    // leaves a region further out, where a view of it was carried to; or as control leaves its own,
+    // where an arm lent the value it merges, as `a ?? b` does.
+    FLAGGED,
+    // The program is over before it would be.
+    OVER
+}
+
+public struct PirEnd {
+    public value: Int,
+    public kind: PirEndKind,
+    // The exit it is released before, or the node that releases it or that it is released after.
+    public node: Int,
+    // "" for a release; otherwise why there is none.
+    public why: String
+}
+
+// What one function's ends are read from.
+internal struct PirElaborating {
+    internal borrow f: PirFunc,
+    internal borrow program: PirProgram,
+    internal borrow types: PirTypes,
+    internal borrow sigs: PirSignatures,
+    internal borrow ends: PirEnds,
+    internal sources: PirSources,
+    // For each value, the names it goes on under, and what may view or hold it.
+    internal renamed: Vec<Vec<Int>>,
+    viewed: Vec<Vec<Int>>,
+    nothing: Vec<Vec<Int>>,
+    // The owned values that are only lent on some path.
+    lent: Vec<Bool>,
+    // The values that may be, or view, something this function was given or a global.
+    outside: Vec<Bool>,
+    // Each node's place on its region's spine.
+    position: Vec<Int>,
+    // Whether the ends are to be emitted (pir.objects). Codegen copies a String on its way into
+    // something only where it knows the owner dies, which it does not of an owner it leaks, so here
+    // a String stored or returned is the value itself; and an end that takes a flag is placed.
+    strict: Bool,
+    // When they are: every name the object asked about goes on under.
+    internal names: Vec<Bool>,
+    // By node: whether it builds something that is never released, so what it is given stays its
+    // maker's: a struct in an arena, or an array.
+    internal hollow: Vec<Bool>,
+    internal found: Vec<PirEnd>
+}
+
+internal fn pirListsNew(count: Int) -> Vec<Vec<Int>> {
+    let mut lists: Vec<Vec<Int>> = []
+    repeat(count) {
+        let list: Vec<Int> = []
+        lists.push(list)
+    }
+    return lists
+}
+
+// Whether what `node` answers may view `from`, one of its operands.
+private fn pirMayView(f: PirFunc, sigs: PirSignatures, node: Int, from: Int) -> Bool {
+    if (node < 0 or f.op[node] != PirOp.CALL) { return true }
+    let callee = pirSignatureIndex(sigs, f.nodeName[node])
+    if (callee < 0) { return aifFfiReturnsStatic(pirPlainCallee(f, node)) == false }
+    for i in 0..<f.opCount[node] {
+        if (pirOperandAt(f, node, i) != from) { continue }
+        if (pirParamIn(sigs.answers[callee], i) or pirParamIn(sigs.keeps[callee], i)) { return true }
+    }
+    return false
+}
+
+// The operand that holds what `node` stores, or -1, and -2 for one this function cannot see.
+internal fn pirHolderOf(f: PirFunc, node: Int) -> Int {
+    match (f.op[node]) {
+        PirOp.PUSH => { return pirOperandAt(f, node, 0) }
+        PirOp.ELEM_SET => { return pirOperandAt(f, node, 0) }
+        PirOp.FIELD_SET => { return pirOperandAt(f, node, 0) }
+        PirOp.STRUCT => { return pirResultAt(f, node, 0) }
+        PirOp.ARRAY => { return pirResultAt(f, node, 0) }
+        PirOp.GLOBAL_SET => { return -2 }
+        PirOp.SPAWN => { return -2 }
+        _ => { }
+    }
+    return -1
+}
+
+// Whether `node` stores its operand `i`.
+internal fn pirStoresAt(f: PirFunc, node: Int, i: Int) -> Bool {
+    let op = f.op[node]
+    if (op == PirOp.PUSH or op == PirOp.FIELD_SET) { return i == 1 }
+    if (op == PirOp.ELEM_SET) { return i == 2 }
+    return op == PirOp.STRUCT or op == PirOp.ARRAY or op == PirOp.GLOBAL_SET or op == PirOp.SPAWN
+}
+
+// Whether `value` is a String that something else owns on every path.
+internal fn pirLentText(e: PirElaborating, value: Int) -> Bool {
+    return e.f.valMode[value] == PirMode.VIEW and e.types.kind[e.f.valType[value]] == PirTypeKind.STRING
+}
+
+// Whether `node` stores a String it is only lent where codegen can be told to copy it: an element
+// pushed, or a field of a new struct (pirOwnedCopies).
+internal fn pirCopiedIn(e: PirElaborating, node: Int, i: Int) -> Bool {
+    let f = e.f
+    if (e.strict == false or f.operandUse[f.opStart[node] + i] != PirUse.BORROW) { return false }
+    if (e.types.kind[f.valType[pirOperandAt(f, node, i)]] != PirTypeKind.STRING or nodeExists(pirStoredExpr(f, node, i)) == false) { return false }
+    return f.op[node] == PirOp.PUSH or (f.op[node] == PirOp.STRUCT and e.hollow[node] == false)
+}
+
+// The expression whose value `node` stores as operand `i`, or null.
+internal fn pirStoredExpr(f: PirFunc, node: Int, i: Int) -> Ptr {
+    let at = ptr_to_node(f.nodeAst[node])
+    if (f.op[node] == PirOp.PUSH and at.kind == NodeKind.CALL_EXPR) { return chainAt(at.child2, i) }
+    if (f.op[node] == PirOp.STRUCT and at.kind == NodeKind.STRUCT_LITERAL_EXPR) {
+        let field = chainAt(at.child1, i)
+        if (nodeExists(field)) { return ptr_to_node(field).child1 }
+    }
+    return ptr_null()
+}
+
+// Whether what is stored of `value` is the value, and not a copy codegen makes of it.
+private fn pirStoredWhole(types: PirTypes, f: PirFunc, value: Int, strict: Bool) -> Bool {
+    return f.valMode[value] != PirMode.COPY and (strict or types.kind[f.valType[value]] != PirTypeKind.STRING)
+}
+
+internal fn pirIsNumbers(types: PirTypes, valueType: Int) -> Bool {
+    return types.kind[valueType] == PirTypeKind.STRUCT and aif_struct_is_numbers(types.name[valueType])
+}
+
+internal fn pirIsText(types: PirTypes, valueType: Int) -> Bool {
+    if (types.kind[valueType] == PirTypeKind.STRING) { return true }
+    return types.kind[valueType] == PirTypeKind.OPTIONAL and types.kind[types.child[valueType]] == PirTypeKind.STRING
+}
+
+// Every value reached from those marked in `seen`, which it marks.
+private fn pirReach(first: Vec<Vec<Int>>, second: Vec<Vec<Int>>, inout seen: Vec<Bool>) {
+    let mut work: Vec<Int> = []
+    for value in 0..<seen.length {
+        if (seen[value]) { work.push(value) }
+    }
+    let mut at = 0
+    while (at < work.length) {
+        let value = work[at]
+        at = at + 1
+        for next in first[value] {
+            if (seen[next]) { continue }
+            seen[next] = true
+            work.push(next)
+        }
+        for next in second[value] {
+            if (seen[next]) { continue }
+            seen[next] = true
+            work.push(next)
+        }
+    }
+}
+
+// Whether `value` is an element that its Vec does not end with itself: one it gives back a count of,
+// or one it never releases. That is the analysis's answer, for the call that makes the Vec.
+private fn pirElementLivesOn(e: PirElaborating, value: Int) -> Bool {
+    let f = e.f
+    let node = f.valDef[value]
+    if (node < 0 or f.op[node] != PirOp.ELEM or pirStoredWhole(e.types, f, value, e.strict) == false) { return false }
+    return pirElementsLiveOn(e.program, e.sigs, f, pirOperandAt(f, node, 0), 0)
+}
+
+private fn pirElementsLiveOn(program: PirProgram, sigs: PirSignatures, f: PirFunc, list: Int, depth: Int) -> Bool {
+    if (depth > 6) { return false }
+    let makers = pirMakersOf(f, sigs, pirSourcesOf(f), pirListsNew(0), list, false)
+    for maker in makers {
+        if (f.op[maker] != PirOp.CALL) { return false }
+        let callee = pirSignatureIndex(sigs, f.nodeName[maker])
+        if (callee >= program.funcs.length) { return false }
+        if (callee < 0) {
+            let owner = aif_elem_owner_at_node(f.nodeAst[maker])
+            if (owner != AIF_ELEM_NONE and owner != AIF_ELEM_RC) { return false }
+            continue
+        }
+        let g = program.funcs[callee]
+        if (g.refusal.equals("") == false) { return false }
+        for exit in 0..<g.op.length {
+            if (g.op[exit] != PirOp.EXIT or g.nodePort[exit] != PirPort.RETURN as Int or g.opCount[exit] == 0) { continue }
+            if (pirElementsLiveOn(program, sigs, g, pirOperandAt(g, exit, 0), depth + 1) == false) { return false }
+        }
+    }
+    return makers.length > 0
+}
+
+// Each owned value that an exit hands on without giving it up, and what goes on from one.
+private fn pirLentOnAPath(f: PirFunc, sources: PirSources) -> Vec<Bool> {
+    let mut lent: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
+    for exit in 0..<f.op.length {
+        if (f.op[exit] != PirOp.EXIT) { continue }
+        let port = f.nodePort[exit]
+        if (port != PirPort.MERGE as Int and port != PirPort.BREAK as Int and port != PirPort.NEXT as Int) { continue }
+        for i in 0..<f.opCount[exit] {
+            if (f.operandUse[f.opStart[exit] + i] != PirUse.BORROW) { continue }
+            let mut to = -1
+            if (port == PirPort.NEXT as Int) {
+                to = pirPortAt(f, f.nodeTarget[exit], i)
+            } else {
+                to = pirResultAt(f, f.regNode[f.nodeTarget[exit]], i)
+            }
+            if (f.valMode[to] == PirMode.OWN) { lent[to] = true }
+        }
+    }
+    let mut moved = true
+    while (moved) {
+        moved = false
+        for value in 0..<lent.length {
+            if (lent[value] or f.valMode[value] != PirMode.OWN) { continue }
+            for from in sources.renames[value] {
+                if (lent[from]) { lent[value] = true }
+            }
+            if (lent[value]) { moved = true }
+        }
+    }
+    return lent
+}
+
+// Fills `renamed`, `viewed`, `outside` and `position`.
+private fn pirRead(e: PirElaborating) {
+    let f = e.f
+    for reg in 0..<f.regKind.length {
+        let mut node = f.regHead[reg]
+        let mut at = 0
+        while (node >= 0) {
+            e.position[node] = at
+            at = at + 1
+            node = f.nodeNext[node]
+        }
+    }
+    for value in 0..<f.valDef.length {
+        for from in e.sources.renames[value] { e.renamed[from].push(value) }
+        for from in e.sources.views[value] {
+            if (pirMayView(f, e.sigs, f.valDef[value], from) == false) { continue }
+            if (pirElementLivesOn(e, value)) { continue }
+            e.viewed[from].push(value)
+        }
+    }
+    // What a call made and answers may hold what it was lent.
+    for node in 0..<f.op.length {
+        if (f.op[node] != PirOp.CALL or f.resCount[node] == 0) { continue }
+        let result = pirResultAt(f, node, 0)
+        let callee = pirSignatureIndex(e.sigs, f.nodeName[node])
+        if (callee < 0 or f.valMode[result] != PirMode.OWN or f.valFrom[result] >= 0) { continue }
+        for i in 0..<f.opCount[node] {
+            let value = pirOperandAt(f, node, i)
+            if (f.operandUse[f.opStart[node] + i] == PirUse.BORROW and pirParamIn(e.sigs.answers[callee], i)
+                    and pirStoredWhole(e.types, f, value, e.strict)) { e.viewed[value].push(result) }
+        }
+    }
+    for i in 0..<f.regPortCount[0] { e.outside[pirPortAt(f, 0, i)] = f.valMode[pirPortAt(f, 0, i)] != PirMode.COPY }
+    for node in 0..<f.op.length {
+        if (f.op[node] == PirOp.GLOBAL) { e.outside[pirResultAt(f, node, 0)] = true }
+    }
+    let mut outside = e.outside.clone()
+    pirReach(e.renamed, e.viewed, outside)
+    e.outside = outside
+    if (e.strict) { pirReadHidden(e) }
+    // What holds a value views it.
+    for node in 0..<f.op.length {
+        let holder = pirHolderOf(f, node)
+        if (holder < 0) { continue }
+        for i in 0..<f.opCount[node] {
+            let value = pirOperandAt(f, node, i)
+            if (pirStoresAt(f, node, i) == false or pirStoredWhole(e.types, f, value, e.strict) == false) { continue }
+            // What took it owns it, and its slot is empty from there on.
+            if (e.strict and (f.operandUse[f.opStart[node] + i] != PirUse.BORROW or pirCopiedIn(e, node, i))) { continue }
+            // Numbers copied into the holder's own room are no longer read from here.
+            if (f.valMode[value] == PirMode.VIEW and pirStoredInline(f, node, i) and pirIsNumbers(e.types, f.valType[value])) { continue }
+            e.viewed[value].push(holder)
+            // And so does what that is a part of.
+            if (e.strict == false or f.valMode[holder] != PirMode.VIEW) { continue }
+            let mut wholes: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
+            wholes[holder] = true
+            pirReach(e.sources.renames, e.sources.views, wholes)
+            for whole in 0..<wholes.length {
+                if (wholes[whole] and whole != holder) { e.viewed[value].push(whole) }
+            }
+        }
+    }
+}
+
+// What a node makes of a value it was lent, where the graph does not call it a view: a new object
+// that holds it, or a raw pointer into it.
+private fn pirReadHidden(e: PirElaborating) {
+    let f = e.f
+    for node in 0..<f.op.length {
+        // A raw pointer a field holds does not point into what the field is in.
+        if (f.op[node] == PirOp.FIELD) { continue }
+        for r in 0..<f.resCount[node] {
+            let result = pirResultAt(f, node, r)
+            if (f.valFrom[result] >= 0 or f.valMode[result] == PirMode.VIEW or f.op[node] == PirOp.BRANCH or f.op[node] == PirOp.LOOP) { continue }
+            // A call's record says what its result may hold.
+            if (pirNamesNothing(e, result) or (f.op[node] == PirOp.CALL and f.valMode[result] == PirMode.OWN)) { continue }
+            for i in 0..<f.opCount[node] {
+                if (f.operandUse[f.opStart[node] + i] == PirUse.BORROW) { e.viewed[pirOperandAt(f, node, i)].push(result) }
+            }
+        }
+    }
+}
+
+// What may view or hold the object `value` names, under any of its names; not those names.
+internal fn pirViewsOf(e: PirElaborating, value: Int) -> Vec<Bool> {
+    let mut names = pirNamesBehind(e.f, e.sources, value)
+    pirReach(e.renamed, e.nothing, names)
+    let mut views = names.clone()
+    pirReach(e.renamed, e.viewed, views)
+    for name in 0..<names.length {
+        if (e.strict) {
+            // A name it was only lent under is a view of it.
+            if (e.names[name]) { views[name] = false }
+        } else if (names[name] and e.f.valMode[name] != PirMode.VIEW) {
+            views[name] = false
+        }
+    }
+    return views
+}
+
+// Whether `value` is no name for memory. A `Ptr` or an array is one only to an end that is emitted:
+// nothing more says what it points into.
+internal fn pirNamesNothing(e: PirElaborating, value: Int) -> Bool {
+    if (e.f.valMode[value] != PirMode.COPY) { return false }
+    return e.strict == false or pirNamesAll(e.types, e.f.valType[value]) == false
+}
+
+// Why what `views` read cannot be released before `exit`, or "".
+private fn pirOutlived(e: PirElaborating, views: Vec<Bool>, exit: Int) -> String {
+    let f = e.f
+    for i in 0..<f.opCount[exit] {
+        let value = pirOperandAt(f, exit, i)
+        if (views[value] == false or pirNamesNothing(e, value)) { continue }
+        // A String returned out of something that ends here is copied first.
+        if (f.nodePort[exit] == PirPort.RETURN as Int) {
+            if (e.strict == false and pirIsText(e.types, f.valType[value])) { continue }
+            if (e.strict and i == 0 and pirLentText(e, value)) { continue }
+        }
+        return PIR_LEAVES.clone()
+    }
+    // Nor can what an outer region still names.
+    if (e.strict and f.nodePort[exit] != PirPort.RETURN as Int) {
+        let left = f.nodeRegion[exit]
+        for value in 0..<views.length {
+            if (views[value] == false or f.valRegion[value] < 0 or pirNamesNothing(e, value)) { continue }
+            if (pirWithin(f, f.valRegion[value], left) == false and pirWithin(f, left, f.valRegion[value])) { return PIR_LEAVES.clone() }
+        }
+    }
+    for node in 0..<f.op.length {
+        let holder = pirHolderOf(f, node)
+        let callee = if (f.op[node] == PirOp.CALL) { pirSignatureIndex(e.sigs, f.nodeName[node]) } else { -1 }
+        if (holder == -1 and f.op[node] != PirOp.CALL) { continue }
+        if (holder >= 0 and e.outside[holder] == false) { continue }
+        for i in 0..<f.opCount[node] {
+            let value = pirOperandAt(f, node, i)
+            if (views[value] == false or pirStoredWhole(e.types, f, value, e.strict) == false) { continue }
+            let mut away = holder != -1 and pirStoresAt(f, node, i) and pirCopiedIn(e, node, i) == false
+            if (f.op[node] == PirOp.CALL) {
+                away = callee >= 0 and pirParamIn(e.sigs.keeps[callee], i)
+                if (callee < 0) { away = aifFfiKeeps(pirPlainCallee(f, node), i) }
+            }
+            if (away) { return "a view of it is put out of sight, at line ".concat(f.nodeLine[node].toString()) }
+        }
+    }
+    return ""
+}
+
+private fn pirEndAt(e: PirElaborating, value: Int, views: Vec<Bool>, exit: Int, kind: PirEndKind) {
+    let port = e.f.nodePort[exit]
+    if (port == PirPort.FAIL as Int or port == PirPort.UNREACHABLE as Int) {
+        e.found.push(PirEnd { value: value, kind: PirEndKind.OVER, node: exit, why: "" })
+        return
+    }
+    let mut why = pirOutlived(e, views, exit)
+    let mut ends = kind
+    if (e.lent[value]) { ends = PirEndKind.FLAGGED }
+    let mut at = exit
+    while (why.equals(PIR_LEAVES) and e.f.nodePort[at] != PirPort.RETURN as Int) {
+        at = e.f.regTail[e.f.nodeRegion[e.f.regNode[e.f.nodeTarget[at]]]]
+        why = pirOutlived(e, views, at)
+        if (why.equals("") and (e.strict or e.f.valWitness[value] == false)) {
+            e.found.push(PirEnd { value: value, kind: PirEndKind.FLAGGED, node: at, why: "" })
+            return
+        }
+    }
+    if (e.f.valWitness[value] and e.strict == false) { why = "it is owned on some paths only, which takes a flag to tell" }
+    e.found.push(PirEnd { value: value, kind: ends, node: exit, why: why })
+}
+
+// The exits nested in `reg`'s spine between `first` and `last` that leave past the region.
+private fn pirExitsPast(e: PirElaborating, reg: Int, first: Int, last: Int) -> Vec<Int> {
+    let f = e.f
+    let mut exits: Vec<Int> = []
+    for r in (reg + 1)..<f.regEnd[reg] {
+        let exit = f.regTail[r]
+        if (exit < 0 or f.op[exit] != PirOp.EXIT) { continue }
+        if (f.nodePort[exit] != PirPort.RETURN as Int and f.nodeTarget[exit] != reg
+                and pirWithin(f, f.nodeTarget[exit], reg)) { continue }
+        // The entry of this region's spine the exit is inside.
+        let mut inner = r
+        while (f.regParent[inner] != reg) { inner = f.regParent[inner] }
+        let at = e.position[f.regNode[inner]]
+        if (at > first and at < last) { exits.push(exit) }
+    }
+    return exits
+}
+
+private fn pirEndedByNode(e: PirElaborating, value: Int, node: Int, kind: PirEndKind) {
+    let mut why = ""
+    if (e.f.valWitness[value] and e.strict == false) { why = "it is owned on some paths only, which takes a flag to tell" }
+    e.found.push(PirEnd { value: value, kind: kind, node: node, why: why })
+}
+
+// What becomes of an owned value where `node` consumes it, if that ends it.
+private fn pirConsumedBy(e: PirElaborating, value: Int, node: Int, i: Int) {
+    let f = e.f
+    let op = f.op[node]
+    if (op == PirOp.DROP or (op == PirOp.SETTLE and i > 0)) { pirEndedByNode(e, value, node, PirEndKind.PLANNED) }
+    if ((op == PirOp.STRUCT or op == PirOp.FIELD_SET) and pirStoresAt(f, node, i) and pirStoredInline(f, node, i)) {
+        pirEndedByNode(e, value, node, PirEndKind.COPIED_IN)
+    }
+    if (pirStoresAt(f, node, i) and f.valWitness[value] and e.types.kind[f.valType[value]] == PirTypeKind.STRING) {
+        // Stored as a copy, since on some path it is borrowed.
+        e.found.push(PirEnd { value: value, kind: PirEndKind.COPIED_IN, node: node, why: "" })
+        return
+    }
+    if (op == PirOp.CALL and f.operandUse[f.opStart[node] + i] == PirUse.INOUT) {
+        // A temporary changed in place: no result hands it back.
+        for r in 0..<f.resCount[node] {
+            if (f.valFrom[pirResultAt(f, node, r)] == i) { return }
+        }
+        pirEndedByNode(e, value, node, PirEndKind.GIVEN_BACK)
+        return
+    }
+    if (op != PirOp.CALL or f.operandUse[f.opStart[node] + i] != PirUse.CONSUME) { return }
+    if (f.nodeName[node].equals("drop")) {
+        pirEndedByNode(e, value, node, PirEndKind.PLANNED)
+        return
+    }
+    let callee = pirSignatureIndex(e.sigs, f.nodeName[node])
+    if (callee < 0) {
+        if (aifFfiKeeps(pirPlainCallee(f, node), i) or (e.strict and pirCallIsUnknown(f, e.sigs, node))) { return }
+    } else if (pirParamIn(e.sigs.keeps[callee], i) or pirParamIn(e.sigs.answers[callee], i)
+            or pirParamIn(pirCallEnds(e.ends, f, node), i)) {
+        return
+    }
+    let mut kind = PirEndKind.GIVEN_BACK
+    for spawn in 0..<f.op.length {
+        if (f.op[spawn] == PirOp.SPAWN and ptr_to_node(f.nodeAst[spawn]).child1 == f.nodeAst[node]) { kind = PirEndKind.WITH_TASK }
+    }
+    pirEndedByNode(e, value, node, kind)
+}
+
+// Whether `value` is handed back by a call under two names, and this is not the last: one object
+// given as two `inout` arguments goes on under the later name.
+private fn pirHandedBackAgain(f: PirFunc, value: Int) -> Bool {
+    let node = f.valDef[value]
+    if (node < 0 or f.op[node] != PirOp.CALL or f.valFrom[value] < 0) { return false }
+    let given = pirOperandAt(f, node, f.valFrom[value])
+    let mut last = value
+    for i in 0..<f.resCount[node] {
+        let result = pirResultAt(f, node, i)
+        if (f.valFrom[result] >= 0 and pirOperandAt(f, node, f.valFrom[result]) == given) { last = result }
+    }
+    return last != value
+}
+
+// Why what the store `node` displaced cannot end there, or "": it was in reach before the store, so
+// a name for it may be older than the one the store answers.
+private fn pirDisplacedRead(e: PirElaborating, node: Int) -> String {
+    let f = e.f
+    let holder = pirOperandAt(f, node, 0)
+    if (f.op[node] == PirOp.GLOBAL_SET or e.outside[holder]) { return "what the store displaced was in the caller's reach" }
+    if (f.op[node] == PirOp.ELEM_SET and pirElementsLiveOn(e.program, e.sigs, f, holder, 0)) {
+        return "its Vec counts its elements, or never ends them"
+    }
+    // Everything read out of what holds it, under any name.
+    let mut whole = pirNamesBehind(f, e.sources, holder)
+    pirReach(e.sources.renames, e.sources.views, whole)
+    let mut read = whole.clone()
+    pirReach(e.renamed, e.viewed, read)
+    let users = pirUsersOf(f)
+    for value in 0..<read.length {
+        if (read[value] == false or whole[value] or f.valMode[value] != PirMode.VIEW or value == pirResultAt(f, node, 0)) { continue }
+        if (f.valDef[value] >= 0 and pirRunsBefore(f, node, f.valDef[value])) { continue }
+        let mut use = users.first[value]
+        while (use >= 0) {
+            if (users.node[use] != node and pirRunsBefore(f, users.node[use], node) == false) {
+                return "a view older than the store that displaced it is still read"
+            }
+            use = users.next[use]
+        }
+    }
+    return ""
+}
+
+// Whether operand `i`, which `node` stores in a field, is copied into the field's own room.
+internal fn pirStoredInline(f: PirFunc, node: Int, i: Int) -> Bool {
+    let at = ptr_to_node(f.nodeAst[node])
+    if (at.kind == NodeKind.STRUCT_LITERAL_EXPR) {
+        let field = chainAt(at.child1, i)
+        return nodeExists(field) and aif_field_is_inline(at.s1, ptr_to_node(field).s1) == 1
+    }
+    if (at.kind != NodeKind.MEMBER_ACCESS_EXPR or nodeIsNull(at.child1)) { return false }
+    let holder = ptr_to_node(at.child1)
+    return nodeHasType(holder) and aif_field_is_inline(nodeGetType(holder).name, at.s1) == 1
+}
+
+// The ends of a name that may be a parameter's object: only those the graph already has, since any
+// other is the caller's to place. Where it may also be an object made here, that one is left.
+private fn pirEndsGiven(e: PirElaborating, users: PirUsers, value: Int, behind: Vec<Bool>) {
+    let f = e.f
+    let mut use = users.first[value]
+    while (use >= 0) {
+        let node = users.node[use]
+        if (f.operandUse[use] == PirUse.CONSUME and (f.op[node] == PirOp.DROP or f.op[node] == PirOp.SETTLE
+                or (f.op[node] == PirOp.CALL and f.nodeName[node].equals("drop")))) {
+            pirConsumedBy(e, value, node, use - f.opStart[node])
+            return
+        }
+        if (f.operandUse[use] != PirUse.BORROW) { return }
+        use = users.next[use]
+    }
+    for name in 0..<behind.length {
+        let def = f.valDef[name]
+        if (behind[name] and def >= 0 and e.sources.renames[name].length == 0) {
+            e.found.push(PirEnd { value: value, kind: PirEndKind.LEAVING, node: f.regTail[f.valRegion[value]],
+                why: "it is the caller's on some paths only" })
+            return
+        }
+    }
+}
+
+// What the ends of `f`, a complete function of `program`, are worked out from.
+internal fn pirElaborating(program: PirProgram, f: PirFunc, sigs: PirSignatures, ends: PirEnds, strict: Bool, sink hollow: Vec<Bool>) -> PirElaborating {
+    let count = f.valDef.length
+    let sources = pirSourcesThroughCalls(f, sigs)
+    let renamed = pirListsNew(count)
+    let viewed = pirListsNew(count)
+    let nothing = pirListsNew(count)
+    let lent = pirLentOnAPath(f, sources)
+    let outside = Vec<Bool>.filled(count, false)
+    let position = Vec<Int>.filled(f.op.length, -1)
+    let e = PirElaborating { f: f, program: program, types: program.types, sigs: sigs, ends: ends, sources: sources, renamed: renamed,
+        viewed: viewed, nothing: nothing, lent: lent, outside: outside, position: position, strict: strict, names: [], hollow: hollow, found: [] }
+    pirRead(e)
+    return e
+}
+
+// Every end of `f`, a complete function of `program`.
+public fn pirElaborate(program: PirProgram, f: PirFunc, sigs: PirSignatures, ends: PirEnds, fresh: Vec<Bool>) -> Vec<PirEnd> {
+    let e = pirElaborating(program, f, sigs, ends, false, [])
+    let users = pirUsersOf(f)
+    for value in 0..<f.valDef.length {
+        let reg = f.valRegion[value]
+        let def = f.valDef[value]
+        if (reg < 0 or (f.valMode[value] != PirMode.OWN and pirAnswersFresh(f, sigs, ends, e.sources, fresh, value) == false)) { continue }
+        // What a function is given is its caller's.
+        if (reg == 0 and def < 0) { continue }
+        if (pirHandedBackAgain(f, value)) { continue }
+        // So is what it goes on as, and what a call answers of it.
+        let behind = pirNamesBehind(f, e.sources, value)
+        let mut given = false
+        for i in 0..<f.regPortCount[0] {
+            if (behind[pirPortAt(f, 0, i)]) { given = true }
+        }
+        if (given) {
+            pirEndsGiven(e, users, value, behind)
+            continue
+        }
+        if (def >= 0 and (f.op[def] == PirOp.ELEM_SET or f.op[def] == PirOp.FIELD_SET or f.op[def] == PirOp.GLOBAL_SET)) {
+            let why = pirDisplacedRead(e, def)
+            if (why.equals("") == false) {
+                e.found.push(PirEnd { value: value, kind: PirEndKind.LEAVING, node: f.regTail[reg], why: why })
+                continue
+            }
+        }
+        pirEndsOfValue(e, users, value)
+    }
+    return e.found
+}
+
+// The ends of the one name `value`, into `found`.
+internal fn pirEndsOfValue(e: PirElaborating, users: PirUsers, value: Int) {
+    let f = e.f
+    let reg = f.valRegion[value]
+    let def = f.valDef[value]
+    let mut first = -1
+    if (def >= 0) { first = e.position[def] }
+    let mut last = e.position[f.regTail[reg]]
+    let mut consumed = false
+    let mut use = users.first[value]
+    while (use >= 0) {
+        let node = users.node[use]
+        if (f.operandUse[use] != PirUse.BORROW) {
+            consumed = true
+            last = e.position[node]
+            pirConsumedBy(e, value, node, use - f.opStart[node])
+        }
+        use = users.next[use]
+    }
+    let past = pirExitsPast(e, reg, first, last)
+    if (consumed and past.length == 0) { return }
+    let views = pirViewsOf(e, value)
+    if (consumed == false) { pirEndAt(e, value, views, f.regTail[reg], PirEndKind.LEAVING) }
+    for exit in past { pirEndAt(e, value, views, exit, PirEndKind.PAST) }
+}
+
+// The ends of every function of `program`; none when not `wanted`.
+public fn pirAllEnds(program: PirProgram, wanted: Bool) -> Vec<Vec<PirEnd>> {
+    let mut all: Vec<Vec<PirEnd>> = []
+    if (wanted == false) { return all }
+    let sigs = pirSignaturesByContract(program)
+    let ends = pirEndsOf(program, sigs)
+    let fresh = pirOwnAnswers(program, sigs, false)
+    for f in program.funcs {
+        if (f.refusal.equals("")) {
+            all.push(pirElaborate(program, f, sigs, ends, fresh))
+        } else {
+            let empty: Vec<PirEnd> = []
+            all.push(empty)
+        }
+    }
+    return all
+}
+
+// Whether `value` is a view only because its callee's results are, and is the caller's: the callee
+// answers nothing of its own, and what it may answer of its arguments is a literal.
+internal fn pirAnswersFresh(f: PirFunc, sigs: PirSignatures, ends: PirEnds, sources: PirSources, own: Vec<Bool>, value: Int) -> Bool {
+    let node = f.valDef[value]
+    if (node < 0 or f.op[node] != PirOp.CALL or f.valMode[value] != PirMode.VIEW or f.valFrom[value] >= 0) { return false }
+    let callee = pirSignatureIndex(sigs, f.nodeName[node])
+    if (callee < 0 or own[callee] == false) { return false }
+    for i in 0..<f.opCount[node] {
+        if (pirParamIn(sigs.answers[callee], i) == false or f.valMode[pirOperandAt(f, node, i)] == PirMode.COPY) { continue }
+        // One it was given to own and hands back is the caller's again.
+        if (f.operandUse[f.opStart[node] + i] == PirUse.CONSUME and pirParamIn(pirCallEnds(ends, f, node), i)) { continue }
+        let mut seen = pirNamesBehind(f, sources, pirOperandAt(f, node, i))
+        pirReach(sources.renames, sources.views, seen)
+        for from in 0..<seen.length {
+            if (seen[from] == false or sources.renames[from].length + sources.views[from].length > 0) { continue }
+            if (f.valDef[from] < 0 or f.op[f.valDef[from]] != PirOp.CONST) { return false }
+        }
+    }
+    return true
+}
+
+// For each function, whether all it may answer is an object made in it or one of its parameters,
+// never a global or something from outside the program. `strict` where the answer is released: what a
+// raw pointer or a foreign call gave is then from outside too.
+public fn pirOwnAnswers(program: PirProgram, sigs: PirSignatures, strict: Bool) -> Vec<Bool> {
+    let mut own: Vec<Bool> = []
+    for f in program.funcs { own.push(f.refusal.equals("") and f.hasResult) }
+    for _ in sigs.methods { own.push(true) }
+    let mut moved = true
+    while (moved) {
+        moved = false
+        for i in 0..<program.funcs.length {
+            if (own[i] == false or pirReturnsOwn(program.types, program.funcs[i], sigs, own, strict)) { continue }
+            own[i] = false
+            moved = true
+        }
+        // A method answers what any implementation of it does.
+        for m in 0..<sigs.methods.length {
+            let row = program.funcs.length + m
+            for target in sigs.methods[m].targets {
+                if (own[target] or own[row] == false) { continue }
+                own[row] = false
+                moved = true
+            }
+        }
+    }
+    return own
+}
+
+private fn pirReturnsOwn(types: PirTypes, f: PirFunc, sigs: PirSignatures, own: Vec<Bool>, strict: Bool) -> Bool {
+    if (pirCarries(types, f.returnTypes[0]) == false) { return true }
+    let sources = pirSourcesOf(f)
+    let mut seen: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
+    let mut work: Vec<Int> = []
+    for exit in 0..<f.op.length {
+        if (f.op[exit] != PirOp.EXIT or f.nodePort[exit] != PirPort.RETURN as Int or f.opCount[exit] == 0) { continue }
+        work.push(pirOperandAt(f, exit, 0))
+    }
+    let mut at = 0
+    while (at < work.length) {
+        let value = work[at]
+        at = at + 1
+        if (seen[value]) { continue }
+        seen[value] = true
+        let node = f.valDef[value]
+        if (node >= 0 and f.valMode[value] == PirMode.VIEW) {
+            if (f.op[node] == PirOp.GLOBAL) { return false }
+            if (strict and f.opCount[node] > 0 and types.kind[f.valType[pirOperandAt(f, node, 0)]] == PirTypeKind.PTR) { return false }
+            if (f.op[node] == PirOp.CALL and f.valFrom[value] < 0) {
+                let callee = pirSignatureIndex(sigs, f.nodeName[node])
+                if (callee >= 0 and own[callee] == false) { return false }
+                if (callee < 0 and (strict or f.opCount[node] == 0)) { return false }
+            }
+        }
+        for from in sources.renames[value] { work.push(from) }
+        for from in sources.views[value] {
+            if (pirMayView(f, sigs, node, from)) { work.push(from) }
+        }
+    }
+    return true
+}
+
+// The nodes that make the object `value` names, through whatever renamed it, took a part out of it
+// or settled it. A call that may answer an argument it was given to own makes what it answers, and so
+// does what made the argument. With `contents`, also those that make what was moved into it.
+internal fn pirMakersOf(f: PirFunc, sigs: PirSignatures, sources: PirSources, inside: Vec<Vec<Int>>, value: Int,
+                         contents: Bool) -> Vec<Int> {
+    let mut makers: Vec<Int> = []
+    let mut seen: Vec<Int> = [value]
+    let mut at = 0
+    while (at < seen.length) {
+        let name = seen[at]
+        at = at + 1
+        let mut behind = sources.renames[name].clone()
+        let node = f.valDef[name]
+        if (node >= 0 and (f.op[node] == PirOp.TAKE or f.op[node] == PirOp.SETTLE)) { behind.push(pirOperandAt(f, node, 0)) }
+        if (behind.length == 0 and node >= 0 and makers.contains(node) == false) { makers.push(node) }
+        if (node >= 0 and f.op[node] == PirOp.CALL and f.valMode[name] == PirMode.OWN and f.valFrom[name] < 0) {
+            let callee = pirSignatureIndex(sigs, f.nodeName[node])
+            for i in 0..<f.opCount[node] {
+                if (callee < 0 or f.operandUse[f.opStart[node] + i] != PirUse.CONSUME) { continue }
+                if (pirParamIn(sigs.answers[callee], i) or (contents and pirParamIn(sigs.keeps[callee], i))) {
+                    behind.push(pirOperandAt(f, node, i))
+                }
+            }
+        }
+        for from in behind {
+            if (seen.contains(from) == false) { seen.push(from) }
+        }
+        if (contents == false) { continue }
+        for from in inside[name] {
+            if (seen.contains(from) == false) { seen.push(from) }
+        }
+    }
+    return makers
+}
+
+// For each value, what was moved into it.
+internal fn pirMovedInto(f: PirFunc) -> Vec<Vec<Int>> {
+    let mut inside = pirListsNew(f.valDef.length)
+    let sources = pirSourcesOf(f)
+    for node in 0..<f.op.length {
+        let holder = pirHolderOf(f, node)
+        if (holder < 0) { continue }
+        // What goes into a part of something goes into the whole.
+        let mut wholes: Vec<Bool> = Vec<Bool>.filled(f.valDef.length, false)
+        wholes[holder] = true
+        if (f.valMode[holder] == PirMode.VIEW) { pirReach(sources.renames, sources.views, wholes) }
+        for i in 0..<f.opCount[node] {
+            if (pirStoresAt(f, node, i) == false or f.operandUse[f.opStart[node] + i] != PirUse.CONSUME) { continue }
+            for whole in 0..<wholes.length {
+                if (wholes[whole]) { inside[whole].push(pirOperandAt(f, node, i)) }
+            }
+        }
+    }
+    return inside
+}
+
+// Whether `before` has run on every path of its region's entry that goes on to reach `after`.
+internal fn pirRunsBefore(f: PirFunc, before: Int, after: Int) -> Bool {
+    let reg = f.nodeRegion[before]
+    let mut outer = reg
+    while (outer >= 0 and pirWithin(f, f.nodeRegion[after], outer) == false) { outer = f.regParent[outer] }
+    if (outer < 0) { return false }
+    let first = pirEntryIn(f, before, outer)
+    let second = pirEntryIn(f, after, outer)
+    if (first < 0 or second < 0 or first == second) { return false }
+    let mut node = f.nodeNext[first]
+    while (node >= 0) {
+        if (node == second) { return true }
+        node = f.nodeNext[node]
+    }
+    return false
+}
+
+// The entry of `reg`'s spine that is `node` or holds it, or -1.
+private fn pirEntryIn(f: PirFunc, node: Int, reg: Int) -> Int {
+    let mut at = node
+    while (at >= 0 and f.nodeRegion[at] != reg) {
+        if (f.nodeRegion[at] < 0) { return -1 }
+        at = f.regNode[f.nodeRegion[at]]
+    }
+    return at
+}

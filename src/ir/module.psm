@@ -23,6 +23,7 @@ import sema.symbols
 import sema.enum_discriminants
 import aif.model
 import pir.plan
+import pir.releases
 import pir.lower
 import pir.graph
 import pir.facts_ranges
@@ -1571,6 +1572,12 @@ internal fn releaseFnName(typeName: String) -> String {
     return "__aif_release_".concat(typeName)
 }
 
+// The same where something is released by it, which the leak list asks about (pir.releases).
+internal fn releaseFnUsed(typeName: String) -> String {
+    releasesType(typeName)
+    return releaseFnName(typeName)
+}
+
 // The release disposition after applying the layout veto shared by both the
 // tail-self scan and the field walk below. A user struct stored inline is part
 // of its owner's allocation; a fat String is the exception because its inline
@@ -1666,7 +1673,7 @@ internal fn generateReleaseByDisposition(value: String, disp: Int, typedName: St
         // not a container.
         ir_free_rc_atomic(value)
     } else if (disp == AIF_ELEM_TYPED) {
-        ir_free_typed(value, releaseFnName(typedName))
+        ir_free_typed(value, releaseFnUsed(typedName))
     } else {
         ir_free_object(value)
     }
@@ -1780,6 +1787,11 @@ internal fn irWholeProgram() -> Bool {
 
 internal fn frameReleaseFnName(typeName: String) -> String {
     return "__aif_release_fields_".concat(typeName)
+}
+
+internal fn frameReleaseFnUsed(typeName: String) -> String {
+    releasesType(typeName)
+    return frameReleaseFnName(typeName)
 }
 
 private fn generateFrameReleaseFns(module: ASTNode) {
