@@ -1,7 +1,7 @@
 # PIR owns every release
 
 Written 2027-01-01. **Stages 1 to 7 are built, except that codegen still decides the releases it
-already made (§4, *Stages 3 to 6 as built*); 8 to 10 are not.** Goal: every owned value has exactly one end in the PIR graph, on every
+already made (§4, *Stages 3 to 6 as built*). Next is stage 7b, which moves those into PIR; 8 to 10 come after.** Goal: every owned value has exactly one end in the PIR graph, on every
 path, and codegen emits those ends and no others. What cannot be released says so, with a reason, at compile time.
 
 The rule that does not change: **a leak is acceptable, a violation is not.** Anything this plan cannot prove stays a
@@ -211,6 +211,34 @@ probes, AddressSanitizer and the ledger over the corpus; **the full suite, the g
 compile cost were not run after this stage**, nor after the merge with `main`. One measure before its last changes read
 126.6 G instructions for `src/main.psm`, against 115.0 G after stage 6, so the cost needs a look first.
 
+**Stage 7b · Move codegen's releases into PIR. Decided 2027-01-02, and next.** Codegen's release logic is not repaired any
+more: a wrong or missing release is fixed by PIR taking that kind of value over, and the codegen rule for it is deleted.
+Today PIR only adds what codegen leaves out, so most releases are made where the verifier cannot see them.
+
+*Two rules throughout.* One kind of value moves at a time, and its guards go in the same commit, so nothing is ever decided
+twice. And leaks never rise: a kind moves only when PIR declines none of the objects codegen releases of it.
+
+| Step | Work | Done when |
+|---|---|---|
+| 7b.0 | The checks stage 7 still owes, and its compile cost. Count the table above again: it is from before stage 7 | all green, cost explained |
+| 7b.1 | A record for every site AIF does not know (313 in the compiler, half of the total). Find which expressions they are first | that row is 0 |
+| 7b.2 | An end in the graph for every owned value (141) | that row is 0 |
+| 7b.3 | What is stored where it was only lent (132), and fields copied into their holder (30): a `COPY` node, or a second owner the graph names | both rows are 0 |
+| 7b.4 | Releases become nodes. A slot's release is a `DROP` in the graph, conditional where the value is owned on some paths, and codegen emits those | every release PIR makes is a node in `--emit-pir` |
+| 7b.5 | Switch: `String`, then `Vec`, then structs and enums, then temporaries and what a store displaced | the name guards, `irHoistBorrowedTemporaries` and `irPirCheckReleases` are gone |
+| 7b.6 | The verifier enforces A1: one end on every path, nothing read after it. A finding is P1140 | `test_411` has no exception, and the corpus has no finding |
+
+7b.1 to 7b.3 are independent of each other. 7b.5 needs all of them for the kind it moves, and 7b.4.
+
+*Evidence for each step:* AddressSanitizer over every program whose IR moved and over the compiler built with it, the ledger with
+none worse, the benchmarks, and the compile cost. The cost should fall at 7b.5, when work stops being done twice; nothing
+has measured that.
+
+*What this does not fix.* The verifier checks the graph, not whether the graph is true. If PIR takes a value with two owners
+for one with one, it places a wrong release and agrees with itself (decision D5). Foreign functions, raw pointers, calls
+through function values and values read back out of a container stay unseen until each has a rule. Counted values are still
+counted at run time.
+
 **Stage 8 · Tasks.** `spawn` consumes what it is given, and `join` answers an owned value. A handle joined twice needs a
 rule first. *Done when* 16 is at 0, and each block `test_608` and `test_609` still leak has a `LEAK` reason.
 
@@ -220,7 +248,8 @@ rule first. *Done when* 16 is at 0, and each block `test_608` and `test_609` sti
 is research, not plumbing, and the plan is worth doing without it.
 
 **Order.** 1 and 2 are required first. 3 comes next, since everything after uses its walk. 4, 5 and 6 are independent of
-each other. 8 needs 7.
+each other. 8 needs 7. 7b comes before 8, 9 and 10, so that
+those are written once, in PIR.
 
 ## 5 · Decisions for the maintainer
 
@@ -246,6 +275,10 @@ afterwards as its own change.
 
 **D4 · Should a user see `LEAK`?** *Recommended:* on request, as `prismio aif --leaks`, and never as an error.
 
+**D5 · Is a value with two owners an error?** Today `--pir-coverage` prints it and nothing refuses it (decided 2027-01-01). It is
+the main double free left in ordinary programs, and what 7b cannot check. Refusing it would also refuse programs that are
+sound, such as a shared counted element. *Recommended:* count the programs it breaks, as was done for D1, and decide before 7b.6.
+
 ## 6 · Risks
 
 | Risk | Guard |
@@ -255,7 +288,7 @@ afterwards as its own change.
 | Slower programs, from more frees and flags | `prismio bench` per stage, in CPU time. Stop and measure at a loss over 1% on any workload |
 | Slower compiles | instruction count on `src/main.psm`, at most +2% over the whole plan. Building the compiler peaks at 2.7 GB today |
 | The AIF oracle disagrees | `tools/aif_differential.py` per stage; stages 7 and 8 change its constraints |
-| Two deciders for a long time | a class is switched and its guards deleted in the same commit |
+| Two deciders for a long time (the state since stage 3) | stage 7b: a class is switched and its guards deleted in the same commit |
 
 **If stage 2 does not converge**, stop there. Stage 1 alone still gives named leaks, and the disagreement list says which
 of PIR or AIF is wrong.
