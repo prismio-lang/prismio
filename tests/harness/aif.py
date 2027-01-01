@@ -3835,3 +3835,69 @@ def run_cycle_collector_link_test():
     if not problems:
         print(f"{GREEN}[PASS] cycle_collector_link: only the cycle-managed program links it{RESET}")
     return not problems
+
+
+# Two returns, and a caller that reads the result and drops it. The caller's size is only
+# known at run time, so the loop cannot be computed away with the allocation in it.
+_BOXED_RETURN_PSM = """
+import std.io
+
+struct Done { status: Int, dst: Int }
+
+fn make(k: Int) -> Done {
+    if k % 3 == 0 { return Done { status: 1, dst: 0 } }
+    return Done { status: 0, dst: k + 1 }
+}
+
+fn main() -> Int {
+    let n = readAllBytes().length + 1000
+    let mut sum = 0
+    for k in 0..<n {
+        let d = make(k)
+        sum = sum + d.dst
+    }
+    println("${sum}")
+    return 0
+}
+"""
+
+
+@harness_test(suite="aif")
+def run_boxed_return_test():
+    """A struct returned from two places costs its caller no allocation.
+
+    Inlined, the caller held "one of two allocations" and LLVM removed neither.
+    split_box_returns leaves one. test_881 passes with the split off, so this is
+    what notices it stop happening; the build with it off is the control.
+    """
+    print(f"\\n{BLUE}--- Running boxed_return ---{RESET}")
+    if sys.platform != "darwin":
+        print(f"{YELLOW}[SKIP] boxed_return: reads Mach-O disassembly{RESET}")
+        return True
+    folder = scratch() / "boxed_return"
+    folder.mkdir(exist_ok=True)
+    source = folder / "boxed.psm"
+    source.write_text(_BOXED_RETURN_PSM, encoding="utf-8")
+    problems = []
+    for name, setting, wanted in [("split", "1", False), ("control", "0", True)]:
+        binary = folder / name
+        env = dict(os.environ, PRISMIO_BOX_RETURNS=setting, PRISMIO_BUILD_CACHE="0")
+        built = subprocess.run([str(PRISMIO_EXE), "build", str(source), "-o", str(binary)],
+                               env=env, capture_output=True, text=True)
+        if built.returncode != 0:
+            problems.append(f"{name}: build exited {built.returncode}: {built.stderr.strip()[-400:]}")
+            continue
+        ran = subprocess.run([str(binary)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if ran.stdout.strip() != "333333":
+            problems.append(f"{name}: printed {ran.stdout.strip()!r}, exit {ran.returncode}")
+        listing = run_command(["otool", "-tv", str(binary)]).stdout
+        body = listing.split("\n_main:\n", 1)[-1]
+        body = re.split(r"\n_[A-Za-z0-9_.$]+:\n", body, maxsplit=1)[0]
+        allocates = "_rt_base_alloc" in body
+        if allocates != wanted:
+            problems.append(f"{name}: main {'calls' if allocates else 'does not call'} rt_base_alloc")
+    for problem in problems:
+        print(f"{RED}[FAIL] boxed_return: {problem}{RESET}")
+    if not problems:
+        print(f"{GREEN}[PASS] boxed_return: no allocation in the caller, one without the split{RESET}")
+    return not problems

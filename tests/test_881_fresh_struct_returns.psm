@@ -1,0 +1,98 @@
+// A function that returns a fresh struct is split so that the fields come back by value (split_box_returns,
+// runtime/llvm-api-backend.c). These are the shapes it has to get right: several returns, a result handed on,
+// one dropped on some paths, owned fields, recursion, and the function used as a value. A box released early
+// or twice shows as a wrong field here once something else has been allocated over it.
+struct Done { status: Int, src: Int, dst: Int, finished: Bool }
+
+struct Named { name: String, items: Vec<Int> }
+
+struct Wide { a: I64, b: Float, c: U8, d: Bool, e: Int }
+
+fn failed(status: Int) -> Done { return Done { status: status, src: 0, dst: 0, finished: false } }
+
+fn step(k: Int) -> Done {
+    if k % 5 == 0 { return failed(2) }
+    return Done { status: 0, src: k, dst: k + 1, finished: true }
+}
+
+// Hands `r` on along one path and drops it along the others.
+fn forward(k: Int) -> Done {
+    let r = step(k)
+    if r.status != 0 { return r }
+    if not r.finished { return failed(3) }
+    return Done { status: 0, src: r.src + 1, dst: r.dst, finished: true }
+}
+
+fn named(k: Int) -> Named {
+    if k == 0 { return Named { name: "none", items: [] } }
+    let mut items: Vec<Int> = []
+    items.push(k)
+    items.push(k * 2)
+    return Named { name: "item ".concat(k.toString()), items: items }
+}
+
+fn renamed(k: Int) -> Named {
+    let r = named(k)
+    if r.items.length == 0 { return named(7) }
+    return r
+}
+
+fn down(n: Int) -> Done {
+    if n == 0 { return failed(9) }
+    let r = down(n - 1)
+    return Done { status: r.status, src: r.src + 1, dst: n, finished: r.finished }
+}
+
+fn wide(k: Int) -> Wide {
+    if k < 0 { return Wide { a: 0, b: 0.0, c: 0, d: false, e: 0 } }
+    return Wide { a: 5000000000, b: 2.5, c: 200, d: true, e: k }
+}
+
+fn apply(f: fn(Int) -> Done, k: Int) -> Done { return f(k) }
+
+@test
+fn severalReturnsAndForwarding() {
+    let mut sum = 0
+    for k in 0..<2000 {
+        let d = forward(k)
+        sum = sum + d.status + d.src + d.dst
+    }
+    assert(sum == 3204000)
+}
+
+@test
+fn ownedFieldsMoveWithTheStruct() {
+    let mut kept: Vec<Named> = []
+    for k in 0..<500 { kept.push(renamed(k % 4)) }
+    assert(kept[0].name == "item 7")
+    assert(kept[0].items[1] == 14)
+    assert(kept[499].name == "item 3")
+    assert(kept[499].items[0] == 3)
+    assert(kept[497].items[1] == 2)
+}
+
+@test
+fn recursionAndWideFields() {
+    let r = down(40)
+    assert(r.status == 9)
+    assert(r.src == 40)
+    assert(r.dst == 40)
+    let w = wide(11)
+    let other = wide(-1)
+    assert(w.a == (5000000000 as I64))
+    assert(w.b == 2.5)
+    assert(w.c == (200 as U8))
+    assert(w.d)
+    assert(w.e == 11)
+    assert(other.e == 0)
+}
+
+@test
+fn theFunctionStillWorksAsAValue() {
+    assert(apply(step, 3).dst == 4)
+    assert(apply(forward, 10).status == 2)
+    let mut kept: Vec<Done> = []
+    for k in 1..<100 { kept.push(apply(step, k)) }
+    assert(kept[0].src == 1)
+    assert(kept[98].dst == 100)
+}

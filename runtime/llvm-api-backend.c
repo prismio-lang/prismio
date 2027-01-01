@@ -11267,6 +11267,279 @@ static int is_codegen_libcall(const char *name, size_t len) {
     return 0;
 }
 
+// Fresh struct returns, by value
+//
+// A function that returns a struct returns a pointer to a box it allocated. Where it has two
+// `return`s, inlining leaves its caller holding "one of two allocations", and LLVM removes
+// neither. Such a function is split in two: a worker with the body, which hands the fields
+// back in registers, and a wrapper with the old name that calls it and boxes them. Inlined,
+// the wrapper is one allocation next to the caller's release, which LLVM does remove.
+//
+// A function is split only when every pointer it returns is a box nothing else can hold:
+// one it allocated here, or got from another such function, and did nothing with but read
+// and write its fields. The decision is made on the unoptimised module, so it needs nothing
+// from the front end. A `--verify` build allocates through the ledger's pair and has none.
+#define BOX_MAX_LEAVES 8
+#define BOX_MAX_BYTES 64
+
+typedef struct {
+    LLVMValueRef fn;
+    LLVMTypeRef type; // the struct it boxes; NULL while unknown
+    int ok;
+} BoxFn;
+
+static int box_leaves(LLVMTypeRef t) {
+    switch (LLVMGetTypeKind(t)) {
+    case LLVMIntegerTypeKind: case LLVMFloatTypeKind: case LLVMDoubleTypeKind:
+    case LLVMHalfTypeKind: case LLVMPointerTypeKind:
+        return 1;
+    case LLVMStructTypeKind: {
+        if (LLVMIsOpaqueStruct(t)) return BOX_MAX_LEAVES + 1;
+        int n = 0;
+        for (unsigned i = 0; i < LLVMCountStructElementTypes(t); i++) {
+            n += box_leaves(LLVMStructGetTypeAtIndex(t, i));
+            if (n > BOX_MAX_LEAVES) break;
+        }
+        return n;
+    }
+    default:
+        return BOX_MAX_LEAVES + 1;
+    }
+}
+
+static int box_named(LLVMValueRef v, const char *name) {
+    if (!LLVMIsACallInst(v)) return 0;
+    LLVMValueRef callee = LLVMGetCalledValue(v);
+    if (!callee || !LLVMIsAFunction(callee)) return 0;
+    size_t len = 0;
+    return strcmp(LLVMGetValueName2(callee, &len), name) == 0;
+}
+
+static BoxFn *box_find(BoxFn *fns, int count, LLVMValueRef fn) {
+    for (int i = 0; i < count; i++)
+        if (fns[i].fn == fn) return &fns[i];
+    return NULL;
+}
+
+// A field address of the box is only loaded from and stored to.
+static int box_field_uses_ok(LLVMValueRef address) {
+    for (LLVMUseRef u = LLVMGetFirstUse(address); u; u = LLVMGetNextUse(u)) {
+        LLVMValueRef user = LLVMGetUser(u);
+        if (LLVMIsALoadInst(user)) continue;
+        if (LLVMIsAStoreInst(user) && LLVMGetOperand(user, 0) != address) continue;
+        if (LLVMIsAGetElementPtrInst(user) && box_field_uses_ok(user)) continue;
+        return 0;
+    }
+    return 1;
+}
+
+// A release ends the box and keeps no copy of the pointer.
+static int box_released_by(LLVMValueRef call, LLVMValueRef box) {
+    if (!LLVMIsACallInst(call) || LLVMGetNumArgOperands(call) != 1 || LLVMGetOperand(call, 0) != box) return 0;
+    LLVMValueRef callee = LLVMGetCalledValue(call);
+    if (!callee || !LLVMIsAFunction(callee)) return 0;
+    size_t len = 0;
+    const char *name = LLVMGetValueName2(callee, &len);
+    return strcmp(name, "rt_free") == 0 || strncmp(name, "__aif_release_", 14) == 0;
+}
+
+// The box goes nowhere but back to the caller.
+static int box_stays_private(LLVMValueRef box) {
+    for (LLVMUseRef u = LLVMGetFirstUse(box); u; u = LLVMGetNextUse(u)) {
+        LLVMValueRef user = LLVMGetUser(u);
+        if (LLVMIsAReturnInst(user) || box_released_by(user, box)) continue;
+        if (LLVMIsAGetElementPtrInst(user) && LLVMGetOperand(user, 0) == box && box_field_uses_ok(user))
+            continue;
+        return 0;
+    }
+    return 1;
+}
+
+static int box_is_simple_struct(LLVMTypeRef t, LLVMTargetDataRef layout) {
+    return LLVMGetTypeKind(t) == LLVMStructTypeKind && !LLVMIsOpaqueStruct(t)
+        && LLVMCountStructElementTypes(t) > 0 && box_leaves(t) <= BOX_MAX_LEAVES
+        && LLVMABISizeOfType(layout, t) <= BOX_MAX_BYTES;
+}
+
+// Whether every `return` of `f` hands back a private box, learning the struct on the way.
+static int box_check(BoxFn *fns, int count, BoxFn *f, LLVMTargetDataRef layout) {
+    int returns = 0;
+    for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(f->fn); bb; bb = LLVMGetNextBasicBlock(bb)) {
+        LLVMValueRef end = LLVMGetBasicBlockTerminator(bb);
+        if (!end || !LLVMIsAReturnInst(end)) continue;
+        returns++;
+        LLVMValueRef box = LLVMGetOperand(end, 0);
+        if (!LLVMIsACallInst(box) || !box_stays_private(box)) return 0;
+        LLVMTypeRef type = NULL;
+        if (box_named(box, "rt_base_alloc")) {
+            for (LLVMUseRef u = LLVMGetFirstUse(box); u; u = LLVMGetNextUse(u)) {
+                LLVMValueRef user = LLVMGetUser(u);
+                if (!LLVMIsAGetElementPtrInst(user)) continue;
+                LLVMTypeRef seen = LLVMGetGEPSourceElementType(user);
+                if (type && seen != type) return 0;
+                type = seen;
+            }
+            if (!type || !box_is_simple_struct(type, layout)) return 0;
+            LLVMValueRef size = LLVMGetOperand(box, 0);
+            if (size != LLVMSizeOf(type)
+                && !(LLVMIsAConstantInt(size) && LLVMConstIntGetZExtValue(size) == LLVMABISizeOfType(layout, type)))
+                return 0;
+        } else {
+            BoxFn *from = box_find(fns, count, LLVMGetCalledValue(box));
+            if (!from || !from->ok) return 0;
+            type = from->type;
+            if (!type) continue; // recursion, or a callee not yet typed
+        }
+        if (f->type && f->type != type) return 0;
+        f->type = type;
+    }
+    return returns > 0;
+}
+
+static void box_split(LLVMModuleRef m, LLVMBuilderRef b, BoxFn *f, LLVMValueRef alloc_fn, LLVMValueRef free_fn) {
+    LLVMContextRef ctx = LLVMGetModuleContext(m);
+    LLVMValueRef outer = f->fn;
+    size_t len = 0;
+    const char *name = LLVMGetValueName2(outer, &len);
+    char *worker_name = (char *)malloc(len + 8);
+    memcpy(worker_name, name, len);
+    memcpy(worker_name + len, ".value", 7);
+
+    unsigned n = LLVMCountParams(outer);
+    LLVMTypeRef outer_ty = LLVMGlobalGetValueType(outer);
+    LLVMTypeRef *params = (LLVMTypeRef *)malloc(sizeof(LLVMTypeRef) * (n ? n : 1));
+    LLVMValueRef *args = (LLVMValueRef *)malloc(sizeof(LLVMValueRef) * (n ? n : 1));
+    LLVMGetParamTypes(outer_ty, params);
+    LLVMTypeRef worker_ty = LLVMFunctionType(f->type, params, n, 0);
+    LLVMValueRef worker = LLVMAddFunction(m, worker_name, worker_ty);
+    LLVMSetLinkage(worker, LLVMInternalLinkage);
+    LLVMSetFunctionCallConv(worker, LLVMGetFunctionCallConv(outer));
+
+    // The function's and parameters' attributes go with the body; the return's do not, the
+    // worker returning something else. Inlining is decided afresh for it.
+    unsigned always = LLVMGetEnumAttributeKindForName("alwaysinline", 12);
+    unsigned never = LLVMGetEnumAttributeKindForName("noinline", 8);
+    for (unsigned slot = 0; slot <= n; slot++) {
+        LLVMAttributeIndex index = slot == 0 ? ~0U : slot;
+        unsigned count = LLVMGetAttributeCountAtIndex(outer, index);
+        if (!count) continue;
+        LLVMAttributeRef *attrs = (LLVMAttributeRef *)malloc(sizeof(LLVMAttributeRef) * count);
+        LLVMGetAttributesAtIndex(outer, index, attrs);
+        for (unsigned i = 0; i < count; i++) {
+            if (slot == 0 && LLVMIsEnumAttribute(attrs[i]) && LLVMGetEnumAttributeKind(attrs[i]) == always)
+                continue;
+            LLVMAddAttributeAtIndex(worker, index, attrs[i]);
+        }
+        tmp_free(attrs);
+    }
+    if (LLVMHasPersonalityFn(outer)) LLVMSetPersonalityFn(worker, LLVMGetPersonalityFn(outer));
+
+    LLVMBasicBlockRef bb;
+    while ((bb = LLVMGetFirstBasicBlock(outer)) != NULL) {
+        LLVMRemoveBasicBlockFromParent(bb);
+        LLVMAppendExistingBasicBlock(worker, bb);
+    }
+    for (unsigned i = 0; i < n; i++) {
+        args[i] = LLVMGetParam(outer, i);
+        LLVMReplaceAllUsesWith(args[i], LLVMGetParam(worker, i));
+    }
+
+    unsigned fields = LLVMCountStructElementTypes(f->type);
+    for (bb = LLVMGetFirstBasicBlock(worker); bb; bb = LLVMGetNextBasicBlock(bb)) {
+        LLVMValueRef end = LLVMGetBasicBlockTerminator(bb);
+        if (!end || !LLVMIsAReturnInst(end)) continue;
+        LLVMValueRef box = LLVMGetOperand(end, 0);
+        LLVMPositionBuilderBefore(b, end);
+        LLVMValueRef value = LLVMGetUndef(f->type);
+        for (unsigned i = 0; i < fields; i++) {
+            LLVMValueRef at = LLVMBuildStructGEP2(b, f->type, box, i, "");
+            LLVMValueRef field = LLVMBuildLoad2(b, LLVMStructGetTypeAtIndex(f->type, i), at, "");
+            value = LLVMBuildInsertValue(b, value, field, i, "");
+        }
+        LLVMBuildCall2(b, LLVMGlobalGetValueType(free_fn), free_fn, &box, 1, "");
+        LLVMBuildRet(b, value);
+        LLVMInstructionEraseFromParent(end);
+    }
+
+    LLVMPositionBuilderAtEnd(b, LLVMAppendBasicBlockInContext(ctx, outer, "entry"));
+    LLVMValueRef value = LLVMBuildCall2(b, worker_ty, worker, args, n, "");
+    LLVMSetInstructionCallConv(value, LLVMGetFunctionCallConv(worker));
+    LLVMTypeRef word;
+    LLVMGetParamTypes(LLVMGlobalGetValueType(alloc_fn), &word);
+    LLVMValueRef size = LLVMConstInt(word, LLVMABISizeOfType(LLVMGetModuleDataLayout(m), f->type), 0);
+    LLVMValueRef box = LLVMBuildCall2(b, LLVMGlobalGetValueType(alloc_fn), alloc_fn, &size, 1, "");
+    tag_alloc_callsite(box, "rt_base_alloc");
+    for (unsigned i = 0; i < fields; i++) {
+        LLVMValueRef at = LLVMBuildStructGEP2(b, f->type, box, i, "");
+        LLVMBuildStore(b, LLVMBuildExtractValue(b, value, i, ""), at);
+    }
+    LLVMBuildRet(b, box);
+    if (!LLVMGetEnumAttributeAtIndex(outer, ~0U, never))
+        LLVMAddAttributeAtIndex(outer, ~0U, LLVMCreateEnumAttribute(ctx, always, 0));
+
+    tmp_free(worker_name);
+    tmp_free(params);
+    tmp_free(args);
+}
+
+// `PRISMIO_BOX_RETURNS=0` turns it off, the control a measurement compares against.
+static void split_box_returns(LLVMModuleRef m, LLVMTargetMachineRef tm) {
+    const char *off = getenv("PRISMIO_BOX_RETURNS");
+    if (off && off[0] == '0') return;
+    LLVMValueRef alloc_fn = LLVMGetNamedFunction(m, "rt_base_alloc");
+    LLVMValueRef free_fn = LLVMGetNamedFunction(m, "rt_free");
+    if (!alloc_fn || !free_fn) return;
+
+    // `let r = ...; return r` goes through a stack slot until this runs.
+    LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
+    LLVMErrorRef perr = LLVMRunPasses(m, "function(mem2reg)", tm, options);
+    LLVMDisposePassBuilderOptions(options);
+    if (perr) {
+        LLVMConsumeError(perr);
+        return;
+    }
+
+    int count = 0;
+    for (LLVMValueRef fn = LLVMGetFirstFunction(m); fn; fn = LLVMGetNextFunction(fn)) count++;
+    BoxFn *fns = (BoxFn *)malloc(sizeof(BoxFn) * (count ? count : 1));
+    int n = 0;
+    for (LLVMValueRef fn = LLVMGetFirstFunction(m); fn; fn = LLVMGetNextFunction(fn)) {
+        if (LLVMIsDeclaration(fn)) continue;
+        LLVMTypeRef ty = LLVMGlobalGetValueType(fn);
+        if (LLVMGetTypeKind(LLVMGetReturnType(ty)) != LLVMPointerTypeKind || LLVMIsFunctionVarArg(ty)) continue;
+        // Debug info names one body per function; a coroutine's returns are not its caller's values.
+        if (LLVMGetSubprogram(fn) || LLVMGetStringAttributeAtIndex(fn, ~0U, "presplitcoroutine", 17)) continue;
+        if (LLVMGetEnumAttributeAtIndex(fn, ~0U, LLVMGetEnumAttributeKindForName("presplitcoroutine", 17))) continue;
+        fns[n].fn = fn;
+        fns[n].type = NULL;
+        fns[n].ok = 1;
+        n++;
+    }
+
+    // Assume every candidate qualifies and remove those that do not, until nothing changes:
+    // a function that forwards another's box depends on that one.
+    LLVMTargetDataRef layout = LLVMGetModuleDataLayout(m);
+    for (int changed = 1; changed;) {
+        changed = 0;
+        for (int i = 0; i < n; i++) {
+            if (!fns[i].ok) continue;
+            LLVMTypeRef before = fns[i].type;
+            if (!box_check(fns, n, &fns[i], layout)) {
+                fns[i].ok = 0;
+                changed = 1;
+            } else if (fns[i].type != before) {
+                changed = 1;
+            }
+        }
+    }
+
+    LLVMBuilderRef b = LLVMCreateBuilderInContext(LLVMGetModuleContext(m));
+    for (int i = 0; i < n; i++)
+        if (fns[i].ok && fns[i].type) box_split(m, b, &fns[i], alloc_fn, free_fn);
+    LLVMDisposeBuilder(b);
+    tmp_free(fns);
+}
+
 // A closed executable's only root is `main`, so everything else it defines can
 // be internal -- what an LTO link's internalize step does. Before this, every
 // function the program module defined was external: the std functions compiled
@@ -11459,6 +11732,7 @@ int ir_emit_object(const char *ir_path, const char *obj_path, const char *triple
         if (entry && !LLVMIsDeclaration(entry)) LLVMSetValueName2(entry, "__main_argc_argv", 16);
     }
     if (opt_level >= IR_OPT_SIZE) mark_functions_for_size(m, opt_level == IR_OPT_MIN_SIZE);
+    if (opt_level > 0) split_box_returns(m, tm);
     int failed = 0;
     double t_opt = emit_trace_ms();
     // Split only a program that will be partitioned: counted after globaldce,
