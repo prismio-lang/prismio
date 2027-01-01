@@ -267,6 +267,8 @@ public fn aif_place_arenas() {
         s = s - 1
         if (scopeArena[here] != 0) { continue }                // pinned by `region`
         if (scopeNode[here] == 0) { continue }                 // no block for codegen to bracket
+        let owner = scopeOwner[here]
+        if (owner >= 0 and owner < fnNoRegion.length and fnNoRegion[owner] != 0) { continue }  // `@noregion`
 
         // Inside a `region`, the region decides. SPEC 5.2 makes `region` a pin on this decision, and a pin that
         // the cost model can undercut by placing a tighter arena two lines in is not one. Only *explicit*

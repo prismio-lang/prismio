@@ -3901,3 +3901,45 @@ def run_boxed_return_test():
     if not problems:
         print(f"{GREEN}[PASS] boxed_return: no allocation in the caller, one without the split{RESET}")
     return not problems
+
+
+# Two strings that live for one statement: the shape the cost model gives an arena.
+_NOREGION_PSM = """
+extern fn str_concat(a: String, b: String) -> String
+
+%TAG%
+fn parts() -> Int {
+    let p = [str_concat("a", "b"), str_concat("c", "d")]
+    return (p[0]).length
+}
+
+%TAG%
+fn main() -> Int { return parts() }
+"""
+
+
+@harness_test(suite="aif")
+def run_noregion_test():
+    """`@noregion` takes a function's automatic arena away.
+
+    Both functions are tagged: with only the callee tagged, its caller's arena
+    may serve the same strings, which is allowed. The untagged build is the
+    control, since a program that never had an arena would pass by itself.
+    """
+    print(f"\\n{BLUE}--- Running noregion ---{RESET}")
+    folder = scratch() / "noregion"
+    folder.mkdir(exist_ok=True)
+    problems = []
+    for name, tag, wanted in [("tagged", "@noregion", False), ("control", "", True)]:
+        source = folder / f"{name}.psm"
+        source.write_text(_NOREGION_PSM.replace("%TAG%", tag), encoding="utf-8")
+        report = run_command([str(PRISMIO_EXE), "aif", str(source)])
+        if report.returncode != 0:
+            problems.append(f"{name}: aif exited {report.returncode}: {report.stderr.strip()[-300:]}")
+        elif ("arena:auto" in report.stdout) != wanted:
+            problems.append(f"{name}: arena:auto {'missing' if wanted else 'still chosen'}")
+    for problem in problems:
+        print(f"{RED}[FAIL] noregion: {problem}{RESET}")
+    if not problems:
+        print(f"{GREEN}[PASS] noregion: no automatic arena with the tag, one without{RESET}")
+    return not problems

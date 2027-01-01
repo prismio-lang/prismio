@@ -2,6 +2,7 @@
 // (docs/spec/PIR.md §8.3), keeping one location per global (`fnId = -1`).
 
 import ast.vtables
+import ast.tags
 import std.string
 import std.sys
 import ast.nodes
@@ -1167,6 +1168,7 @@ private fn pirAifWalkRegion(program: PirProgram, f: PirFunc, st: PirAifState,
 }
 
 private fn pirAifEmitFunc(program: PirProgram, f: PirFunc, decl: ASTNode, fid: Int) {
+    if (nodeExists(tagOf(tagKeyAt(tagKeyFunction(), decl), "noregion"))) { aif_fn_no_region(fid) }
     let root = aif_scope_new(0 - 1, fid)
     if (nodeExists(decl.child2)) {
         aif_scope_note_node(root, decl.child2)
