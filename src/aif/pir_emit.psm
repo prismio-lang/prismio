@@ -1142,12 +1142,18 @@ private fn pirAifWalkRegion(program: PirProgram, f: PirFunc, st: PirAifState,
             let outer = f.nodeRegion[f.regNode[reg]]
             st.regScope[reg] = st.regScope[outer]
             st.regDepth[reg] = st.regDepth[outer]
+            // The cursor goes with the scope: an `and` or `or` in the condition walks regions
+            // that take it from this one, and the loop's own would become the statement the
+            // enclosing scope is at, so that a later use looked earlier than it is.
+            let within = st.regCursor[reg]
+            st.regCursor[reg] = st.regCursor[outer]
             aif_stmt_at(st.regScope[reg], st.regCursor[outer])
             aif_traversal_suspend()
             pirAifEmitNode(program, f, st, reg, node)
             aif_traversal_resume()
             st.regScope[reg] = inner
             st.regDepth[reg] = depth
+            st.regCursor[reg] = within
         } else {
             pirAifEmitNode(program, f, st, reg, node)
         }

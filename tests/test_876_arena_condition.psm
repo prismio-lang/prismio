@@ -1,0 +1,88 @@
+// A `while` condition with `and` or `or` in it once reset the statement position of the scope
+// around the loop, so a use inside the body was recorded at the declaration. The region the
+// compiler chose for that declaration then closed right after it, and the next region was given
+// the same memory while the value was still in use.
+//
+// Each constructor and reader has one call site, which is what lets the caller's region serve it.
+
+struct Held {
+    code: Int,
+    bytes: Vec<U8>,
+}
+
+struct Seen {
+    got: Int,
+}
+
+fn lookAnd(inout h: Held) -> Seen {
+    let c = h.code
+    return Seen { got: c }
+}
+
+fn lookOr(inout h: Held) -> Seen {
+    let c = h.code
+    return Seen { got: c }
+}
+
+fn heldAnd() -> Held {
+    return Held { code: 1, bytes: Vec<U8>.filled(8, 0 as U8) }
+}
+
+fn otherAnd() -> Held {
+    return Held { code: 99, bytes: Vec<U8>.filled(8, 9 as U8) }
+}
+
+fn afterAnd(n: Int) -> Int {
+    let mut s = 0
+    let mut wrong = 0
+    if n > 0 {
+        let mut h = heldAnd()
+        let mut done = false
+        while not done and s < n {
+            region scratch {
+                let o = otherAnd()
+                if o.code != 99 { wrong = wrong + 1 }
+            }
+            let r = lookAnd(h)
+            if r.got != 1 { wrong = wrong + 1 }
+            s = s + 1
+        }
+    }
+    return wrong
+}
+
+fn heldOr() -> Held {
+    return Held { code: 1, bytes: Vec<U8>.filled(8, 0 as U8) }
+}
+
+fn otherOr() -> Held {
+    return Held { code: 99, bytes: Vec<U8>.filled(8, 9 as U8) }
+}
+
+fn afterOr(n: Int) -> Int {
+    let mut s = 0
+    let mut wrong = 0
+    if n > 0 {
+        let mut h = heldOr()
+        while s < n or s < 0 {
+            region scratch {
+                let o = otherOr()
+                if o.code != 99 { wrong = wrong + 1 }
+            }
+            let r = lookOr(h)
+            if r.got != 1 { wrong = wrong + 1 }
+            s = s + 1
+        }
+    }
+    return wrong
+}
+
+@test
+fn aValueOutlivesAWhileConditionWithAnd() {
+    assert(afterAnd(4) == 0)
+}
+
+@test
+fn aValueOutlivesAWhileConditionWithOr() {
+    assert(afterOr(4) == 0)
+}
