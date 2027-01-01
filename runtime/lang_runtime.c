@@ -4357,12 +4357,11 @@ int mem_compare(uintptr_t a, uintptr_t b, size_t n) {
 // function here takes the Vec itself, so the bytes are wherever the list keeps
 // them now and a resize cannot leave a stale address behind.
 //
-// **A byte list is checked, not assumed.** A Vec<U8> built in typed code is born
-// inline, one byte per element; one built through a generic `T` is not, and holds
-// each byte in an eight-byte slot. Reading the second as the first would read the
-// slots' padding as data. Buffer's constructors only ever make the first kind,
-// but a struct literal can hand it either, so the check is one load of a field
-// beside `data` and a branch that never fails in a program that used them.
+// **A byte list is one byte per element.** The compiler lays a list out from its
+// element type, through generic code too, and every `Vec<U8>` that reaches these
+// was typed by std. The functions that work on a run of bytes still test it. The
+// per-access one does so only under `--verify`: a field load and a branch on every
+// `Buffer` read and write, for a layout fixed when the program was compiled.
 //
 // `mem_bytes_address` is curated (PRISMIO_CURATED_OPS in build_driver.c), and the
 // load or store after it is std.mem's `__builtin_mem_uload`/`ustore`, an
@@ -4382,13 +4381,17 @@ PRISMIO_NOINLINE __attribute__((noreturn)) void mem_bytes_out_of_range(int offse
     exit(1);
 }
 
-static inline unsigned char* mem_bytes_at(void* lp, int offset, int count) {
-    RtList* l = (RtList*)lp;
-    if (l->elem_size != 1) mem_bytes_not_bytes();
+static inline unsigned char* mem_bytes_in_range(RtList* l, int offset, int count) {
     if (offset < 0 || count < 0 || offset > l->len - count) {
         mem_bytes_out_of_range(offset, count, l->len);
     }
     return (unsigned char*)l->data + offset;
+}
+
+static inline unsigned char* mem_bytes_at(void* lp, int offset, int count) {
+    RtList* l = (RtList*)lp;
+    if (l->elem_size != 1) mem_bytes_not_bytes();
+    return mem_bytes_in_range(l, offset, count);
 }
 
 uintptr_t mem_bytes_data(void* lp) {
@@ -4397,7 +4400,11 @@ uintptr_t mem_bytes_data(void* lp) {
 
 // The address of `count` bytes at `offset`, checked.
 uintptr_t mem_bytes_address(void* lp, int offset, int count) {
+#ifdef PRISMIO_AIF_VERIFY
     return (uintptr_t)mem_bytes_at(lp, offset, count);
+#else
+    return (uintptr_t)mem_bytes_in_range((RtList*)lp, offset, count);
+#endif
 }
 
 // Growth is zero-filled; shrinking keeps the capacity. A byte owns nothing, so

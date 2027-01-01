@@ -1,0 +1,54 @@
+// A `Vec<U8>` is one byte per element however it was built. `mem_bytes_address` relies on it: outside `--verify` it
+// does not look at the element size, so a list laid out in slots would read as padding.
+import std.mem
+
+extern fn mem_bytes_address(bytes: Vec<U8> borrow, offset: Int, count: Int) -> Usize
+
+fn second(bytes: Vec<U8>) -> Int { return loadU8(mem_bytes_address(bytes, 1, 1)) as Int }
+
+fn pushed<T>(a: T, b: T) -> Vec<T> {
+    let mut out: Vec<T> = []
+    out.push(a)
+    out.push(b)
+    return out
+}
+
+fn grown<T>(a: T, b: T) -> Vec<T> {
+    let mut out = Vec<T>.withCapacity(0)
+    out.push(a)
+    out.push(b)
+    return out
+}
+
+fn filled<T>(value: T) -> Vec<T> { return Vec<T>.filled(4, value) }
+
+@test
+fn typedListsAreBytes() {
+    let mut grownHere = Vec<U8>.withCapacity(0)
+    grownHere.push(1 as U8)
+    grownHere.push(2 as U8)
+    assert(second(grownHere) == 2)
+    assert(second(Vec<U8>.filled(4, 2 as U8)) == 2)
+}
+
+@test
+fn genericListsAreBytes() {
+    assert(second(pushed(1 as U8, 2 as U8)) == 2)
+    assert(second(grown(1 as U8, 2 as U8)) == 2)
+    assert(second(filled(2 as U8)) == 2)
+    assert(second(pushed(1 as U8, 2 as U8).clone()) == 2)
+}
+
+@test
+fn everyBufferConstructorIsRead() {
+    let mut made = Buffer(2)
+    made.set(1, 5 as U8)
+    let mut empty = Buffer.withCapacity(0)
+    empty.push(1 as U8)
+    empty.push(2 as U8)
+    let text = Buffer.fromString("ab")
+    assert(made.at(1) == (5 as U8))
+    assert(empty.at(1) == (2 as U8))
+    assert(text.at(1) == (98 as U8))
+    assert(text.slice(1, 1).at(0) == (98 as U8))
+}
